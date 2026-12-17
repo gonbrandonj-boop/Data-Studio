@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KeyProfile",
+  "description": "A named set of key files and the recipes that use them, with what the owner confirmed of the client.",
+  "type": "object",
+  "properties": {
+    "format": {
+      "description": "Always `sah-key-profile`.",
+      "type": "string"
+    },
+    "keys": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/KeyRef"
+      }
+    },
+    "name": {
+      "type": "string"
+    },
+    "notes": {
+      "type": "string"
+    },
+    "ownerFingerprint": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OwnerFingerprint"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "recipes": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/RecipeRef"
+      }
+    },
+    "version": {
+      "description": "Always 1.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version",
+    "name"
+  ],
+  "$defs": {
+    "FingerprintEntry": {
+      "description": "One entry as a fingerprint keeps it.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The path for people to read (not compared).",
+          "type": "string"
+        },
+        "pathHex": {
+          "description": "The path as the index stores it, in hex (exact, whatever its code page).",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The SHA-256 of the plain bytes, in hex.",
+          "type": "string"
+        },
+        "size": {
+          "description": "The plain size in bytes.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pathHex",
+        "size",
+        "sha256"
+      ]
+    },
+    "KeyRef": {
+      "description": "A key file, bound to a recipe role.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Its path: absolute, or relative to the profile file's folder.",
+          "type": "string"
+        },
+        "role": {
+          "description": "The role its recipes give it (`key` unless said).",
+          "type": "string",
+          "default": "key"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ]
+    },
+    "OwnerFingerprint": {
+      "description": "What the owner confirmed of a client: hashes of its plain index and of each entry's plain bytes. A later open of\nthe client that matches all of them is verified by it; one that matches what it holds, when it holds less than\nall, is owner-confirmed; any difference gives neither.",
+      "type": "object",
+      "properties": {
+        "complete": {
+          "description": "Whether `entries` lists every entry of the client (all hashed); when false it lists some, or none.",
+          "type": "boolean",
+          "default": false
+        },
+        "confirmedAt": {
+          "description": "When it was confirmed, as the owner's tool wrote it (not compared).",
+          "type": "string"
+        },
+        "entries": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FingerprintEntry"
+          }
+        },
+        "format": {
+          "description": "Always `sah-owner-fingerprint`.",
+          "type": "string"
+        },
+        "indexSha256": {
+          "description": "The SHA-256 of the index written plain, in hex; none when it could not be written plain.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "Always 1.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "version"
+      ]
+    },
+    "RecipeRef": {
+      "description": "A recipe file, by path (absolute, or relative to the profile file's folder).",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ]
+    }
+  }
+}

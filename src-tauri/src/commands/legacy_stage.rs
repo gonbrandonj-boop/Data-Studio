@@ -1,0 +1,735 @@
+//! An old client's item and monster pages draw the row's model and icon from that client's own
+//! archive (`data.sah`/`data.saf`), with no project. The row asks for its files as the game client finds them
+//! ([`studio_formats::legacy::looks`]); each mesh is read by the model readers ([`super::legacy_models`]) and the
+//! parts are kept as one model viewer document, so `model_frame`, `model_texture` and `model_close` work on it. The
+//! icon is a cell of the client's own `interface\icon` atlas. A row of the client's own `.MON`, `.ITM`, `.MLT`
+//! or `.ALT` draws too, a row's clips (`.ANI`, [`studio_formats::legacy::ani`]) pose its parts, and a clip opens by
+//! itself. An item worn on a body is drawn on a whole character, on the body the page picks among those that
+//! may wear it. Nothing here writes.
+
+use std::sync::Arc;
+
+use serde::Serialize;
+use studio_formats::legacy::looks::{self, Part};
+use studio_formats::legacy::uses::in_ani6;
+use studio_formats::legacy::{Reader, ani, mesh, reader_of};
+use studio_formats::model::{
+    AssemblyPart, PreviewModel, assemble, asset_ref, sample, to_right_handed,
+};
+use studio_formats::tables::looks::{Body, ItemLook};
+use studio_formats::tables::session::FieldEdit;
+use studio_formats::tables::{Path as ListPath, Step, TableDocument};
+use tauri::AppHandle;
+use tauri::ipc::Response;
+
+use crate::commands::legacy_models::{describe, locate, read};
+use crate::commands::models::{Decoded, ModelDoc, ModelInfo, model_info, read_bytes};
+use crate::commands::table_assets::{atlas_paths, first_atlas_png};
+use crate::commands::tables::with_doc;
+use crate::error::{CommandError, CommandResult};
+use crate::legacy::ani6;
+use crate::legacy::row_files::entry_now;
+use crate::state::on_state;
+use crate::state::{AppState, OpenArchive};
+
+#[cfg(test)]
+pub(crate) mod tests;
+
+/// What an old client's row draws: its meshes in the client `archive_id`, the first one's entry and name, the alpha
+/// byte the stage draws by, what kind of thing it is (the stage turns a held weapon one way, a body another) and
+/// notes on how it is drawn.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientTarget {
+    pub archive_id: u64,
+    pub entry: usize,
+    pub title: String,
+    pub alpha: Option<u8>,
+    pub kind: &'static str,
+    pub parts: Vec<Part>,
+    pub notes: Vec<String>,
+    /// The clips in the client that move it, the idle one first; for a `clip`, the clip at `entry`.
+    pub clips: Vec<String>,
+    /// Worn on a body: a part keeps only the bones it uses ([`assemble`]).
+    pub worn: bool,
+    /// An item worn on a body: its look and the body it is drawn on.
+    pub look: Option<(ItemLook, Body)>,
+    /// The bodies the page may draw it on instead: those that may wear it, the first one first; none, no choice.
+    pub bodies: Vec<Body>,
+    /// Of an item worn on a body, why this body draws nothing (`parts` empty), in words: the look and the bodies stay.
+    pub refused: Option<String>,
+}
+
+/// The model an old client's item or monster row draws, read from the client the table was opened from. `draft`: the
+/// record editor's values, as if they were written. `body`: of an item worn on a body, the one picked to wear it.
+#[tauri::command]
+pub async fn legacy_table_model(
+    app: AppHandle,
+    table_id: u64,
+    list: ListPath,
+    row: usize,
+    draft: Option<Vec<FieldEdit>>,
+    body: Option<Body>,
+) -> CommandResult<ClientTarget> {
+    on_state(&app, move |state| {
+        target(
+            state,
+            table_id,
+            &list,
+            row,
+            &draft.unwrap_or_default(),
+            body,
+        )
+    })
+    .await
+}
+
+/// Opens what [`legacy_table_model`] found as one model viewer document.
+#[tauri::command]
+pub async fn legacy_model_open_parts(
+    app: AppHandle,
+    archive_id: u64,
+    parts: Vec<Part>,
+) -> CommandResult<ModelInfo> {
+    on_state(&app, move |state| open_parts(state, archive_id, &parts)).await
+}
+
+/// Poses the parts [`legacy_model_open_parts`] opened as `model_id` by the clip `clip` of the client `archive_id` at
+/// `seconds`: the document then draws them so. The clip's length in seconds.
+#[tauri::command]
+pub async fn legacy_model_pose_parts(
+    app: AppHandle,
+    model_id: u64,
+    archive_id: u64,
+    parts: Vec<Part>,
+    clip: String,
+    seconds: f32,
+    worn: bool,
+) -> CommandResult<f32> {
+    on_state(&app, move |state| {
+        pose_parts(state, model_id, archive_id, &parts, &clip, seconds, worn)
+    })
+    .await
+}
+
+/// Opens the clip at `entry` of the old client `archive_id` (`.ANI`) in the model viewer.
+#[tauri::command]
+pub async fn legacy_clip_open(
+    app: AppHandle,
+    archive_id: u64,
+    entry: usize,
+) -> CommandResult<ModelInfo> {
+    on_state(&app, move |state| open_clip(state, archive_id, entry)).await
+}
+
+/// An icon atlas of the old client `archive_id` as PNG: `interface\icon\<file>`, else `fallback` (the client loads the
+/// fallback only into a slot `file` left empty).
+#[tauri::command]
+pub async fn legacy_icon_atlas(
+    app: AppHandle,
+    archive_id: u64,
+    file: String,
+    fallback: Option<String>,
+) -> CommandResult<Response> {
+    on_state(&app, move |state| {
+        icon_png(state, archive_id, &file, fallback.as_deref())
+    })
+    .await
+    .map(Response::new)
+}
+
+/// The words of a row the game draws nothing for.
+fn not_drawn(why: impl AsRef<str>) -> CommandError {
+    CommandError::new("invalid_input", format!("Not drawn: {}.", why.as_ref()))
+}
+
+/// The open archive `id`, which must be an old client.
+pub(crate) fn client(state: &AppState, id: u64) -> CommandResult<Arc<OpenArchive>> {
+    let archive = state.archive(id)?;
+    Ok(archive)
+}
+
+/// The table at `path` of the client `archive_id` as the game reads it: an open one as it is now, else the staged
+/// bytes, else the archive's; `None` when the client has no such file.
+pub(crate) fn client_table(
+    state: &AppState,
+    archive: &Arc<OpenArchive>,
+    archive_id: u64,
+    path: &str,
+) -> Result<Option<Arc<TableDocument>>, String> {
+    let Some(entry) = entry_now(state, archive, path) else {
+        return Ok(None);
+    };
+    table_at(state, archive, archive_id, entry)
+        .map(|doc| Some(Arc::new(doc)))
+        .map_err(|e| format!("{path} does not read: {e}"))
+}
+
+/// [`client_table`] of the entry `entry`.
+pub(crate) fn table_at(
+    state: &AppState,
+    archive: &Arc<OpenArchive>,
+    archive_id: u64,
+    entry: usize,
+) -> Result<TableDocument, String> {
+    let open = state.tables().values().find_map(|d| {
+        (d.archive_id == archive_id && d.entry == entry).then(|| d.session.doc.clone())
+    });
+    if let Some(doc) = open {
+        return Ok(doc);
+    }
+    let read = || -> CommandResult<TableDocument> {
+        let bytes = read_bytes(archive, entry, state.staged_replacement(archive_id, entry))?;
+        let route = crate::legacy::route::Entry::of(state, archive_id, archive, entry)?;
+        Ok(route.open(bytes)?.0.doc)
+    };
+    read().map_err(|e| e.message)
+}
+
+/// [`legacy_table_model`] on the app state.
+pub(crate) fn target(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    row: usize,
+    draft: &[FieldEdit],
+    body: Option<Body>,
+) -> CommandResult<ClientTarget> {
+    let (archive_id, wanted, own) = wanted(state, table_id, list, row, draft)?;
+    let archive = client(state, archive_id)?;
+    let mut wanted = wanted.map_err(not_drawn)?;
+    // The body picked, any of them; one the game lets not wear the
+    // item (`Body::may_wear`) is drawn as picked, and said so.
+    let mut foreign = false;
+    if let (
+        looks::Wanted::Look {
+            body: on,
+            bodies: Some(bodies),
+            ..
+        },
+        Some(body),
+    ) = (&mut wanted, body)
+    {
+        foreign = !bodies.contains(&body);
+        *on = body;
+    }
+    // A body part list's own row is drawn from the list as the record editor has it, draft and all.
+    let mut tables = |path: &str| match &own {
+        Some((title, doc)) if path.eq_ignore_ascii_case(looks::in_client(title)) => {
+            Ok(Some(doc.clone()))
+        }
+        _ => client_table(state, &archive, archive_id, path),
+    };
+    let drawn =
+        resolve(state, &archive, archive_id, &wanted, &mut tables).and_then(|mut target| {
+            bones_fit(state, &archive, archive_id, &target)?;
+            target
+                .notes
+                .extend(foreign.then(|| NOT_A_WEARER.to_owned()));
+            Ok(target)
+        });
+    // An item worn on a body keeps its look and the bodies that may wear it when this body refuses it, so the page's
+    // body bar stays and another may be picked.
+    match (drawn, wanted) {
+        (
+            Err(e),
+            looks::Wanted::Look {
+                look,
+                body,
+                bodies: Some(bodies),
+            },
+        ) => Ok(ClientTarget {
+            archive_id,
+            entry: 0,
+            title: String::new(),
+            alpha: None,
+            kind: kind_of(&look),
+            parts: Vec::new(),
+            notes: Vec::new(),
+            clips: Vec::new(),
+            worn: true,
+            look: Some((look, body)),
+            bodies,
+            refused: Some(match foreign {
+                true => format!("{} {NOT_A_WEARER}", e.message),
+                false => e.message,
+            }),
+        }),
+        (drawn, _) => drawn,
+    }
+}
+
+/// The words for a body picked that the game lets not wear the item.
+const NOT_A_WEARER: &str = "In the game, a character of this race, sex and class cannot wear this item: it is shown on \
+     this body only because it was picked.";
+
+/// The client loads no entity whose clip has fewer bones than one of its parts (`LoadEntityModelAt`): each clip it
+/// loads is held to each part's mesh. Only the headers are read, when the row opens. A worn part keeps only the bones it uses, and a `.glb`
+/// record is loaded before this check: neither is held to it.
+// shortcut: a file broken past its header is refused when it is read whole (open or pose), so a file broken twice may
+// name its later fault first; read the files whole here if that order ever matters.
+fn bones_fit(
+    state: &AppState,
+    archive: &OpenArchive,
+    archive_id: u64,
+    target: &ClientTarget,
+) -> CommandResult<()> {
+    let parts: Vec<&Part> = target
+        .parts
+        .iter()
+        .filter(|p| p.reader == Reader::Character)
+        .collect();
+    if target.worn || parts.is_empty() {
+        return Ok(());
+    }
+    // The clips are read before the parts, as the client reads them; a refused one refuses the record.
+    let mut fewest: Option<(usize, &str)> = None;
+    for clip in &target.clips {
+        let at = (ani::HEAD, ani::bones as Bones);
+        let bones = bones_of(state, archive, archive_id, clip, at, |e| {
+            format!("Entity animation {clip}: {e}")
+        })?;
+        if fewest.is_none_or(|(least, _)| bones < least) {
+            fewest = Some((bones, clip));
+        }
+    }
+    let Some((least, clip)) = fewest else {
+        return Ok(());
+    };
+    for part in parts {
+        let at = (mesh::HEAD, mesh::bones as Bones);
+        let bones = bones_of(state, archive, archive_id, &part.mesh, at, |e| {
+            format!("{}: {e}", part.mesh)
+        })?;
+        if least < bones {
+            return Err(not_drawn(format!(
+                "{clip} moves {least} of the {bones} bones of {}: Entity animation has fewer bones than its mesh",
+                part.mesh
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// A reader of a bone count from a file's first bytes and its whole size.
+type Bones = fn(&[u8], usize) -> studio_formats::Result<usize>;
+
+/// The bone count `bones` reads from the first `max` bytes of the client's file at `path` (its staged bytes when it
+/// has some); refused with `words` on the reader's.
+fn bones_of(
+    state: &AppState,
+    archive: &OpenArchive,
+    archive_id: u64,
+    path: &str,
+    (max, bones): (usize, Bones),
+    words: impl Fn(String) -> String,
+) -> CommandResult<usize> {
+    let entry = entry_now(state, archive, path)
+        .ok_or_else(|| not_drawn(format!("{path} is not in this client")))?;
+    let (head, size) = match state.staged_replacement(archive_id, entry) {
+        Some(staged) => {
+            let mut bytes = read_bytes(archive, entry, Some(staged))?;
+            let size = bytes.len();
+            bytes.truncate(max);
+            (bytes, size)
+        }
+        None => {
+            let head = archive.pack.read_entry_prefix(entry, max)?;
+            let size = archive
+                .pack
+                .entries()
+                .get(entry)
+                .map_or(head.len() as u64, |e| e.size);
+            (head, usize::try_from(size).unwrap_or(usize::MAX))
+        }
+    };
+    bones(&head, size).map_err(|e| not_drawn(words(e.to_string())))
+}
+
+/// The table's own path and document, the draft in it.
+type Own = Option<(String, Arc<TableDocument>)>;
+
+/// What row `row` of the list `list` of the open table `table_id` asks for, the draft in it, and the archive the table
+/// was opened from; and a body part list's own document, which the row is drawn from.
+pub(crate) fn wanted(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    row: usize,
+    draft: &[FieldEdit],
+) -> CommandResult<(u64, Result<looks::Wanted, String>, Own)> {
+    let at = [list, &[Step::Index(row)]].concat();
+    with_doc(state, table_id, |doc| {
+        // A client table's title is its path in the client (`display_name`): its own rows name files beside it.
+        let ask = |s: &studio_formats::tables::Session| {
+            let schema_id = s.rules.map_or("", |r| r.schema_id);
+            let wanted =
+                looks::wanted(schema_id, &doc.title, &s.doc.schema, &s.doc.root, list, row);
+            let own = (schema_id == "MLT_").then(|| (doc.title.clone(), Arc::new(s.doc.clone())));
+            (wanted, own)
+        };
+        let (wanted, own) = doc.session.with_draft(&at, draft, ask).0;
+        Ok((doc.archive_id, wanted, own))
+    })
+}
+
+/// The files `wanted` draws in the client `archive`, each checked there, its tables read with `tables`.
+pub(crate) fn resolve(
+    state: &AppState,
+    archive: &OpenArchive,
+    archive_id: u64,
+    wanted: &looks::Wanted,
+    tables: &mut looks::Tables<'_>,
+) -> CommandResult<ClientTarget> {
+    let mut drawn = looks::drawn(wanted, tables).map_err(not_drawn)?;
+    let mut notes = drawn.notes;
+    // An `.ALT`'s clips, a body's or its own row's, are where the client's game takes them (ps0032 0x40891d).
+    if drawn.worn || drawn.parts.is_empty() {
+        let ani6 = ani6::plays_ani6(archive);
+        let played = |path| ani6::played(ani6, path);
+        drawn.clips = drawn.clips.into_iter().map(played).collect();
+        let first = drawn.clips.first();
+        notes.extend(first.and_then(|path| ani6::words(state, archive, path)));
+    }
+    let missing = |path: &str| not_drawn(format!("{path} is not in this client"));
+    let mut entry = None;
+    let mut parts = Vec::with_capacity(drawn.parts.len());
+    for (i, mut part) in drawn.parts.into_iter().enumerate() {
+        let Some(at) = entry_now(state, archive, &part.mesh) else {
+            // The body around a worn row: the game leaves a missing part out.
+            if drawn.optional.contains(&i) {
+                notes.push(format!(
+                    "{} is not in this client: left out, as the game leaves it out.",
+                    part.mesh
+                ));
+                continue;
+            }
+            return Err(missing(&part.mesh));
+        };
+        entry.get_or_insert(at);
+        // An entity part's texture is read with it (the client throws without it); a weapon's or an armour's is drawn
+        // white.
+        if let Some(texture) = part
+            .texture
+            .take_if(|t| entry_now(state, archive, t).is_none())
+        {
+            if drawn.textures_needed {
+                return Err(missing(&texture));
+            }
+            notes.push(format!(
+                "{texture} is not in this client, so {} is drawn white.",
+                part.mesh
+            ));
+        }
+        parts.push(part);
+    }
+    // Every clip the record names must be there, also one the model never plays.
+    if let Some(clip) = drawn
+        .needed
+        .iter()
+        .find(|c| entry_now(state, archive, c).is_none())
+    {
+        return Err(not_drawn(format!(
+            "{clip}, a clip its record names, is not in this client, and the game draws nothing without it"
+        )));
+    }
+    // A clip of the body's actions the client lacks (an entity's are all `needed`): the game reads the clip of every
+    // motion it loads and draws no body when one is missing; a motion it
+    // does not load needs none. Noted, and the row is drawn without it.
+    let (clips, gone): (Vec<String>, Vec<String>) = drawn
+        .clips
+        .into_iter()
+        .partition(|clip| entry_now(state, archive, clip).is_some());
+    notes.extend(
+        gone.iter()
+            .map(|clip| match in_ani6(clip) {
+                // Episode 8 (0x4090a0): the clip is read when it is first played, and only from there.
+                true => format!("{clip} is not in this client: the game does not play this motion."),
+                false => format!(
+                    "{clip} is not in this client: the game draws no body whose loaded action names a missing clip. \
+                     Here the row is drawn without it."
+                ),
+            }),
+    );
+    let (kind, look, bodies) = match wanted {
+        looks::Wanted::Weapon { .. } => ("held", None, Vec::new()),
+        looks::Wanted::Look { look, body, bodies } => (
+            kind_of(look),
+            bodies.as_ref().map(|_| (*look, *body)),
+            bodies.clone().unwrap_or_default(),
+        ),
+        looks::Wanted::Own { kind, .. } => (*kind, None, Vec::new()),
+    };
+    // An action's clip is its own page: the clip itself.
+    if kind == "clip" && parts.is_empty() {
+        let clip = clips.first().ok_or_else(|| match gone.first() {
+            Some(clip) => match ani6::words(state, archive, clip) {
+                Some(words) => not_drawn(format!(
+                    "{clip} is not in this client. {}",
+                    words.trim_end_matches('.')
+                )),
+                None => missing(clip),
+            },
+            None => not_drawn("it names no clip"),
+        })?;
+        entry = entry_now(state, archive, clip);
+    }
+    let entry = entry.ok_or_else(|| not_drawn("it names no mesh"))?;
+    Ok(ClientTarget {
+        archive_id,
+        entry,
+        title: archive.pack.display_name(entry),
+        // A catalog record's parts set no alpha byte (`entity_files`); a held part's is its record's, and each part of
+        // a body keeps its own.
+        alpha: (kind == "held").then(|| parts[0].alpha),
+        kind,
+        parts,
+        notes,
+        clips,
+        worn: drawn.worn,
+        look,
+        bodies,
+        refused: None,
+    })
+}
+
+/// The stage's name for what a look is (the `kind` of a look).
+fn kind_of(look: &ItemLook) -> &'static str {
+    match look {
+        ItemLook::Armour { .. } => "armour",
+        ItemLook::Hair { .. } => "hair",
+        ItemLook::Costume { .. } => "costume",
+        ItemLook::Cloak { .. } => "cloak",
+        ItemLook::Pet { .. } => "pet",
+        ItemLook::Mount { .. } => "mount",
+        ItemLook::Wing { .. } | ItemLook::WingRow { .. } => "wing",
+        _ => "monster",
+    }
+}
+
+/// A cloak's skinned collar (`cloak\Character\<race>\3DC\Static\`), drawn unlit: a human collar's normals lie
+/// along its surface, so a light of ours turns it black. The game lights it.
+fn collar(mesh: &str) -> bool {
+    let path = mesh.to_ascii_lowercase();
+    path.starts_with(r"cloak\character\") && path.contains(r"\3dc\static\")
+}
+
+/// Each part read by its reader from the client: the parts to put together, the alpha byte per mesh, each part's
+/// layout, and the first part's entry and reader.
+struct ReadParts {
+    assembly: Vec<AssemblyPart>,
+    alphas: Vec<u8>,
+    layouts: Vec<String>,
+    first: (usize, Reader),
+}
+
+/// `parts` read from the client `archive`, as the client reads each.
+fn read_parts(
+    state: &AppState,
+    archive: &OpenArchive,
+    archive_id: u64,
+    parts: &[Part],
+) -> CommandResult<ReadParts> {
+    // The client draws 1 to 10 parts of a model (`LoadEntityModelAt`).
+    if parts.len() > 10 {
+        return Err(not_drawn(format!(
+            "{} parts are more than the 10 the client draws",
+            parts.len()
+        )));
+    }
+    let mut assembly = Vec::with_capacity(parts.len());
+    let (mut alphas, mut layouts, mut first) = (Vec::new(), Vec::new(), None);
+    for part in parts {
+        // The reader comes from the path, as the client gives it; the UI's choice is not taken on trust.
+        let reader = reader_of(&part.mesh)
+            .filter(|r| *r == part.reader)
+            .ok_or_else(|| not_drawn(format!("{} is no mesh an old client reads", part.mesh)))?;
+        let entry = entry_now(state, archive, &part.mesh)
+            .ok_or_else(|| not_drawn(format!("{} is not in this client", part.mesh)))?;
+        first.get_or_insert((entry, reader));
+        let opened = read(state, archive, archive_id, entry, reader, 0)
+            .map_err(|e| not_drawn(format!("{}: {}", part.mesh, e.message)))?;
+        alphas.extend(std::iter::repeat_n(part.alpha, opened.model.meshes.len()));
+        layouts.push(opened.layout);
+        assembly.push(AssemblyPart {
+            name: archive.pack.display_name(entry),
+            model: opened.model,
+            texture: part.texture.as_deref().map(|t| asset_ref(t.as_bytes())),
+            unlit: collar(&part.mesh),
+        });
+    }
+    let first = first.ok_or_else(|| not_drawn("it names no mesh"))?;
+    Ok(ReadParts {
+        assembly,
+        alphas,
+        layouts,
+        first,
+    })
+}
+
+/// [`legacy_model_open_parts`] on the app state: each part read by its reader from the client, put together as stored.
+pub(crate) fn open_parts(
+    state: &AppState,
+    archive_id: u64,
+    parts: &[Part],
+) -> CommandResult<ModelInfo> {
+    let archive = client(state, archive_id)?;
+    let ReadParts {
+        assembly,
+        alphas,
+        layouts,
+        first: (entry, reader),
+    } = read_parts(state, &archive, archive_id, parts)?;
+    let mut model = assemble(&assembly, None, false).map_err(|e| not_drawn(e.to_string()))?;
+    to_right_handed(&mut model);
+    let textures = model
+        .textures
+        .iter()
+        .map(|t| locate(state, &archive, archive_id, t.path.as_deref()))
+        .collect();
+    let doc = ModelDoc {
+        archive_id,
+        entry,
+        title: archive.pack.display_name(entry),
+        decoded: Decoded::Model(Box::new(model)),
+        textures,
+        meshes: Vec::new(),
+        alphas,
+        look: true,
+    };
+    let id = state.next_id();
+    let info = describe(state, id, &doc, &archive, reader, &layouts.join("; "))?;
+    state.models().insert(id, doc);
+    Ok(info)
+}
+
+/// The clip `path` of the client `archive`, read as the client reads it.
+fn read_clip(
+    state: &AppState,
+    archive: &OpenArchive,
+    archive_id: u64,
+    path: &str,
+) -> CommandResult<studio_formats::model::Animation> {
+    let entry = entry_now(state, archive, path)
+        .ok_or_else(|| not_drawn(format!("{path} is not in this client")))?;
+    let bytes = read_bytes(archive, entry, state.staged_replacement(archive_id, entry))?;
+    ani::read(&bytes).map_err(|e| not_drawn(format!("{path}: {e}")))
+}
+
+/// A document [`open_parts`] made from the client `archive_id`.
+fn is_row(d: &ModelDoc, archive_id: u64) -> bool {
+    d.look && d.archive_id == archive_id && matches!(d.decoded, Decoded::Model(_))
+}
+
+/// [`legacy_model_pose_parts`] on the app state.
+pub(crate) fn pose_parts(
+    state: &AppState,
+    model_id: u64,
+    archive_id: u64,
+    parts: &[Part],
+    clip: &str,
+    seconds: f32,
+    worn: bool,
+) -> CommandResult<f32> {
+    let archive = client(state, archive_id)?;
+    let not_open = || CommandError::not_found(format!("model {model_id} is not open"));
+    let not_row = || {
+        CommandError::new(
+            "invalid_input",
+            "this model is not the parts of an old client's row",
+        )
+    };
+    // Refused before any file is read.
+    if !is_row(
+        state.models().get(&model_id).ok_or_else(not_open)?,
+        archive_id,
+    ) {
+        return Err(not_row());
+    }
+    let animation = read_clip(state, &archive, archive_id, clip)?;
+    let read = read_parts(state, &archive, archive_id, parts)?;
+    let pose = sample(&animation, seconds);
+    let mut model = assemble(&read.assembly, Some(&pose), worn)
+        .map_err(|e| not_drawn(format!("with {clip}: {e}")))?;
+    to_right_handed(&mut model);
+    let mut models = state.models();
+    let d = models.get_mut(&model_id).ok_or_else(not_open)?;
+    let Decoded::Model(old) = &d.decoded else {
+        return Err(not_row());
+    };
+    // Only the parts it was opened with: never another document's meshes or textures.
+    let names = |m: &PreviewModel| m.meshes.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+    if !is_row(d, archive_id) || names(old) != names(&model) || old.textures != model.textures {
+        return Err(CommandError::new(
+            "invalid_input",
+            "these parts are not the ones this model was opened with",
+        ));
+    }
+    d.decoded = Decoded::Model(Box::new(model));
+    Ok(animation.duration_seconds)
+}
+
+/// [`legacy_clip_open`] on the app state.
+pub(crate) fn open_clip(
+    state: &AppState,
+    archive_id: u64,
+    entry: usize,
+) -> CommandResult<ModelInfo> {
+    let archive = client(state, archive_id)?;
+    if entry >= archive.pack.entries().len() {
+        return Err(CommandError::not_found(format!(
+            "entry {entry} is not in this client"
+        )));
+    }
+    let bytes = read_bytes(&archive, entry, state.staged_replacement(archive_id, entry))?;
+    let title = archive.pack.display_name(entry);
+    let animation = ani::read(&bytes)
+        .map_err(|e| CommandError::new("invalid_input", format!("{title}: {e}")))?;
+    let layout = ani::layout(&animation);
+    let doc = ModelDoc {
+        archive_id,
+        entry,
+        title,
+        decoded: Decoded::Animation(Box::new(animation)),
+        textures: Vec::new(),
+        meshes: Vec::new(),
+        alphas: Vec::new(),
+        look: false,
+    };
+    let id = state.next_id();
+    let mut info = model_info(id, &doc, &|e| archive.pack.display_name(e));
+    "ANI".clone_into(&mut info.schema_id);
+    layout.clone_into(&mut info.layout);
+    info.notes.extend(ani6::words(state, &archive, &doc.title));
+    state.models().insert(id, doc);
+    Ok(info)
+}
+
+/// [`legacy_icon_atlas`] on the app state.
+pub(crate) fn icon_png(
+    state: &AppState,
+    archive_id: u64,
+    file: &str,
+    fallback: Option<&str>,
+) -> CommandResult<Vec<u8>> {
+    let archive = client(state, archive_id)?;
+    let paths = atlas_paths(file, fallback)?;
+    if let Some(problem) = paths.iter().find_map(|p| asset_ref(p.as_bytes()).problem) {
+        return Err(CommandError::new("invalid_input", problem));
+    }
+    let read = paths.iter().filter_map(|path| {
+        let entry = entry_now(state, &archive, path)?;
+        let staged = state.staged_replacement(archive_id, entry);
+        Some((
+            archive.pack.display_name(entry),
+            read_bytes(&archive, entry, staged),
+        ))
+    });
+    first_atlas_png(read).unwrap_or_else(|| {
+        let nor: String = paths[1..].iter().map(|p| format!(", nor is {p}")).collect();
+        Err(CommandError::not_found(format!(
+            "{} is not in this client{nor}",
+            paths[0]
+        )))
+    })
+}

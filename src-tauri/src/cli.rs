@@ -1,0 +1,110 @@
+//! What the exe does with its arguments before anything of the application starts: the script host child, a file to open,
+//! or a refusal. Any argument takes this path, so a misspelt one exits 2 rather than opening the window.
+
+use std::ffi::OsString;
+use std::io::{ErrorKind, Write as _};
+use std::path::{Path, PathBuf};
+
+use crate::commands::legacy_open::{KEY_FILE_REFUSED, is_key_file};
+
+pub const EXIT_USAGE: i32 = 2;
+
+const EXE: &str = "data-studio";
+const USAGE: &str = "data-studio.exe [<data.sah> | <file.patch>]";
+
+/// Runs what `args` (the exe's name first) ask for and gives its exit code; `None` starts the window.
+///
+/// Two starts are the studio's own: [`studio_script::HOST_ARG`] alone makes this process the jailed script host
+/// child ([`studio_script::host_main`]), and [`studio_script::CLEANUP_ARG`] alone removes its AppContainer profile
+/// (the uninstaller's, exit 0 always). Any other start, the GUI's or a command's, first sets scripts to run in that
+/// child ([`start_isolation`]).
+pub fn main_from_args(args: impl IntoIterator<Item = OsString>) -> Option<i32> {
+    let args: Vec<OsString> = args.into_iter().skip(1).collect();
+    match args.as_slice() {
+        [arg] if arg == studio_script::HOST_ARG => return Some(studio_script::host_main()),
+        [arg] if arg == studio_script::CLEANUP_ARG => return Some(script_host_cleanup()),
+        _ => {}
+    }
+    start_isolation();
+    command(args)
+}
+
+/// Removes the script host's AppContainer profile. The uninstaller runs it and must not stop on it: 0 always.
+fn script_host_cleanup() -> i32 {
+    if let Err(e) = studio_script::cleanup() {
+        let _ = writeln!(
+            std::io::stderr(),
+            "{EXE}: the script host's AppContainer profile was not removed: {e}"
+        );
+    }
+    0
+}
+
+/// Every script of the studio runs in the jailed script host child, this exe started with [`studio_script::HOST_ARG`]
+/// (`docs/script-abi.md` of studio-script, Isolation), and never in this process: when the child cannot be prepared
+/// isolation stays set, and each script then fails with the reason. Unit tests call [`main_from_args`] from a test exe
+/// that is no script host, so they leave the setting alone.
+fn start_isolation() {
+    if cfg!(test) {
+        return;
+    }
+    match std::env::current_exe() {
+        // An error here comes back, with its reason, from every script the studio runs.
+        Ok(exe) => drop(studio_script::isolate_with(exe)),
+        Err(_) => studio_script::set_isolation(studio_script::Isolation::Child(
+            studio_script::HostOptions::new(""),
+        )),
+    }
+}
+
+/// A file to open, or a refusal.
+fn command(args: Vec<OsString>) -> Option<i32> {
+    match launch_file(&args) {
+        Some(Ok(_)) => return None,
+        Some(Err(words)) => {
+            let _ = writeln!(std::io::stderr(), "{EXE}: {words}");
+            return Some(EXIT_USAGE);
+        }
+        None => {}
+    }
+    (!args.is_empty()).then(|| {
+        let _ = writeln!(std::io::stderr(), "{EXE}: no such start\nusage: {USAGE}");
+        EXIT_USAGE
+    })
+}
+
+/// A start with one argument that is no flag, as a double click on a `.sah` or `.patch` starts
+/// the studio once the association is on (`"<exe>" "%1"`): the file, made absolute, for the GUI to open. Refused in
+/// words when it is key material or lies in a `Keys` folder (by its name, before any file call, in words naming no
+/// path: [`KEY_FILE_REFUSED`]), is of another kind, is a folder or is not there. `None` for any other start.
+pub fn launch_file(args: &[OsString]) -> Option<Result<PathBuf, String>> {
+    let [arg] = args else { return None };
+    let text = arg.to_string_lossy();
+    (!text.is_empty() && !text.starts_with('-')).then(|| launchable(&text))
+}
+
+fn launchable(text: &str) -> Result<PathBuf, String> {
+    if is_key_file(Path::new(text)) {
+        return Err(KEY_FILE_REFUSED.to_owned());
+    }
+    let kind = Path::new(text)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    if !matches!(kind.as_deref(), Some("sah" | "patch")) {
+        return Err(format!(
+            "{text} is not a client archive (.sah) or a patch (.patch), the files the studio opens from Windows\n\
+             usage: {USAGE}"
+        ));
+    }
+    let path = std::path::absolute(text).map_err(|e| format!("{text} cannot be read: {e}"))?;
+    match std::fs::metadata(&path) {
+        Ok(meta) if meta.is_file() => Ok(path),
+        Ok(_) => Err(format!("{text} is a folder, not a file")),
+        Err(e) if e.kind() == ErrorKind::NotFound => Err(format!("{text} does not exist")),
+        Err(e) => Err(format!("{text} cannot be read: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod launch_tests;

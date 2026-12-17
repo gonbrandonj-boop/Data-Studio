@@ -1,0 +1,25 @@
+[package]
+name = "studio-patch"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.studio]
+part-of = "studio-formats"
+
+[dependencies]
+# The PNG reader's inflater, named to read old Deflate patches.
+miniz_oxide = "0.8.9"
+encoding_rs = "0.8.44"
+hex = "0.4.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+sha2 = "0.11.3"
+tempfile = "3.27.0"
+studio-script = { path = "../studio-script" }
+studio-base = { path = "../studio-base" }
+studio-sah = { path = "../studio-sah" }
+
+[lints]
+workspace = true

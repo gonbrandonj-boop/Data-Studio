@@ -1,0 +1,65 @@
+[package]
+name = "data-studio"
+version = "0.1.1"
+description = "Data Studio"
+authors = ["Data Studio"]
+license = ""
+repository = ""
+edition = "2024"
+rust-version = "1.92"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+name = "data_studio_lib"
+# Only the rlib the exe links: "staticlib" and "cdylib" (the template's, for mobile) linked a DLL and a .lib on every build.
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8.0", features = [] }
+
+[dependencies]
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+tauri = { version = "2.13.0", features = [] }
+tracing = "0.1.44"
+thiserror = "2.0.21"
+rfd = "0.18"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "registry"] }
+studio-formats = { version = "0.1.0", path = "../crates/studio-formats" }
+# The jailed script host: this exe started with `--script-host` (studio-script, docs/script-abi.md Isolation).
+studio-script = { version = "0.1.0", path = "../crates/studio-script" }
+# W7 S2: the game view's picture (DirectComposition); the only `unsafe` stays in that crate.
+studio-view = { version = "0.1.0", path = "../crates/studio-view" }
+# Files dragged out into Explorer (OLE); its `unsafe` stays in that crate.
+studio-drag = { version = "0.1.0", path = "../crates/studio-drag" }
+hex = "0.4.3"
+same-file = "1.0.6"
+fs4 = "0.13"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+# The old server's databases. tiberius signs in to SQL Server with a SQL user or
+# Windows (its winauth feature); both drivers run on the studio's own tokio; zeroize clears the password the studio holds.
+postgres = "=0.19.15"
+# TLS for a PostgreSQL elsewhere, checked by Windows (native-tls, already in the lock).
+postgres-native-tls = "=0.5.3"
+# Named for its re-export of native-tls (postgres-native-tls brings it): the TLS connector built here.
+tokio-native-tls = "=0.3.1"
+tiberius = { version = "=0.13.0", default-features = false, features = ["tds80", "native-tls", "winauth"] }
+tokio = { version = "1", features = ["rt", "net", "time"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+zeroize = "1.9.2"
+# A copy of the old server's database in a SQLite file; bundled, so no SQLite needs to be installed.
+# `limits`: no statement may open another file.
+rusqlite = { version = "=0.44.0", features = ["bundled", "hooks", "limits"] }
+
+[target.'cfg(windows)'.dependencies]
+# A file's count of names on disk (hard links); already in the lock through same-file.
+winapi-util = "0.1.11"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
+# W7 S2: the real picture sink is tested in a hidden window on WARP.
+studio-view = { version = "0.1.0", path = "../crates/studio-view", features = ["test-support"] }

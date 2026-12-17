@@ -1,0 +1,25 @@
+[package]
+name = "studio-art"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.studio]
+part-of = "studio-formats"
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "tga"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+studio-base = { path = "../studio-base" }
+studio-document = { path = "../studio-document" }
+studio-media = { path = "../studio-media" }
+studio-tables = { path = "../studio-tables" }
+studio-worldfiles = { path = "../studio-worldfiles" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+studio-sah = { path = "../studio-sah" }

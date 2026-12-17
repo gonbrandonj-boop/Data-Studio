@@ -1,0 +1,35 @@
+[package]
+name = "studio-script"
+description = "Sandboxed Rhai and WebAssembly script steps for archive recipes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The jailed script host child (docs/script-abi.md, Isolation).
+studio-jail = { path = "../studio-jail" }
+rhai = { version = "1.27", default-features = false, features = ["std", "no_time", "no_module", "no_custom_syntax", "no_closure", "no_index", "no_object", "internals"] }
+wasmi = "2.0"
+serde = { version = "1", features = ["derive"] }
+zeroize = "1.8"
+# Already linked by wasmi (the same version); reads the code section before compiling. Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
+wasmparser = { version = "0.228", default-features = false }
+
+[dev-dependencies]
+wat = "1.264"
+aes = "0.9"
+ctr = "0.10"
+miniz_oxide = "0.8"
+
+[lints]
+workspace = true
+
+# The script host child the test spawns is this test binary itself (its own `main`, `harness = false`).
+[[test]]
+name = "isolated"
+harness = false
+
+[[test]]
+name = "hostile"
+harness = false

@@ -1,0 +1,96 @@
+[package]
+name = "studio-crypt"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Primitives for encrypted archives: block ciphers, modes, paddings, stream ciphers, hashes, KDFs, key unwrapping and
+# codecs. Pure functions over bytes: no I/O, no unsafe code, every primitive proven by published known-answer vectors.
+autotests = false  # tests/all.rs holds every file
+
+[dependencies]
+aes = "0.9.4"
+aes-kw = { version = "0.3.1", default-features = false, features = ["zeroize"] }
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
+base64 = "0.23.1"
+bcrypt-pbkdf = { version = "0.11.0", features = ["zeroize"] }
+blake2 = "0.11.0"
+chacha20 = { version = "0.10.2", features = ["xchacha", "zeroize"] }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+crc32fast = "1.5.6"
+digest = "0.11.3"
+encoding_rs = "0.8.44"
+getrandom = { version = "0.4.4", features = ["sys_rng"] }
+hkdf = "0.13.0"
+hmac = "0.13.0"
+md-5 = "0.11.0"
+pem-rfc7468 = { version = "1.0.0", features = ["alloc"] }
+rc4 = { version = "0.2.0", features = ["zeroize"] }
+# RUSTSEC-2023-0071 (Marvin timing side channel): acceptable here, decryption only runs offline on the user's own key.
+rsa = { version = "0.10.0", features = ["pkcs1v15", "pkcs5"] }
+# The legacy PBES2 choices old tools still write (PBKDF2-HMAC-SHA-1, DES-EDE3-CBC, DES-CBC), enabled on the pkcs5
+# crate `rsa`/`pkcs8` use: reading keys the user already holds, never writing them.
+pkcs5 = { version = "0.8", default-features = false, features = ["sha1-insecure", "3des", "des-insecure"] }
+salsa20 = { version = "0.11.0", features = ["zeroize"] }
+scrypt = { version = "0.12.0", default-features = false }
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+sha3 = "0.12.0"
+brotli = "9.1.5"
+bzip2 = "0.6.1"
+flate2 = "1.1.11"
+lz4_flex = "0.14.2"
+lzma-rust2 = { version = "0.26.1", default-features = false, features = ["std", "encoder", "xz"] }
+lzokay-native = "0.2.1"
+snap = "1.1.2"
+zstd = { version = "0.14.5", default-features = false }
+aria = { version = "0.2", features = ["zeroize"] }
+blowfish = { version = "0.10", features = ["bcrypt", "zeroize"] }
+camellia = { version = "0.2", features = ["zeroize"] }
+cast5 = { version = "0.12", features = ["zeroize"] }
+des = { version = "0.9", features = ["zeroize"] }
+idea = { version = "0.6", features = ["zeroize"] }
+rc2 = { version = "0.9", features = ["zeroize"] }
+serpent = { version = "0.6", features = ["zeroize"] }
+sm4 = { version = "0.6", features = ["zeroize"] }
+twofish = { version = "0.8", features = ["zeroize"] }
+ghash = { version = "0.6.0", features = ["zeroize"] }
+polyval = { version = "0.7.3", features = ["zeroize"] }
+serde = { version = "1.0.229", features = ["derive"] }
+subtle = "2.6.1"
+thiserror = "2.0.21"
+zeroize = "1.9.2"
+
+[dev-dependencies]
+# Reference for the hand-written, cancellable PBKDF2 loop (differential test).
+pbkdf2 = { version = "0.13.0", default-features = false }
+bcrypt = "0.19.3"
+chacha20 = { version = "0.10.2", features = ["legacy"] }
+aes-gcm = "0.11.1"
+aes-gcm-siv = "0.12.1"
+aes-siv = "0.8.0"
+ccm = "0.6.1"
+eax = "0.6.1"
+ocb3 = "0.2.0"
+cbc = "0.2.1"
+ctr = "0.10.1"
+cfb-mode = "0.9.1"
+cfb8 = "0.9.1"
+ofb = "0.7.1"
+pcbc = "0.2.1"
+ige = "0.2.1"
+xts-mode = "0.6.0"
+cts = "0.7.0"
+cmac = "0.8.0"
+hex = "0.4.3"
+rc5 = "0.1"
+rc6 = "0.1"
+serde_json = "1"
+xtea = "0.1"
+
+[lints]
+workspace = true
+
+[[test]]
+name = "all"

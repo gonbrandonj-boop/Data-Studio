@@ -1,0 +1,828 @@
+//! An old client's `.wld` and `TacticsZone.zon` edited. The tab keeps its edits as a
+//! list (Undo drops the last); each call reads the file again through the Client folder's byte reader
+//! ([`super::route::bytes_now`]: its change list's copy when it has one), checks it is still the file the edits began
+//! on, and applies them by [`world_write`], which keeps every byte it does not change and refuses what the client would
+//! not read. Saved to the change list as one Replace that Undo takes back, or to a new file; never in place. Only
+//! one save runs at a time; a refused save changes nothing.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+use studio_formats::archive::extract::write_atomically;
+use studio_formats::crypto::sha256;
+use studio_formats::legacy::world::kind_of;
+use studio_formats::legacy::world_write::{
+    self as ww, Cell, Column, Form, Value, bmp_of, from_bmp, from_raw, heights, raw_of, set_heights,
+};
+use studio_formats::tables::text::{CodePage, parse_codepage, show_codepage};
+use studio_formats::world::scene::WorldKind;
+use tauri::AppHandle;
+
+use super::changes::{ClientChanges, client_seen, refuse};
+use super::map_held::{MOVED, still_held};
+use super::route::bytes_now;
+use super::tables::{Part, stage_files};
+use super::text::page_of;
+use crate::error::{CommandError, CommandResult};
+use crate::state::AppState;
+
+/// One edit, as the tab keeps it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Op {
+    /// Value `column` of row `row` of list `list`: a number as typed, a text in the client's code page (or `#41 42`);
+    /// with `also`, more values of the same row set with it as one edit (a move or a turn in 3D).
+    Set {
+        list: String,
+        row: usize,
+        column: String,
+        value: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        also: Vec<Also>,
+        /// The SHA-256 of what its row held when it was first read (`map_held`); refused where the row holds other
+        /// bytes now.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        held: Option<String>,
+    },
+    /// Name `at` of name list `names`, changed in its slot.
+    Rename {
+        names: String,
+        at: usize,
+        name: String,
+        /// The SHA-256 of the name it renamed, as [`Op::Set`]'s.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        held: Option<String>,
+    },
+    /// A place of file `name` in list `list`, where row `like` of the list is (else at 0, facing +z, up +y).
+    Add {
+        list: String,
+        name: String,
+        like: Option<usize>,
+        /// The SHA-256 of row `like`, as [`Op::Set`]'s.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        held: Option<String>,
+    },
+    /// File `at` of list `list` taken out with its places.
+    Delete {
+        list: String,
+        at: usize,
+        /// The SHA-256 of its name, as [`Op::Set`]'s.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        held: Option<String>,
+    },
+    /// The heights of the `.raw` or `.bmp` at `path`, whose SHA-256 the first reading fills: its bytes as they were
+    /// then are kept by it ([`brought`]), so the file may change or go afterwards.
+    Heights {
+        path: PathBuf,
+        sha256: Option<String>,
+    },
+}
+
+impl Op {
+    /// What it keeps of the row or name it writes (`map_held`); `None` for heights.
+    pub(crate) fn held_mut(&mut self) -> Option<&mut Option<String>> {
+        match self {
+            Op::Set { held, .. }
+            | Op::Rename { held, .. }
+            | Op::Add { held, .. }
+            | Op::Delete { held, .. } => Some(held),
+            Op::Heights { .. } => None,
+        }
+    }
+}
+
+/// An edit the tab keeps that was not applied to the file as it is now, with the words that say why.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Refused {
+    pub op: Op,
+    pub why: String,
+}
+
+/// One more value of an [`Op::Set`]'s row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Also {
+    pub column: String,
+    pub value: String,
+}
+
+/// A list as the tab shows it: its columns, its row count, and the rows of the list asked for.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListView {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub columns: &'static [Column],
+    pub count: usize,
+    pub names: Option<&'static str>,
+    pub files: bool,
+}
+
+/// A name list: its folder in the client, and each name in the client's code page.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NamesView {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub folder: Option<&'static str>,
+    pub names: Vec<String>,
+}
+
+/// The file with the tab's edits applied.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditView {
+    pub title: String,
+    /// The client's index as this view read it (the save checks it).
+    pub seen: String,
+    /// The SHA-256 of the file the edits began on.
+    pub base: String,
+    /// The edits, each heights file's SHA-256 filled in.
+    pub ops: Vec<Op>,
+    /// Whether the edits change the file.
+    pub changed: bool,
+    pub notes: Vec<String>,
+    /// The tab's edits not applied because their row no longer holds what it held when they were made; the tab
+    /// keeps them listed. Only a reading of the file as it is now (no base) has any.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<Refused>,
+    pub code_page: String,
+    pub lists: Vec<ListView>,
+    pub names: Vec<NamesView>,
+    /// A field's side of heights; `None` for a dungeon or the zones.
+    pub side: Option<usize>,
+    /// The rows of the list asked for, each value as shown.
+    pub rows: Vec<Vec<String>>,
+}
+
+/// What a save did, in words, with the change list after it when it staged.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MapSaved {
+    pub message: String,
+    pub changes: Option<ClientChanges>,
+}
+
+/// The file `entry` of client `id` with `ops` applied.
+struct Edited {
+    title: String,
+    seen: String,
+    form: Form,
+    page: CodePage,
+    was: [u8; 32],
+    bytes: Vec<u8>,
+    notes: Vec<String>,
+    refused: Vec<Refused>,
+}
+
+/// The largest heights file read: a field's side is at most 1025 (an even extent up to
+/// 2048), so its `.raw` is about 2 MB and an 8-bit `.bmp` about 1 MB; 16 MB leaves room for a picture of more bits.
+const MOST: u64 = 16 << 20;
+
+pub(super) fn bad(e: studio_formats::error::FormatError) -> CommandError {
+    refuse(e.to_string())
+}
+
+/// Each heights file as it was read when brought in, by its SHA-256, so the calls after never read it again.
+static BROUGHT: Mutex<Vec<(String, Arc<Vec<u8>>)>> = Mutex::new(Vec::new());
+/// The most [`BROUGHT`] holds; the oldest goes first. shortcut: one gone is read again from its file, and a file changed
+/// since takes out its one edit with words ([`edit`]); raise it if many large fields are brought in in one session.
+const HOLD: usize = 64 << 20;
+
+/// The bytes of the heights file `path` as they were brought in: kept ones by `sha`, else read now (`sha` filled when
+/// `None`, checked when not).
+fn brought(path: &Path, sha: &mut Option<String>) -> CommandResult<Arc<Vec<u8>>> {
+    let mut held = BROUGHT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(kept) = sha
+        .as_deref()
+        .and_then(|s| held.iter().find(|(k, _)| k.eq_ignore_ascii_case(s)))
+    {
+        return Ok(kept.1.clone());
+    }
+    drop(held);
+    super::import::refuse_key(path)?;
+    let size = std::fs::metadata(path)
+        .map_err(|e| refuse(format!("{} cannot be read: {e}", path.display())))?
+        .len();
+    if size > MOST {
+        return Err(refuse(format!(
+            "{} is larger than any field's heights",
+            path.display()
+        )));
+    }
+    let bytes = Arc::new(
+        std::fs::read(path)
+            .map_err(|e| refuse(format!("{} cannot be read: {e}", path.display())))?,
+    );
+    let read = hex::encode(sha256(&bytes));
+    match sha {
+        Some(was) if !was.eq_ignore_ascii_case(&read) => {
+            return Err(CommandError::new(
+                "conflict",
+                format!(
+                    "{} changed since its heights were brought in, and the studio no longer holds them as they were: \
+                     bring it in again.",
+                    path.display()
+                ),
+            ));
+        }
+        _ => *sha = Some(read.clone()),
+    }
+    held = BROUGHT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    held.retain(|(k, _)| *k != read);
+    held.push((read, bytes.clone()));
+    while held.iter().map(|(_, b)| b.len()).sum::<usize>() > HOLD && held.len() > 1 {
+        held.remove(0);
+    }
+    Ok(bytes)
+}
+
+/// Forgets the heights kept by `sha`, as [`HOLD`] would.
+#[cfg(test)]
+pub(super) fn forget(sha: &str) {
+    let mut held = BROUGHT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    held.retain(|(k, _)| k != sha);
+}
+
+/// The heights the file `path` holds for a field of side `side` whose heights are `now`, as it was brought in (`sha`).
+fn heights_of(
+    path: &Path,
+    sha: &mut Option<String>,
+    side: usize,
+    now: &[u16],
+) -> CommandResult<Vec<u16>> {
+    let bytes = brought(path, sha)?;
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "raw" => from_raw(side, &bytes).map_err(bad),
+        "bmp" => from_bmp(side, now, &bytes).map_err(bad),
+        _ => Err(refuse("Heights come in as a .raw or a .bmp")),
+    }
+}
+
+/// `op` applied to `bytes`; its words when it says what it did.
+fn apply(
+    form: Form,
+    page: CodePage,
+    bytes: &mut Vec<u8>,
+    op: &mut Op,
+) -> CommandResult<Option<String>> {
+    let world = |form| match form {
+        Form::World { episode8 } => Ok(episode8),
+        Form::Zones => Err(refuse("Only a .wld has names, files and heights")),
+    };
+    match op {
+        Op::Set {
+            list,
+            row,
+            column,
+            value,
+            also,
+            ..
+        } => {
+            let map = ww::map(form, bytes).map_err(bad)?;
+            let columns = map.list(list).map_err(bad)?.columns;
+            let named = std::iter::once((column.as_str(), value.as_str()))
+                .chain(also.iter().map(|a| (a.column.as_str(), a.value.as_str())));
+            // A text in the client's code page; a number as typed.
+            let mut cells = Vec::new();
+            for (column, value) in named {
+                let kind = columns.iter().find(|c| c.key == column).map(|c| c.kind);
+                let text = match kind {
+                    Some(ww::Kind::Text | ww::Kind::Tail) => {
+                        Some(parse_codepage(value, page).map_err(bad)?)
+                    }
+                    _ => None,
+                };
+                cells.push((column, value, text));
+            }
+            let values: Vec<(&str, Value)> = (cells.iter())
+                .map(|(c, v, t)| (*c, t.as_deref().map_or(Value::Number(v), Value::Text)))
+                .collect();
+            ww::set_cells(form, bytes, list, *row, &values).map_err(bad)?;
+        }
+        Op::Rename {
+            names, at, name, ..
+        } => {
+            let name = parse_codepage(name, page).map_err(bad)?;
+            ww::rename(world(form)?, bytes, names, *at, &name).map_err(bad)?;
+        }
+        Op::Add {
+            list, name, like, ..
+        } => {
+            let episode8 = world(form)?;
+            let mut place = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0];
+            if let Some(like) = like {
+                let map = ww::map(form, bytes).map_err(bad)?;
+                let rows = map.list(list).map_err(bad)?;
+                let at = *rows
+                    .rows
+                    .get(*like)
+                    .ok_or_else(|| refuse(format!("{} has no row {}", rows.label, *like + 1)))?;
+                for (k, c) in rows.columns.iter().skip(1).take(9).enumerate() {
+                    place[k] = f32::from_le_bytes(
+                        bytes[at + c.at..at + c.at + 4]
+                            .try_into()
+                            .unwrap_or_default(),
+                    );
+                }
+            }
+            let name = parse_codepage(name, page).map_err(bad)?;
+            ww::add_place(episode8, bytes, list, &name, place).map_err(bad)?;
+        }
+        Op::Delete { list, at, .. } => {
+            return Ok(Some(
+                ww::delete_file(world(form)?, bytes, list, *at).map_err(bad)?,
+            ));
+        }
+        Op::Heights { path, sha256 } => {
+            let episode8 = world(form)?;
+            let (side, now) = heights(episode8, bytes).map_err(bad)?;
+            let new = heights_of(path, sha256, side, &now)?;
+            set_heights(episode8, bytes, &new).map_err(bad)?;
+        }
+    }
+    Ok(None)
+}
+
+/// The client's episode as the Client folder's readers take it, from the open client's index
+/// Episode 8's rule for its version 1, Episodes 4 to 6's for version 0
+/// (`episode_of` names none of the three, and the three share one rule); `None`, not known, for any other.
+fn episode8_of(index: &studio_formats::sah::Sah) -> Option<bool> {
+    match (super::save::episode_of(index), index.version) {
+        (Some(8), _) => Some(true),
+        (Some(4..=6), _) | (None, 0) => Some(false),
+        _ => None,
+    }
+}
+
+/// Refused, in a conflict's words (the tab keeps its edits), when the file the tab names `name` is not
+/// the file `title` at its place in the list now: the folder was listed again (Refresh) and its places moved.
+fn refuse_other(name: Option<&str>, title: &str) -> CommandResult<()> {
+    match name {
+        Some(name) if name != title => Err(CommandError::new(
+            "conflict",
+            format!(
+                "This tab's file {name} is not at its place in the folder's list any more: {title} is there now. \
+                 Nothing was changed, and the edits are kept. Refresh the folder on its page, so the tab finds its \
+                 file again."
+            ),
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Reads file `entry` of client `id` again and applies `ops`; refused when it is not the file `base` names any more. An
+/// edit refused stops there, in its words: the tab keeps the edits before it. With `keep`, the tab's own call, a heights
+/// edit whose file the studio no longer holds as it was brought in is taken out of `ops` with words, and the others
+/// stay; a save refuses it instead, so nothing is saved without it. Every edit tied to a row or name is
+/// checked on every reading ([`still_held`]): it applies only where that row or name still holds what it held at the
+/// edit's first reading, which must come with a base. On the file the edits began on that always holds; on a file
+/// read without a base ("Apply them to the file as it is now") an edit that does not is not applied: with `keep` it
+/// moves to [`Edited::refused`] with its words, and the others go on; else it stops there.
+fn edit(
+    state: &AppState,
+    id: u64,
+    (entry, name): (usize, Option<&str>),
+    base: Option<&str>,
+    ops: &mut Vec<Op>,
+    keep: bool,
+) -> CommandResult<Edited> {
+    let archive = state.archive(id)?;
+    if entry >= archive.pack.entries().len() {
+        return Err(CommandError::not_found(format!(
+            "entry {entry} is not in this archive"
+        )));
+    }
+    let title = archive.pack.display_name(entry);
+    refuse_other(name, &title)?;
+    let client = archive.pack.client();
+    let seen = hex::encode(client.index_sha256());
+    let page = page_of(state, &archive);
+    let episode8 = episode8_of(client.index());
+    drop(archive);
+    let bytes = bytes_now(state, id, entry)?;
+    let was = sha256(&bytes);
+    if base.is_some_and(|b| !b.eq_ignore_ascii_case(&hex::encode(was))) {
+        return Err(CommandError::new(
+            "conflict",
+            format!(
+                "{title} changed since its edits began (by a save of this tab, another tab, or in the change list). \
+                 Nothing was changed, and the edits are kept: \"Apply them to the file as it is now\" applies each \
+                 one whose row still holds what it held, and lists the others with what was typed."
+            ),
+        ));
+    }
+    let form = match kind_of(&title) {
+        Some(WorldKind::World) => Form::World {
+            episode8: ww::rule_for(&bytes, episode8).map_err(bad)?,
+        },
+        Some(WorldKind::TacticsZones) => Form::Zones,
+        _ => {
+            return Err(refuse(format!(
+                "{title} is not edited here: only a .wld and TacticsZone.zon are"
+            )));
+        }
+    };
+    let mut edited = bytes;
+    let mut notes = Vec::new();
+    let mut refused = Vec::new();
+    // An edit is numbered among those the tab keeps, as the screen counts them (an edit moved to
+    // `refused` before it is not counted).
+    let mut n = 0;
+    while n < ops.len() {
+        let number = n + 1;
+        let done = still_held(form, &edited, &mut ops[n], base.is_some())
+            .and_then(|()| apply(form, page, &mut edited, &mut ops[n]));
+        match done {
+            Ok(words) => {
+                notes.extend(words);
+                n += 1;
+            }
+            Err(e) if keep && e.code == "conflict" && matches!(ops[n], Op::Heights { .. }) => {
+                notes.push(format!(
+                    "Edit {number}, heights brought in, was taken out: {} The other edits are kept.",
+                    e.message
+                ));
+                ops.remove(n);
+            }
+            Err(e) if keep && e.code == MOVED => refused.push(Refused {
+                why: format!(
+                    "{} It stays listed, and nothing was written for it.",
+                    e.message
+                ),
+                op: ops.remove(n),
+            }),
+            Err(e) => {
+                return Err(CommandError {
+                    message: format!("Edit {number} was refused: {}", e.message),
+                    ..e
+                });
+            }
+        }
+    }
+    let mut done = Edited {
+        title,
+        seen,
+        form,
+        page,
+        was,
+        bytes: edited,
+        notes,
+        refused,
+    };
+    if keep {
+        done.notes.extend(missing_models(state, id, &done, ops));
+    }
+    Ok(done)
+}
+
+/// A warning for each model `ops` named that the client does not have: the game then gives up the whole map (ps0032
+/// 0x68733A, EP4 0x44383C, EP5 0x451E7B, EP6 0x450FC7). Nothing is said when the client's files cannot be listed.
+fn missing_models(state: &AppState, id: u64, e: &Edited, ops: &[Op]) -> Vec<String> {
+    let paths = || -> Option<Vec<String>> {
+        let map = ww::map(e.form, &e.bytes).ok()?;
+        let mut paths: Vec<String> = Vec::new();
+        for op in ops {
+            let (Op::Rename { names, name, .. }
+            | Op::Add {
+                list: names, name, ..
+            }) = op
+            else {
+                continue;
+            };
+            let (list, name) = (
+                map.name_list(names).ok()?,
+                parse_codepage(name, e.page).ok()?,
+            );
+            let Some(folder) = list.folder else { continue };
+            let path = super::check_world::model_path(folder, &name);
+            // A name a later edit changed again, or took out, is not in the map.
+            let kept = (list.slots.iter()).any(|&at| ww::slot_text(&e.bytes, at) == name);
+            if kept && !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+        if paths.is_empty() {
+            return None;
+        }
+        super::faces::missing(state, &*state.archive(id).ok()?, paths).ok()
+    };
+    (paths().unwrap_or_default().into_iter())
+        .map(|path| {
+            format!(
+                "{path} is not in this client. The game does not load a map when one of its models is missing: correct \
+                 the name, or add the file to the client."
+            )
+        })
+        .collect()
+}
+
+/// The view of `e`, with the rows of list `list` when asked.
+fn view_of(e: &Edited, ops: Vec<Op>, list: Option<&str>) -> CommandResult<EditView> {
+    let map = ww::map(e.form, &e.bytes).map_err(bad)?;
+    let text = |b: &[u8]| show_codepage(b, e.page);
+    let rows = match list {
+        Some(key) => {
+            let l = map.list(key).map_err(bad)?;
+            (l.rows.iter())
+                .map(|&at| {
+                    (l.columns.iter())
+                        .map(|c| match ww::cell(&e.bytes, at, c) {
+                            Cell::Number(n) => n,
+                            Cell::Text(t) => text(&t),
+                        })
+                        .collect()
+                })
+                .collect()
+        }
+        None => Vec::new(),
+    };
+    let lists = (map.lists.iter())
+        .map(|l| ListView {
+            key: l.key,
+            label: l.label,
+            columns: l.columns,
+            count: l.rows.len(),
+            names: l.names,
+            files: l.files,
+        })
+        .collect();
+    let names = (map.names.iter())
+        .map(|n| NamesView {
+            key: n.key,
+            label: n.label,
+            folder: n.folder,
+            names: n
+                .slots
+                .iter()
+                .map(|&at| text(ww::slot_text(&e.bytes, at)))
+                .collect(),
+        })
+        .collect();
+    Ok(EditView {
+        title: e.title.clone(),
+        seen: e.seen.clone(),
+        base: hex::encode(e.was),
+        ops,
+        changed: sha256(&e.bytes) != e.was,
+        notes: e.notes.clone(),
+        refused: e.refused.clone(),
+        code_page: e.page.label().to_owned(),
+        lists,
+        names,
+        side: map.heights.map(|h| h.side),
+        rows,
+    })
+}
+
+/// [`edit_view_of`] with no name to check: the tests' reading.
+#[cfg(test)]
+pub(crate) fn edit_view(
+    state: &AppState,
+    id: u64,
+    entry: usize,
+    base: Option<&str>,
+    ops: Vec<Op>,
+    list: Option<&str>,
+) -> CommandResult<EditView> {
+    edit_view_of(state, id, (entry, None), base, ops, list)
+}
+
+/// [`legacy_map_edit`] on the app state: the file at `place.0`, refused when it is not the file `place.1` names.
+pub(crate) fn edit_view_of(
+    state: &AppState,
+    id: u64,
+    place: (usize, Option<&str>),
+    base: Option<&str>,
+    mut ops: Vec<Op>,
+    list: Option<&str>,
+) -> CommandResult<EditView> {
+    let e = edit(state, id, place, base, &mut ops, true)?;
+    view_of(&e, ops, list)
+}
+
+/// The bytes [`save`] would stage for `ops` over file `entry` as the studio reads it now (the change list's
+/// copy, else the client's), refused as a save refuses them; written nowhere: the game view draws them.
+pub(crate) fn edited_bytes(
+    state: &AppState,
+    id: u64,
+    entry: usize,
+    base: Option<&str>,
+    mut ops: Vec<Op>,
+) -> CommandResult<Vec<u8>> {
+    Ok(edit(state, id, (entry, None), base, &mut ops, false)?.bytes)
+}
+
+/// The clients (by their index's path) a map save runs for: one at a time each.
+static SAVING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// A save running for one client; the next waits for its end ([`Saving::start`] refuses it meanwhile).
+pub(super) struct Saving(PathBuf);
+
+impl Saving {
+    pub(super) fn start(client: &Path) -> CommandResult<Self> {
+        let mut running = SAVING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if running.iter().any(|p| p == client) {
+            return Err(refuse("Another save is running: try again when it ends"));
+        }
+        running.push(client.to_path_buf());
+        Ok(Self(client.to_path_buf()))
+    }
+}
+
+impl Drop for Saving {
+    fn drop(&mut self) {
+        let mut running = SAVING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        running.retain(|p| *p != self.0);
+    }
+}
+
+/// [`legacy_map_save`] on the app state: to the client's change list when `target` is `None`, else to the new file
+/// `target`.
+#[cfg(test)]
+pub(crate) fn save(
+    state: &AppState,
+    id: u64,
+    entry: usize,
+    seen: &str,
+    base: &str,
+    ops: Vec<Op>,
+    target: Option<&Path>,
+) -> CommandResult<MapSaved> {
+    let name = state.archive(id)?.pack.display_name(entry);
+    save_of(state, id, (entry, &name), seen, base, ops, target)
+}
+
+/// [`legacy_map_save`] on the app state: the file at `place.0`, refused when it is not the file `place.1` names.
+pub(crate) fn save_of(
+    state: &AppState,
+    id: u64,
+    (entry, name): (usize, &str),
+    seen: &str,
+    base: &str,
+    mut ops: Vec<Op>,
+    target: Option<&Path>,
+) -> CommandResult<MapSaved> {
+    let _one = Saving::start(&state.archive(id)?.canonical)?;
+    let e = edit(state, id, (entry, Some(name)), Some(base), &mut ops, false)?;
+    let message = |m: String| MapSaved {
+        message: m,
+        changes: None,
+    };
+    match target {
+        Some(target) => {
+            super::import::refuse_key(target).map_err(|_| {
+                refuse("A place holding key material was chosen: nothing was written.")
+            })?;
+            crate::project::refuse_export_into(state, target, "The file")?;
+            write_atomically(target, &e.bytes)?;
+            Ok(message(format!(
+                "{} is saved as {}.",
+                e.title,
+                target.display()
+            )))
+        }
+        None if sha256(&e.bytes) == e.was => Ok(message(format!(
+            "{} is as it was: nothing to save.",
+            e.title
+        ))),
+        None => {
+            // Held to the end: Refresh cannot list the folder again before the part is staged, and
+            // the file at `entry` in this listing is the one the tab names.
+            let listed = client_seen(state, id, seen)?;
+            refuse_other(Some(name), &listed.pack.display_name(entry))?;
+            let part = Part {
+                entry,
+                was: e.was,
+                bytes: e.bytes,
+            };
+            let changes = stage_files(state, id, vec![part])?;
+            drop(listed);
+            Ok(MapSaved {
+                message: format!(
+                    "{} is saved in the change list: save the client to write it into data.saf.",
+                    e.title
+                ),
+                changes,
+            })
+        }
+    }
+}
+
+/// [`legacy_map_heights_out`] on the app state: the field's heights with the edits, written to `target` as `.raw` or
+/// `.bmp` by its extension.
+pub(crate) fn heights_out(
+    state: &AppState,
+    id: u64,
+    place: (usize, Option<&str>),
+    base: &str,
+    mut ops: Vec<Op>,
+    target: &Path,
+) -> CommandResult<String> {
+    let e = edit(state, id, place, Some(base), &mut ops, false)?;
+    let Form::World { episode8 } = e.form else {
+        return Err(refuse("Only a field has heights"));
+    };
+    let (side, h) = heights(episode8, &e.bytes).map_err(bad)?;
+    let ext = target
+        .extension()
+        .map(|x| x.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let bytes = match ext.as_str() {
+        "raw" => raw_of(&h),
+        "bmp" => bmp_of(side, &h).map_err(bad)?,
+        _ => return Err(refuse("Heights go out as a .raw or a .bmp")),
+    };
+    super::import::refuse_key(target)
+        .map_err(|_| refuse("A place holding key material was chosen: nothing was written."))?;
+    crate::project::refuse_export_into(state, target, "The file")?;
+    write_atomically(target, &bytes)?;
+    Ok(format!(
+        "The heights of {} ({side} by {side}) are saved as {}.",
+        e.title,
+        target.display()
+    ))
+}
+
+/// The world file `entry` of the open client `archive_id` with the tab's edits `ops`, and the rows of list `list`.
+#[tauri::command]
+pub async fn legacy_map_edit(
+    app: AppHandle,
+    archive_id: u64,
+    entry: usize,
+    name: Option<String>,
+    base: Option<String>,
+    ops: Vec<Op>,
+    list: Option<String>,
+) -> CommandResult<EditView> {
+    crate::state::on_state(&app, move |state| {
+        edit_view_of(
+            state,
+            archive_id,
+            (entry, name.as_deref()),
+            base.as_deref(),
+            ops,
+            list.as_deref(),
+        )
+    })
+    .await
+}
+
+/// Saves the world file `entry` with the edits `ops`: to the client's change list, or as the new file `target`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // a Tauri command's arguments are the page's call
+pub async fn legacy_map_save(
+    app: AppHandle,
+    archive_id: u64,
+    entry: usize,
+    name: String,
+    seen: String,
+    base: String,
+    ops: Vec<Op>,
+    target: Option<PathBuf>,
+) -> CommandResult<MapSaved> {
+    crate::state::on_state(&app, move |state| {
+        save_of(
+            state,
+            archive_id,
+            (entry, &name),
+            &seen,
+            &base,
+            ops,
+            target.as_deref(),
+        )
+    })
+    .await
+}
+
+/// Writes the heights of field `entry`, with the edits `ops`, to `target` (`.raw` or `.bmp`).
+#[tauri::command]
+pub async fn legacy_map_heights_out(
+    app: AppHandle,
+    archive_id: u64,
+    entry: usize,
+    name: String,
+    base: String,
+    ops: Vec<Op>,
+    target: PathBuf,
+) -> CommandResult<String> {
+    crate::state::on_state(&app, move |state| {
+        heights_out(state, archive_id, (entry, Some(&name)), &base, ops, &target)
+    })
+    .await
+}

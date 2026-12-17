@@ -1,0 +1,31 @@
+// A neutral schema for the FlatBuffers engine tests (not a client schema). It covers what the table formats use:
+// scalars of every size, bools, floats, strings, structs with padding and a fixed array, vectors of scalars,
+// structs, strings and tables, nested tables, a deprecated field, and explicit shuffled ids.
+namespace sample;
+
+struct Pair { a: ushort; b: ubyte; }
+struct Vec2 { x: float; y: float; }
+struct Box { min: Vec2; max: Vec2; tag: [ubyte:3]; }
+
+table Leaf { id: uint (id: 1); label: string (id: 0); }
+
+table Node {
+  count: ubyte (id: 3);
+  name: string (id: 0);
+  weight: float (id: 1);
+  big: ulong (id: 2);
+  flag: bool (id: 4);
+  old: short (id: 5, deprecated);
+  bytes: [ubyte] (id: 6);
+  words: [short] (id: 7);
+  pairs: [Pair] (id: 8);
+  boxes: [Box] (id: 9);
+  leaves: [Leaf] (id: 10);
+  texts: [string] (id: 11);
+  child: Leaf (id: 12);
+  area: Box (id: 13);
+  empty: [uint] (id: 14);
+}
+
+table Root { nodes: [Node]; title: string; }
+root_type Root;

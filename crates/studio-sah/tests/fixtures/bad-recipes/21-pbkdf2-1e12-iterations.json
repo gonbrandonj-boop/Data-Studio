@@ -1,0 +1,1 @@
+{"layout": {"format": "generic", "mode": "gcm", "key_bits": 256, "kdf": {"kind": "pbkdf2", "iterations": 1000000000000, "salt_len": 16}}}

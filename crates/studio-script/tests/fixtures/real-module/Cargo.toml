@@ -1,0 +1,30 @@
+[package]
+name = "real-module"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "A realistic studio-ABI decryptor (AES-128-CTR, then zlib inflate), built to wasm32 as a studio-script test fixture"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+aes = "0.9"
+ctr = "0.10"
+miniz_oxide = { version = "0.8", features = ["with-alloc"] }
+
+[profile.release]
+opt-level = 3
+panic = "abort"
+codegen-units = 1
+
+# A deliberately unoptimised build, to measure a large realistic module (opt-level 0, with debug info).
+[profile.big]
+inherits = "release"
+opt-level = 0
+debug = true
+codegen-units = 16

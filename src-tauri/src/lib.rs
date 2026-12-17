@@ -1,0 +1,416 @@
+//! Data Studio: the Tauri application layer. Format work lives in `studio-formats`; this crate owns
+//! commands, state, jobs and events.
+
+#[cfg(test)]
+mod browser_args;
+mod checks;
+pub mod cli;
+mod commands;
+mod drag_out;
+mod edition;
+mod error;
+mod file_io;
+mod fits;
+mod folder;
+mod game_view;
+// `find_generation` (and `GenerationSource`) serve a later feature; until it lands only their tests use them.
+#[cfg_attr(not(test), allow(dead_code))]
+mod grade_names;
+mod guard;
+mod hard_links;
+mod jobs;
+mod labels;
+mod legacy;
+mod logging;
+mod npc_ini;
+mod npc_numbers;
+mod own_names;
+mod prefs;
+mod process;
+mod procs;
+mod project;
+mod server_maps;
+mod state;
+mod table_views;
+#[cfg(test)]
+mod test_support;
+mod undo_group;
+mod versioned_file;
+mod window_place;
+
+use commands::{
+    archive, batch_preview, game_view as game_view_cmd, legacy_open, models, name_text,
+    prefs as prefs_cmd, project as project_cmd, server_maps as maps_cmd, sounds, system,
+    table_assets, table_backups, table_files, table_format, table_views as views_cmd, tables,
+    textures,
+};
+use tauri::Manager;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    logging::init();
+    let settings = match prefs::config_dir() {
+        Ok(dir) => Some(dir),
+        Err(e) => {
+            tracing::warn!("the settings folder is not known: {}", e.message);
+            None
+        }
+    };
+    let mut state = state::AppState::default();
+    state.settings = settings;
+    state.profile = std::env::var_os("LOCALAPPDATA")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from);
+    // The folders writing jobs hold are noted where every studio of this Windows account sees them; only the
+    // studio gives that folder, so no test writes into the user's profile.
+    if let Some(profile) = &state.profile {
+        studio_formats::archive::folder_write::FolderLock::note_holds_in(
+            profile.join(edition::NAME).join("held"),
+        );
+    }
+    // The.sah or.patch a double click started the studio with, for the window to open once.
+    let launched =
+        cli::launch_file(&std::env::args_os().skip(1).collect::<Vec<_>>()).and_then(Result::ok);
+    let result = tauri::Builder::default()
+        .manage(legacy::associate::Launched::new(launched))
+        .manage(state)
+        // The copies opened outside the studio, cleared at exit.
+        .manage(legacy::outside::Outside::in_temp())
+        // The files dragged out of a list, written to the temporary folder first.
+        .manage(drag_out::DragOut::in_temp())
+        .setup(|app| {
+            // First: the window is hidden until then, whatever the rest of the start does.
+            if let Some(window) = app.get_webview_window("main") {
+                window_place::restore(&window);
+            }
+            logging::attach(app.handle().clone());
+            app.manage(game_view_cmd::service(app.handle().clone()));
+            let dragged = app.state::<drag_out::DragOut>().root().to_path_buf();
+            std::thread::spawn(move || {
+                loop {
+                    drag_out::clear(&dragged);
+                    std::thread::sleep(drag_out::LOOK_EVERY);
+                }
+            });
+            tracing::info!("{} {} started", edition::NAME, env!("CARGO_PKG_VERSION"));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            project_cmd::project_open,
+            project_cmd::project_keep_client,
+            project_cmd::project_set_episode,
+            project_cmd::project_code_pages,
+            project_cmd::project_current,
+            project_cmd::project_close,
+            project_cmd::project_recent,
+            archive::archive_close,
+            archive::archive_entries,
+            archive::archive_entry_detail,
+            archive::archive_entry_bytes,
+            archive::archive_extract,
+            archive::job_cancel,
+            drag_out::drag_out_prepare,
+            drag_out::drag_out_start,
+            drag_out::drag_out_copy,
+            drag_out::drag_out_forget,
+            legacy_open::legacy_open,
+            legacy_open::legacy_places,
+            legacy_open::legacy_tree,
+            legacy_open::legacy_folder,
+            legacy::extract::legacy_extract,
+            legacy::extract::legacy_open_folder,
+            legacy::extracted::legacy_kept,
+            legacy::extracted::legacy_put_back,
+            legacy::extracted::legacy_refresh,
+            legacy::associate::legacy_associate_set,
+            legacy::associate::legacy_associate_get,
+            legacy::associate::legacy_launched,
+            legacy::own_format::legacy_texture_replace,
+            legacy::own_format::legacy_texture_save,
+            legacy::own_format::legacy_texture_save_as,
+            legacy::own_format::legacy_sound_replace,
+            legacy::own_format::legacy_sound_listen,
+            legacy::own_format::legacy_sound_save,
+            // Meshes into new files,.MLX sets, a row's files renamed with it.
+            legacy::convert::legacy_mesh_save_as,
+            legacy::convert::legacy_mlx_open,
+            legacy::convert::legacy_mlx_target,
+            legacy::convert::legacy_mlx_save,
+            legacy::file_format::file_format_menu,
+            legacy::file_format::file_format_switch,
+            legacy::file_format::file_format_lacking,
+            legacy::glb::legacy_glb_export,
+            legacy::glb_replace::legacy_glb_replace,
+            legacy::convert::legacy_file_users,
+            legacy::row_files::legacy_row_files,
+            legacy::row_files::legacy_rename_row_files,
+            legacy::setup::legacy_setup,
+            legacy::setup::legacy_setup_server,
+            legacy::setup::legacy_setup_drop,
+            legacy::setup::legacy_setup_unlink,
+            legacy::tables::legacy_client_tables,
+            legacy::check::legacy_check_client,
+            checks::links::links_check_client,
+            checks::links::link_row_is,
+            checks::effect_users::effect_users,
+            checks::files::files_check_client,
+            legacy::compare::legacy_compare_clients,
+            legacy::compare::legacy_compare_still,
+            grade_names::grade_names,
+            grade_names::grade_names_put,
+            own_names::own_names,
+            own_names::own_names_put,
+            own_names::own_names_export,
+            own_names::own_names_import,
+            commands::monster_ex::monster_ex_script,
+            commands::monster_ex::monster_ex_compare,
+            commands::monster_ex::monster_ex_take,
+            commands::monster_ex::monster_ex_make,
+            commands::monster_ex::monster_ex_from_server,
+            commands::legacy_db::legacy_db_connect,
+            commands::legacy_db::legacy_db_disconnect,
+            commands::legacy_db::legacy_db_writing,
+            commands::legacy_db::legacy_db_tables,
+            commands::legacy_db::legacy_db_browse,
+            commands::legacy_db::legacy_db_compare,
+            commands::legacy_db::legacy_db_marks,
+            commands::legacy_db::legacy_db_values,
+            commands::legacy_db::legacy_db_import,
+            commands::legacy_db::legacy_db_plan,
+            commands::legacy_db::legacy_db_save,
+            commands::legacy_db::legacy_db_plan_script,
+            commands::legacy_db::legacy_db_export,
+            commands::legacy_db::legacy_db_dump_info,
+            commands::legacy_db::legacy_db_dump_changes,
+            commands::legacy_db::legacy_db_dump,
+            commands::legacy_db::legacy_db_dump_stop,
+            commands::legacy_db::legacy_db_monster,
+            commands::legacy_db::legacy_db_mob_of,
+            commands::legacy_db::legacy_db_monster_plan,
+            commands::legacy_db::legacy_db_monster_save,
+            commands::legacy_db::legacy_db_skill,
+            commands::legacy_db::legacy_db_skill_plan,
+            commands::legacy_db::legacy_db_skill_save,
+            commands::legacy_db::legacy_db_grades,
+            commands::legacy_db::legacy_db_droppers,
+            commands::legacy_db::legacy_db_set_grade,
+            commands::legacy_sdata::legacy_sdata,
+            commands::legacy_models::legacy_model_open,
+            commands::legacy_models::legacy_model_alpha,
+            commands::legacy_models::legacy_model_frame,
+            commands::legacy_models::legacy_model_text,
+            commands::legacy_models::legacy_model_texture,
+            commands::legacy_models::legacy_effect_open,
+            commands::effect_edit::effect_values,
+            commands::effect_edit::effect_save,
+            commands::effect_edit::effect_texture,
+            commands::legacy_maps::legacy_map_open,
+            commands::legacy_maps::legacy_map_terrain,
+            legacy::map_edit::legacy_map_edit,
+            legacy::map_edit::legacy_map_save,
+            legacy::map_edit::legacy_map_heights_out,
+            commands::legacy_stage::legacy_table_model,
+            commands::legacy_stage::legacy_model_open_parts,
+            commands::legacy_stage::legacy_icon_atlas,
+            legacy::faces::legacy_npc_faces,
+            legacy::route::pages::table_page_advice,
+            legacy::route::pages::table_put_pages,
+            legacy::route::pages::table_set_pages,
+            legacy::faces::legacy_npc_face,
+            commands::legacy_stage::legacy_model_pose_parts,
+            commands::legacy_stage::legacy_clip_open,
+            commands::model_choices::legacy_model_choices,
+            commands::legacy_build::legacy_rebuild,
+            commands::legacy_build::legacy_build,
+            commands::legacy_build::legacy_new_client,
+            commands::legacy_patch::legacy_patch_plan,
+            commands::legacy_patch::legacy_patch_make,
+            commands::legacy_patch::legacy_patch_open,
+            commands::legacy_patch::legacy_patch_apply,
+            commands::legacy_patch::legacy_patch_show,
+            commands::legacy_edit::legacy_changes,
+            commands::legacy_edit::legacy_import_plan,
+            commands::legacy_edit::legacy_import,
+            commands::legacy_edit::legacy_replace,
+            commands::legacy_edit::legacy_rename,
+            commands::legacy_edit::legacy_delete,
+            commands::legacy_edit::legacy_create_folder,
+            commands::legacy_edit::legacy_undo,
+            commands::legacy_edit::legacy_save,
+            commands::legacy_exact::legacy_exact_format,
+            commands::legacy_text::legacy_root_files,
+            commands::legacy_text::legacy_text_open,
+            commands::legacy_text::legacy_text_save,
+            commands::legacy_text::legacy_hex_page,
+            commands::legacy_server::legacy_server_files,
+            commands::legacy_server::legacy_server_table,
+            commands::legacy_svmap::legacy_map_world,
+            legacy::pairs::legacy_pair_open,
+            legacy::pairs::legacy_pair_view,
+            legacy::pairs::legacy_pair_set,
+            legacy::pairs::legacy_pair_use,
+            legacy::pairs::legacy_pair_save,
+            legacy::pairs::legacy_pair_renew,
+            legacy::pairs::legacy_pair_close,
+            legacy::pairs::legacy_map_client,
+            commands::legacy_outside::legacy_outside_open,
+            commands::legacy_outside::legacy_outside_offers,
+            commands::legacy_outside::legacy_outside_take,
+            commands::legacy_outside::legacy_outside_decline,
+            tables::table_open,
+            tables::table_info,
+            tables::table_view,
+            tables::table_copy,
+            tables::table_paste,
+            tables::table_copy_records,
+            tables::table_paste_records,
+            tables::table_rows,
+            tables::table_positions,
+            tables::table_find,
+            tables::table_clear,
+            tables::table_set,
+            tables::table_batch,
+            batch_preview::table_batch_preview,
+            batch_preview::table_batch_many,
+            npc_numbers::npc_numbers_plan,
+            npc_numbers::npc_numbers_apply,
+            name_text::table_name_in_draft,
+            name_text::table_name_in_text,
+            name_text::table_name_in_text_plan,
+            tables::table_set_ref,
+            tables::table_ref_values,
+            tables::table_set_fields,
+            tables::table_draft,
+            tables::table_insert_row,
+            tables::table_next_number,
+            tables::table_new_row_plan,
+            tables::table_create_row,
+            tables::table_template,
+            tables::table_remove_rows,
+            tables::table_undo,
+            tables::table_redo,
+            tables::table_changes,
+            tables::table_revert,
+            tables::table_validate,
+            prefs_cmd::prefs_get,
+            prefs_cmd::prefs_set_table_auto_save,
+            prefs_cmd::prefs_set_live_game_pc,
+            prefs_cmd::prefs_set_view_tool,
+            prefs_cmd::prefs_set_sah_keys,
+            prefs_cmd::prefs_set_sah_recipes,
+            prefs_cmd::sah_recipe_read,
+            prefs_cmd::sah_recipe_write,
+            prefs_cmd::sah_help,
+            views_cmd::table_views,
+            views_cmd::table_views_put,
+            views_cmd::table_views_delete,
+            views_cmd::table_views_activate,
+            tables::table_stage,
+            tables::table_close,
+            tables::table_export,
+            tables::table_import_plan,
+            tables::table_import,
+            tables::table_set_code_page,
+            // The icon picker of a legacy Item, Skill or Cash table reads only the open table: both editions.
+            table_assets::table_icon_choices,
+            tables::table_file_names,
+            tables::table_read_names,
+            tables::table_add_file_name,
+            commands::grades::item_grades,
+            commands::grades::item_grades_set,
+            maps_cmd::server_map_view,
+            maps_cmd::server_map_walls,
+            table_files::table_open_file,
+            table_files::table_save_file,
+            table_backups::table_backups,
+            commands::compare::table_compare_start,
+            commands::compare::table_compare,
+            commands::compare::table_compare_use,
+            commands::compare::table_compare_stop,
+            table_backups::table_put_back,
+            table_files::table_save_copy,
+            table_format::table_format_targets,
+            table_format::table_change_format,
+            table_format::table_format_undo,
+            table_format::switch::table_format_menu,
+            table_format::switch::table_switch_format,
+            table_format::switch::table_format_warning,
+            textures::texture_open,
+            textures::texture_open_file,
+            textures::texture_info,
+            textures::texture_level,
+            textures::texture_clear_replacement,
+            textures::texture_export,
+            commands::texture_format::texture_formats,
+            commands::texture_format::texture_set_format,
+            textures::texture_close,
+            sounds::sound_open,
+            sounds::sound_info,
+            sounds::sound_audio,
+            sounds::sound_to_pcm,
+            sounds::sound_clear_replacement,
+            sounds::sound_export,
+            sounds::sound_close,
+            models::model_frame,
+            models::model_texture,
+            models::model_pose,
+            models::model_close,
+            system::dialog_save_file,
+            system::dialog_pick_folder,
+            system::dialog_pick_file,
+            system::dialog_pick_files,
+            system::logs_recent,
+            game_view_cmd::game_view_start,
+            game_view_cmd::game_view_file,
+            game_view_cmd::game_view_edits,
+            game_view_cmd::game_view_place,
+            game_view_cmd::game_view_camera,
+            game_view_cmd::game_view_look,
+            game_view_cmd::game_view_pick,
+            game_view_cmd::game_view_actors,
+            game_view_cmd::game_view_actor_source,
+            game_view_cmd::game_view_actor_walls,
+            game_view_cmd::game_view_save,
+            game_view_cmd::game_view_stop,
+            game_view_cmd::game_view_backdrop,
+            game_view_cmd::game_view_info,
+        ])
+        .build(tauri::generate_context!());
+    let app = match result {
+        Ok(app) => app,
+        Err(e) => {
+            tracing::error!("{} stopped: {e}", edition::NAME);
+            std::process::exit(1);
+        }
+    };
+    app.run(|handle, event| {
+        if let tauri::RunEvent::WindowEvent { event, .. } = &event {
+            window_place::follow(handle, event);
+        }
+        if let tauri::RunEvent::Exit = event {
+            window_place::keep(handle);
+            // The managed Service is never dropped, so the view tool is stopped here and its temporary
+            // files (a stand-in pair, an edits' world file) go with it.
+            if let Some(view) = handle.try_state::<game_view::service::Service>() {
+                view.stop();
+            }
+            let pids: Vec<u32> = handle
+                .state::<state::AppState>()
+                .children()
+                .values()
+                .copied()
+                .collect();
+            for pid in pids {
+                tracing::info!("stopping process tree {pid} on exit");
+                process::kill_tree(pid);
+            }
+            handle.state::<drag_out::DragOut>().end();
+            legacy::outside::clear(
+                &handle.state::<state::AppState>(),
+                &handle.state::<legacy::outside::Outside>(),
+            );
+            // The open database connections close with the studio.
+            legacy::db::close_all();
+        }
+    });
+}

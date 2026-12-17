@@ -1,0 +1,202 @@
+@import "tailwindcss";
+@import "./studio.css";
+
+/* While a window with a footer is open (Find has none). */
+@custom-variant over-footer (body:has([aria-modal="true"] footer) &);
+
+/* Data Studio: dark by default, white one click away, gold in both.
+   `@theme static` holds dark (static keeps unused tokens in the build); `:root.light` (in the base layer below) overrides only the colours. */
+
+@font-face {
+  font-family: "Geist";
+  src: url("../assets/fonts/geist-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("../assets/fonts/geist-mono-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@theme static {
+  /* Plex and JetBrains stay as the fallback for letters the Latin Geist files lack. */
+  --font-sans: "Geist", "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", "JetBrains Mono Variable", ui-monospace, "Cascadia Mono", monospace;
+
+  --color-bg-0: #17191e; /* card */
+  --color-bg-1: #0e0f12; /* window */
+  --color-bg-2: #22252b; /* inputs */
+  --color-bg-3: #2c3037; /* hover */
+  --color-bg-4: #373c45; /* pressed / selected */
+  --color-line: #30333b;
+  --color-line-strong: #505560;
+
+  --color-text-0: #f6f6f8;
+  --color-text-1: #d5d8de;
+  --color-text-2: #aeb3bf;
+  --color-text-3: #a3a9b6;
+
+  /* Gold text, gold fill and gold lines are separate tokens: text-gold, bg-gold and border-gold keep their names. */
+  --text-color-gold: #f3c65f;
+  --text-color-gold-strong: #f3c65f;
+  --background-color-gold: #ecb53c;
+  --background-color-gold-strong: #f3c65f;
+  --color-gold: #ecb53c;
+  --color-gold-strong: #f3c65f;
+  --color-gold-ink: #1c1300;
+
+  --color-ok: #74c48a;
+  --color-warn: #f0a860;
+  --color-err: #f08a83;
+  --color-info: #8db8ee;
+
+  /* The 3D backdrop: Home's cards, the start screen and the record editor's stage. */
+  --color-stage-0: #74747f;
+  --color-stage-1: #2a2a2e;
+  /* An item's window in the color of its name: the share of that color in the stage's middle and edge, the header and the name. */
+  --glow-in: 48%;
+  --glow-out: 13%;
+  --glow-0: #59595d;
+  --glow-1: #1b1b1e;
+  --glow-head: 17%;
+  --glow-name: 85%;
+
+  --radius-xs: 5px;
+  --radius-sm: 7px;
+  --radius-md: 10px;
+
+  --text-2xs: 12px;
+  --text-xs: 13px;
+  --text-sm: 14px;
+  --text-base: 14.5px;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --edge-light: rgb(255 255 255 / 8%);
+    --edge-shadow: rgb(0 0 0 / 24%);
+    --raised: #1c1f25;
+    --well: #111317;
+    --tint: color-mix(in srgb, var(--color-gold) 10%, var(--color-bg-0));
+    --soft-border: color-mix(in srgb, var(--color-line-strong) 62%, var(--color-line));
+    --raised-edge: inset 0 1px var(--edge-light), 0 1px 2px var(--edge-shadow);
+  }
+  :root.light {
+    color-scheme: light;
+    --edge-light: rgb(255 255 255 / 85%);
+    --edge-shadow: rgb(21 34 39 / 8%);
+    --raised: #fff;
+    --well: #f2f5f6;
+    --color-bg-0: #ffffff;
+    --color-bg-1: #f3f5f5;
+    --color-bg-2: #f9fafa;
+    --color-bg-3: #eaeeee;
+    --color-bg-4: #dde3e3;
+    --color-line: #dde3e3;
+    --color-line-strong: #c3cccc;
+    --color-text-0: #0f1716;
+    --color-text-1: #36423f;
+    --color-text-2: #55625f;
+    --color-text-3: #5f6c69;
+    --text-color-gold: #885700;
+    --text-color-gold-strong: #885700;
+    --background-color-gold: #ecb02e;
+    --background-color-gold-strong: #f5c04a;
+    --color-gold: #c98a00;
+    --color-gold-strong: #885700;
+    --color-ok: #1a6933;
+    --color-warn: #8d5300;
+    --color-err: #b3261e;
+    --color-info: #1f5fa8;
+    --color-stage-0: #ffffff;
+    --color-stage-1: #dfe6e5;
+    --glow-in: 30%;
+    --glow-out: 16%;
+    --glow-0: #ffffff;
+    --glow-1: #e6eae9;
+    --glow-head: 26%;
+    --glow-name: 45%;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--color-bg-1);
+    color: var(--color-text-0);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+    user-select: none;
+  }
+  input {
+    accent-color: var(--color-gold);
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--color-gold) 35%, transparent);
+  }
+  input,
+  textarea,
+  [data-selectable] {
+    user-select: text;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-gold);
+    outline-offset: 1px;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
+}
+
+@layer components {
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  /* A table's own bars are the full width with a brighter handle: they are the mouse's way across a wide table. */
+  [role="grid"] {
+    scrollbar-width: auto;
+    scrollbar-color: var(--color-text-3) transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}
+
+/* The game view: while the game's own picture is under the 3D box (`data-game-box`, useGameView.ts), the page is
+   clear only over the box. The backgrounds that would cover it (the window's on body, the cards' bg-0 around the box) are
+   drawn as four strips around the hole at `--game-hole-*` (CSS pixels of the window), each in its own colour, so all else
+   looks as in the studio view. */
+html.game-view body {
+  --game-wall: var(--color-bg-1);
+}
+html.game-view .bg-bg-0:has([data-game-box]) {
+  --game-wall: var(--color-bg-0);
+}
+html.game-view :has([data-game-box]),
+html.game-view [data-game-box] {
+  background: transparent;
+}
+html.game-view :is(body, .bg-bg-0:has([data-game-box])) {
+  --game-strip: linear-gradient(var(--game-wall), var(--game-wall));
+  --game-hole-high: calc(var(--game-hole-bottom, 0px) - var(--game-hole-top, 0px));
+  background:
+    var(--game-strip) 0 0 / 100% var(--game-hole-top, 0px),
+    var(--game-strip) 0 var(--game-hole-bottom, 0px) / 100% 100%,
+    var(--game-strip) 0 var(--game-hole-top, 0px) / var(--game-hole-left, 0px) var(--game-hole-high),
+    var(--game-strip) var(--game-hole-right, 0px) var(--game-hole-top, 0px) / 100% var(--game-hole-high);
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}

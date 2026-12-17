@@ -1,0 +1,1908 @@
+//! Table editor commands. Documents are read and edited in Rust; the UI receives pages of cells and sends typed text
+//! back. Saving writes the table in its own file format, reads it again to check it, and puts it in its client's change
+//! list: nothing is written into the client until the list is saved.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use studio_formats::sdata::Kind;
+use studio_formats::table_kind::fourcc_text;
+use studio_formats::tables::characters::FileNames;
+use studio_formats::tables::clipboard::utf8_text;
+use studio_formats::tables::labels::Target;
+use studio_formats::tables::server_map::map_of;
+use studio_formats::tables::session::{
+    Block, ChangeKind, Changes, FieldEdit, ImportPlan, NewRowPlan, NextNumber, RecordTarget, Span,
+    StepGroup, TableFormat, Template,
+};
+use studio_formats::tables::text::{CODE_PAGES, CodePage};
+use studio_formats::tables::{
+    GridView, Identity, Issue, LabelSource, Path, RowView, Session, Step,
+};
+use tauri::{AppHandle, State};
+
+use crate::commands::table_files::FileFormat;
+use crate::error::{CommandError, CommandResult};
+use crate::file_io::name_of;
+use crate::labels::NoLabels;
+use crate::legacy::map_names::OwnNames;
+use crate::legacy::route::pages::{ProjectPage, set_project_page};
+use crate::server_maps::check;
+use crate::state::{AppState, TableDoc};
+use crate::undo_group::{self, Way};
+
+/// The public edition opens no map of the world, so the rows a page showed never moved under an edit.
+pub(crate) fn shown_at(_: &TableDoc, _: Option<u64>) -> CommandResult<()> {
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableState {
+    pub dirty: bool,
+    pub can_undo: bool,
+    pub can_redo: bool,
+    /// Why Undo is off when it is off for a reason of its own (the last step is a take-in, which it never undoes).
+    pub undo_why: Option<String>,
+    /// Undo steps since the last save.
+    pub unsaved: usize,
+    /// Counts the table's edits. A save runs beside the window, so its answer can come after a later edit's: the UI
+    /// keeps the state with the higher count.
+    pub revision: u64,
+    /// The action over several tables or files that the next Undo or Redo takes whole ([`crate::undo_group`]).
+    pub undo_group: Option<StepGroup>,
+    pub redo_group: Option<StepGroup>,
+    /// The NPCs that the last edit gave another number, from and to: the window asks whether what points at them follows
+    /// ([`crate::npc_numbers`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub npc_moved: Vec<(u64, u64)>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListInfo {
+    pub field: String,
+    pub identity: Identity,
+    pub referenced_by: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableInfo {
+    pub table_id: u64,
+    pub archive_id: u64,
+    pub entry: usize,
+    pub title: String,
+    pub schema_id: String,
+    pub layout: String,
+    pub root: String,
+    pub editable: bool,
+    /// Why the document is read-only, when it is.
+    pub read_only_reason: Option<String>,
+    pub main_path: Path,
+    pub lists: Vec<ListInfo>,
+    pub notes: Vec<String>,
+    /// Told once, when it opens.
+    pub warning: Option<String>,
+    pub code_page: String,
+    pub code_pages: Vec<(String, String)>,
+    /// True when the document was opened from bytes staged earlier (a previous save), not the pack.
+    pub from_staged: bool,
+    /// The file on disk it was opened from, and is saved to.
+    pub file: Option<String>,
+    /// The file format and what the table was made from.
+    pub format: String,
+    /// The table has other episodes' formats (its Format menu).
+    pub formats: bool,
+    /// A file of the disk whose game the studio cannot tell ([`of_unknown_game`]).
+    pub unknown_game: bool,
+    pub state: TableState,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditResult {
+    pub state: TableState,
+    /// Rows or cells changed, or the index of an inserted row.
+    pub value: usize,
+    /// What is to be said about the numbers of the new rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageResult {
+    pub state: TableState,
+    pub size: usize,
+    pub warnings: Vec<Issue>,
+    /// The files of an old client staged together as one change, by name; empty for one file.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// The other tables saved with it, as an action changed them together ([`crate::undo_group::saved_with`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tables: Vec<u64>,
+}
+
+/// One sort key of a view: a column key, and whether it runs high to low.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SortKey {
+    pub key: String,
+    pub descending: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearResult {
+    pub state: TableState,
+    pub cleared: usize,
+    pub skipped: usize,
+}
+
+pub(crate) fn sort_refs(sort: &[SortKey]) -> Vec<(&str, bool)> {
+    sort.iter()
+        .map(|k| (k.key.as_str(), k.descending))
+        .collect()
+}
+
+/// The table's state; a map of the world is never unsaved, and undoes its own commands.
+pub(crate) fn doc_state(doc: &TableDoc) -> TableState {
+    state_of(&doc.session)
+}
+
+pub(crate) fn state_of(s: &Session) -> TableState {
+    TableState {
+        dirty: s.dirty(),
+        can_undo: s.can_undo(),
+        can_redo: s.can_redo(),
+        undo_why: None,
+        unsaved: s.unsaved(),
+        revision: s.revision(),
+        undo_group: s.undo_group().cloned(),
+        redo_group: s.redo_group().cloned(),
+        npc_moved: s.npc_moved().to_vec(),
+    }
+}
+
+/// What [`TableInfo::format`] says.
+pub(crate) fn format_text(doc: &TableDoc) -> String {
+    let sdata = |f: &studio_formats::sdata::file::SDataFormat| {
+        format!(
+            ".SData, Episode {}{}",
+            if f.ep54 { "5.4" } else { "5 and 6" },
+            if f.sealed { "" } else { ", not encrypted" }
+        )
+    };
+    match doc.file.as_ref().map(|f| (f.now(&doc.session).0, &f.texts)) {
+        Some((FileFormat::SData(f), _)) => return sdata(&f),
+        Some((FileFormat::Ep8(f), texts)) => {
+            return match texts {
+                Some(t) => format!(".SData, Episode 8, texts from {}", name_of(&t.path)),
+                None if f.texts.is_some() => ".SData, Episode 8, no text file".to_owned(),
+                None => ".SData, Episode 8".to_owned(),
+            };
+        }
+        Some((FileFormat::Raw, _)) => {
+            // After a change in place, the form its save writes.
+            let bytes = match doc.session.base() {
+                Some(base) => &base.file[..],
+                None => doc.file.as_ref().map_or(&[][..], |f| &f.data.original),
+            };
+            return raw_text(doc, bytes);
+        }
+        Some((FileFormat::ServerMap, _)) => return "Server map (.svmap)".to_owned(),
+        None => {}
+    }
+    // An old client's table changed into another format here: the one its save writes.
+    if let Some(base) = doc.session.base() {
+        return match &base.format {
+            Some(format) => sdata(format),
+            None => raw_text(doc, &base.file),
+        };
+    }
+    crate::legacy::route::format_text(doc)
+}
+
+/// `.MON (MO4)`: a character file's table and the signature of `bytes`, the file its save starts from.
+fn raw_text(doc: &TableDoc, bytes: &[u8]) -> String {
+    let length = if bytes.starts_with(b"panda") { 8 } else { 3 };
+    let signature: String = bytes.iter().take(length).map(|&b| char::from(b)).collect();
+    // The table's id is the file's extension: MON_, ITM_, MLT_ or ALT_.
+    let table = fourcc_text(&doc.session.doc.schema_id);
+    format!(".{} ({signature})", table.trim_end_matches('_'))
+}
+
+pub(crate) fn info(id: u64, doc: &TableDoc) -> TableInfo {
+    let s = &doc.session;
+    TableInfo {
+        table_id: id,
+        archive_id: doc.archive_id,
+        entry: doc.entry,
+        title: doc.title.clone(),
+        schema_id: fourcc_text(&s.doc.schema_id),
+        layout: format!("{:08X}", s.doc.layout_id),
+        root: s.doc.root_name().to_owned(),
+        editable: s.editable() && doc.older.is_none(),
+        read_only_reason: doc.older.clone().or_else(|| {
+                (!s.editable()).then(|| {
+                    format!(
+                        "{} ({}) is shown read-only: the client's rules for it are not ported yet, so a change could \
+                         be refused by the game",
+                        s.doc.root_name(),
+                        fourcc_text(&s.doc.schema_id)
+                    )
+                })
+            }),
+        main_path: match crate::legacy::route::list_kind(doc) {
+            // Skill.SData fills the table's first list, NpcSkill.SData its second.
+            Some(Kind::NpcSkill) => vec![Step::Field("npc_skills".to_owned())],
+            _ => s.main_path(),
+        },
+        lists: s
+            .lists()
+            .map(|row| ListInfo {
+                field: row.field.to_owned(),
+                identity: row.identity,
+                referenced_by: row.referenced_by.to_owned(),
+            })
+            .collect(),
+        notes: s
+            .rules
+            .into_iter()
+            .flat_map(|r| r.notes.iter().copied())
+            .map(str::to_owned)
+            .collect(),
+        warning: None,
+        code_page: s.code_page.label().to_owned(),
+        code_pages: CODE_PAGES.iter().map(|(l, n)| ((*l).to_owned(), (*n).to_owned())).collect(),
+        from_staged: doc.from_staged,
+        file: doc
+            .file
+            .as_ref()
+            // A client's map is an entry of its archive (`archive_id`), saved into its change list.
+            .filter(|_| doc.archive_id == 0)
+            .map(|f| f.data.shown()),
+        format: format_text(doc),
+        formats: super::table_format::switch::kind_of(doc).is_some() || super::table_format::raw::has_formats(doc),
+        unknown_game: doc.file.as_ref().is_some_and(of_unknown_game),
+        state: doc_state(doc),
+    }
+}
+
+/// The project's code page of `[ubyte]` text (windows-1252 without a project or setting).
+pub(crate) fn code_page(state: &AppState) -> CodePage {
+    state
+        .project()
+        .ok()
+        .and_then(|p| p.manifest.text_code_page)
+        .and_then(|label| CodePage::from_label(&label).ok())
+        .unwrap_or_default()
+}
+
+/// [`with_doc`] for an edit: a table that cannot be saved takes none (a map file that went into the world while open
+/// turns read-only under its tab), so nothing typed is kept only to be refused at the save. It is the one door for
+/// every edit; a map of the world sends what the edit changed to the world as one command.
+pub(crate) fn with_edit<T>(
+    state: &AppState,
+    id: u64,
+    f: impl FnOnce(&mut TableDoc) -> CommandResult<T>,
+) -> CommandResult<T> {
+    with_doc(state, id, |doc| match &doc.older {
+        Some(why) => Err(CommandError::new("invalid_input", why.clone())),
+        None => f(doc),
+    })
+}
+
+pub(crate) fn with_doc<T>(
+    state: &AppState,
+    id: u64,
+    f: impl FnOnce(&mut TableDoc) -> CommandResult<T>,
+) -> CommandResult<T> {
+    let mut tables = state.tables();
+    let doc = tables
+        .get_mut(&id)
+        .ok_or_else(|| CommandError::not_found(format!("table {id} is not open")))?;
+    f(doc)
+}
+
+/// Opens an entry of an open archive. An entry already open returns the same document; an entry with a
+/// staged replacement opens the staged bytes.
+#[tauri::command]
+pub async fn table_open(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    archive_id: u64,
+    entry: usize,
+) -> CommandResult<TableInfo> {
+    // An old client's map is parsed off the async thread, as every other table is.
+    let map = crate::state::on_state(&app, move |state| {
+        crate::legacy::client_map::open(state, archive_id, entry)
+    });
+    if let Some(info) = map.await? {
+        return Ok(info);
+    }
+    open_table(&state, archive_id, entry).await
+}
+
+/// [`table_open`] on the app state.
+pub(crate) async fn open_table(
+    state: &AppState,
+    archive_id: u64,
+    entry: usize,
+) -> CommandResult<TableInfo> {
+    // An old client's server map, in the Server maps editor.
+    if let Some(info) = crate::legacy::client_map::open(state, archive_id, entry)? {
+        return Ok(info);
+    }
+    // Staged changes can move while the entry decodes; the entry is then read again from what is staged now.
+    for _ in 0..3 {
+        if let Some((id, doc)) = state
+            .tables()
+            .iter()
+            .find(|(_, d)| d.archive_id == archive_id && d.entry == entry)
+        {
+            return Ok(info(*id, doc));
+        }
+        let generation = state.change_generation();
+        let archive = state.archive(archive_id)?;
+        let staged = state.staged_replacement(archive_id, entry);
+        let title = archive.pack.display_name(entry);
+        let route = crate::legacy::route::Entry::of(state, archive_id, &archive, entry)?;
+        type Form = crate::legacy::route::Form;
+        type Monsters = Option<studio_formats::sdata::monster_ex::MonsterExFile>;
+        type Opened = (Session, Form, bool, Option<[u8; 32]>, Monsters);
+        let (mut session, form, from_staged, on_disk, monsters) =
+            tauri::async_runtime::spawn_blocking(move || -> CommandResult<Opened> {
+                let (bytes, from_staged) = match staged {
+                    Some(p) => (
+                        std::fs::read(&p).map_err(|e| {
+                            CommandError::new("io", format!("{}: {e}", p.display()))
+                        })?,
+                        true,
+                    ),
+                    None => (archive.pack.read_entry(entry)?, false),
+                };
+                // An old client's table is staged over the bytes it was read from, and only those.
+                let sha = Some(studio_formats::crypto::sha256(&bytes));
+                // The bytes as they are, which a table's text does not always give back.
+                let monsters = studio_formats::sdata::monster_ex::MonsterExFile::parse(&bytes);
+                let (session, form) = route.open(bytes)?;
+                let on_disk = crate::legacy::route::on_disk(form, sha);
+                Ok((session, form, from_staged, on_disk, monsters.ok()))
+            })
+            .await
+            .map_err(|e| CommandError::new("internal", format!("open task failed: {e}")))??;
+        // Its checks can depend on its name (a map is checked in the scene the client loads it in).
+        session.entry_name = Some(title.clone());
+        // Another open of the same entry may have finished while this one decoded: keep the first document, so two
+        // documents can never stage over each other.
+        let mut tables = state.tables();
+        if let Some((existing, doc)) = tables
+            .iter()
+            .find(|(_, d)| d.archive_id == archive_id && d.entry == entry)
+        {
+            return Ok(info(*existing, doc));
+        }
+        if state.change_generation() != generation {
+            continue;
+        }
+        state.archive(archive_id)?;
+        let id = state.next_id();
+        tracing::info!(
+            "table opened: {title} ({}, layout {:08X}{})",
+            fourcc_text(&session.doc.schema_id),
+            session.doc.layout_id,
+            if session.editable() {
+                ""
+            } else {
+                ", read-only"
+            }
+        );
+        let doc = TableDoc {
+            older: crate::legacy::route::read_only(true, form),
+            session,
+            archive_id,
+            entry,
+            title,
+            from_staged,
+            on_disk,
+            file: None,
+            database: Default::default(),
+        };
+        let out = info(id, &doc);
+        crate::legacy::monster_ex::opened(state, &tables, id, &doc, monsters)?;
+        tables.insert(id, doc);
+        return Ok(out);
+    }
+    Err(CommandError::new(
+        "busy",
+        "the archive's staged changes kept moving while the table opened; open it again",
+    ))
+}
+
+#[tauri::command]
+pub fn table_info(state: State<'_, AppState>, table_id: u64) -> CommandResult<TableInfo> {
+    with_doc(&state, table_id, |doc| Ok(info(table_id, doc)))
+}
+
+/// The labels a view of table `table_id` needs: the label index's current snapshot when the table's rules have
+/// reference fields or its rows are named after items (costumes), else a source that finds nothing (row names still show). Taken before the table's lock: a
+/// refresh may read other open documents, so it never runs inside [`with_doc`].
+///
+/// An old client's table takes that client's own names only, as far as they are read ([`OwnNames::now`]): the rows a
+/// filter by name shows and those an edit by their places reaches are then found by the same names.
+pub(super) fn labels_for(state: &AppState, table_id: u64) -> CommandResult<Labels> {
+    labels(state, table_id, false)
+}
+
+/// [`labels_for`], an old client's names read first when they are late: for what is written out, or not shown again.
+pub(crate) fn labels_read(state: &AppState, table_id: u64) -> CommandResult<Labels> {
+    labels(state, table_id, true)
+}
+
+type Labels = Arc<dyn LabelSource + Send + Sync>;
+
+/// What a page says its rows were found by ([`GridView::names`]).
+fn names_of(labels: &Labels) -> Option<String> {
+    labels.cache_key().map(|key| format!("{key:x}"))
+}
+
+/// Refuses an act by places on a page whose rows were found by the names `seen` ([`GridView::names`]), once they are
+/// others: the same places can be other rows now. Nothing to check without `seen`.
+pub(crate) fn same_names(now: Option<&str>, seen: Option<&str>) -> CommandResult<()> {
+    if seen.is_none() || seen == now {
+        return Ok(());
+    }
+    Err(CommandError::new(
+        "names_changed",
+        "The names in this table have just changed. Look at the rows again, then repeat it.",
+    ))
+}
+
+/// Reads the names a page of the table showed without ([`GridView::names_late`]); the UI then asks for its pages again.
+#[tauri::command]
+pub async fn table_read_names(app: AppHandle, table_id: u64) -> CommandResult<()> {
+    crate::state::on_state(&app, move |state| labels_read(state, table_id).map(|_| ())).await
+}
+
+/// Whether the file of the disk is of a game the studio cannot tell, so no client's names go with it: a character file
+/// or an `.SData` (under any name).
+pub(crate) fn of_unknown_game(file: &super::table_files::TableFile) -> bool {
+    !matches!(file.format, FileFormat::ServerMap)
+}
+
+fn labels(state: &AppState, table_id: u64, read: bool) -> CommandResult<Labels> {
+    let (refs, targets, character, own, id) = with_doc(state, table_id, |doc| {
+        let refs = doc.session.rules.map_or(&[][..], |r| r.refs);
+        Ok((
+            !refs.is_empty() || doc.session.rules.is_some_and(|r| r.schema_id == "DLCL"),
+            refs.iter().map(|r| r.target).collect::<Vec<_>>(),
+            matches!(
+                &doc.session.doc.schema_id,
+                b"MLT_" | b"ITM_" | b"ALT_" | b"MON_"
+            ),
+            doc.file.as_ref().and_then(|f| f.names.clone()),
+            doc.archive_id,
+        ))
+    })?;
+    if character {
+        // A character table names its rows itself.
+        return with_doc(state, table_id, |doc| {
+            let s = &doc.session;
+            Ok(Arc::new(FileNames::new(&s.doc, s.code_page, [])) as _)
+        });
+    }
+    if !refs {
+        return Ok(Arc::new(NoLabels));
+    }
+    // A client's ids are named from that client's own tables.
+    let client = state.archive(id).is_ok();
+    let Some(own) = own.or_else(|| client.then(|| Arc::new(OwnNames::Client(id, targets)))) else {
+        return Ok(Arc::new(NoLabels));
+    };
+    let names = if read {
+        own.read(state)
+    } else {
+        own.now(state)
+    };
+    Ok(Arc::new(names))
+}
+
+/// A page of a table's view with its id labels ([`Session::view`] with the label index's snapshot).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn view_labelled(
+    state: &AppState,
+    table_id: u64,
+    path: &[Step],
+    offset: usize,
+    limit: usize,
+    filter: &str,
+    sort: &[(&str, bool)],
+) -> CommandResult<GridView> {
+    let labels = labels_for(state, table_id)?;
+    with_doc(state, table_id, |doc| {
+        let s = &doc.session;
+        let mut view = s.view_sorted(path, offset, limit, filter, sort, Some(&*labels))?;
+        doc.database.mark(s, path, &mut view);
+        view.names_late = labels.late();
+        view.names_failed = labels.failed();
+        view.names = names_of(&labels).filter(|_| !view.search.is_empty());
+        Ok(view)
+    })
+}
+
+/// A list's rows as CSV or TSV text ([`Session::export_rows`]), filtered with the same labels as the grid
+/// ([`view_labelled`]), so the rows exported are the rows shown; with the rows written.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn export_labelled(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    filter: &str,
+    sort: &[(&str, bool)],
+    columns: &[usize],
+    spans: Option<&[Span]>,
+    format: TableFormat,
+    names: Option<&str>,
+) -> CommandResult<(String, usize)> {
+    let labels = labels_read(state, table_id)?;
+    same_names(names_of(&labels).as_deref(), names)?;
+    with_doc(state, table_id, |doc| {
+        Ok(doc
+            .session
+            .export_rows(list, filter, sort, Some(&*labels), columns, spans, format)?)
+    })
+}
+
+/// A page of a table's view, filtered and sorted, with id labels. Runs on a blocking thread: building the labels may
+/// read packs and decode tables.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn table_view(
+    app: AppHandle,
+    table_id: u64,
+    path: Path,
+    offset: usize,
+    limit: usize,
+    filter: String,
+    sort: Vec<SortKey>,
+) -> CommandResult<GridView> {
+    crate::state::on_state(&app, move |state| {
+        view_labelled(
+            state,
+            table_id,
+            &path,
+            offset,
+            limit.min(2000),
+            &filter,
+            &sort_refs(&sort),
+        )
+    })
+    .await
+}
+
+/// The cells of `block` of the view (`list`, `filter`, `sort`) as clipboard text.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn copy_labelled(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    filter: &str,
+    sort: &[(&str, bool)],
+    block: Block,
+    columns: &[usize],
+    names: Option<&str>,
+) -> CommandResult<String> {
+    let labels = labels_read(state, table_id)?;
+    same_names(names_of(&labels).as_deref(), names)?;
+    with_doc(state, table_id, |doc| {
+        Ok(doc
+            .session
+            .copy_block(list, filter, sort, Some(&*labels), block, columns)?)
+    })
+}
+
+/// Pastes clipboard text into the view; `value` is the number of cells changed. `seen`: [`shown_at`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paste_labelled(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    filter: &str,
+    sort: &[(&str, bool)],
+    selection: Block,
+    text: &str,
+    columns: &[usize],
+    seen: Option<u64>,
+    names: Option<&str>,
+) -> CommandResult<EditResult> {
+    let labels = labels_read(state, table_id)?;
+    same_names(names_of(&labels).as_deref(), names)?;
+    with_edit(state, table_id, |doc| {
+        shown_at(doc, seen)?;
+        let value = doc.session.paste_block(
+            list,
+            filter,
+            sort,
+            Some(&*labels),
+            selection,
+            text,
+            columns,
+        )?;
+        Ok(EditResult {
+            state: state_of(&doc.session),
+            value,
+            note: None,
+        })
+    })
+}
+
+/// Resets the cells of `block` to their defaults; cells that cannot be reset are counted as skipped. `seen`: [`shown_at`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn clear_labelled(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    filter: &str,
+    sort: &[(&str, bool)],
+    block: Block,
+    columns: &[usize],
+    seen: Option<u64>,
+    names: Option<&str>,
+) -> CommandResult<ClearResult> {
+    let labels = labels_for(state, table_id)?;
+    same_names(names_of(&labels).as_deref(), names)?;
+    with_edit(state, table_id, |doc| {
+        shown_at(doc, seen)?;
+        let done = doc
+            .session
+            .clear_block(list, filter, sort, Some(&*labels), block, columns)?;
+        Ok(ClearResult {
+            state: state_of(&doc.session),
+            cleared: done.cleared,
+            skipped: done.skipped,
+        })
+    })
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn table_copy(
+    app: AppHandle,
+    table_id: u64,
+    list: Path,
+    filter: String,
+    sort: Vec<SortKey>,
+    block: Block,
+    columns: Vec<usize>,
+    names: Option<String>,
+) -> CommandResult<String> {
+    crate::state::on_state(&app, move |state| {
+        copy_labelled(
+            state,
+            table_id,
+            &list,
+            &filter,
+            &sort_refs(&sort),
+            block,
+            &columns,
+            names.as_deref(),
+        )
+    })
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn table_paste(
+    app: AppHandle,
+    table_id: u64,
+    list: Path,
+    filter: String,
+    sort: Vec<SortKey>,
+    selection: Block,
+    text: String,
+    columns: Vec<usize>,
+    seen: Option<u64>,
+    names: Option<String>,
+) -> CommandResult<EditResult> {
+    crate::state::on_state(&app, move |state| {
+        paste_labelled(
+            state,
+            table_id,
+            &list,
+            &filter,
+            &sort_refs(&sort),
+            selection,
+            &text,
+            &columns,
+            seen,
+            names.as_deref(),
+        )
+    })
+    .await
+}
+
+/// The rows at `spans` of the view as records (a header of column keys, then one line per row).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn table_copy_records(
+    app: AppHandle,
+    table_id: u64,
+    list: Path,
+    filter: String,
+    sort: Vec<SortKey>,
+    spans: Vec<Span>,
+    names: Option<String>,
+) -> CommandResult<String> {
+    crate::state::on_state(&app, move |state| {
+        let labels = labels_read(state, table_id)?;
+        same_names(names_of(&labels).as_deref(), names.as_deref())?;
+        with_doc(state, table_id, |doc| {
+            Ok(doc.session.copy_records(
+                &list,
+                &filter,
+                &sort_refs(&sort),
+                Some(&*labels),
+                &spans,
+            )?)
+        })
+    })
+    .await
+}
+
+/// Pastes records over rows of the view or as new rows; `value` is the number of rows changed or added.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn table_paste_records(
+    app: AppHandle,
+    table_id: u64,
+    list: Path,
+    filter: String,
+    sort: Vec<SortKey>,
+    text: String,
+    target: RecordTarget,
+    seen: Option<u64>,
+    names: Option<String>,
+) -> CommandResult<EditResult> {
+    crate::state::on_state(&app, move |state| {
+        paste_records_labelled(
+            state,
+            table_id,
+            &list,
+            &filter,
+            &sort_refs(&sort),
+            &text,
+            &target,
+            seen,
+            names.as_deref(),
+        )
+    })
+    .await
+}
+
+/// [`table_paste_records`] on the app state. `seen`: [`shown_at`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paste_records_labelled(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    filter: &str,
+    sort: &[(&str, bool)],
+    text: &str,
+    target: &RecordTarget,
+    seen: Option<u64>,
+    names: Option<&str>,
+) -> CommandResult<EditResult> {
+    let labels = labels_read(state, table_id)?;
+    same_names(names_of(&labels).as_deref(), names)?;
+    with_edit(state, table_id, |doc| {
+        shown_at(doc, seen)?;
+        let value = doc
+            .session
+            .paste_records(list, filter, sort, Some(&*labels), text, target)?;
+        Ok(EditResult {
+            state: state_of(&doc.session),
+            value,
+            note: doc.session.note.take(),
+        })
+    })
+}
+
+/// The document rows behind the view positions in `spans`; shown on revision `seen` of a map tab of the world,
+/// refused once the map moved since (the batch dialog's rows), so they are never the rows now at those places.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rows_labelled(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    filter: &str,
+    sort: &[(&str, bool)],
+    spans: &[Span],
+    seen: Option<u64>,
+    names: Option<&str>,
+) -> CommandResult<Vec<usize>> {
+    let labels = labels_for(state, table_id)?;
+    same_names(names_of(&labels).as_deref(), names)?;
+    with_doc(state, table_id, |doc| {
+        shown_at(doc, seen)?;
+        Ok(doc
+            .session
+            .rows_at(list, filter, sort, Some(&*labels), spans)?)
+    })
+}
+
+/// The view position of each document row in `rows` (`None` when hidden).
+pub(crate) fn positions_labelled(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    filter: &str,
+    sort: &[(&str, bool)],
+    rows: &[usize],
+) -> CommandResult<Vec<Option<usize>>> {
+    let labels = labels_for(state, table_id)?;
+    with_doc(state, table_id, |doc| {
+        Ok(doc
+            .session
+            .positions_of(list, filter, sort, Some(&*labels), rows)?)
+    })
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn table_rows(
+    app: AppHandle,
+    table_id: u64,
+    list: Path,
+    filter: String,
+    sort: Vec<SortKey>,
+    spans: Vec<Span>,
+    seen: Option<u64>,
+    names: Option<String>,
+) -> CommandResult<Vec<usize>> {
+    crate::state::on_state(&app, move |state| {
+        rows_labelled(
+            state,
+            table_id,
+            &list,
+            &filter,
+            &sort_refs(&sort),
+            &spans,
+            seen,
+            names.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn table_positions(
+    app: AppHandle,
+    table_id: u64,
+    list: Path,
+    filter: String,
+    sort: Vec<SortKey>,
+    rows: Vec<usize>,
+) -> CommandResult<Vec<Option<usize>>> {
+    crate::state::on_state(&app, move |state| {
+        positions_labelled(state, table_id, &list, &filter, &sort_refs(&sort), &rows)
+    })
+    .await
+}
+
+/// The next cell holding a word of the filter ([`Session::find_cell`] with the label index's snapshot).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn find_labelled(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    filter: &str,
+    sort: &[(&str, bool)],
+    columns: &[usize],
+    from: Option<(usize, usize)>,
+    back: bool,
+    names: Option<&str>,
+) -> CommandResult<Option<(usize, usize)>> {
+    let labels = labels_for(state, table_id)?;
+    same_names(names_of(&labels).as_deref(), names)?;
+    with_doc(state, table_id, |doc| {
+        Ok(doc
+            .session
+            .find_cell(list, filter, sort, Some(&*labels), columns, from, back)?)
+    })
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn table_find(
+    app: AppHandle,
+    table_id: u64,
+    list: Path,
+    filter: String,
+    sort: Vec<SortKey>,
+    columns: Vec<usize>,
+    from: Option<(usize, usize)>,
+    back: bool,
+    names: Option<String>,
+) -> CommandResult<Option<(usize, usize)>> {
+    crate::state::on_state(&app, move |state| {
+        find_labelled(
+            state,
+            table_id,
+            &list,
+            &filter,
+            &sort_refs(&sort),
+            &columns,
+            from,
+            back,
+            names.as_deref(),
+        )
+    })
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn table_clear(
+    app: AppHandle,
+    table_id: u64,
+    list: Path,
+    filter: String,
+    sort: Vec<SortKey>,
+    block: Block,
+    columns: Vec<usize>,
+    seen: Option<u64>,
+    names: Option<String>,
+) -> CommandResult<ClearResult> {
+    crate::state::on_state(&app, move |state| {
+        clear_labelled(
+            state,
+            table_id,
+            &list,
+            &filter,
+            &sort_refs(&sort),
+            block,
+            &columns,
+            seen,
+            names.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn table_set(
+    state: State<'_, AppState>,
+    table_id: u64,
+    path: Path,
+    text: String,
+) -> CommandResult<TableState> {
+    with_edit(&state, table_id, |doc| {
+        doc.session.set(&path, &text)?;
+        Ok(state_of(&doc.session))
+    })
+}
+
+/// Points a reference column of a row at the row with `key`: a pair's type and id written in one undo step.
+#[tauri::command]
+pub fn table_set_ref(
+    state: State<'_, AppState>,
+    table_id: u64,
+    row: Path,
+    column: String,
+    key: u64,
+    seen: Option<u64>,
+) -> CommandResult<TableState> {
+    set_ref(&state, table_id, &row, &column, key, seen)
+}
+
+/// [`table_set_ref`] on the app state. `seen`: [`shown_at`].
+pub(crate) fn set_ref(
+    state: &AppState,
+    table_id: u64,
+    row: &[Step],
+    column: &str,
+    key: u64,
+    seen: Option<u64>,
+) -> CommandResult<TableState> {
+    with_edit(state, table_id, |doc| {
+        shown_at(doc, seen)?;
+        doc.session.set_ref(row, column, key)?;
+        Ok(state_of(&doc.session))
+    })
+}
+
+/// The fields [`table_set_ref`] would write and their text, for a draft.
+#[tauri::command]
+pub fn table_ref_values(
+    state: State<'_, AppState>,
+    table_id: u64,
+    row: Path,
+    column: String,
+    key: u64,
+) -> CommandResult<Vec<(&'static str, String)>> {
+    with_doc(&state, table_id, |doc| {
+        Ok(doc.session.ref_values(&row, &column, key)?)
+    })
+}
+
+/// A mesh or texture a character table's row can name: one the file lists (`key`, its row), or one the open packs have. Or a
+/// monster of a server map (`key`, its id).
+#[derive(Debug, Clone, Serialize)]
+pub struct FileHit {
+    pub key: Option<usize>,
+    pub name: String,
+}
+
+/// File names holding `query` for a reference of a character table, at most 60 of each kind: the table's own rows, then
+/// the files in the folder the game reads them from that it does not list yet. For a server map, its monsters by the names
+/// the grid shows, also with no client open. For an old client's table, the rows of that client's own tables; `category`: only
+/// items of it.
+#[tauri::command]
+pub async fn table_file_names(
+    app: AppHandle,
+    table_id: u64,
+    target: Target,
+    query: String,
+    category: Option<u8>,
+) -> CommandResult<Vec<FileHit>> {
+    crate::state::on_state(&app, move |state| {
+        file_names(state, table_id, target, &query, category)
+    })
+    .await
+}
+
+pub(crate) fn file_names(
+    state: &AppState,
+    table_id: u64,
+    target: Target,
+    query: &str,
+    category: Option<u8>,
+) -> CommandResult<Vec<FileHit>> {
+    const MOST: usize = 60;
+    let (map, packed) = with_doc(state, table_id, |doc| {
+        let file = doc.file.as_ref();
+        let map = file.filter(|f| matches!(f.format, FileFormat::ServerMap));
+        let packed = file.is_none().then_some(doc.archive_id);
+        Ok((map.map(|f| f.names.clone()), packed))
+    })?;
+    let client = packed.filter(|id| state.archive(*id).is_ok());
+    // A client's table refers to that client's rows.
+    let named = client.filter(|_| crate::legacy::map_names::naming(target).is_some());
+    let named = named.map(|id| OwnNames::Client(id, vec![target]));
+    if let Some(own) = map.or(named.map(|own| Some(Arc::new(own)))) {
+        let query = query.trim().to_lowercase();
+        let Some(own) = own.filter(|_| !query.is_empty()) else {
+            return Ok(Vec::new());
+        };
+        let names = own.read(state);
+        if !names.covers(target) && client.is_some() {
+            let none = "This client has no readable table with these names; type the number";
+            let why = names.failed().unwrap_or_else(|| none.to_owned());
+            return Err(CommandError::new("not_found", why));
+        }
+        let hit = |(key, name)| FileHit {
+            key: usize::try_from(key).ok(),
+            name,
+        };
+        let found = names.find(target, category, &query, MOST);
+        return Ok(found.into_iter().map(hit).collect());
+    }
+    let names = with_doc(state, table_id, |doc| {
+        Ok(FileNames::new(&doc.session.doc, doc.session.code_page, []))
+    })?;
+    let hits = names.find(target, query, MOST).into_iter();
+    Ok(hits
+        .map(|(key, name)| FileHit {
+            key: Some(key),
+            name,
+        })
+        .collect())
+}
+
+/// Adds a file name to a character table's `meshes` or `textures` (one undo step) and returns its row; a name the list
+/// has already is not added again.
+#[tauri::command]
+pub fn table_add_file_name(
+    state: State<'_, AppState>,
+    table_id: u64,
+    target: Target,
+    name: String,
+) -> CommandResult<(TableState, usize)> {
+    let list = match target {
+        Target::MeshFile => "meshes",
+        Target::TextureFile => "textures",
+        _ => return Err(CommandError::new("invalid_input", "not a file list")),
+    };
+    with_edit(&state, table_id, |doc| {
+        let s = &mut doc.session;
+        let there = FileNames::new(&s.doc, s.code_page, [])
+            .find(target, &name, usize::MAX)
+            .into_iter()
+            .find(|(_, n)| n.eq_ignore_ascii_case(&name));
+        let row = match there {
+            Some((row, _)) => row,
+            None => s.add_file_name(list, &name)?,
+        };
+        Ok((state_of(s), row))
+    })
+}
+
+/// Writes the record editor's draft: every value of the row in one undo step, or none.
+#[tauri::command]
+pub fn table_set_fields(
+    state: State<'_, AppState>,
+    table_id: u64,
+    row: Path,
+    edits: Vec<FieldEdit>,
+    seen: Option<u64>,
+) -> CommandResult<TableState> {
+    set_fields(&state, table_id, &row, &edits, seen)
+}
+
+/// [`table_set_fields`] on the app state; the 3D page's drag, drawn from revision `seen` of a map tab of the world,
+/// refused once the map moved since.
+pub(crate) fn set_fields(
+    state: &AppState,
+    table_id: u64,
+    row: &[Step],
+    edits: &[FieldEdit],
+    seen: Option<u64>,
+) -> CommandResult<TableState> {
+    with_edit(state, table_id, |doc| {
+        shown_at(doc, seen)?;
+        doc.session.set_fields(row, edits)?;
+        Ok(state_of(&doc.session))
+    })
+}
+
+/// A row as it would be with a draft's values in it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftView {
+    pub row: RowView,
+    /// The values that would be refused: their place in the draft, and why.
+    pub problems: Vec<(usize, String)>,
+}
+
+/// [`table_draft`] on the app state.
+pub(crate) fn draft_labelled(
+    state: &AppState,
+    table_id: u64,
+    row: &[Step],
+    edits: &[FieldEdit],
+) -> CommandResult<DraftView> {
+    let labels = labels_read(state, table_id)?;
+    let Some((Step::Index(index), list)) = row.split_last() else {
+        return Err(CommandError::new("invalid_input", "that is not a row"));
+    };
+    with_doc(state, table_id, |doc| {
+        let (view, problems) = doc.session.with_draft(row, edits, |s| {
+            Ok::<_, CommandError>(s.view_sorted(list, *index, 1, "", &[], Some(&*labels))?)
+        });
+        let row = view?.rows.pop().ok_or_else(|| {
+            CommandError::not_found(format!("row {index} is no longer in the list"))
+        })?;
+        Ok(DraftView { row, problems })
+    })
+}
+
+/// The row at `row` with the draft's values in it (names, icon), without writing them.
+#[tauri::command]
+pub async fn table_draft(
+    app: AppHandle,
+    table_id: u64,
+    row: Path,
+    edits: Vec<FieldEdit>,
+) -> CommandResult<DraftView> {
+    crate::state::on_state(&app, move |state| {
+        draft_labelled(state, table_id, &row, &edits)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn table_batch(
+    state: State<'_, AppState>,
+    table_id: u64,
+    list: Path,
+    rows: Vec<usize>,
+    column: String,
+    op: String,
+    seen: Option<u64>,
+) -> CommandResult<EditResult> {
+    batch(&state, table_id, &list, &rows, &column, &op, seen)
+}
+
+/// [`table_batch`] on the app state; its rows shown on revision `seen` of a map tab of the world, refused once the
+/// map moved since, as its rows were resolved ([`rows_labelled`]).
+pub(crate) fn batch(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    rows: &[usize],
+    column: &str,
+    op: &str,
+    seen: Option<u64>,
+) -> CommandResult<EditResult> {
+    with_edit(state, table_id, |doc| {
+        shown_at(doc, seen)?;
+        let value = doc.session.batch(list, rows, column, op)?;
+        tracing::info!("table {}: {column} {op} on {value} rows", doc.title);
+        Ok(EditResult {
+            state: state_of(&doc.session),
+            value,
+            note: None,
+        })
+    })
+}
+
+/// A new row, or a copy of one, with the values of `edits` in it: one undo step, or nothing.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn table_insert_row(
+    state: State<'_, AppState>,
+    table_id: u64,
+    list: Path,
+    index: Option<usize>,
+    duplicate: Option<usize>,
+    edits: Vec<FieldEdit>,
+    seen: Option<u64>,
+    like: Option<u64>,
+    key: Option<String>,
+) -> CommandResult<EditResult> {
+    let at = (index, duplicate, like);
+    match key {
+        Some(key) => insert_chosen(&state, table_id, &list, at, &edits, &key),
+        None => insert_like_seen(&state, table_id, &list, at, &edits, seen),
+    }
+}
+
+/// [`table_insert_row`] of an empty row with the number or code `key` chosen in the form; without one the row gets the
+/// next free one.
+pub(crate) fn insert_chosen(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    (index, duplicate, like): (Option<usize>, Option<usize>, Option<u64>),
+    edits: &[FieldEdit],
+    key: &str,
+) -> CommandResult<EditResult> {
+    if duplicate.is_some() || !edits.is_empty() {
+        return Err(CommandError::new(
+            "invalid",
+            "a number is chosen for an empty new row only, not for a copy or one with values",
+        ));
+    }
+    with_edit(state, table_id, |doc| {
+        let value = doc.session.insert_number(list, index, like, key)?;
+        Ok(EditResult {
+            state: state_of(&doc.session),
+            value,
+            note: None,
+        })
+    })
+}
+
+/// [`table_insert_row`] on the app state. In a map of the world the row goes at the end. `seen`: [`shown_at`].
+/// `like` (a new row, not a copy): the key of a row whose kind the new one is (an NPC's group, an
+/// item's type), as `Session::insert_like` takes it.
+pub(crate) fn insert_like_seen(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    (index, duplicate, like): (Option<usize>, Option<usize>, Option<u64>),
+    edits: &[FieldEdit],
+    seen: Option<u64>,
+) -> CommandResult<EditResult> {
+    with_edit(state, table_id, |doc| {
+        shown_at(doc, seen)?;
+        let value = match (edits.is_empty(), duplicate, like) {
+            (_, None, Some(_)) => doc.session.insert_like(list, index, like, edits)?,
+            (true, ..) => doc.session.insert_row(list, index, duplicate)?,
+            (false, ..) => doc.session.insert_with(list, index, duplicate, edits)?,
+        };
+        Ok(EditResult {
+            state: state_of(&doc.session),
+            value,
+            note: doc.session.without_code(list, value),
+        })
+    })
+}
+
+/// The number, code or place a new row of the list at `list` gets when [`table_insert_row`] puts it at `index`, and the
+/// ones that may be chosen instead (session/numbers.rs). `like`: as there.
+#[tauri::command]
+pub fn table_next_number(
+    state: State<'_, AppState>,
+    table_id: u64,
+    list: Path,
+    index: Option<usize>,
+    like: Option<u64>,
+) -> CommandResult<NextNumber> {
+    with_doc(&state, table_id, |doc| {
+        Ok(doc.session.next_number(&list, index, like)?)
+    })
+}
+
+/// What "Create new Item / Skill / Monster" may make in the list at `list` (session/create.rs). `like`: an item of the
+/// type wanted.
+#[tauri::command]
+pub fn table_new_row_plan(
+    state: State<'_, AppState>,
+    table_id: u64,
+    list: Path,
+    like: Option<u64>,
+) -> CommandResult<NewRowPlan> {
+    with_doc(&state, table_id, |doc| {
+        let mut plan = doc.session.new_row_plan(&list, like)?;
+        plan.newer &= !older_items(doc);
+        plan.of = doc.session.template_table(&list, older_items(doc))?;
+        Ok(plan)
+    })
+}
+
+/// Episode 4's and 5's 81-byte items (episode_item.rs): no pets, wings or costumes.
+fn older_items(doc: &TableDoc) -> bool {
+    let format = doc.file.as_ref().map(|f| f.now(&doc.session).0);
+    matches!(format, Some(FileFormat::SData(f)) if f.ep54)
+}
+
+/// Row `row` as a template for new rows (session/template.rs): its values without its key or id.
+#[tauri::command]
+pub fn table_template(
+    state: State<'_, AppState>,
+    table_id: u64,
+    list: Path,
+    row: usize,
+) -> CommandResult<Template> {
+    with_doc(&state, table_id, |doc| {
+        Ok(doc.session.template(&list, row, older_items(doc))?)
+    })
+}
+
+/// "Create new Item / Skill / Monster": a copy of row `copy` or of `template` (or an empty row) with key `key` and name
+/// `name`, as one undo step; its place in `value`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn table_create_row(
+    state: State<'_, AppState>,
+    table_id: u64,
+    list: Path,
+    like: Option<u64>,
+    key: Option<u64>,
+    copy: Option<usize>,
+    template: Option<Template>,
+    name: String,
+) -> CommandResult<EditResult> {
+    with_edit(&state, table_id, |doc| {
+        let older = older_items(doc);
+        let value = match &template {
+            Some(t) => doc.session.create_kept(&list, like, key, t, older, &name)?,
+            None => doc.session.create_row(&list, like, key, copy, &name)?,
+        };
+        Ok(EditResult {
+            state: state_of(&doc.session),
+            value,
+            note: None,
+        })
+    })
+}
+
+#[tauri::command]
+pub fn table_remove_rows(
+    state: State<'_, AppState>,
+    table_id: u64,
+    list: Path,
+    rows: Vec<usize>,
+    seen: Option<u64>,
+) -> CommandResult<EditResult> {
+    remove_rows_seen(&state, table_id, &list, &rows, seen)
+}
+
+/// [`table_remove_rows`] on the app state; a map of the world's command names the rows' ids. `seen`: [`shown_at`]
+/// (the page's rows, whose places `rows` are).
+pub(crate) fn remove_rows_seen(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    rows: &[usize],
+    seen: Option<u64>,
+) -> CommandResult<EditResult> {
+    with_edit(state, table_id, |doc| {
+        shown_at(doc, seen)?;
+        // The window asks then what is to become of the numbers ([`crate::npc_numbers`]).
+        if let Some(why) = doc.session.npc_gap(list, rows) {
+            return Err(CommandError::new("npc_gap", why));
+        }
+        let value = doc.session.remove_rows(list, rows)?;
+        Ok(EditResult {
+            state: state_of(&doc.session),
+            value,
+            note: None,
+        })
+    })
+}
+
+#[tauri::command]
+pub fn table_undo(
+    state: State<'_, AppState>,
+    table_id: u64,
+    over: Option<String>,
+) -> CommandResult<TableState> {
+    undo_with(&state, table_id, over.as_deref())
+}
+
+#[cfg(test)]
+pub(crate) fn undo(state: &AppState, table_id: u64) -> CommandResult<TableState> {
+    undo_with(state, table_id, None)
+}
+
+/// [`table_undo`] on the app state. `over`: the token of the question the user said yes to ([`undo_group::step`]).
+pub(crate) fn undo_with(
+    state: &AppState,
+    table_id: u64,
+    over: Option<&str>,
+) -> CommandResult<TableState> {
+    if let Some(done) = undo_group::step(state, table_id, Way::Undo, over)? {
+        return Ok(done);
+    }
+    with_doc(state, table_id, |doc| match &doc.older {
+        // Undo takes a read-only document's unsaved edits back toward what is saved, and stops there.
+        Some(why) if !doc.session.dirty() => Err(CommandError::new("invalid_input", why.clone())),
+        // Tied since it was looked at: never half of it.
+        _ if doc.session.undo_group().is_some() => Err(busy()),
+        _ => {
+            doc.session.undo()?;
+            Ok(state_of(&doc.session))
+        }
+    })
+}
+
+fn busy() -> CommandError {
+    CommandError::new("conflict", "the table is being changed: press it again")
+}
+
+#[tauri::command]
+pub fn table_redo(
+    state: State<'_, AppState>,
+    table_id: u64,
+    over: Option<String>,
+) -> CommandResult<TableState> {
+    redo_with(&state, table_id, over.as_deref())
+}
+
+#[cfg(test)]
+pub(crate) fn redo(state: &AppState, table_id: u64) -> CommandResult<TableState> {
+    redo_with(state, table_id, None)
+}
+
+/// [`table_redo`] on the app state; `over` as in [`undo_with`].
+pub(crate) fn redo_with(
+    state: &AppState,
+    table_id: u64,
+    over: Option<&str>,
+) -> CommandResult<TableState> {
+    if let Some(done) = undo_group::step(state, table_id, Way::Redo, over)? {
+        return Ok(done);
+    }
+    with_doc(state, table_id, |doc| match &doc.older {
+        Some(why) => Err(CommandError::new("invalid_input", why.clone())),
+        None if doc.session.redo_group().is_some() => Err(busy()),
+        None => {
+            doc.session.redo()?;
+            Ok(state_of(&doc.session))
+        }
+    })
+}
+
+/// A page of what changed in a table since its last save: every changed value, added row and removed row.
+#[tauri::command]
+pub async fn table_changes(
+    app: AppHandle,
+    table_id: u64,
+    offset: usize,
+    limit: usize,
+) -> CommandResult<Changes> {
+    crate::state::on_state(&app, move |state| changes(state, table_id, offset, limit)).await
+}
+
+/// [`table_changes`] on the app state. A map of the world is kept with every edit: nothing in it waits for a save.
+pub(crate) fn changes(
+    state: &AppState,
+    table_id: u64,
+    offset: usize,
+    limit: usize,
+) -> CommandResult<Changes> {
+    let labels = labels_read(state, table_id)?;
+    // Compared outside the lock on the open tables: a wide table of 50,000 rows takes about 0.3 s.
+    let copy = with_doc(state, table_id, |doc| Ok(doc.session.for_changes()))?;
+    Ok(copy.changes(offset, limit, &*labels)?)
+}
+
+/// Takes back one change of the list read at revision `seen`, or all of them with no `change`, as one undo step.
+#[tauri::command]
+pub async fn table_revert(
+    app: AppHandle,
+    table_id: u64,
+    seen: u64,
+    change: Option<(ChangeKind, Path)>,
+) -> CommandResult<TableState> {
+    crate::state::on_state(&app, move |state| revert(state, table_id, seen, change)).await
+}
+
+/// [`table_revert`] on the app state.
+pub(crate) fn revert(
+    state: &AppState,
+    table_id: u64,
+    seen: u64,
+    change: Option<(ChangeKind, Path)>,
+) -> CommandResult<TableState> {
+    with_edit(state, table_id, |doc| {
+        match change {
+            Some((kind, path)) => doc.session.revert_change(seen, kind, &path)?,
+            None => doc.session.revert_all(seen)?,
+        }
+        Ok(state_of(&doc.session))
+    })
+}
+
+#[tauri::command]
+pub async fn table_validate(app: AppHandle, table_id: u64) -> CommandResult<Vec<Issue>> {
+    crate::state::on_state(&app, move |state| validate(state, table_id)).await
+}
+
+/// What is wrong with table `id`; a server map and a server data file are also checked by the server's rules.
+pub(crate) fn validate(state: &AppState, id: u64) -> CommandResult<Vec<Issue>> {
+    let (mut issues, map) = with_doc(state, id, |doc| {
+        let file = doc.file.as_ref();
+        let file = file.filter(|f| matches!(f.format, FileFormat::ServerMap));
+        let map = file.map(|f| map_of(&doc.session.doc, &f.data.opened).map(|m| (f.clone(), m)));
+        Ok((doc.session.validate(), map.transpose()?))
+    })?;
+    if let Some((file, now)) = map {
+        issues.extend(check::issues(&file.data.opened, &now)?.0);
+    }
+    issues.extend(crate::legacy::monster_ex::missing(state, id)?);
+    Ok(issues)
+}
+
+/// Validates the table, writes it in its own file format, checks that it reads back to the edited values, and puts it in
+/// its client's change list.
+#[tauri::command]
+pub async fn table_stage(app: AppHandle, table_id: u64) -> CommandResult<StageResult> {
+    crate::state::on_state(&app, move |state| stage(state, table_id)).await
+}
+
+/// [`table_stage`] on the app state.
+pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<StageResult> {
+    if let Some(staged) = crate::legacy::client_map::stage(state, table_id)? {
+        return Ok(staged);
+    }
+    if let Some(staged) = crate::legacy::tables::stage(state, table_id)? {
+        return Ok(staged);
+    }
+    if let Some(staged) = crate::legacy::changes_table::stage(state, table_id)? {
+        return Ok(staged);
+    }
+    with_doc(state, table_id, |doc| {
+        Err(CommandError::new(
+            "invalid_input",
+            match &doc.older {
+                Some(why) => why.clone(),
+                None => {
+                    "this table is a file on disk: it is saved there, not in a client".to_owned()
+                }
+            },
+        ))
+    })
+}
+
+/// `if_saved`: a document an editor only borrowed (nactDoc.ts) is given back, and kept while it holds unsaved work.
+#[tauri::command]
+pub fn table_close(
+    state: State<'_, AppState>,
+    table_id: u64,
+    if_saved: Option<bool>,
+) -> CommandResult<()> {
+    close_table(&state, table_id, if_saved == Some(true))
+}
+
+/// [`table_close`]: with `if_saved`, the check and the close of a document that is no map of the world happen under one
+/// lock of the tables, so unsaved work that arrives meanwhile is never closed away.
+pub(crate) fn close_table(state: &AppState, table_id: u64, if_saved: bool) -> CommandResult<()> {
+    if if_saved {
+        let mut tables = state.tables();
+        match tables.get(&table_id) {
+            Some(doc) if doc.session.dirty() => return Ok(()),
+            Some(_) => {
+                tables.remove(&table_id);
+                super::compare::stop(state, table_id);
+                return Ok(());
+            }
+            None => {}
+        }
+    }
+    state.tables().remove(&table_id);
+    super::compare::stop(state, table_id);
+    Ok(())
+}
+
+/// Exports rows of a list as CSV or TSV: the rows at `spans` of the view (or all the rows the grid shows for the same
+/// filter and sort, labels included in the filter), the columns in `columns` (display order; empty: all). Returns the
+/// rows written.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn table_export(
+    app: AppHandle,
+    table_id: u64,
+    list: Path,
+    filter: String,
+    sort: Vec<SortKey>,
+    file: PathBuf,
+    columns: Vec<usize>,
+    spans: Option<Vec<Span>>,
+    format: TableFormat,
+    names: Option<String>,
+) -> CommandResult<usize> {
+    crate::state::on_state(&app, move |state| {
+        crate::project::refuse_export_into(state, &file, "The export file")?;
+        let (text, rows) = export_labelled(
+            state,
+            table_id,
+            &list,
+            &filter,
+            &sort_refs(&sort),
+            &columns,
+            spans.as_deref(),
+            format,
+            names.as_deref(),
+        )?;
+        write_export(&text, &file, format)?;
+        tracing::info!("exported {rows} rows to {}", file.display());
+        Ok(rows)
+    })
+    .await
+}
+
+/// Writes an export beside `file` and renames it over it. CSV starts with a UTF-8 BOM (Excel reads the file as UTF-8
+/// only with one); TSV never does.
+fn write_export(text: &str, file: &std::path::Path, format: TableFormat) -> CommandResult<()> {
+    let bom: &[u8] = match format {
+        TableFormat::Csv => b"\xEF\xBB\xBF",
+        TableFormat::Tsv => b"",
+    };
+    let mut tmp = file.as_os_str().to_owned();
+    tmp.push(".partial");
+    let tmp = PathBuf::from(tmp);
+    // Written beside the target and renamed over it; the temporary file never outlives a failure.
+    if let Err(e) = std::fs::write(&tmp, [bom, text.as_bytes()].concat()) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(CommandError::new("io", format!("{}: {e}", tmp.display())));
+    }
+    if let Err(e) = std::fs::rename(&tmp, file) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(CommandError::new("io", format!("{}: {e}", file.display())));
+    }
+    Ok(())
+}
+
+/// Larger import files are refused before they are read.
+const MAX_IMPORT: u64 = 64 * 1024 * 1024;
+
+/// How a CSV or TSV file is read; a language file has no choices.
+pub(crate) struct ImportChoices {
+    pub format: Option<TableFormat>,
+    pub header: Option<bool>,
+    pub mapping: Option<Vec<Option<String>>>,
+    /// Lines whose key the table does not have become new rows.
+    pub add: bool,
+}
+
+enum ImportFile {
+    Rows(String, TableFormat),
+    /// An Episode 8 language file: its name and its bytes.
+    Texts(String, Vec<u8>),
+}
+
+/// An import file: an `.SData` is a language file. Any other is text (UTF-8 only, [`utf8_text`]) in `format`, else CSV
+/// for a `.csv` file and TSV for the rest.
+fn read_import(file: &std::path::Path, format: Option<TableFormat>) -> CommandResult<ImportFile> {
+    let io = |e: std::io::Error| CommandError::new("io", format!("{}: {e}", file.display()));
+    if std::fs::metadata(file).map_err(io)?.len() > MAX_IMPORT {
+        return Err(CommandError::new(
+            "invalid_input",
+            format!("{} is larger than 64 MiB", file.display()),
+        ));
+    }
+    let bytes = std::fs::read(file).map_err(io)?;
+    let is = |ext: &str| {
+        file.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+    };
+    if is("sdata") {
+        return Ok(ImportFile::Texts(name_of(file), bytes));
+    }
+    let text = utf8_text(&bytes)
+        .map_err(|why| CommandError::new("invalid_input", format!("{}: {why}", file.display())))?;
+    let format = format.unwrap_or(if is("csv") {
+        TableFormat::Csv
+    } else {
+        TableFormat::Tsv
+    });
+    Ok(ImportFile::Rows(text.to_owned(), format))
+}
+
+/// What importing `file` into the list would change ([`Session::import_plan`], [`Session::texts_plan`]); changes nothing.
+pub(crate) fn import_plan(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    file: &std::path::Path,
+    choices: &ImportChoices,
+) -> CommandResult<ImportPlan> {
+    let read = read_import(file, choices.format)?;
+    let (header, mapping) = (choices.header, choices.mapping.as_deref());
+    with_doc(state, table_id, |doc| {
+        let (name, bytes) = match &read {
+            ImportFile::Rows(text, format) => {
+                let session = &mut doc.session;
+                if !choices.add {
+                    return Ok(session.import_plan(list, text, *format, header, mapping)?);
+                }
+                let plan = session.import_plan_adding(list, text, *format, header, mapping)?;
+                return Ok(plan);
+            }
+            ImportFile::Texts(name, bytes) => (name, bytes),
+        };
+        let plan = doc.session.texts_plan(list, name, bytes)?;
+        // The save would refuse the names, and every later edit with them.
+        match &doc.file {
+            Some(f) if matches!(f.format, FileFormat::Ep8(_)) && f.texts.is_none() => {
+                Err(CommandError::new(
+                    "invalid_input",
+                    format!(
+                        "{} was opened without a text file, so it cannot hold names. Put it and {name} in a folder of \
+                         their own and open {name}",
+                        doc.title
+                    ),
+                ))
+            }
+            _ => Ok(plan),
+        }
+    })
+}
+
+/// Imports `file` as [`import_plan`] planned it.
+pub(crate) fn import(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    file: &std::path::Path,
+    choices: &ImportChoices,
+    token: &str,
+) -> CommandResult<EditResult> {
+    let read = read_import(file, choices.format)?;
+    let (header, mapping) = (choices.header, choices.mapping.as_deref());
+    with_edit(state, table_id, |doc| {
+        let value = match &read {
+            ImportFile::Rows(text, format) if choices.add => doc
+                .session
+                .import_previewed_adding(list, text, *format, header, mapping, token),
+            ImportFile::Rows(text, format) => doc
+                .session
+                .import_previewed(list, text, *format, header, mapping, token),
+            ImportFile::Texts(name, bytes) => doc.session.texts_previewed(list, name, bytes, token),
+        }?;
+        tracing::info!("imported {value} changed cells from {}", file.display());
+        Ok(EditResult {
+            state: state_of(&doc.session),
+            value,
+            note: None,
+        })
+    })
+}
+
+/// [`import_plan`], for the Import dialog.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn table_import_plan(
+    app: AppHandle,
+    table_id: u64,
+    list: Path,
+    file: PathBuf,
+    format: Option<TableFormat>,
+    header: Option<bool>,
+    mapping: Option<Vec<Option<String>>>,
+    add: bool,
+) -> CommandResult<ImportPlan> {
+    crate::state::on_state(&app, move |state| {
+        let choices = ImportChoices {
+            format,
+            header,
+            mapping,
+            add,
+        };
+        import_plan(state, table_id, &list, &file, &choices)
+    })
+    .await
+}
+
+/// Imports `file` into the list as [`table_import_plan`] planned it: all or nothing, one undo step; refused unless
+/// `token` (the plan's) still names the table's revision and the file's content. `value` is the number of cells changed.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn table_import(
+    app: AppHandle,
+    table_id: u64,
+    list: Path,
+    file: PathBuf,
+    format: Option<TableFormat>,
+    header: Option<bool>,
+    mapping: Option<Vec<Option<String>>>,
+    add: bool,
+    token: String,
+) -> CommandResult<EditResult> {
+    crate::state::on_state(&app, move |state| {
+        let choices = ImportChoices {
+            format,
+            header,
+            mapping,
+            add,
+        };
+        import(state, table_id, &list, &file, &choices, &token)
+    })
+    .await
+}
+
+/// Sets the code page of `[ubyte]` text for this project and every open table but those with edits typed in their own.
+#[tauri::command]
+pub fn table_set_code_page(
+    state: State<'_, AppState>,
+    label: String,
+) -> CommandResult<ProjectPage> {
+    set_code_page(&state, &label)
+}
+
+/// [`table_set_code_page`] on the app state.
+pub(crate) fn set_code_page(state: &AppState, label: &str) -> CommandResult<ProjectPage> {
+    let page = CodePage::from_label(label)?;
+    {
+        let mut guard = state
+            .project
+            .write()
+            .map_err(|_| CommandError::new("internal", "project lock poisoned"))?;
+        if let Some(project) = guard.as_mut() {
+            project.manifest.text_code_page = Some(page.label().to_owned());
+            project.manifest.modified_ms = crate::project::now_ms();
+            project.save()?;
+        }
+    }
+    Ok(set_project_page(state, page))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn csv_export_files_start_with_a_utf8_bom_and_tsv_files_do_not() {
+        let dir = std::env::temp_dir().join(format!("studio-export-bom-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        write_export("#,name\r\n0,é\r\n", &dir.join("a.csv"), TableFormat::Csv).unwrap();
+        write_export("#\tname\r\n0\té\r\n", &dir.join("a.tsv"), TableFormat::Tsv).unwrap();
+        assert_eq!(
+            &std::fs::read(dir.join("a.csv")).unwrap()[..3],
+            b"\xEF\xBB\xBF"
+        );
+        assert_ne!(
+            &std::fs::read(dir.join("a.tsv")).unwrap()[..3],
+            b"\xEF\xBB\xBF"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

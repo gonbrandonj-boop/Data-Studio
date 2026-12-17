@@ -1,0 +1,16 @@
+{
+  "title": "fixture",
+  "nodes": [
+    {
+      "count": 7, "name": "first", "weight": 1.5, "big": 18446744073709551615, "flag": true,
+      "bytes": [1, 2, 3], "words": [-1, 2, -3, 4], "pairs": [{"a": 1, "b": 2}, {"a": 65535, "b": 255}],
+      "boxes": [{"min": {"x": -1.0, "y": 2.0}, "max": {"x": 3.25, "y": -4.5}, "tag": [9, 8, 7]}],
+      "leaves": [{"id": 1, "label": "a"}, {"id": 2, "label": ""}, {"id": 0}],
+      "texts": ["x", "", "zzé"], "child": {"id": 99, "label": "kid"},
+      "area": {"min": {"x": 0.0, "y": 0.0}, "max": {"x": 1.0, "y": 1.0}, "tag": [1, 2, 3]},
+      "empty": []
+    },
+    { "name": "second", "leaves": [], "texts": [] },
+    { "count": 0, "weight": 0.0, "name": "third", "words": [7] }
+  ]
+}

@@ -1,0 +1,127 @@
+// What a context menu offers. Pure: imports types only. Actions that identity or the table's state forbid are not
+// offered as disabled items: they are listed in `absent`, each once, with the first reason that applies.
+
+import type { Identity } from "../../lib/api";
+
+export type MenuTarget = "cell" | "row" | "column" | "range";
+export type MenuAction =
+  | "edit" | "pick" | "open" | "copy" | "cut" | "paste" | "clear" | "copyRecords" | "pasteRecords" | "pasteNew" | "insertAbove" | "insertBelow" | "duplicate"
+  | "deleteRows" | "erase" | "selectRow" | "sortAsc" | "sortDesc" | "clearSort" | "filter" | "hide" | "pin" | "unpin" | "fit"
+  | "fitAll" | "batch" | "inspect" | "model" | "editor" | "compare" | "category" | "materials" | "dbDroppers" | "dbDrops" | "rowFiles" | "glbExport" | "glbReplace";
+export type MenuItem = { action: MenuAction; label: string; shortcut?: string };
+export type MenuContext = {
+  editable: boolean;
+  readOnlyReason: string;
+  growable: boolean;
+  identity: Identity["by"] | null;
+  identityReason: string | null;
+  cellEditable: boolean;
+  drill: boolean;
+  pinned: boolean;
+  sorted: boolean;
+  canRemove: boolean;
+  removeReason: string;
+  oneRow: boolean;
+  /** The record panel exists here (not in the map inspector's embedded table): Inspect is offered. */
+  record: boolean;
+  /** What F4 picks in the clicked column: an icon, a referenced row, or nothing. */
+  pick: "icon" | "ref" | null;
+  /** The list is the items, monsters or NPCs: Open model is offered; rows without a model answer with the reason. */
+  model: boolean;
+  /** The list has the record editor: Open editor is offered, on a range only when it is in one row. */
+  editor?: boolean;
+  /** The list is items: how many rows are selected, to compare them or put them in a category. */
+  items?: number;
+  /** The items have an enchant material and a description. */
+  materials?: boolean;
+  /** What the row has in the old server's database (`CLIENT_LINKS`). */
+  links?: MenuAction[];
+  /** A client's .MLT or .ITM, whose rows' files are renamed with them. */
+  rowFiles?: boolean;
+  /** A row of a client's own model lists: to a .glb and back. */
+  glb?: boolean;
+};
+/** What a client's row has in the old server's database. */
+export const CLIENT_LINKS: Record<string, MenuAction[]> = { Item: ["dbDroppers"], Monster: ["dbDrops"] };
+const LINKS: MenuAction[] = ["dbDroppers", "dbDrops"];
+
+const LABELS: Record<MenuAction, [string, string?]> = {
+  edit: ["Edit", "F2"], pick: ["Pick…", "F4"], open: ["Open"], copy: ["Copy", "Ctrl+C"], cut: ["Cut", "Ctrl+X"], paste: ["Paste", "Ctrl+V"],
+  clear: ["Clear", "Backspace"], copyRecords: ["Copy records"], pasteRecords: ["Paste records over"], pasteNew: ["Paste as new rows", "Ctrl+Shift+V"], insertAbove: ["Insert above"], insertBelow: ["Insert below", "Insert"],
+  duplicate: ["Duplicate row"], deleteRows: ["Delete rows", "Delete"], erase: ["Erase rows", "Shift+Delete"], selectRow: ["Select row", "Shift+Space"],
+  sortAsc: ["Sort ascending"], sortDesc: ["Sort descending"], clearSort: ["Clear sort"], filter: ["Filter…"],
+  hide: ["Hide column"], pin: ["Pin column"], unpin: ["Unpin column"], fit: ["Fit to content"],
+  fitAll: ["Fit all columns"], batch: ["Batch edit…"], inspect: ["Inspect", "Alt+Enter"], model: ["Open model", "F6"], editor: ["Open editor", "Double-click"],
+  compare: ["Compare items…"], category: ["Add to category…"], materials: ["Enchant material names in descriptions…"], dbDroppers: ["Monsters that drop it…"], dbDrops: ["Drops…"], rowFiles: ["Rename the row's files…"], glbExport: ["Export as GLB…"], glbReplace: ["Replace from GLB…"],
+};
+
+const ORDER: Record<MenuTarget, MenuAction[]> = {
+  cell: ["editor", "edit", "pick", "copy", "cut", "paste", "clear", "copyRecords", "compare", "materials", "category", "inspect", "model", "rowFiles", "glbExport", "glbReplace", ...LINKS],
+  row: ["editor", "selectRow", "copyRecords", "pasteRecords", "pasteNew", "insertAbove", "insertBelow", "duplicate", "deleteRows", "erase", "compare", "materials", "category", "inspect", "model", "rowFiles", "glbExport", "glbReplace", ...LINKS],
+  column: ["sortAsc", "sortDesc", "clearSort", "filter", "hide", "pin", "fit", "fitAll"],
+  range: ["editor", "copy", "cut", "paste", "clear", "copyRecords", "compare", "materials", "category", "batch", "deleteRows", "erase"],
+};
+
+/** The most columns Compare items has (compareRows.ts, its own chunk). */
+export const MOST_COMPARED = 6;
+/** The most single items of a category (own_names.rs `MAX_ITEMS`). */
+const MOST_KEPT = 2000;
+const FIXED = "This list has a fixed length";
+
+/** The reason when the list's rows never change. */
+const lockedReason = (c: Pick<MenuContext, "identity" | "identityReason">) => (c.identity === "locked" || c.identity === "shownOnly" ? (c.identityReason ?? "") : null);
+
+/** Why rows cannot be added here (read-only, locked identity, fixed length), or null: shared by the menus and Ins. */
+export function growReason(c: Pick<MenuContext, "editable" | "readOnlyReason" | "identity" | "identityReason" | "growable">): string | null {
+  return (c.editable ? null : c.readOnlyReason) ?? lockedReason(c) ?? (c.growable ? null : FIXED);
+}
+
+/** Why `a` is not available, or null when it is. */
+function whyNot(a: MenuAction, c: MenuContext): string | null {
+  const ro = c.editable ? null : c.readOnlyReason;
+  const locked = lockedReason(c);
+  const byPosition = c.identity === "position" || c.identity === "idIsPosition" ? (c.identityReason ?? "") : null;
+  switch (a) {
+    case "edit":
+      return ro ?? (c.cellEditable ? null : "This column cannot be edited here");
+    case "pick":
+      return ro ?? (c.cellEditable || c.drill ? null : "This column cannot be edited here"); // a skill group's levels cell answers "open the levels"
+    case "cut": case "paste": case "pasteRecords": case "clear": case "batch": case "materials": case "erase": case "rowFiles": case "glbReplace":
+      return ro;
+    case "compare":
+      return c.items! < 2 ? "Select two or more rows first" : c.items! > MOST_COMPARED ? `${MOST_COMPARED} items at most: select fewer rows` : null;
+    case "category":
+      return c.items! > MOST_KEPT ? `${MOST_KEPT} items at most: put whole types in the category instead` : null;
+    case "pasteNew":
+      return growReason(c);
+    case "insertAbove": case "insertBelow":
+      return ro ?? locked ?? byPosition ?? (c.growable ? null : FIXED);
+    case "duplicate":
+      return growReason(c) ?? (c.oneRow ? null : "Duplicate needs one selected row");
+    case "deleteRows":
+      return ro ?? locked ?? (c.canRemove ? null : c.removeReason);
+    default:
+      return null;
+  }
+}
+
+export function menuFor(target: MenuTarget, c: MenuContext): { items: MenuItem[]; absent: { label: string; reason: string }[] } {
+  const items: MenuItem[] = [];
+  const absent: { label: string; reason: string }[] = [];
+  for (let action of ORDER[target]) {
+    if (LINKS.includes(action) && !c.links?.includes(action)) continue;
+    if ((action === "clearSort" && !c.sorted) || (action === "inspect" && !c.record) || (action === "model" && !c.model) || ((action === "compare" || action === "category") && c.items === undefined) || (action === "materials" && !c.materials) || (action === "rowFiles" && !(c.rowFiles && c.oneRow)) || (action.startsWith("glb") && !(c.glb && c.oneRow)) || (action === "editor" && !(c.editor && (target !== "range" || c.oneRow))) || (action === "pick" && c.pick === null)) continue;
+    if (action === "edit" && c.drill) action = "open"; // opening a list cell is not an edit
+    if (action === "pin" && c.pinned) action = "unpin";
+    const [label, shortcut] = action === "pick" ? [c.pick === "ref" ? "Pick by name…" : "Pick icon…", "F4"] : LABELS[action];
+    const reason = whyNot(action, c);
+    if (reason === null) items.push(shortcut ? { action, label, shortcut } : { action, label });
+    else absent.push({ label, reason });
+  }
+  return { items, absent };
+}
+
+/** Why selected rows cannot be removed (fixed length, rows not at the end, or not whole rows): the menu's and Del's one text. */
+export function removeReason(growable: boolean, identity: Identity["by"] | null, identityReason: string | null): string {
+  return !growable ? FIXED : identity === "position" || identity === "idIsPosition" ? (identityReason ?? "") : "Select rows, not columns";
+}

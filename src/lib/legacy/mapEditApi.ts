@@ -1,0 +1,226 @@
+// An old client's .wld and TacticsZone.zon edited: the tab keeps its edits as a list, and each call
+// applies them to the file as it is now (src-tauri legacy/map_edit.rs). Undo drops the last edit.
+
+import { invoke } from "@tauri-apps/api/core";
+import type { ClientChanges } from "./editApi";
+import type { ClientRow, FolderNode } from "./openApi";
+
+/** `held`: what the edit's row or name held when it was first read, filled by that reading; the edit applies only
+ * where its row still holds it. */
+export type MapOp =
+  /** `also`: more values of the same row, set with it as one edit (a move or a turn in 3D). */
+  | { op: "set"; list: string; row: number; column: string; value: string; also?: { column: string; value: string }[]; held?: string }
+  | { op: "rename"; names: string; at: number; name: string; held?: string }
+  | { op: "add"; list: string; name: string; like: number | null; held?: string }
+  | { op: "delete"; list: string; at: number; held?: string }
+  | { op: "heights"; path: string; sha256: string | null };
+
+/** An edit not applied to the file as it is now, as its row no longer holds what it held; the words say which and
+ * why. */
+export interface MapRefused {
+  op: MapOp;
+  why: string;
+}
+
+interface MapColumn {
+  key: string;
+  label: string;
+  kind: "u8" | "u16" | "u32" | "i32" | "f32" | "text" | "tail";
+  /** False: the client's source does not say what it is; it is shown as a number. */
+  known: boolean;
+}
+
+interface MapList {
+  key: string;
+  label: string;
+  columns: MapColumn[];
+  count: number;
+  /** The name list its File column counts in. */
+  names: string | null;
+  /** A file can be added to it, or taken out with its places. */
+  files: boolean;
+}
+
+interface MapNames {
+  key: string;
+  label: string;
+  /** The client's folder it reads the names from, when it reads them as files. */
+  folder: string | null;
+  names: string[];
+}
+
+export interface MapEdit {
+  title: string;
+  seen: string;
+  /** The SHA-256 of the file the edits began on. */
+  base: string;
+  ops: MapOp[];
+  changed: boolean;
+  notes: string[];
+  /** The edits a reading of the file as it is now did not apply (absent when none). */
+  refused?: MapRefused[];
+  codePage: string;
+  lists: MapList[];
+  names: MapNames[];
+  side: number | null;
+  rows: string[][];
+}
+
+interface MapSaved {
+  message: string;
+  changes: ClientChanges | null;
+}
+
+/** Every call names the tab's file (`name`, as its first reading had it) beside its place `entry`; one
+ *  whose place holds another file now is refused (a conflict: the tab keeps its edits), never applied there. */
+export const mapEditApi = {
+  edit: (archiveId: number, entry: number, name: string | null, base: string | null, ops: MapOp[], list: string | null) =>
+    invoke<MapEdit>("legacy_map_edit", { archiveId, entry, name, base, ops, list }),
+  /** To the client's change list when `target` is null, else as a new file. */
+  save: (archiveId: number, entry: number, name: string, seen: string, base: string, ops: MapOp[], target: string | null) =>
+    invoke<MapSaved>("legacy_map_save", { archiveId, entry, name, seen, base, ops, target }),
+  heightsOut: (archiveId: number, entry: number, name: string, base: string, ops: MapOp[], target: string) =>
+    invoke<string>("legacy_map_heights_out", { archiveId, entry, name, base, ops, target }),
+};
+
+/** What a tab keeps of its edits, as the last answer left them: the file they began on, the client's index as read,
+ * the edits, and the list shown; `refused`, the edits kept listed that were not applied. */
+export interface MapDraft {
+  base: string | null;
+  /** The file the edits are for, by its name in the client, as their first reading had it. */
+  name?: string;
+  seen: string | null;
+  ops: MapOp[];
+  list: string | null;
+  refused?: MapRefused[];
+}
+
+export const NO_DRAFT: MapDraft = { base: null, seen: null, ops: [], list: null };
+
+/** How a tab with edits kept is marked (the Edit view's and the 3D view's). */
+export const UNSAVED = "edits that are not saved";
+
+/** How the tab keeping `d` is marked: an edit kept listed but not applied is not saved either. */
+export const markOf = (d: MapDraft) => (d.ops.length || d.refused?.length ? UNSAVED : null);
+
+/** How a view names its lists (and name lists) and their columns, by their keys. */
+interface MapLabels {
+  list: (key: string) => string;
+  column: (list: string, key: string) => string;
+}
+
+/** The labels of the view `v`; the keys themselves where it has none. */
+export const labelsOf = (v: MapEdit | null): MapLabels => ({
+  list: (k) => v?.lists.find((l) => l.key === k)?.label ?? v?.names.find((n) => n.key === k)?.label ?? k,
+  column: (l, c) => v?.lists.find((x) => x.key === l)?.columns.find((x) => x.key === c)?.label ?? c,
+});
+
+/** What `op` writes where, in words to type it again from, as the Rust side words a refused edit:
+ * `Row 1 of Buildings: X "7.25"`. */
+export function opWords(op: MapOp, labels: MapLabels = labelsOf(null)): string {
+  switch (op.op) {
+    case "set": {
+      const values = [{ column: op.column, value: op.value }, ...(op.also ?? [])];
+      return `Row ${op.row} of ${labels.list(op.list)}: ${values.map((v) => `${labels.column(op.list, v.column)} "${v.value}"`).join(", ")}`;
+    }
+    case "rename":
+      return `Name ${op.at} of ${labels.list(op.names)}: renamed "${op.name}"`;
+    case "add":
+      return `${labels.list(op.list)}: "${op.name}" added${op.like === null ? "" : ` where row ${op.like} is`}`;
+    case "delete":
+      return `File ${op.at} of ${labels.list(op.list)}: taken out`;
+    case "heights":
+      return `Heights from ${op.path}`;
+  }
+}
+
+/** Whether a call was refused because the file changed since the edits began (`conflict`). */
+export const isConflict = (e: unknown) => typeof e === "object" && e !== null && (e as { code?: unknown }).code === "conflict";
+
+/** `d` with the base `base` when it has none: an edit made on a view goes with the reading the view shows,
+ * so it is never tied to whatever row the file has there by then. */
+export const onBase = (d: MapDraft, base: string | null): MapDraft => (d.base ? d : { ...d, base });
+
+/** What the tab keeps once `v` answers `want`: the edits as applied, and every edit refused before or now kept listed. */
+export function keptAfter(want: MapDraft, v: MapEdit): MapDraft {
+  const refused = [...(want.refused ?? []), ...(v.refused ?? [])];
+  const name = want.name ?? v.title; // pinned by the first reading, as `base` is
+  return { ...want, base: v.base, ...(name && { name }), seen: v.seen, ops: v.ops, ...(refused.length ? { refused } : {}) };
+}
+
+const turns = new Map<string, Promise<unknown>>();
+
+/** Runs `job` once every job asked before it for the tab `key` has ended, one asked by a view of the tab
+ * that closed meanwhile too: a tab's edits reach the file one at a time, in the order they were made. */
+export function inTurn<T>(key: string, job: () => Promise<T>): Promise<T> {
+  const run = (turns.get(key) ?? Promise.resolve()).then(job);
+  const ended = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  turns.set(key, ended);
+  void ended.then(() => turns.get(key) === ended && turns.delete(key));
+  return run;
+}
+
+/** In turn: `next` of what the tab `key` keeps, applied by `call` and kept once applied. A refused edit leaves what is
+ * kept as it was, and its words in the error. An edit refused because the file changed under it (by
+ * this tab's own save too) is kept listed in `refused`, with what was typed (in `labels`) and why. */
+export function editInTurn(
+  key: string,
+  kept: { get: () => MapDraft; set: (d: MapDraft) => void },
+  next: (d: MapDraft) => MapDraft,
+  call: (d: MapDraft) => Promise<MapEdit>,
+  labels?: MapLabels,
+): Promise<[MapEdit, MapDraft]> {
+  return inTurn(key, async () => {
+    const before = kept.get();
+    const want = next(before);
+    const v = await call(want).catch((e: unknown) => {
+      const added = isConflict(e) ? want.ops.filter((o) => !before.ops.includes(o)) : [];
+      const why = (e as { message?: unknown }).message;
+      const listed = added.map((op) => ({ op, why: `${opWords(op, labels)}. Not applied: ${typeof why === "string" ? why : String(e)}` }));
+      if (listed.length) kept.set({ ...before, refused: [...(before.refused ?? []), ...listed] });
+      throw e;
+    });
+    const now = keptAfter(want, v);
+    kept.set(now);
+    return [v, now];
+  });
+}
+
+/** The path of folder `at` below the client's root, its names joined by `\`. */
+function below(nodes: FolderNode[], at: number): string {
+  const names: string[] = [];
+  for (let n: number | null = at; n !== null && nodes[n]?.parent !== null && nodes[n]; n = nodes[n]!.parent) names.unshift(nodes[n]!.name);
+  return names.join("\\");
+}
+
+/** The folder of `nodes` whose path below the client's root is `path` (any case), as `OriginalAssetPath` joins it. */
+export function folderOf(nodes: FolderNode[], path: string): number | null {
+  const want = path.toLowerCase();
+  const at = nodes.findIndex((_, i) => below(nodes, i).toLowerCase() === want);
+  return at < 0 ? null : at;
+}
+
+/** Folder `at` and every folder below it, each with its path below `at` (`""` for `at`): a name may hold folders. */
+export function foldersUnder(nodes: FolderNode[], at: number): { index: number; path: string }[] {
+  const out = [{ index: at, path: "" }];
+  for (let i = 0; i < out.length; i++)
+    nodes.forEach((n, k) => n.parent === out[i]!.index && out.push({ index: k, path: out[i]!.path ? `${out[i]!.path}\\${n.name}` : n.name }));
+  return out;
+}
+
+/** The entry `folder\name` names: its folder (with any folders the name holds), then its file, any case. */
+export async function entryNamed(
+  load: { tree: () => Promise<FolderNode[]>; folder: (folder: number) => Promise<ClientRow[]> },
+  folder: string,
+  name: string,
+): Promise<ClientRow | null> {
+  const full = `${folder}\\${name}`.replace(/\//g, "\\");
+  const cut = full.lastIndexOf("\\");
+  const at = folderOf(await load.tree(), full.slice(0, cut));
+  if (at === null) return null;
+  const file = full.slice(cut + 1).toLowerCase();
+  return (await load.folder(at)).find((r) => r.name.toLowerCase() === file) ?? null;
+}

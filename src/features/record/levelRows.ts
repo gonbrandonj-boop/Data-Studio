@@ -1,0 +1,54 @@
+// The levels of a skill beside each other (SkillLevels.tsx): one row per value of the level's form, one column per
+// level. Pure: no React.
+
+import type { GridView } from "../../lib/api";
+import { fieldMatches, type Field, type Group } from "./form.ts";
+
+/** A value of a level: its field, found from the level. */
+interface LevelRow {
+  group: string;
+  /** What its group says of all its values. */
+  note?: string;
+  field: Field;
+}
+
+/** The rows of the level's form `groups` that the list has a column for and the search finds. */
+export function levelRows(groups: Group[], view: GridView, query: string): LevelRow[] {
+  const has = new Set(view.columns.map((c) => c.key));
+  const here = (f: Field) => f.control !== "list" && f.at.some((p) => Array.isArray(p) && has.has(String(p[0])));
+  return groups.flatMap((g) => g.fields.filter((f) => here(f) && (!query || fieldMatches(f, query))).map((field) => ({ group: g.name, note: g.note, field })));
+}
+
+/** A cell as a spreadsheet writes one that holds a tab, a line break or a quote: in quotes, each quote in it twice. */
+const QUOTED = /"((?:[^"]|"")*)"(?=\t|\r?\n|$)/y;
+
+/** The cells of copied text, by line. */
+function cellsOf(text: string): string[][] {
+  const lines: string[][] = [[]];
+  for (let at = 0; ; ) {
+    QUOTED.lastIndex = at;
+    const quoted = QUOTED.exec(text);
+    // Words someone put in quotes are the words, quotes and all.
+    const own = quoted && /[\t\n]|""/.test(quoted[1]!) ? quoted : null;
+    const end = own ? at + own[0].length : at + text.slice(at).search(/\t|\r?\n|$/);
+    lines.at(-1)!.push(own ? own[1]!.replaceAll('""', '"') : text.slice(at, end));
+    if (end === text.length) return lines;
+    if (text[end] !== "\t") lines.push([]);
+    at = end + (text[end] === "\r" ? 2 : 1);
+  }
+}
+
+/** `text` with the line breaks that `stored` has: a text area and a spreadsheet give \n alone. */
+export const withBreaks = (stored: string, text: string): string => (stored.includes("\r\n") ? text.replace(/\r?\n/g, "\r\n") : text);
+
+/** What cells copied from a spreadsheet put where, from the cell `at` right over the levels and down over the rows, and
+ *  how many are `left` past the last; null for what the box takes itself: a single value, or in a box of `lines` some lines. */
+export function pasted(text: string, at: { row: number; level: number }, size: { rows: number; levels: number }, lines = false): { cells: { row: number; level: number; text: string }[]; left: number } | null {
+  const whole = text.replace(/\r?\n$/, "");
+  const copied = cellsOf(whole);
+  if (copied.length === 1 && copied[0]!.length === 1 && copied[0]![0] === whole) return null;
+  if (lines && copied.length > 1 && copied.every((line) => line.length === 1)) return null;
+  const all = copied.flatMap((line, down) => line.map((text, right) => ({ row: at.row + down, level: at.level + right, text })));
+  const cells = all.filter((c) => c.row < size.rows && c.level < size.levels);
+  return { cells, left: all.length - cells.length };
+}

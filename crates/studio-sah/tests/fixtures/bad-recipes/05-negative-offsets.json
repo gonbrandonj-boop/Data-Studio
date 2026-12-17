@@ -1,0 +1,1 @@
+{"layout": {"format": "generic", "mode": "gcm", "key_bits": 256, "header": {"len": -1}, "iv": {"source": "header", "len": 12, "offset": -16}}}

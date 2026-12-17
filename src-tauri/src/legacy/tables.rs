@@ -1,0 +1,692 @@
+//! An old client's tables, and Episode 8's two sets of them. The game's own are
+//! `BinarySData`'s `DB*` files with their text files beside them, one per language; the older `.SData` files are "also
+//! shipped" and stay editable; the quests the game opens are `Npc\`'s. A quest set whose text files do not all fit it
+//! is damaged: the game refuses to start with such a pair in `Npc\`, so it opens read only ([`DAMAGED`]).
+//!
+//! A table read with its text file is saved as one change of the client's list: a Replace of each file that
+//! changed, staged together ([`stage_files`]), and Undo takes them back together.
+//! Both files are checked against what the table was read from ([`pair_sha`]), and a refused save stages nothing. A save
+//! that adds or removes rows writes them into the other languages' text files in the same change
+//! ([`other_languages`]): a new row gets the saved language's texts there, and the rows each language had keep its own.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use serde::Serialize;
+use studio_formats::archive::extract::write_atomically;
+use studio_formats::crypto::sha256;
+use studio_formats::file_name::fold;
+use studio_formats::sdata::ep8_file::Ep8Format;
+use studio_formats::sdata::file;
+use studio_formats::tables::legacy_layout::{self, LAYOUT};
+use studio_formats::tables::{Issue, LayoutStore, TableDocument};
+use studio_formats::tables::{legacy_lists, raw_file};
+use tauri::AppHandle;
+
+use super::changes::{self, Change, ChangeList, ClientChanges, Imported, Which};
+use super::hold::part_of;
+use super::route::{self, Pair};
+use crate::commands::tables::{StageResult, code_page, state_of, with_doc};
+use crate::error::{CommandError, CommandResult};
+use crate::state::{AppState, OpenArchive, TableDoc};
+
+/// Why a damaged quest set opens read only. The game opens `Npc\`'s pair and never `BinarySData`'s.
+pub(crate) const DAMAGED: &str = "These quests' text files do not all fit them: at least one NpcQuestTrans file holds \
+     another number of rows than the NpcQuest.SData beside it. The game refuses to start when the pair in Npc\\ does \
+     not fit; it never reads the older pair in BinarySData. They open read only, with the texts of the file they were \
+     opened by, or of the first language that fits when that one does not; the client's tables page names each \
+     language that does not fit";
+
+/// What a quest save refused for a text file of another language that would not fit them after it says: `{}` is the
+/// file. A save writes every language's rows ([`Ep8Format::other_language`]), so this is the last check before staging.
+const OTHER_LANGUAGE: &str = "would not fit these quests after this save: every language's NpcQuestTrans file repeats \
+     their NPCs and quests, and the game refuses to start when one holds another number of them";
+
+/// The SHA-256 a table read with its texts is saved against: of both files' SHA-256s, so a change to either refuses it.
+pub(crate) fn pair_sha(data: &[u8], texts: &[u8]) -> [u8; 32] {
+    sha256(&[sha256(data), sha256(texts)].concat())
+}
+
+/// Of each text file of the quests `pair` after the one it opens with, whether it fits their data file `data`: its
+/// bytes, or why not. Each file is read by `bytes_of`.
+pub(super) fn others_fit(
+    pair: &Pair,
+    data: &[u8],
+    store: &LayoutStore,
+    bytes_of: &dyn Fn(usize) -> CommandResult<Vec<u8>>,
+) -> CommandResult<Vec<Result<Vec<u8>, String>>> {
+    let fits = |&at: &usize| {
+        let texts = bytes_of(at)?;
+        let fits = pair.format.quest_texts_fit(data, &texts, LAYOUT, store);
+        Ok(fits.map(|()| texts).map_err(|e| e.to_string()))
+    };
+    pair.texts.iter().skip(1).map(fits).collect()
+}
+
+/// Of each of `texts`, the table `data` makes with it or why it makes none, read side by side.
+fn fit_all(
+    format: Ep8Format,
+    data: &[u8],
+    texts: &[impl AsRef<[u8]> + Sync],
+    store: &LayoutStore,
+) -> Vec<Result<Vec<u8>, String>> {
+    std::thread::scope(|s| {
+        let reads: Vec<_> = (texts.iter())
+            .map(|t| s.spawn(move || format.open(data, Some(t.as_ref()), LAYOUT, store)))
+            .collect();
+        (reads.into_iter())
+            .map(|r| match r.join() {
+                Ok(read) => read.map_err(|e| e.to_string()),
+                Err(_) => Err("reading it failed".to_owned()),
+            })
+            .collect()
+    })
+}
+
+/// Refused, by name, when the list `list` of the client `archive` (open as `id`) would leave an Episode 8
+/// table with a text file that does not fit it, the same check as staging's ([`fit_all`]): of quests, the game refuses to
+/// start. Checked language by language, so a text file the client holds not
+/// fitting already is left to be mended file by file, and every other must still fit. Run while the list is held,
+/// before the save writes anything.
+pub(crate) fn fit_after_save(
+    state: &AppState,
+    id: u64,
+    archive: &OpenArchive,
+    list: &ChangeList,
+) -> CommandResult<()> {
+    let (pack, page) = (&archive.pack, code_page(state));
+    let mut checked: Vec<usize> = Vec::new();
+    let replaced = || {
+        (list.changes.iter().filter(|s| s.lost.is_none())).filter_map(|s| match &s.change {
+            Change::Replace { entry, .. } => Some(*entry),
+            _ => None,
+        })
+    };
+    for entry in replaced() {
+        let name = pack.display_name(entry);
+        if checked.contains(&entry) || Ep8Format::of_name(file_name(&name), page).is_none() {
+            continue;
+        }
+        // A file the studio cannot pair never opened as a table, so no save of it made a set.
+        let Ok(Some(pair)) = route::pair_of(pack, entry, page) else {
+            continue;
+        };
+        checked.extend(pair.texts.iter().chain([&pair.data]));
+        let store = legacy_layout::store()?;
+        let reads = |bytes_of: &dyn Fn(usize) -> CommandResult<Vec<u8>>| -> CommandResult<_> {
+            let texts: Vec<Vec<u8>> = (pair.texts.iter())
+                .map(|&at| bytes_of(at))
+                .collect::<CommandResult<_>>()?;
+            Ok(fit_all(pair.format, &bytes_of(pair.data)?, &texts, &store))
+        };
+        let after = reads(&|at| route::bytes_now(state, id, at))?;
+        if after.iter().all(Result::is_ok) {
+            continue;
+        }
+        let before = reads(&|at| Ok(pack.read_entry(at)?))?;
+        let lost = (pair.texts.iter().zip(after).zip(before)).find_map(|((&at, after), before)| {
+            match (after, before) {
+                (Err(why), Ok(_)) => Some((at, why)),
+                _ => None,
+            }
+        });
+        let Some((at, why)) = lost else {
+            continue;
+        };
+        let game = match pair.format.data {
+            "NpcQuest" => " The game refuses to start with quests whose texts do not fit them.",
+            _ => "",
+        };
+        // The set's files this list replaces: one of their changes is the one to undo (m-c).
+        let undo: Vec<String> = ([at, pair.data].into_iter())
+            .filter(|&e| replaced().any(|r| r == e))
+            .map(|e| file_name(&pack.display_name(e)).to_owned())
+            .collect();
+        let undo = match undo.is_empty() {
+            true => String::new(),
+            false => format!(" of {}", undo.join(" or ")),
+        };
+        return Err(refuse(format!(
+            "{} would not fit {} after this save: {why}.{game} Nothing was saved, and the change list keeps every \
+             change: undo the change{undo} that leaves it so, then save again.",
+            file_name(&pack.display_name(at)),
+            file_name(&pack.display_name(pair.data))
+        )));
+    }
+    Ok(())
+}
+
+/// The set a table of an old client is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TableSet {
+    /// The tables the game reads: Episode 8's `BinarySData`, and the quests and the guild house in `Npc\`; any other client's `.SData`.
+    Game,
+    /// Episode 8's older `.SData` files, shipped beside its own and still editable.
+    Shipped,
+    /// Character and model lists (`.MON`, `.ITM`, `.MLT`, `.ALT`).
+    Other,
+    /// The cloak lists (`.pc` profiles, `.CTL` cloth textures, `cloak\emblem\*.dat` emblems).
+    Cloak,
+}
+
+/// A text file of an Episode 8 table.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextFile {
+    /// The language its name ends with (`USA`, `GER`, `GERMANY`); empty for one without.
+    pub language: String,
+    pub entry: usize,
+    /// Why it does not fit its quests.
+    pub misfit: Option<String>,
+}
+
+/// A table of an old client, the copy the game reads.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientTable {
+    /// As the client's tree shows it (`Data\BinarySData\DBItemData.SData`).
+    pub path: String,
+    pub entry: usize,
+    pub set: TableSet,
+    /// Episode 8's text files beside it, the one it opens with first.
+    pub texts: Vec<TextFile>,
+    /// Why it opens read only: its quest texts do not all fit it.
+    pub damaged: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientTables {
+    /// An Episode 8 client: its `BinarySData` holds the game's tables.
+    pub ep8: bool,
+    pub tables: Vec<ClientTable>,
+}
+
+/// The tables of the old client open as `id`, by path: each the copy the game reads (`changes::find_file`), Episode
+/// 8's text files listed with their tables.
+pub(crate) fn list(state: &AppState, id: u64) -> CommandResult<ClientTables> {
+    list_read(state, id, &|at| route::bytes_now(state, id, at))
+}
+
+/// [`list`], the quest texts counted from the bytes `bytes_of` gives of an entry (Check client: data.saf's).
+pub(crate) fn list_read(
+    state: &AppState,
+    id: u64,
+    bytes_of: &dyn Fn(usize) -> CommandResult<Vec<u8>>,
+) -> CommandResult<ClientTables> {
+    let archive = state.archive(id)?;
+    let (pack, page) = (&archive.pack, code_page(state));
+    let index = archive.pack.client().index();
+    let files = index.files();
+    // Of each name, the copy `changes::find_file` finds: the later one.
+    let last: HashMap<Vec<u8>, usize> = (files.iter().enumerate())
+        .map(|(i, (name, _))| (fold(name), i))
+        .collect();
+    let read = (0..files.len()).filter(|&i| {
+        let name = pack.display_name(i);
+        let text = Ep8Format::of_name(file_name(&name), page).is_some_and(|(_, text)| text);
+        route::is_table(&name) && !text && last.get(&fold(&files[i].0)) == Some(&i)
+    });
+    let read: Vec<usize> = read.collect();
+    let ep8 = read.iter().any(|&i| {
+        let name = pack.display_name(i);
+        folder_is(&name, "BinarySData") && Ep8Format::of_name(file_name(&name), page).is_some()
+    });
+    let store = legacy_layout::store()?;
+    let mut tables = Vec::with_capacity(read.len());
+    for entry in read {
+        let name = pack.display_name(entry);
+        // A pair the studio cannot tell says why when it is opened.
+        let pair = route::pair_of(pack, entry, page).ok().flatten();
+        let texts = pair.as_ref().map_or_else(Vec::new, |p| p.texts.clone());
+        let quests = pair
+            .as_ref()
+            .filter(|p| p.format.data == "NpcQuest" && !p.texts.is_empty());
+        let misfits = match quests {
+            Some(p) => misfits(bytes_of, p, &store)?,
+            None => vec![None; texts.len()],
+        };
+        let sdata = name.to_ascii_lowercase().ends_with(".sdata");
+        let cloak =
+            raw_file::schema_of_path(&name).is_some_and(|id| legacy_lists::rules_of(&id).is_some());
+        let set = match (ep8, sdata) {
+            _ if cloak => TableSet::Cloak,
+            (_, false) => TableSet::Other,
+            (false, true) => TableSet::Game,
+            (true, true) if folder_is(&name, "BinarySData") || !texts.is_empty() => TableSet::Game,
+            // The guild house has no newer file: the game reads this one (ps0032 0x57A500).
+            (true, true)
+                if folder_is(&name, "Npc")
+                    && file_name(&name).eq_ignore_ascii_case("GuildHouse.SData") =>
+            {
+                TableSet::Game
+            }
+            (true, true) => TableSet::Shipped,
+        };
+        let texts: Vec<TextFile> = (texts.iter().zip(misfits))
+            .map(|(&at, misfit)| TextFile {
+                language: language(&pack.display_name(at)),
+                entry: at,
+                misfit,
+            })
+            .collect();
+        let damaged = damaged(pack, &texts);
+        tables.push(ClientTable {
+            path: changes::shown(index, &files[entry].0),
+            entry,
+            set,
+            texts,
+            damaged,
+        });
+    }
+    tables.sort_by_key(|t| t.path.to_ascii_lowercase());
+    Ok(ClientTables { ep8, tables })
+}
+
+/// The client's tables ([`list`]).
+#[tauri::command]
+pub async fn legacy_client_tables(app: AppHandle, id: u64) -> CommandResult<ClientTables> {
+    crate::state::on_state(&app, move |state| list(state, id)).await
+}
+
+/// Of each text file of the quests `pair`, its bytes and the quests' as `read` gives them, why it does not fit them.
+fn misfits(
+    read: &dyn Fn(usize) -> CommandResult<Vec<u8>>,
+    pair: &Pair,
+    store: &LayoutStore,
+) -> CommandResult<Vec<Option<String>>> {
+    let data = read(pair.data)?;
+    let texts: Vec<Vec<u8>> =
+        (pair.texts.iter().map(|&at| read(at))).collect::<CommandResult<_>>()?;
+    let fits = |t: &Vec<u8>| (pair.format.quest_texts_fit(&data, t, LAYOUT, store)).err();
+    let mut why: Vec<_> = texts.iter().map(|t| Some(fits(t)?.to_string())).collect();
+    // After its texts are read, a table is made of the quests alike in every language: one says it for all that fit.
+    if let Some(at) = why.iter().position(Option::is_none)
+        && let Err(e) = pair.format.open(&data, Some(&texts[at]), LAYOUT, store)
+    {
+        for fitting in why.iter_mut().filter(|w| w.is_none()) {
+            *fitting = Some(e.to_string());
+        }
+    }
+    Ok(why)
+}
+
+/// A data file and one language's text file, by their bytes.
+type Bytes<'a> = (&'a [u8], &'a [u8]);
+
+/// The text files `others` (entry and bytes) of the other languages of the table `format`, made to fit its save from
+/// `saved.0` to `saved.1` (each the data file and the saved language's texts, [`Ep8Format::other_language`]): a [`Part`]
+/// of each that changes, and its name (`shown`). Refused, with the file's name, when one cannot take the rows the save
+/// added or removed, or, of quests, would not fit them after it.
+fn other_languages(
+    format: Ep8Format,
+    saved: (Bytes<'_>, Bytes<'_>),
+    others: &[(usize, Vec<u8>)],
+    store: &LayoutStore,
+    shown: &dyn Fn(usize) -> String,
+) -> CommandResult<(Vec<Part>, Vec<String>)> {
+    let (mut parts, mut grown) = (Vec::new(), Vec::new());
+    for (at, bytes) in others {
+        let made = format.other_language(saved.0, saved.1, bytes).map_err(|e| {
+            refuse(format!(
+                "{} cannot take the rows this save adds or removes: {e}. Nothing was staged, and your edits stay here.",
+                shown(*at)
+            ))
+        })?;
+        if let Some(made) = made.filter(|made| made != bytes) {
+            grown.push(shown(*at));
+            parts.push(Part {
+                entry: *at,
+                was: sha256(bytes),
+                bytes: made,
+            });
+        }
+    }
+    if format.data == "NpcQuest" {
+        let finals: Vec<&[u8]> = (others.iter())
+            .map(|(at, bytes)| {
+                let made = parts.iter().find(|p| p.entry == *at);
+                made.map_or(bytes.as_slice(), |p| p.bytes.as_slice())
+            })
+            .collect();
+        let fits = fit_all(format, saved.1.0, &finals, store);
+        if let Some(at) = fits.iter().position(Result::is_err) {
+            return Err(refuse(format!(
+                "{} {OTHER_LANGUAGE}. Nothing was staged, and your edits stay here.",
+                shown(others[at].0)
+            )));
+        }
+    }
+    Ok((parts, grown))
+}
+
+/// The languages (each its name, and its text file before and after a save
+/// that added or removed rows) of the table `format`, whose texts are found by their key, that lacked texts for some of
+/// its rows (`data`: the data file before and after) already: those rows still lack them.
+fn kept_gap(
+    format: Ep8Format,
+    data: (&[u8], &[u8]),
+    languages: &[(String, &[u8], &[u8])],
+) -> Option<String> {
+    let gaps = |data: &[u8], after: bool| {
+        let texts: Vec<&[u8]> = (languages.iter())
+            .map(|l| if after { l.2 } else { l.1 })
+            .collect();
+        format.rows_without_texts(data, &texts).ok().flatten()
+    };
+    let (before, after) = (gaps(data.0, false)?, gaps(data.1, true)?);
+    let gapped: Vec<usize> = (0..languages.len()).filter(|&i| before[i] > 0).collect();
+    if gapped.is_empty() {
+        return None;
+    }
+    // Each language once: its count now, and the one before only when the save changed it (m-d).
+    let each = gapped.iter().map(|&i| match before[i] == after[i] {
+        true => format!("{} {}", languages[i].0, after[i]),
+        false => format!("{} {} ({} before)", languages[i].0, after[i], before[i]),
+    });
+    Some(format!(
+        "some text files had no row for some of the table's rows already, and those rows still have none there: {}",
+        each.collect::<Vec<_>>().join(", ")
+    ))
+}
+
+/// [`ClientTable::damaged`]: each text file that does not fit, by name, and why.
+fn damaged(pack: &studio_formats::archive::ClientArchive, texts: &[TextFile]) -> Option<String> {
+    let misfits: Vec<String> = (texts.iter())
+        .filter_map(|t| {
+            let why = t.misfit.as_deref()?;
+            Some(format!("{}: {why}", file_name(&pack.display_name(t.entry))))
+        })
+        .collect();
+    (!misfits.is_empty()).then(|| format!("{DAMAGED}. {}.", misfits.join("; ")))
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit_once('\\').map_or(path, |(_, name)| name)
+}
+
+/// Whether the folder of the archive path `path` is named `folder`.
+pub(super) fn folder_is(path: &str, folder: &str) -> bool {
+    let dir = path.rsplit_once('\\').map_or("", |(dir, _)| dir);
+    file_name(dir).eq_ignore_ascii_case(folder)
+}
+
+/// The language a text file's name ends with (`DBItemText_GER.SData`: `GER`); empty for one without.
+fn language(path: &str) -> String {
+    let name = file_name(path);
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    stem.split_once('_').map_or("", |(_, l)| l).to_owned()
+}
+
+/// `names` as a sentence lists them: `A`, `A and B`, `A, B and C`.
+fn and_list(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+fn refuse(message: String) -> CommandError {
+    CommandError::new("invalid_input", message)
+}
+
+/// One file of a change staged with others as one ([`stage_files`]): entry `entry` of the client, whose bytes were
+/// read with the SHA-256 `was`, becomes `bytes`.
+pub(crate) struct Part {
+    pub(crate) entry: usize,
+    pub(crate) was: [u8; 32],
+    pub(crate) bytes: Vec<u8>,
+}
+
+/// Stages `parts` into the change list of the old client open as `id` as one change, which Undo takes back whole: a
+/// Replace of each file `bytes` change. Refused, with nothing staged, when any file is not as `was` says any more (the
+/// list replaced it, or took its replacement back). `None` when no part changes its file. Episode 8's
+/// data and text files and a world file's edits (`map_edit::save`) are staged through this.
+pub(crate) fn stage_files(
+    state: &AppState,
+    id: u64,
+    parts: Vec<Part>,
+) -> CommandResult<Option<ClientChanges>> {
+    let archive = state.archive(id)?;
+    let work = changes::work_of(state, &archive)?;
+    let _held = changes::hold(&work)?;
+    let list = changes::current(&archive, &work)?;
+    stage_held(state, id, &archive, &work, list, parts)
+}
+
+/// [`stage_files`] while the list `list` is held.
+fn stage_held(
+    state: &AppState,
+    id: u64,
+    archive: &OpenArchive,
+    work: &Path,
+    mut list: ChangeList,
+    parts: Vec<Part>,
+) -> CommandResult<Option<ClientChanges>> {
+    let index = archive.pack.client().index();
+    let files = index.files();
+    let mut changed = Vec::new();
+    for part in parts {
+        let path = (files.get(part.entry).map(|(path, _)| path.clone()))
+            .ok_or_else(|| CommandError::not_found(format!("entry {}", part.entry)))?;
+        let now = route::bytes_now(state, id, part.entry)?;
+        if sha256(&now) != part.was {
+            return Err(refuse(format!(
+                "{} is not the file it was read from any more (the client's change list replaced it or took its \
+                 replacement back). Nothing was staged.",
+                changes::shown(index, &path)
+            )));
+        }
+        if part.bytes != now {
+            changed.push((part, path));
+        }
+    }
+    if changed.is_empty() {
+        return Ok(None);
+    }
+    let (mut made, mut staged): (Vec<String>, _) = (Vec::new(), Vec::new());
+    for (part, path) in changed {
+        let n = changes::reserve(&mut list);
+        let copy = copy(work, n, &part.bytes).inspect_err(|_| {
+            let parts: Vec<String> = made.iter().map(|c| c.replace(".copy", ".part")).collect();
+            changes::remove_copies(work, &parts);
+        })?;
+        made.push(copy.file.clone());
+        let which = Which::at(&files, part.entry);
+        let entry = part.entry;
+        staged.push((
+            n,
+            Change::Replace {
+                entry,
+                path,
+                copy,
+                which,
+            },
+        ));
+    }
+    changes::commit_as(work, archive, id, list, staged, &made, true).map(Some)
+}
+
+/// The copy of change `n`, `bytes`, written as `<n>.part` while the list is held: [`changes::commit_as`] makes it
+/// `<n>.copy`, or removes it when the change is refused.
+fn copy(work: &Path, n: u64, bytes: &[u8]) -> CommandResult<Imported> {
+    write_atomically(&part_of(work, n), bytes)?;
+    Ok(Imported {
+        file: format!("{n}.copy"),
+        size: bytes.len() as u64,
+        sha256: hex::encode(sha256(bytes)),
+        from: None,
+        sealed: false,
+        opened: false,
+        paired: None,
+    })
+}
+
+/// The archive and entry of the table `doc` when it is an old client's, read through the built-in layout and not read
+/// only.
+fn client_table(state: &AppState, doc: &TableDoc) -> Option<(u64, usize)> {
+    let client = state.archive(doc.archive_id).is_ok();
+    let own = doc.file.is_none() && doc.older.is_none() && super::built_in(&doc.session).is_some();
+    (client && own).then_some((doc.archive_id, doc.entry))
+}
+
+/// Saves the table `table_id` when it is an Episode 8 table read from an old client with its text file: its data file,
+/// that text file, and each other language's text file the rows it added or removed reach ([`other_languages`]), staged as
+/// one change ([`stage_held`]); `None` for any other table, and for one whose files are not
+/// those it was read from any more (the stage refuses that in its words). Refused, nothing is staged and the edits
+/// stay in the table.
+pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<StageResult>> {
+    let Some((id, entry)) = with_doc(state, table_id, |doc| Ok(client_table(state, doc)))? else {
+        return Ok(None);
+    };
+    let archive = state.archive(id)?;
+    let work = changes::work_of(state, &archive)?;
+    // The list first, then the documents: the order the list's save and Undo take them in.
+    let _held = changes::hold(&work)?;
+    let page = with_doc(state, table_id, |doc| Ok(doc.session.code_page))?;
+    let Some(pair) = route::pair_of(&archive.pack, entry, page)? else {
+        return Ok(None);
+    };
+    let Some(&text) = pair.texts.first() else {
+        return Ok(None);
+    };
+    let data_now = route::bytes_now(state, id, pair.data)?;
+    let texts_now = route::bytes_now(state, id, text)?;
+    let was = pair_sha(&data_now, &texts_now);
+    if with_doc(state, table_id, |doc| Ok(doc.on_disk != Some(was)))? {
+        return Ok(None);
+    }
+    // The other languages' text files, which get the rows a save adds or removes.
+    let others: Vec<(usize, Vec<u8>)> = (pair.texts.iter().skip(1))
+        .map(|&at| Ok((at, route::bytes_now(state, id, at)?)))
+        .collect::<CommandResult<_>>()?;
+    let store = legacy_layout::store()?;
+    let list = changes::current(&archive, &work)?;
+    let shown = |at: usize| {
+        let name = archive.pack.display_name(at);
+        file_name(&name).to_owned()
+    };
+    with_doc(state, table_id, |doc| {
+        if doc.on_disk != Some(was) {
+            return Err(refuse(format!(
+                "{} or its texts changed while this save waited. Nothing was staged, and your edits stay here.",
+                shown(pair.data)
+            )));
+        }
+        if !doc.session.dirty() {
+            return Err(refuse("this table has no edits to save".to_owned()));
+        }
+        // A table saved with its text file is saved in its own format only.
+        if doc.session.base().is_some() {
+            return Err(refuse(format!(
+                "{} was changed into another format here, and a table saved with its text file is saved only in its \
+                 own. Nothing was staged, and your edits stay here: undo the change of format, or use Save a copy.",
+                shown(pair.data)
+            )));
+        }
+        let table = doc.session.save_bytes(&store)?;
+        let mut notes = Vec::new();
+        let table_doc = TableDocument::decode(&table, &store)?;
+        let (data, texts) =
+            pair.format
+                .write(&table_doc, &data_now, Some(&texts_now), &store, &mut notes)?;
+        let texts = texts.unwrap_or_else(|| texts_now.clone());
+        let before = (data_now.as_slice(), texts_now.as_slice());
+        let (more, grown) = other_languages(
+            pair.format,
+            (before, (data.as_slice(), texts.as_slice())),
+            &others,
+            &store,
+            &shown,
+        )?;
+        let pair_files = [(pair.data, &data, &data_now), (text, &texts, &texts_now)];
+        let changed: Vec<_> = pair_files
+            .iter()
+            .filter(|(_, new, now)| new != now)
+            .collect();
+        let files: Vec<String> = (changed.iter())
+            .map(|(at, ..)| shown(*at))
+            .chain(grown.clone())
+            .collect();
+        // the bytes of the files this change gives new bytes, not of those it leaves.
+        let size = (changed.iter().map(|(_, new, _)| new.len()))
+            .chain(more.iter().map(|p| p.bytes.len()))
+            .sum();
+        let languages: Vec<(String, &[u8], &[u8])> =
+            std::iter::once((text, texts_now.as_slice(), texts.as_slice()))
+                .chain(others.iter().map(|(at, was)| {
+                    let made = more.iter().find(|p| p.entry == *at);
+                    (
+                        *at,
+                        was.as_slice(),
+                        made.map_or(was.as_slice(), |p| p.bytes.as_slice()),
+                    )
+                }))
+                .map(|(at, was, now)| (language(&archive.pack.display_name(at)), was, now))
+                .collect();
+        let gap = match grown.is_empty() {
+            true => None,
+            false => kept_gap(pair.format, (&data_now, &data), &languages),
+        };
+        let mut parts = vec![
+            Part {
+                entry: pair.data,
+                was: sha256(&data_now),
+                bytes: data.clone(),
+            },
+            Part {
+                entry: text,
+                was: sha256(&texts_now),
+                bytes: texts.clone(),
+            },
+        ];
+        parts.extend(more);
+        let mut warnings: Vec<Issue> = doc.session.validate();
+        warnings.retain(|i| i.severity != "error");
+        let note = |message| Issue {
+            severity: "warning",
+            message,
+            path: Vec::new(),
+        };
+        notes.retain(|n| file::on_save(n) && (others.is_empty() || !n.contains(file::OTHER_TEXTS)));
+        if !grown.is_empty() {
+            notes.push(format!(
+                "{} got the rows this save added or removed, each new one with the texts of {} until it is translated",
+                and_list(&grown),
+                shown(text)
+            ));
+            notes.extend(gap);
+        }
+        let files = match stage_held(state, id, &archive, &work, list, parts)? {
+            None => {
+                warnings.push(note(format!(
+                    "{} and {} hold these values already: nothing was added to the change list.",
+                    shown(pair.data),
+                    shown(text)
+                )));
+                Vec::new()
+            }
+            Some(view) => {
+                warnings.extend(view.note.map(note));
+                doc.on_disk = Some(pair_sha(&data, &texts));
+                doc.from_staged = true;
+                files
+            }
+        };
+        warnings.splice(0..0, notes.into_iter().map(note));
+        doc.session.mark_saved();
+        tracing::info!(
+            "table staged with its texts in the old client's change list as one change: {}",
+            files.join(", ")
+        );
+        Ok(Some(StageResult {
+            state: state_of(&doc.session),
+            size,
+            warnings,
+            files,
+            tables: Vec::new(),
+        }))
+    })
+}

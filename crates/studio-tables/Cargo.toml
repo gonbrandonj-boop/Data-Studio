@@ -1,0 +1,27 @@
+[package]
+name = "studio-tables"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.studio]
+part-of = "studio-formats"
+
+[dependencies]
+base64 = "0.23.1"
+encoding_rs = "0.8.44"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+tracing = "0.1.44"
+studio-base = { path = "../studio-base" }
+studio-document = { path = "../studio-document" }
+studio-worldfiles = { path = "../studio-worldfiles" }
+
+[dev-dependencies]
+studio-media = { path = "../studio-media" }
+studio-sah = { path = "../studio-sah" }
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

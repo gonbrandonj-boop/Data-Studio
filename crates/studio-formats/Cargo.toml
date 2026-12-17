@@ -1,0 +1,39 @@
+[package]
+name = "studio-formats"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false  # tests/all.rs holds every file
+
+[dependencies]
+hex = "0.4.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+sha2 = "0.11.3"
+tempfile = "3.27.0"
+zeroize = "1.9.2"
+studio-art = { path = "../studio-art" }
+studio-base = { path = "../studio-base" }
+studio-media = { path = "../studio-media" }
+studio-patch = { path = "../studio-patch" }
+studio-tables = { path = "../studio-tables" }
+studio-worldfiles = { path = "../studio-worldfiles" }
+studio-sah = { path = "../studio-sah" }
+studio-script = { path = "../studio-script" }
+# sah-recipe search/deep: Ctrl-C stops a search cleanly (a deep one saves its place).
+ctrlc = "3.5.2"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "tga"] }
+base64 = "0.23.1"
+getrandom = "0.4.3"
+zstd = "0.14.5"
+studio-crypt = { path = "../studio-crypt" }
+proptest = "1.12.0"
+
+[[test]]
+name = "all"

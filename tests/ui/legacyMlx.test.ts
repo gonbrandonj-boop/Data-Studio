@@ -1,0 +1,159 @@
+// An old client's .MLX sets, a mesh into a new file in the other layout or scaled,
+// what names a file, and a row's files renamed with it. The rules are run; the pages reach React and Tauri, so
+// their sources are read.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { PART_NAMES, addSet, factorsOf, folderOf, otherLayout, partPath, sameSets, shownSets, usersText, withName, withPart } from "../../src/features/legacy/mlxRules.ts";
+import { renameOf, rowFileLines } from "../../src/features/legacy/rowFiles.ts";
+import { openOver } from "../../src/features/legacy/changes.ts";
+import { menuFor, type MenuContext } from "../../src/features/table/menu.ts";
+import type { MlxSet, MlxView, RowFile, RowFiles } from "../../src/lib/legacy/mlxApi.ts";
+
+const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+const snake = (k: string) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+const part = (mesh: string, number: number | null = 1) => ({ texture: "skin.dds", mesh, number });
+const sets: MlxSet[] = [{ id: 4, name: "Plate", parts: [part("u.3DC"), part("l.3DC"), part("f.3DC"), part("h.3DC")] }];
+
+test("a part or a name typed changes that set only, and a number keeps the old one unless whole from 0", () => {
+  const typed = withPart(sets, 0, 1, "mesh", "l2.3DC");
+  assert.equal(typed[0]!.parts[1]!.mesh, "l2.3DC");
+  assert.equal(sets[0]!.parts[1]!.mesh, "l.3DC", "the sets typed over are not changed");
+  assert.equal(withPart(sets, 0, 2, "number", "7")[0]!.parts[2]!.number, 7);
+  for (const bad of ["", "-1", "1.5", "x", "4294967296"]) assert.equal(withPart(sets, 0, 2, "number", bad), sets, bad);
+  assert.equal(withName(sets, 0, "Mail")[0]!.name, "Mail");
+  assert.ok(sameSets(sets, structuredClone(sets)) && !sameSets(sets, typed));
+});
+
+test("a set added takes its place's number, as the reader requires, and the last set's parts; in an empty list, four empty parts of the list's form", () => {
+  // mlx.rs `with`: a new set's number is its place in the list, whatever number the set before it has.
+  const added = addSet(sets, true);
+  assert.deepEqual(added[1], { id: 1, name: "", parts: sets[0]!.parts });
+  assert.notEqual(added[1]!.parts[0], sets[0]!.parts[0], "a copy, not the same part");
+  assert.deepEqual(addSet([], false)[0], { id: 0, name: "", parts: PART_NAMES.map(() => ({ texture: "", mesh: "", number: null })) });
+  assert.equal(addSet([], true)[0]!.parts[0]!.number, 0);
+});
+
+test("a tab opened again shows the sets typed in it, over the bytes they were typed over; else the file's", () => {
+  const view: MlxView = { title: "Character\\Human\\humf.MLX", form: "MLX2", second: true, words: "", sets, bodies: [], sha256: "new" };
+  const typed = { base: "old", sets: withName(sets, 0, "Mail") };
+  assert.deepEqual(shownSets(typed, view), typed, "the draft wins, with the hash it was typed over: a save over other bytes is refused");
+  assert.deepEqual(shownSets(undefined, view), { base: "new", sets });
+  // The page takes both from the rule (a page that took the file's sets would drop what was typed).
+  const page = read("src/features/legacy/MlxSets.tsx");
+  assert.match(page, /const left = useApp\.getState\(\)\.drafts\[tabKey\] as MlxDraft \| undefined;\s+const shown = shownSets\(left, v\);/);
+  assert.match(page, /setSets\(shown\.sets\);\s+setBase\(shown\.base\);/);
+});
+
+test("the set list's save and the rename tell the other tabs on the file, as any Replace does; the page keeps itself", () => {
+  const page = read("src/features/legacy/MlxSets.tsx");
+  const dialog = read("src/features/legacy/RowFilesDialog.tsx");
+  assert.doesNotMatch(page + dialog, /replaced: \[\]/);
+  assert.match(page, /keepChanges\(kept, tabKey\);\s+await load\(\);/);
+  assert.match(dialog, /if \(r\.changes\) keepChanges\(r\.changes\);/);
+  assert.match(read("src/lib/legacy/editApi.ts"), /openOver\(tabs\.filter\(\(t\) => t\.key !== own\), view\.archiveId, view\.replaced, pending\)/);
+  // The entry the save gives new bytes (the Rust tests pin `replaced`): a tab on it without typing shows it anew, one
+  // with typing is asked; the table tab (no asset) is the one that renamed, and shows the new names already.
+  const tab = (key: string, entry?: number) => ({ key, archiveId: 1, ...(entry !== undefined && { asset: { type: "model" as const, entry } }) });
+  const out = openOver([tab("shown", 7), tab("typed", 7), tab("table"), tab("another file", 8)], 1, [7], { typed: "edits that are not saved" });
+  assert.deepEqual([out.reload.map((t) => t.key), out.ask.map((t) => t.key)], [["shown"], ["typed"]]);
+});
+
+test("a part's file is beside its set list, and what names it is said in lines", () => {
+  assert.equal(folderOf("Character\\Human\\humf.MLX"), "Character\\Human");
+  assert.equal(partPath("Character\\Human\\humf.MLX", "mesh", "a.3DC"), "Character\\Human\\3DC\\a.3DC");
+  assert.equal(partPath("Character\\Human\\humf.MLX", "texture", "a.dds"), "Character\\Human\\DDS\\a.dds");
+  // Row 111: "none" names what was looked at and what was not.
+  assert.deepEqual(usersText([]), ["No .MLT, .ITM, .MON or .MLX of its folder names it. Other files may still use it: cloak profiles (.pc), lists in other folders and the names in the game's own code are not looked at."]);
+  assert.deepEqual(usersText([{ words: "humf.MLX set 0 (upper)" }]), ["humf.MLX set 0 (upper)"]);
+});
+
+test("only a character mesh changes layout, to the other one; factors are three numbers above 0", () => {
+  assert.deepEqual(otherLayout("character", "layout 333 (one weight, 40-byte vertices)"), { from: 333, to: 444 });
+  assert.deepEqual(otherLayout("character", "layout 444 (three weights, 48-byte vertices)"), { from: 444, to: 333 });
+  assert.equal(otherLayout("cloth", "layout 444 (three weights, 48-byte vertices, no skeleton)"), null);
+  assert.equal(otherLayout("item", "layout 333 (one weight, 40-byte vertices)"), null);
+  assert.deepEqual(factorsOf(["1", " 2.5 ", "0.5"]), [1, 2.5, 0.5]);
+  for (const bad of [["1", "1"], ["1", "1", ""], ["1", "0", "1"], ["1", "-1", "1"], ["1", "x", "1"], ["1", "Infinity", "1"]]) assert.equal(factorsOf(bad), null, bad.join());
+});
+
+test("a row's files: one row of a list that has them, names typed sent, and the dialog's lines", () => {
+  const ctx = (rowFiles: boolean, oneRow: boolean, editable = true): MenuContext => ({
+    editable, readOnlyReason: "Read only", growable: true, identity: null, identityReason: null, cellEditable: true, drill: false, pinned: false,
+    sorted: false, canRemove: true, removeReason: "", oneRow, record: true, pick: null, model: false, rowFiles,
+  });
+  const label = "Rename the row's files…";
+  assert.ok(menuFor("row", ctx(true, true)).items.some((i) => i.label === label));
+  assert.ok(!menuFor("row", ctx(false, true)).items.some((i) => i.label === label));
+  assert.ok(!menuFor("row", ctx(true, false)).items.some((i) => i.label === label));
+  assert.deepEqual(menuFor("row", ctx(true, true, false)).absent.find((a) => a.label === label), { label, reason: "Read only" });
+
+  const mesh: RowFile = { named: { at: 0, what: "Mesh", name: "a.3DC", path: "Character\\Human\\3DC\\a.3DC" }, held: true, follow: [0, 1], others: [{ file: "humf.MLX", sets: true, rows: [[0, 0]], words: "humf.MLX set 0 (upper)" }], mask: null };
+  const files: RowFiles = { table: "Character\\Human\\humf_upper.MLT", files: [mesh, { ...mesh, named: { at: 0, what: "Texture", name: "a.dds", path: "Character\\Human\\DDS\\a.dds" } }] };
+  assert.deepEqual(renameOf(files, [" b.3DC ", "x.dds"]), [["Character\\Human\\3DC\\a.3DC", "b.3DC"], ["Character\\Human\\DDS\\a.dds", "x.dds"]]);
+  assert.deepEqual(renameOf(files, ["a.3DC", ""]), []);
+  assert.deepEqual(rowFileLines(mesh), [
+    "Character\\Human\\3DC\\a.3DC",
+    "Rows 0, 1 of this list name it: they all follow the new name.",
+    "Also named by humf.MLX set 0 (upper): those keep the old name.",
+  ]);
+  assert.match(rowFileLines({ ...mesh, held: false, follow: [0], others: [] })[0]!, /is not in this client: there is no file to rename/);
+  // The colour mask goes with its texture, and the rows that would lose it are named.
+  const mask = { path: "Character\\Human\\DDS\\a_M.dds", others: [{ file: "humf_lower.MLT", sets: false, rows: [[0, 0]] as [number, number][], words: "humf_lower.MLT row 0 (as the colour mask of its texture)" }] };
+  assert.deepEqual(rowFileLines({ ...mesh, follow: [0], others: [], mask }).slice(1), [
+    "Its colour mask Character\\Human\\DDS\\a_M.dds is renamed with it: the game finds it by the texture's name.",
+    "The mask is also used by humf_lower.MLT row 0 (as the colour mask of its texture): there the game finds no mask then.",
+  ]);
+  // A list the change list holds new is named as not looked at.
+  const fresh = { file: "Character\\Human\\humm.MLX", sets: true, rows: [], words: "humm.MLX is new in the change list: not looked at until the list is saved" };
+  assert.equal(rowFileLines({ ...mesh, follow: [0], others: [fresh] })[1], fresh.words);
+});
+
+test("the commands send the keys the Rust side takes, and are registered", () => {
+  const api = read("src/lib/legacy/mlxApi.ts");
+  const rust = read("src-tauri/src/legacy/convert.rs") + read("src-tauri/src/legacy/row_files.rs");
+  const sent: [string, string[], string][] = [
+    ["legacy_mlx_open", ["archiveId", "entry"], "convert"],
+    ["legacy_mlx_target", ["archiveId", "entry", "set", "body", "sets"], "convert"],
+    ["legacy_mlx_save", ["archiveId", "seen", "entry", "base", "sets"], "convert"],
+    ["legacy_file_users", ["archiveId", "path"], "convert"],
+    ["legacy_mesh_save_as", ["archiveId", "entry", "reader", "target", "to", "factors"], "convert"],
+    ["legacy_row_files", ["tableId", "row"], "row_files"],
+    ["legacy_rename_row_files", ["tableId", "row", "seen", "names", "confirm"], "row_files"],
+  ];
+  for (const [command, keys, module] of sent) {
+    const call = new RegExp(`\\("${command}", \\{ ([^}]*) \\}`).exec(api)?.[1] ?? "";
+    assert.deepEqual(call.split(", ").map((k) => k.split(":")[0]), keys, `${command} sends ${keys}`);
+    const params = new RegExp(`pub async fn ${command}\\(([\\s\\S]*?)\\) -> `).exec(rust)?.[1] ?? "";
+    for (const key of keys) assert.ok(new RegExp(`\\b${snake(key)}: `).test(params), `${command} takes ${key}`);
+    assert.match(read("src-tauri/src/lib.rs"), new RegExp(`legacy::${module}::${command},`));
+  }
+});
+
+test("an .MLX opens its own page, loaded on first use; a mesh page has the new-file bar; the table has the rename", () => {
+  assert.match(read("src/features/assets.ts"), /"legacy-dg", "legacy-mlx", "legacy-ani"\]/);
+  // Through the old client's mesh route, whose chunk loads on first use: the startup chunk holds no route of its own.
+  assert.match(read("src/features/AssetTab.tsx"), /\|\| isLegacyMlx\(title\)\)\)/);
+  assert.match(read("src/features/legacy/LegacyModel.tsx"), /return isLegacyMlx\(title\) \? <MlxSets \{\.\.\.p\} \/> : <MeshPage \{\.\.\.p\} \/>;/);
+  assert.match(read("src/features/legacy/route.ts"), /export const LegacyModel = lazy\(\(\) => import\("\.\/LegacyModel"\)\);/);
+  const page = read("src/features/legacy/MlxSets.tsx");
+  // What is typed stays with the tab, is asked about on close, and saves over the bytes it was typed over.
+  assert.match(page, /setPending\(tabKey, dirty \? UNSAVED : null\)/);
+  assert.match(page, /setDraft\(tabKey, typed\.current, UNSAVED\)/);
+  assert.match(page, /mlxApi\.save\(archiveId, seen, entry, base, sets\)/);
+  assert.match(page, /mlxApi\.target\(archiveId, entry, at, body, dirty \? sets : null\)/);
+  assert.match(read("src/features/legacy/LegacyModel.tsx"), /<MeshFile archiveId=\{archiveId\} entry=\{entry\} reader=\{opened\.reader\} byPath=\{opened\.byPath\} layout=\{info\.layout\} path=\{info\.title\} \/>/);
+  // The rename's dialog is in the pickers' layer, loaded on first use, only on an old client's .MLT, .ITM or .MON rows.
+  const pick = read("src/features/table/usePick.ts");
+  assert.match(pick, /const RowFilesDialog = lazy\(\(\) => import\("\.\.\/legacy\/RowFilesDialog"\)\);/);
+  assert.match(pick, /const rowFiles = models && \/\^\(MLT\|ITM\|MON\)_\$\/\.test\(info\.schemaId\) && useApp\.getState\(\)\.archives\[info\.archiveId\]\?\.client \? setRenaming : null;/);
+  // While the rename dialog loads, the busy dialog names no picker.
+  assert.match(pick, /"aria-label": "Loading the dialog" \}\);/);
+  assert.match(pick, /createElement\(Suspense, \{ fallback: LOADING \}, picker \|\| renamer \|\| model \|\| dropped\)/);
+  assert.match(pick, /const MODEL_LISTS[^\n]*MLT_: "entries", ITM_: "entries"/);
+  const editor = read("src/features/TableEditor.tsx");
+  assert.match(editor, /rowFiles: pk\.rowFiles,/);
+  assert.ok(editor.split("\n").length <= 421, "TableEditor stays within 420 lines");
+  // A yes is asked before a file another row or set names is renamed.
+  assert.match(read("src/features/legacy/RowFilesDialog.tsx"), /if \(r\.asked\) return void \(question = r\.asked\);/);
+});

@@ -1,0 +1,324 @@
+// A server map in 3D, in the place of its grid: every kind of row as shapes on the client's own map, a click selects one, and
+// the panel beside it edits it through the table editor.
+
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import * as THREE from "three";
+import { api, errorMessage, type ServerMapView } from "../../lib/api";
+import { formatCount } from "../../lib/format";
+import { useKept } from "../../lib/useKept";
+import { useApp } from "../../stores/app";
+import { cx } from "../../components/ui/primitives";
+import { Loading } from "../AssetTab";
+import { useAnnounce } from "../table/Announcer";
+import { WAIT } from "../table/useChange";
+import type { StageProps } from "../table/useStage";
+import { COLOURS, drawLayers, drawMonsters, drawSelected, pixelOf } from "./drawShapes";
+import { GameViewBar } from "../gameview/GameViewBar";
+import { hoverLabel, NOT_SHOWN, still } from "../gameview/gameView";
+import type { Drafts } from "./MapField";
+import { legacyGround, type ClientMap } from "./legacyGround";
+import { groundId } from "../../lib/legacy/mapsApi";
+import { useChanges } from "../../lib/legacy/editApi";
+import { lockOf, MapPanel, TITLES } from "./MapPanel";
+import MapStage, { type MapSource, type StageHandle } from "./MapStage";
+import { PlacementCard } from "../gameview/PlacementCard";
+import { footOf, hitsOf, layersOf, monstersOf, shapeOf, sunk, under, type Change, type Hit, type Kind, type Shape } from "./shapes";
+import { tableWrite, useDrag, type Aimed } from "./useDrag";
+import { useGizmo } from "./useGizmo";
+import { useGameView } from "../gameview/useGameView";
+import { useActorsSwitch, useGameActors } from "../gameview/useGameActors";
+import { ACTOR_LIST, CATCHING_UP } from "../gameview/actorPick";
+import { MapSwitch } from "../gameview/MapSwitch";
+import type { ActorRows } from "../gameview/actors";
+import { readNames, tellNames } from "../table/ownNames";
+
+/** The named areas lie over everything else, so they are off at first. */
+const FIRST: Kind[] = ["monster_areas", "npcs", "portals", "respawn_areas", "ladders"];
+/** The least that is looked at, in steps. */
+const NEAR = 24;
+
+/** How strong the walls of the areas are; the monsters are to be seen through them. */
+const FILL = 0.06;
+
+type Spot = Pick<Hit, "list" | "row">;
+/** A click: the ray it went along, and what it comes after on the same spot. */
+interface Click extends Aimed { after: Spot | null }
+
+/** `archiveId`: the old client whose ground the map stands on; null for a map of a linked server folder whose client is not
+ *  open. */
+export default function MapPage({ tableId, archiveId, e, tools, onRefused, game, onStudio }: { tableId: number; archiveId: number | null; e: StageProps; tools: ReactNode; onRefused: (why: string) => void; game: boolean; onStudio: () => void }) {
+  const tables = useApp((s) => s.tablesRevision);
+  const [read, setRead] = useState<{ view: ServerMapView; revision: number } | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [walls, setWalls] = useState<Uint8Array | null>(null);
+  const [map, setMap] = useState<ClientMap | null>(null);
+  const [kinds, setKinds] = useKept<Kind[]>("server-maps:kinds", FIRST);
+  const handle = useRef<StageHandle | null>(null);
+  const view = read?.view ?? null, fresh = read?.revision === e.revision && !e.busy;
+  const list = e.path[0] as Kind, selected: Spot | null = e.row === null ? null : { list, row: e.row };
+  const [typed, setTyped] = useState(false); // a value typed on the panel is not written yet
+  useEffect(() => {
+    let live = true; // the latest answer wins
+    api.serverMapView(tableId).then(
+      (view) => {
+        if (view.namesLate) void readNames(tableId); // every table's pages are then asked again, and this one
+        tellNames(tableId, view.namesFailed);
+        if (live) (setRead({ view, revision: e.revision }), setProblem(null));
+      },
+      (x: unknown) => live && setProblem(errorMessage(x)),
+    );
+    return () => void (live = false);
+  }, [tableId, e.revision, tables]);
+  useEffect(() => {
+    let live = true;
+    // Without them the areas have no monsters in them; the view above reports a table that cannot be read.
+    api.serverMapWalls(tableId).then((bits) => live && setWalls(new Uint8Array(bits)), () => undefined);
+    return () => void (live = false);
+  }, [tableId]);
+
+  const number = view?.number ?? null, size = view?.size ?? 0;
+  // The ground is read again when the client or its change list changes.
+  const archive = useApp((s) => (archiveId === null ? undefined : s.archives[archiveId])), changes = useChanges((s) => (archiveId === null ? undefined : s[archiveId]));
+  const ground = groundId(archiveId, archive, changes);
+  const source = useMemo<MapSource | null>(
+    () => (number !== null ? { id: ground, load: (stop) => legacyGround(archiveId, number, size, stop) } : null),
+    [archiveId, number, size, ground],
+  );
+  // The game view's look, names and card are this page's; its picture is MapStage's box.
+  const stageBox = useRef<HTMLDivElement>(null);
+  const gv = useGameView(game && number !== null, number ?? 0, stageBox, handle, size);
+  // The monsters and NPCs of the rows read, sent to the game view; none while a value typed is not written.
+  const actorRows = useMemo<ActorRows | null>(() => (read && walls ? { revision: read.revision, size: read.view.size, walls, areas: read.view.areas, npcs: read.view.npcs, hiddenShown: read.view.hiddenShown } : null), [read, walls]);
+  const ga = useGameActors(gv, useActorsSwitch(), actorRows, e.revision, e.busy || typed);
+  const refused =
+    view && number === null ? "No 3D view: the file's name does not start with a map's number"
+    : view && map?.field && map.extent !== size ? `No 3D view: this file is ${formatCount(size)} steps wide and your client's map ${number} is ${formatCount(map.extent)}`
+    : null;
+  useEffect(() => {
+    if (refused) onRefused(refused);
+  }, [refused, onRefused]);
+
+  // ---- what is drawn ----
+  const layers = useMemo(() => (view ? layersOf(view, new Set(kinds)) : []), [view, kinds]);
+  const shapeAt = (s: Spot | null) => s && shapeOf(layers.find((l) => l.list === s.list)?.shapes ?? [], s.row);
+  const shape = shapeAt(selected); // the layers' own object, so the same one until they change
+  const monsters = useMemo(() => (view && map && walls ? monstersOf(view, { size: view.size, bits: walls }, map) : { all: [], wanted: 0 }), [view, map, walls]);
+  const areasOn = kinds.includes("monster_areas");
+  useEffect(() => {
+    const stage = handle.current;
+    if (!stage || !map || refused) return;
+    const drawn = drawLayers(layers, map, FILL);
+    stage.scene.add(drawn.group);
+    stage.draw();
+    return () => (drawn.dispose(), stage.draw());
+  }, [layers, map, refused]);
+  useEffect(() => {
+    const stage = handle.current;
+    if (!stage || !map || refused || !areasOn) return;
+    const drawn = drawMonsters(monsters.all);
+    stage.scene.add(drawn.group);
+    stage.draw();
+    return () => (drawn.dispose(), stage.draw());
+  }, [map, monsters, areasOn, refused]);
+
+  // ---- typed values ----
+  const open: Drafts["open"] = useRef(new Map());
+  const { typing } = e;
+  const drafts = useMemo<Drafts>(() => ({ open, changed: () => (typing(open.current.size > 0), setTyped(open.current.size > 0)) }), [typing]);
+  useEffect(() => () => typing(false), [typing]);
+  const settled = useCallback(async () => {
+    for (const save of [...open.current.values()]) if (!(await save())) return false;
+    return true;
+  }, []);
+
+  // ---- moving ----
+  const aim = (x: { clientX: number; clientY: number; target: EventTarget | null }): Aimed | null => {
+    const camera = handle.current?.camera, canvas = x.target;
+    if (!camera || !map || !(canvas instanceof HTMLCanvasElement)) return null;
+    const box = canvas.getBoundingClientRect(), caster = new THREE.Raycaster();
+    camera.updateMatrixWorld();
+    caster.setFromCamera(new THREE.Vector2(((x.clientX - box.left) / box.width) * 2 - 1, 1 - ((x.clientY - box.top) / box.height) * 2), camera);
+    const { origin: o, direction: d } = caster.ray;
+    return { ray: { from: [o.x, o.y, -o.z], way: [d.x, d.y, -d.z] }, pixel: pixelOf(camera, box.height) };
+  };
+  const toast = useApp((s) => s.toast), announce = useAnnounce();
+  const name = `${TITLES[list]?.[0]} ${e.row}`;
+  const write = async (change: Change): Promise<boolean> => {
+    const ok = await tableWrite(tableId, view, selected, layers.find((l) => l.list === list)?.count, e.run)(change);
+    if (ok) announce(`${name} changed`);
+    return ok;
+  };
+  const refuse = () => {
+    toast("warn", WAIT);
+    // A text that cannot be saved gets the focus, with its reason. One that is being typed is left alone.
+    if (!(document.activeElement instanceof HTMLInputElement)) void settled();
+  };
+  const locked = () => {
+    const info = useApp.getState().tables[tableId], say = (why?: string | null) => toast("warn", `${name} cannot be moved${why ? `: ${why}` : ""}`);
+    if (!info?.editable) return say(info?.readOnlyReason);
+    api.tableView(tableId, [list], e.row ?? 0, 1, "", []).then((grid) => say(lockOf(grid)), (x: unknown) => say(errorMessage(x)));
+  };
+  const drag = useDrag({ view, map, shape, handle, aim, fresh, write, typing: () => open.current.size > 0, refuse, locked });
+  const { shape: drawnShape, free } = drag;
+  useEffect(() => {
+    const stage = handle.current;
+    if (!stage || !map || !drawnShape || refused) return;
+    const drawn = drawSelected(drawnShape, map, free);
+    stage.scene.add(drawn.group);
+    stage.draw();
+    return () => (drawn.dispose(), stage.draw());
+  }, [drawnShape, map, free, refused]);
+
+  // ---- selecting and looking ----
+  const lookAt = (s: Shape | null) => {
+    if (!s || !map) return;
+    const foot = s.at && footOf(map, s.at, s.guard), boxes = foot ? [foot, ...s.path].map(([x, , z]) => ({ x0: x, x1: x, y0: foot[1], z0: z, z1: z })) : s.boxes;
+    const low = (k: "x0" | "y0" | "z0") => boxes.reduce((n, b) => Math.min(n, b[k]), Infinity), high = (k: "x1" | "z1") => boxes.reduce((n, b) => Math.max(n, b[k]), -Infinity);
+    const x = (low("x0") + high("x1")) / 2, z = (low("z0") + high("z1")) / 2;
+    handle.current?.goTo(x, (map.field && !s.at ? map.floor(x, z, Infinity) : null) ?? low("y0"), z, Math.max(NEAR, high("x1") - low("x0"), high("z1") - low("z0")));
+  };
+  const box = useRef<HTMLDivElement>(null), editable = useApp((s) => !!s.tables[tableId]?.editable);
+  const canvas = useCallback(() => box.current?.querySelector("canvas"), []);
+  const g = useGizmo({
+    map, handle, canvas, studio: gv.look === "studio", typing: () => open.current.size > 0, refuse, lockedServer: locked, write,
+    server: selected && shape && view ? { ...selected, at: shape.at, angle: list === "npcs" ? (view.npcs[selected.row]?.angle ?? null) : null, free: drag.free && editable, name } : null,
+    say: (words) => toast("warn", words),
+  });
+  const flown = useRef(0);
+  const onMap = (map: ClientMap | null, loaded?: boolean) => {
+    if (loaded) flown.current = -1; // what is selected is looked at again
+    setMap(map);
+  };
+  useEffect(() => {
+    if (e.row === null) flown.current = e.asked;
+    if (flown.current === e.asked || !map || !fresh) return;
+    flown.current = e.asked;
+    lookAt(shape);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [e.asked, e.row, shape, map, fresh]);
+
+  /** The last click: where, from where, and what was selected before it. */
+  const last = useRef<{ x: number; y: number; from: THREE.Matrix4; before: Spot | null } | null>(null);
+  const [click, setClick] = useState<Click | null>(null);
+  const waiting = useRef(false), flyAfter = useRef(false); // a click is not answered yet; a second one came meanwhile
+  useEffect(() => {
+    if (!click || !map || !fresh) return; // rows may be on the move: their numbers count once the view has them
+    setClick(null);
+    waiting.current = false;
+    const hit = under(hitsOf(click.ray, layers, map, click.pixel), click.after);
+    e.show(hit?.list ?? list, hit?.row ?? null);
+    if (flyAfter.current && hit) lookAt(shapeAt(hit));
+    flyAfter.current = false;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [click, map, fresh, layers]);
+
+  // A monster or NPC clicked in the game's picture selects its row, once the picture is known to show these rows.
+  const actorHit = gv.card?.list === ACTOR_LIST ? gv.card : null, actorPick = ga.pick;
+  const actorChosen = useMemo(() => actorHit && actorPick(actorHit), [actorHit, actorPick]);
+  useEffect(() => {
+    if (!actorChosen || actorChosen === CATCHING_UP) return;
+    e.show(actorChosen.list, actorChosen.row);
+    gv.closeCard();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actorChosen]);
+
+  const down = useRef({ x: 0, y: 0 });
+  const onClick = async (x: MouseEvent) => {
+    if (x.buttons || drag.dragged.current || g.pressed() || !still(down.current, x)) return;
+    // The placement clicked, in the card (read only).
+    if (gv.look === "game" && x.detail <= 1 && x.target instanceof HTMLCanvasElement) gv.choose(x);
+    const aimed = aim(x), from = handle.current?.camera.matrixWorld.clone();
+    if (!aimed || !from) return;
+    if (x.detail > 1) {
+      if (waiting.current) return void (flyAfter.current = true);
+      const before = last.current?.before;
+      if (!before || !fresh) return lookAt(shape);
+      // The first click of the two took the next shape under the pointer: back to the one it was on.
+      e.show(before.list, before.row);
+      return lookAt(shapeAt(before));
+    }
+    const same = last.current && still(last.current, x) && last.current.from.equals(from) ? selected : null;
+    last.current = { x: x.clientX, y: x.clientY, from, before: same };
+    waiting.current = true;
+    flyAfter.current = false;
+    if (await settled()) setClick({ ...aimed, after: same });
+    else waiting.current = false;
+  };
+
+  // ---- pointing ----
+  const [hover, setHover] = useState<{ x: number; y: number; right: boolean; /** The pointer would move the selected shape. */ holds: boolean; text: string | null } | null>(null);
+  const frame = useRef(0);
+  const leave = () => {
+    cancelAnimationFrame(frame.current);
+    setHover(null);
+    gv.pointAt(null);
+  };
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  const onMove = (x: PointerEvent<HTMLDivElement>) => {
+    cancelAnimationFrame(frame.current);
+    const box = x.currentTarget.getBoundingClientRect(), at = { clientX: x.clientX, clientY: x.clientY, target: x.target };
+    if (x.buttons || !(x.target instanceof HTMLCanvasElement)) return leave();
+    frame.current = requestAnimationFrame(() => {
+      const aimed = aim(at), hit = aimed && map && under(hitsOf(aimed.ray, layers, map, aimed.pixel));
+      const text = shapeAt(hit)?.text, holds = !!aimed && drag.holds(aimed);
+      gv.pointAt(hit ? null : at); // a server thing under the pointer is named by the studio
+      const said = hit ? `${TITLES[hit.list][0]} ${hit.row}${text ? `: ${text}` : ""}` : null;
+      setHover(hit || holds || gv.look === "game" ? { x: at.clientX - box.left, y: at.clientY - box.top, right: at.clientX > box.left + box.width / 2, holds, text: said } : null);
+    });
+  };
+  const onKey = (x: KeyboardEvent) => {
+    if (!(x.target instanceof HTMLCanvasElement) || g.onKey(x)) return;
+    drag.onKey(x);
+    if (x.code !== "KeyF" || x.ctrlKey || x.altKey || x.metaKey || x.shiftKey) return;
+    x.preventDefault();
+    lookAt(shape);
+  };
+
+  /** What the pointer is on: a server thing (the studio's), else the game's placement. */
+  const named = hover && (hover.text ?? hoverLabel(gv.hit, ga.known(gv.hit)));
+  const focusMap = useCallback(() => canvas()?.focus({ preventScroll: true }), [canvas]);
+  if (!view)
+    return (
+      <div className="relative min-h-0 flex-1">
+        <div className="absolute top-3 left-3 z-10">{tools}</div>
+        {problem ? <p role="alert" className="p-16 text-center text-sm text-err">{problem}</p> : <Loading />}
+      </div>
+    );
+  return (
+    <div className="flex min-h-0 flex-1">
+      <div
+        ref={box}
+        className={cx("relative flex min-w-0 flex-1 flex-col", drag.moving || hover?.holds ? "cursor-move" : named && "cursor-pointer")}
+        onPointerDown={(x) => ((down.current = { x: x.clientX, y: x.clientY }), leave(), g.dragging() || drag.onDown(x))}
+        onPointerMove={onMove}
+        onPointerLeave={leave}
+        onWheel={leave}
+        onClick={(x) => void onClick(x)}
+        onKeyDown={onKey}
+      >
+        {number !== null && source && <MapStage number={number} handle={handle} onMap={onMap} source={source} box={stageBox} view={gv} onStudio={onStudio} side={size} />}
+        <div className="pointer-events-none absolute top-3 right-52 left-3 flex flex-col items-start gap-2 rounded-md *:pointer-events-auto">
+          {tools}
+          {game && number !== null && <GameViewBar look={gv.picture} onLook={gv.setPicture} onSave={gv.save} saveWhy={gv.look === "game" ? null : NOT_SHOWN} actors={ga} />}
+          {gv.card && <PlacementCard hit={gv.card} onClose={gv.closeCard} at={actorChosen === CATCHING_UP ? null : ga.known(gv.card)} words={actorChosen === CATCHING_UP ? CATCHING_UP : null} />}
+          {gv.note && <p role="note" className="max-w-xl rounded-md bg-bg-0/90 px-2 py-1 text-xs text-text-1">{gv.note}</p>}
+        </div>
+        <div className="absolute top-3 right-3 flex flex-col rounded-md border border-line bg-bg-0/90 p-1" role="group" aria-label="Shown in the map">
+          {layers.map((l) => (
+            <MapSwitch key={l.list} on={l.on} name={TITLES[l.list][1]} colour={COLOURS[l.list]} more={formatCount(l.count)} title={l.on ? "Hide them" : "Show them"} turn={() => setKinds((now) => (l.on ? now.filter((k) => k !== l.list) : [...now, l.list]))} />
+          ))}
+          {areasOn && monsters.wanted > monsters.all.length && <p className="max-w-44 px-2 py-1 text-xs text-warn">Only {formatCount(monsters.all.length)} of {formatCount(monsters.wanted)} monsters are drawn</p>}
+        </div>
+        {hover && named && (
+          <p className="pointer-events-none absolute z-10 max-w-[70%] truncate rounded-md border border-line bg-bg-0/95 px-2 py-1 text-xs text-text-0" style={{ left: hover.x, top: hover.y, transform: `translate(${hover.right ? "calc(-100% - 12px)" : "14px"}, 14px)` }}>
+            {named}
+          </p>
+        )}
+      </div>
+      <MapPanel
+        tableId={tableId} e={e} list={list} view={view} layers={layers} fresh={fresh} drafts={drafts} settled={settled} focusMap={focusMap} below={shape && map && list === "npcs" ? sunk(map, shape) : 0}
+        goTo={(to, row) => (e.show(to, row), lookAt(shapeAt({ list: to, row })))}
+      />
+    </div>
+  );
+}

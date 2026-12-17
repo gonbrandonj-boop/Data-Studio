@@ -1,0 +1,35 @@
+[package]
+name = "studio-jail"
+description = "Runs one child process in a Windows Job Object and an AppContainer with no capabilities"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The one crate allowed `unsafe`: the Win32 calls for jobs, AppContainers and process creation. It is
+# denied here and allowed only on the `win` module, where every block carries a `// SAFETY:` comment.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Isolation",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+] }
+
+# The child the tests spawn is this test binary itself (its own `main`, `harness = false`).
+[[test]]
+name = "jail"
+harness = false
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+undocumented_unsafe_blocks = "deny"

@@ -1,0 +1,4669 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RecipeDoc",
+  "type": "object",
+  "properties": {
+    "about": {
+      "type": "string",
+      "default": ""
+    },
+    "fingerprint": {
+      "description": "A check that the bound key files are the ones the file was sealed with, made before any layer is tried.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Fingerprint"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "format": {
+      "type": "string"
+    },
+    "layers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Layer"
+      }
+    },
+    "name": {
+      "type": "string",
+      "default": ""
+    },
+    "params": {
+      "description": "Named texts its steps read (a `param` source).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Param"
+      }
+    },
+    "roles": {
+      "description": "The secrets it takes, by name: a key file is bound to each when it is used. `key` when none are named.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Role"
+      }
+    },
+    "target": {
+      "description": "What it opens: a data.sah (the default), a whole data.saf, or each entry of a data.saf by itself.",
+      "$ref": "#/$defs/Target"
+    },
+    "verify": {
+      "description": "How what it opens is known to be right.",
+      "$ref": "#/$defs/Verify"
+    },
+    "version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version",
+    "layers"
+  ],
+  "$defs": {
+    "Aad": {
+      "description": "The additional data a tag covers, beyond the header (`aadHeader`): these ranges of the bytes this layer is given, one after\nanother, with the `zero` ranges (and the tag) as zero bytes. They lie outside the encrypted data.",
+      "type": "object",
+      "properties": {
+        "hex": {
+          "description": "Constant bytes (hex) before all the rest: a format's own name or version authenticated with the data.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outer": {
+          "description": "Ranges of the bytes the partial layer this cipher lies in is given (a plain header before its `from` range),\nbefore the other ranges. They lie outside the ranges that partial layer changes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range"
+          }
+        },
+        "ranges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range"
+          }
+        },
+        "zero": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Argon2Params": {
+      "type": "object",
+      "properties": {
+        "iterations": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "memoryKib": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "parallelism": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "variant": {
+          "$ref": "#/$defs/Argon2Type"
+        },
+        "version": {
+          "$ref": "#/$defs/Argon2Version"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "variant",
+        "version",
+        "memoryKib",
+        "iterations",
+        "parallelism"
+      ]
+    },
+    "Argon2Type": {
+      "type": "string",
+      "enum": [
+        "argon2d",
+        "argon2i",
+        "argon2id"
+      ]
+    },
+    "Argon2Version": {
+      "type": "string",
+      "enum": [
+        "v0x10",
+        "v0x13"
+      ]
+    },
+    "BlockSpec": {
+      "type": "object",
+      "properties": {
+        "blockBits": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "default": null,
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "cipher": {
+          "$ref": "#/$defs/CipherId"
+        },
+        "effectiveBits": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "default": null,
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "rounds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "default": null,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "variant": {
+          "$ref": "#/$defs/Variant"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cipher"
+      ]
+    },
+    "Bytes": {
+      "description": "Bytes a step takes.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string",
+              "const": "text"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string",
+              "const": "hex"
+            },
+            "hex": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "hex"
+          ]
+        },
+        {
+          "description": "The bytes of the key file bound to the role.",
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string",
+              "const": "role"
+            },
+            "role": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "role"
+          ]
+        },
+        {
+          "description": "`len` bytes at `at` of the key file bound to the role (a key inside a larger file: `at` within its first\nMiB).",
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "from": {
+              "type": "string",
+              "const": "rolePart"
+            },
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "role": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "role",
+            "at",
+            "len"
+          ]
+        },
+        {
+          "description": "The entry's row of a key table: `len` bytes at `at + len × entryIndex` of the key file bound to the role\n(the index taken modulo `rows` when given; within the file's first MiB).",
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "from": {
+              "type": "string",
+              "const": "roleRow"
+            },
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "role": {
+              "type": "string"
+            },
+            "rows": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "role",
+            "len"
+          ]
+        },
+        {
+          "description": "`len` bytes of the file this layer opens. Read from the layer's header or trailer (a salt), they are made anew\nwhen the file is written, unless `pin`.",
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string",
+              "const": "file"
+            },
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "pin": {
+              "type": "boolean"
+            },
+            "pos": {
+              "$ref": "#/$defs/Pos"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "pos",
+            "len"
+          ]
+        },
+        {
+          "description": "The opened file's name (`data.sah`) or its path within the client (`of: \"path\"`), after `prefix`, its case as\n`case` says, in `encoding` (UTF-8 unless said).",
+          "type": "object",
+          "properties": {
+            "case": {
+              "$ref": "#/$defs/NameCase",
+              "default": "asIs"
+            },
+            "encoding": {
+              "$ref": "#/$defs/TextEncoding"
+            },
+            "from": {
+              "type": "string",
+              "const": "name"
+            },
+            "of": {
+              "$ref": "#/$defs/NameOf"
+            },
+            "prefix": {
+              "type": "string",
+              "default": ""
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from"
+          ]
+        },
+        {
+          "description": "The text of one of the recipe's `params`.",
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string",
+              "const": "param"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "name"
+          ]
+        },
+        {
+          "description": "Of the data.saf entry a per-entry recipe opens (target `entry`): its name. As stored (bytes in\nthe client's code page, `stored`: CP949 unless said) unless `case` or `encoding` says otherwise: then decoded\nfrom `stored`, its case mapped (`asIs`, `upper`, `lower`), and written in `encoding` (`stored`'s unless said).",
+          "type": "object",
+          "properties": {
+            "case": {
+              "$ref": "#/$defs/NameCase"
+            },
+            "encoding": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TextEncoding"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "from": {
+              "type": "string",
+              "const": "entryName"
+            },
+            "stored": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TextEncoding"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from"
+          ]
+        },
+        {
+          "description": "Its full path: folders split by `sep` (`\\` unless said), the root folder's name first when the index has one\n(`root: \"drop\"` leaves it out), a separator first when `lead`; its case and encoding as for `entryName`.",
+          "type": "object",
+          "properties": {
+            "case": {
+              "$ref": "#/$defs/NameCase"
+            },
+            "encoding": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TextEncoding"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "from": {
+              "type": "string",
+              "const": "entryPath"
+            },
+            "lead": {
+              "type": "boolean"
+            },
+            "root": {
+              "$ref": "#/$defs/Root"
+            },
+            "sep": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stored": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TextEncoding"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from"
+          ]
+        },
+        {
+          "description": "Its offset in data.saf, written as `form` says (8 bytes, little-endian, unless said), after `div` (divided by\nit, rounding down) and `add` (added to it).",
+          "type": "object",
+          "properties": {
+            "add": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            },
+            "div": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "form": {
+              "$ref": "#/$defs/IntForm"
+            },
+            "from": {
+              "type": "string",
+              "const": "entryOffset"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from"
+          ]
+        },
+        {
+          "description": "Its size as the index gives it (the bytes data.saf stores), as `entryOffset` writes a number.",
+          "type": "object",
+          "properties": {
+            "add": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            },
+            "div": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "form": {
+              "$ref": "#/$defs/IntForm"
+            },
+            "from": {
+              "type": "string",
+              "const": "entrySize"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from"
+          ]
+        },
+        {
+          "description": "Its number in the index (files in the order the index lists them, from 0), as `entryOffset` writes a number.",
+          "type": "object",
+          "properties": {
+            "add": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            },
+            "div": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "form": {
+              "$ref": "#/$defs/IntForm"
+            },
+            "from": {
+              "type": "string",
+              "const": "entryIndex"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from"
+          ]
+        },
+        {
+          "description": "The 32-bit field the index keeps after its size (its time), as `entryOffset` writes a number.",
+          "type": "object",
+          "properties": {
+            "add": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            },
+            "div": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "form": {
+              "$ref": "#/$defs/IntForm"
+            },
+            "from": {
+              "type": "string",
+              "const": "entryTime"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from"
+          ]
+        },
+        {
+          "description": "These byte sources one after another (2 to 16 of them).",
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string",
+              "const": "concat"
+            },
+            "parts": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Bytes"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "parts"
+          ]
+        },
+        {
+          "description": "The bytes these key steps make (a part of a key file: a field, a slice, a key read as hex).",
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string",
+              "const": "steps"
+            },
+            "steps": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/KeyStep"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "steps"
+          ]
+        },
+        {
+          "description": "`len` bytes of the client's data.sah as stored (a salt at its end), for a recipe that opens its data.saf or its\nentries. Never made anew.",
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string",
+              "const": "index"
+            },
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "pos": {
+              "$ref": "#/$defs/Pos"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "pos",
+            "len"
+          ]
+        }
+      ]
+    },
+    "Chunk": {
+      "description": "The data in chunks, each encrypted by itself: `size` plain bytes each (of the padded bytes, for whole-block modes;\nwith its tag when `countsTag`; the last fewer), each with its IV or nonce from the file's by `nonce` (or `rule`)\nand its number (`first` for the first), and its tag where `tags` says. `size_at` reads the size from the file's\nheader instead. A chunk's stored length may instead come from a `table` in the header or a length `prefix` before\neach chunk (then `size` is what writing cuts the data into).",
+      "type": "object",
+      "properties": {
+        "countsTag": {
+          "type": "boolean"
+        },
+        "first": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "nonce": {
+          "$ref": "#/$defs/Step"
+        },
+        "prefix": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Int"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NonceRule"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "sizeAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChunkSizeAt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "table": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SizeTable"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tags": {
+          "$ref": "#/$defs/Tags",
+          "default": "afterChunk"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "nonce"
+      ]
+    },
+    "ChunkSizeAt": {
+      "description": "A header field holding the chunk size: `width` (2, 4 or 8) bytes little-endian at `pos` (from the start, within\nthe header), refused outside `min..=max`.",
+      "type": "object",
+      "properties": {
+        "max": {
+          "type": "integer",
+          "format": "uint",
+          "default": 67108864,
+          "minimum": 0
+        },
+        "min": {
+          "type": "integer",
+          "format": "uint",
+          "default": 16,
+          "minimum": 0
+        },
+        "pos": {
+          "$ref": "#/$defs/Pos"
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pos",
+        "width"
+      ]
+    },
+    "CipherId": {
+      "type": "string",
+      "enum": [
+        "aes",
+        "rijndael",
+        "camellia",
+        "aria",
+        "twofish",
+        "serpent",
+        "sm4",
+        "seed",
+        "blowfish",
+        "des",
+        "tripleDes",
+        "rc5",
+        "rc6",
+        "tea",
+        "xtea",
+        "cast5",
+        "idea",
+        "rc2"
+      ]
+    },
+    "Codec": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "codec": {
+              "type": "string",
+              "const": "zlib"
+            },
+            "level": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "codec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "codec": {
+              "type": "string",
+              "const": "deflate"
+            },
+            "level": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "codec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "codec": {
+              "type": "string",
+              "const": "gzip"
+            },
+            "level": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "codec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "codec": {
+              "type": "string",
+              "const": "lz4Frame"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "codec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "codec": {
+              "type": "string",
+              "const": "lz4Block"
+            },
+            "sizePrefix": {
+              "$ref": "#/$defs/SizePrefix"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "codec",
+            "sizePrefix"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "codec": {
+              "type": "string",
+              "const": "zstd"
+            },
+            "level": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "codec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "codec": {
+              "type": "string",
+              "const": "lzma"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "codec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "codec": {
+              "type": "string",
+              "const": "lzma2Raw"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "codec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "codec": {
+              "type": "string",
+              "const": "xz"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "codec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "codec": {
+              "type": "string",
+              "const": "lzo1x"
+            },
+            "sizePrefix": {
+              "$ref": "#/$defs/SizePrefix"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "codec",
+            "sizePrefix"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "codec": {
+              "type": "string",
+              "const": "snappy"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "codec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "codec": {
+              "type": "string",
+              "const": "snappyFramed"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "codec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "codec": {
+              "type": "string",
+              "const": "brotli"
+            },
+            "quality": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "codec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "codec": {
+              "type": "string",
+              "const": "bzip2"
+            },
+            "level": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "codec"
+          ]
+        }
+      ]
+    },
+    "CodecName": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "zlib",
+            "deflate",
+            "zstd",
+            "lz4Frame"
+          ]
+        },
+        {
+          "description": "An LZ4 block after its plain size (`u32`, little-endian).",
+          "type": "string",
+          "const": "lz4Block"
+        }
+      ]
+    },
+    "CodecSpec": {
+      "description": "A codec: an older recipe's name, or `studio_crypt`'s codec and its settings.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CodecName"
+        },
+        {
+          "$ref": "#/$defs/Codec"
+        }
+      ]
+    },
+    "Combine": {
+      "description": "How a generated byte is combined with a plain one when encrypting.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "xor"
+          ]
+        },
+        {
+          "description": "Added (mod 256).",
+          "type": "string",
+          "const": "add"
+        },
+        {
+          "description": "Taken away (mod 256).",
+          "type": "string",
+          "const": "sub"
+        }
+      ]
+    },
+    "Counter": {
+      "type": "object",
+      "properties": {
+        "bigEndian": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "offset",
+        "width",
+        "bigEndian"
+      ]
+    },
+    "CounterStart": {
+      "description": "The value CTR's counter field starts from: `value` in place of what the IV holds there, or added to it when\n`add` (carrying within the field only).",
+      "type": "object",
+      "properties": {
+        "add": {
+          "type": "boolean"
+        },
+        "value": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value"
+      ]
+    },
+    "Field": {
+      "description": "A field of a frame layer.",
+      "oneOf": [
+        {
+          "description": "These bytes (hex), as they must read.",
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string",
+              "const": "magic"
+            },
+            "hex": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "hex"
+          ]
+        },
+        {
+          "description": "The framed bytes' length: `width` bytes (1, 2, 4 or 8), little-endian unless `bigEndian`.",
+          "type": "object",
+          "properties": {
+            "bigEndian": {
+              "type": "boolean"
+            },
+            "field": {
+              "type": "string",
+              "const": "length"
+            },
+            "width": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "width"
+          ]
+        },
+        {
+          "description": "A digest of the framed bytes (`crc32`, or any hash): its first `len` bytes (all unless said), in reverse order\nwhen `reverse` (a CRC-32 is 4 big-endian bytes; `reverse` keeps it little-endian).",
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string",
+              "const": "digest"
+            },
+            "hash": {
+              "$ref": "#/$defs/HashId"
+            },
+            "len": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint",
+              "minimum": 0
+            },
+            "reverse": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "hash"
+          ]
+        },
+        {
+          "description": "`len` bytes written as zeros, read as anything.",
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string",
+              "const": "zeros"
+            },
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "len"
+          ]
+        }
+      ]
+    },
+    "Fingerprint": {
+      "description": "A key check (a key id) the format stores in the file: the first `len` bytes of `hash` over `message`, keyed by (an\nHMAC) or followed by (a plain hash: `hash(key || message)`) the key bytes, are the file's `len` bytes at `at`. The\nkey bytes are the role's own bytes as its key file holds them, or, when `key` has steps, what those steps make (a\nKDF's output, the cipher's key): all of it as the format defines it. It says only that the key bound is the one the\nfile was made with (verification `keyMatched`), never that the data is right; a wrong one stops the open before any\nlayer runs.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Pos"
+        },
+        "hash": {
+          "description": "How it is computed (HMAC-SHA256 unless said).",
+          "$ref": "#/$defs/FingerprintHash",
+          "default": "hmacSha256"
+        },
+        "key": {
+          "description": "The steps that make the key bytes; none, the role's own bytes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KeyStep"
+          }
+        },
+        "len": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "message": {
+          "$ref": "#/$defs/Bytes"
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "message",
+        "len",
+        "at"
+      ]
+    },
+    "FingerprintHash": {
+      "description": "How a key check is computed.",
+      "type": "string",
+      "enum": [
+        "hmacSha256",
+        "hmacSha1",
+        "hmacSha512",
+        "hmacMd5",
+        "sha256",
+        "sha1",
+        "md5"
+      ]
+    },
+    "Gen": {
+      "description": "A random-number generator of the prng scheme (its seed the scheme's).",
+      "oneOf": [
+        {
+          "description": "As the lcg scheme's: `shift` 0 to 3.",
+          "type": "object",
+          "properties": {
+            "inc": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "lcg"
+            },
+            "mul": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "shift": {
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "mul",
+            "inc",
+            "shift"
+          ]
+        },
+        {
+          "description": "Seed not 0.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "xorshift32"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "mt19937"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "Hash": {
+      "description": "A digest a stated layout's key step may take (a recipe file's key steps take any hash).",
+      "type": "string",
+      "enum": [
+        "sha256",
+        "sha512",
+        "sha1",
+        "md5"
+      ]
+    },
+    "HashId": {
+      "type": "string",
+      "enum": [
+        "md5",
+        "sha1",
+        "sha224",
+        "sha256",
+        "sha384",
+        "sha512",
+        "sha512_224",
+        "sha512_256",
+        "sha3_224",
+        "sha3_256",
+        "sha3_384",
+        "sha3_512",
+        "keccak256",
+        "blake2b512",
+        "blake2s256",
+        "crc32"
+      ]
+    },
+    "InfoBy": {
+      "description": "An HKDF info chosen by a byte of the header: the text of the one-character key that byte is\n(`{\"at\": 10, \"values\": {\"H\": \"…/sah\", \"F\": \"…/saf\"}}`).",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "values"
+      ]
+    },
+    "Int": {
+      "description": "An integer field: `width` bytes (1, 2, 4 or 8), little-endian unless `bigEndian`.",
+      "type": "object",
+      "properties": {
+        "bigEndian": {
+          "type": "boolean",
+          "default": false
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width"
+      ]
+    },
+    "IntForm": {
+      "description": "How a number is written as bytes.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "u32le",
+            "u32be",
+            "u64le",
+            "u64be"
+          ]
+        },
+        {
+          "description": "In decimal digits, as text.",
+          "type": "string",
+          "const": "text"
+        },
+        {
+          "description": "8 hex digits, lower case (`%08x`); refused past 32 bits.",
+          "type": "string",
+          "const": "hex8"
+        },
+        {
+          "description": "8 hex digits, upper case (`%08X`).",
+          "type": "string",
+          "const": "hex8Upper"
+        },
+        {
+          "description": "16 hex digits, lower case.",
+          "type": "string",
+          "const": "hex16"
+        },
+        {
+          "description": "16 hex digits, upper case.",
+          "type": "string",
+          "const": "hex16Upper"
+        }
+      ]
+    },
+    "Iv": {
+      "description": "Where the IV or nonce is.",
+      "oneOf": [
+        {
+          "description": "In the file; a new one each time it is written.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "at"
+            },
+            "pos": {
+              "$ref": "#/$defs/Pos"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "pos"
+          ]
+        },
+        {
+          "description": "After the key in its key file (its first 12 bytes for GCM).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "fromKey"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Zero.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "zero"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The key derivation's output after the key (OpenSSL's `EVP_BytesToKey` and `-pbkdf2`, .NET's `Rfc2898DeriveBytes`,\na SHA-256 or SHA-512 split in two).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "kdfTail"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The key's first bytes (as many as the IV's: a block at least).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "keyHead"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "MD5 of the key file's bytes.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "keyMd5"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The key file's first bytes, as many as the IV's (a passphrase that is also the IV).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "inputHead"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "Kdf": {
+      "description": "How the key file's bytes become the cipher's key of `len` bytes.",
+      "oneOf": [
+        {
+          "description": "As they are.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "raw"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "SHA-256 of them, its first `len` bytes.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sha256"
+            },
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "len"
+          ]
+        },
+        {
+          "description": "HKDF-SHA256, the salt (none: 32 zero bytes) from the file and `info` as text (or the text `infoBy` picks).",
+          "type": "object",
+          "properties": {
+            "info": {
+              "type": "string",
+              "default": ""
+            },
+            "infoBy": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/InfoBy"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "hkdf"
+            },
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "salt": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Span"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "len"
+          ]
+        },
+        {
+          "description": "PBKDF2, HMAC-SHA256 unless `prf` says otherwise, the salt from the file.",
+          "type": "object",
+          "properties": {
+            "iterations": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "pbkdf2"
+            },
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "prf": {
+              "$ref": "#/$defs/Hash"
+            },
+            "salt": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Span"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "iterations",
+            "len"
+          ]
+        },
+        {
+          "description": "A digest of them (MD5, SHA-1 or SHA-512), its first `len` bytes.",
+          "type": "object",
+          "properties": {
+            "hash": {
+              "$ref": "#/$defs/Hash"
+            },
+            "kind": {
+              "type": "string",
+              "const": "digest"
+            },
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "hash",
+            "len"
+          ]
+        },
+        {
+          "description": "OpenSSL's `EVP_BytesToKey` (one round): the digest of them and the salt, chained, its first `len` bytes.",
+          "type": "object",
+          "properties": {
+            "hash": {
+              "$ref": "#/$defs/Hash"
+            },
+            "kind": {
+              "type": "string",
+              "const": "evp"
+            },
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "salt": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Span"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "hash",
+            "len"
+          ]
+        }
+      ]
+    },
+    "KeyForm": {
+      "oneOf": [
+        {
+          "description": "The file's bytes as they are.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "raw"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The file's text, its line breaks and surrounding spaces trimmed.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "text"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Hex digits (spaces and line breaks ignored).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "hex"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Base64 (standard or URL-safe, padded or not).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "base64"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "A list of `0x`-prefixed byte values, as C source writes an array.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "zeroXList"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The DER bytes of a PEM block.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "pem"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "A password, re-encoded from UTF-8 to `encoding`.",
+          "type": "object",
+          "properties": {
+            "encoding": {
+              "$ref": "#/$defs/TextEncoding"
+            },
+            "kind": {
+              "type": "string",
+              "const": "password"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "encoding"
+          ]
+        }
+      ]
+    },
+    "KeyFormIn": {
+      "description": "How a key file holds its key. The old strings (`\"text\"`, `\"bytes\"`/`\"raw\"`, `\"hex\"`, `\"base64\"`, `\"pem\"`, `\"0x\"`)\nstill read.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OldForm"
+        },
+        {
+          "$ref": "#/$defs/KeyForm"
+        }
+      ]
+    },
+    "KeyStep": {
+      "description": "A step making key, IV or S-box bytes: the first gives the bytes, each after works on them.",
+      "oneOf": [
+        {
+          "description": "These bytes in place of what there was.",
+          "type": "object",
+          "properties": {
+            "bytes": {
+              "$ref": "#/$defs/Bytes"
+            },
+            "step": {
+              "type": "string",
+              "const": "bytes"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "bytes"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bytes": {
+              "$ref": "#/$defs/Bytes"
+            },
+            "step": {
+              "type": "string",
+              "const": "append"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "bytes"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bytes": {
+              "$ref": "#/$defs/Bytes"
+            },
+            "step": {
+              "type": "string",
+              "const": "prepend"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "bytes"
+          ]
+        },
+        {
+          "description": "A digest of `before`, the bytes, `after`.",
+          "type": "object",
+          "properties": {
+            "after": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Bytes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "before": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Bytes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "hash": {
+              "$ref": "#/$defs/HashId"
+            },
+            "step": {
+              "type": "string",
+              "const": "hash"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "hash"
+          ]
+        },
+        {
+          "description": "An HMAC: keyed by `key` over the bytes, or keyed by the bytes over `message` (exactly one is given).",
+          "type": "object",
+          "properties": {
+            "hash": {
+              "$ref": "#/$defs/HashId",
+              "default": "sha256"
+            },
+            "key": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Bytes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "message": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Bytes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "step": {
+              "type": "string",
+              "const": "hmac"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "hash": {
+              "$ref": "#/$defs/HashId",
+              "default": "sha256"
+            },
+            "info": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Bytes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "salt": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Bytes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "step": {
+              "type": "string",
+              "const": "hkdf"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "len"
+          ]
+        },
+        {
+          "description": "PBKDF1 (MD5 or SHA-1).",
+          "type": "object",
+          "properties": {
+            "hash": {
+              "$ref": "#/$defs/HashId"
+            },
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "rounds": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "salt": {
+              "$ref": "#/$defs/Bytes"
+            },
+            "step": {
+              "type": "string",
+              "const": "pbkdf1"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "hash",
+            "salt",
+            "rounds",
+            "len"
+          ]
+        },
+        {
+          "description": "PBKDF2 with HMAC of `prf` (`sha256`, `sha1`, any hash).",
+          "type": "object",
+          "properties": {
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "prf": {
+              "$ref": "#/$defs/HashId"
+            },
+            "rounds": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "salt": {
+              "$ref": "#/$defs/Bytes"
+            },
+            "step": {
+              "type": "string",
+              "const": "pbkdf2"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "prf",
+            "salt",
+            "rounds",
+            "len"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "n": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "p": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "r": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "salt": {
+              "$ref": "#/$defs/Bytes"
+            },
+            "step": {
+              "type": "string",
+              "const": "scrypt"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "salt",
+            "n",
+            "r",
+            "p",
+            "len"
+          ]
+        },
+        {
+          "description": "bcrypt's 24-byte hash (its salt 16 bytes, its cost 4 to 31).",
+          "type": "object",
+          "properties": {
+            "cost": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "salt": {
+              "$ref": "#/$defs/Bytes"
+            },
+            "step": {
+              "type": "string",
+              "const": "bcrypt"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "salt",
+            "cost"
+          ]
+        },
+        {
+          "description": "OpenSSH's bcrypt_pbkdf.",
+          "type": "object",
+          "properties": {
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "rounds": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "salt": {
+              "$ref": "#/$defs/Bytes"
+            },
+            "step": {
+              "type": "string",
+              "const": "bcryptPbkdf"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "salt",
+            "rounds",
+            "len"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ad": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Bytes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "params": {
+              "$ref": "#/$defs/Argon2Params"
+            },
+            "salt": {
+              "$ref": "#/$defs/Bytes"
+            },
+            "secret": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Bytes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "step": {
+              "type": "string",
+              "const": "argon2"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "params",
+            "salt",
+            "len"
+          ]
+        },
+        {
+          "description": "OpenSSL's `EVP_BytesToKey`: its first `len` bytes (key then IV as OpenSSL splits them).",
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "format": "uint32",
+              "default": 1,
+              "minimum": 0
+            },
+            "hash": {
+              "$ref": "#/$defs/HashId"
+            },
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "salt": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Bytes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "step": {
+              "type": "string",
+              "const": "evp"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "hash",
+            "len"
+          ]
+        },
+        {
+          "description": "The bytes xor `with`, repeated.",
+          "type": "object",
+          "properties": {
+            "step": {
+              "type": "string",
+              "const": "xor"
+            },
+            "with": {
+              "$ref": "#/$defs/Bytes"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "with"
+          ]
+        },
+        {
+          "description": "The bytes plus `with`, repeated, byte by byte (mod 256).",
+          "type": "object",
+          "properties": {
+            "step": {
+              "type": "string",
+              "const": "add"
+            },
+            "with": {
+              "$ref": "#/$defs/Bytes"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "with"
+          ]
+        },
+        {
+          "description": "Each byte rotated left by `bits` (0 to 7).",
+          "type": "object",
+          "properties": {
+            "bits": {
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "step": {
+              "type": "string",
+              "const": "rotate"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "bits"
+          ]
+        },
+        {
+          "description": "The bytes in reverse order.",
+          "type": "object",
+          "properties": {
+            "step": {
+              "type": "string",
+              "const": "reverse"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step"
+          ]
+        },
+        {
+          "description": "Each `width`-byte word's bytes reversed (2, 4 or 8; the bytes a whole number of words).",
+          "type": "object",
+          "properties": {
+            "step": {
+              "type": "string",
+              "const": "byteSwap"
+            },
+            "width": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "width"
+          ]
+        },
+        {
+          "description": "Bytes `from` to `to` (not included).",
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "step": {
+              "type": "string",
+              "const": "take"
+            },
+            "to": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "from",
+            "to"
+          ]
+        },
+        {
+          "description": "`len` bytes at `at`.",
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "step": {
+              "type": "string",
+              "const": "slice"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "at",
+            "len"
+          ]
+        },
+        {
+          "description": "A field of a JSON (`pointer`, RFC 6901) or INI (`ini`: `section.key`) key file; exactly one is given.",
+          "type": "object",
+          "properties": {
+            "ini": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "pointer": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "step": {
+              "type": "string",
+              "const": "field"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step"
+          ]
+        },
+        {
+          "description": "The roles' bytes one after another.",
+          "type": "object",
+          "properties": {
+            "roles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "step": {
+              "type": "string",
+              "const": "concat"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "roles"
+          ]
+        },
+        {
+          "description": "The roles' bytes interleaved `unit` bytes at a time (1 unless said; all of one length, a whole number of\nunits).",
+          "type": "object",
+          "properties": {
+            "roles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "step": {
+              "type": "string",
+              "const": "interleave"
+            },
+            "unit": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "roles"
+          ]
+        },
+        {
+          "description": "The bytes read as `form` says (hex, base64, PEM's DER, a password re-encoded).",
+          "type": "object",
+          "properties": {
+            "form": {
+              "$ref": "#/$defs/KeyForm"
+            },
+            "step": {
+              "type": "string",
+              "const": "read"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "form"
+          ]
+        },
+        {
+          "description": "The bytes (a wrapped key) unwrapped with the key of the role `with`: an AES key-encryption key, or an RSA\nprivate key (PEM or DER; PKCS#8 encrypted with the password of the role `password`). PKCS#1 v1.5 says `len`: a\nwrong private key gives other bytes, not an error, and only their length can tell.\nThe key-encryption key is the role `with`'s bytes, or made by `key` (exactly one is given).",
+          "type": "object",
+          "properties": {
+            "algo": {
+              "$ref": "#/$defs/UnwrapAlgo"
+            },
+            "key": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/KeyStep"
+              }
+            },
+            "label": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Bytes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "len": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint",
+              "default": null,
+              "minimum": 0
+            },
+            "password": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "step": {
+              "type": "string",
+              "const": "unwrap"
+            },
+            "with": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "algo"
+          ]
+        },
+        {
+          "description": "The bytes decrypted with another key: `cipher` in `mode`, its key made by `key`, its IV by `iv` (zero when\nnone), whole-block modes padded by `padding` (PKCS#7 unless said), a tagged mode's tag after the bytes.",
+          "type": "object",
+          "properties": {
+            "cipher": {
+              "$ref": "#/$defs/BlockSpec",
+              "default": {
+                "cipher": "aes"
+              }
+            },
+            "iv": {
+              "type": "array",
+              "default": [],
+              "items": {
+                "$ref": "#/$defs/KeyStep"
+              }
+            },
+            "key": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/KeyStep"
+              }
+            },
+            "mode": {
+              "$ref": "#/$defs/Mode"
+            },
+            "padding": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Padding"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "step": {
+              "type": "string",
+              "const": "decrypt"
+            },
+            "tagLen": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint",
+              "default": null,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "mode",
+            "key"
+          ]
+        },
+        {
+          "description": "The bytes (whole blocks) encrypted with another key: `cipher` in ECB, its key made by `key` (a key made by\nencrypting a template).",
+          "type": "object",
+          "properties": {
+            "cipher": {
+              "$ref": "#/$defs/BlockSpec",
+              "default": {
+                "cipher": "aes"
+              }
+            },
+            "key": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/KeyStep"
+              }
+            },
+            "step": {
+              "type": "string",
+              "const": "encrypt"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "key"
+          ]
+        },
+        {
+          "description": "The FNV-1a hash of the bytes, of `bits` 32 or 64, as `form` says (4 or 8 bytes little-endian unless said).",
+          "type": "object",
+          "properties": {
+            "bits": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "form": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntForm"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "step": {
+              "type": "string",
+              "const": "fnv1a"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "bits"
+          ]
+        },
+        {
+          "description": "`steps` run over the bytes `times` times over (a hash iterated).",
+          "type": "object",
+          "properties": {
+            "step": {
+              "type": "string",
+              "const": "repeat"
+            },
+            "steps": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/KeyStep"
+              }
+            },
+            "times": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "times",
+            "steps"
+          ]
+        }
+      ]
+    },
+    "Layer": {
+      "oneOf": [
+        {
+          "description": "A cipher as `recipe` says (`\"kind\": \"aes\"` and `\"stream\"` read as this), its key file's bytes made by `key`\n(the `key` role's bytes when empty), its IV by `iv` when the recipe takes it from the key file\n(an IV of kind `fromKey`), and an AES S-box of 256 bytes by `sbox` when it has one.",
+          "type": "object",
+          "properties": {
+            "iv": {
+              "type": "array",
+              "default": [],
+              "items": {
+                "$ref": "#/$defs/KeyStep"
+              }
+            },
+            "key": {
+              "type": "array",
+              "default": [],
+              "items": {
+                "$ref": "#/$defs/KeyStep"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "cipher"
+            },
+            "recipe": {
+              "$ref": "#/$defs/Recipe"
+            },
+            "sbox": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/KeyStep"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "recipe"
+          ]
+        },
+        {
+          "description": "Compressed bytes (`\"kind\": \"inflate\"` reads as this): a codec's name, or `studio_crypt`'s codec with its\nsettings. Decoding stops at the output bound, whatever the bytes say.",
+          "type": "object",
+          "properties": {
+            "codec": {
+              "$ref": "#/$defs/CodecSpec"
+            },
+            "kind": {
+              "type": "string",
+              "const": "codec"
+            },
+            "size": {
+              "description": "The plain size before the compressed bytes (`{\"width\": 4}`: 4 bytes, little-endian), checked when read.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Int"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "codec"
+          ]
+        },
+        {
+          "description": "The bytes xor a pattern (never a role's key bytes).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "xor"
+            },
+            "with": {
+              "$ref": "#/$defs/Bytes"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "with"
+          ]
+        },
+        {
+          "description": "The bytes in reverse order; with `bits`, the whole stream reversed bit by bit (each byte's bits too).",
+          "type": "object",
+          "properties": {
+            "bits": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "reverse"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "A bytewise cipher (`studio_crypt::bytewise`), its key, when it takes one, made by `key`.",
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "array",
+              "default": [],
+              "items": {
+                "$ref": "#/$defs/KeyStep"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "bytewise"
+            },
+            "scheme": {
+              "$ref": "#/$defs/Scheme"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "scheme"
+          ]
+        },
+        {
+          "description": "The bytes kept as text: base64 or hex, perhaps in lines.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "armor"
+            },
+            "text": {
+              "$ref": "#/$defs/TextForm"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "description": "Blocks of `block` bytes stored in another order (a last short block stays last); a keyed order's key made by\n`key`.",
+          "type": "object",
+          "properties": {
+            "block": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "key": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/KeyStep"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "shuffle"
+            },
+            "order": {
+              "$ref": "#/$defs/Order"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "block",
+            "order"
+          ]
+        },
+        {
+          "description": "`layers` over some of the bytes, the rest as they are: each range by itself, or all of them `joined` as one.\nThe inner layers keep the length, but over one range to the end.",
+          "type": "object",
+          "properties": {
+            "joined": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "partial"
+            },
+            "layers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Layer"
+              }
+            },
+            "ranges": {
+              "$ref": "#/$defs/Ranges"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "ranges",
+            "layers"
+          ]
+        },
+        {
+          "description": "Layers as one (a partial layer's, or to be named together).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "group"
+            },
+            "layers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Layer"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "layers"
+          ]
+        },
+        {
+          "description": "A frame around the bytes: the `head` fields, the bytes, the `tail` fields, then zeros to a multiple of `align`\nbytes from the frame's start (a length field in the head then says where the bytes end). Every field is\nchecked when read and written anew when saved.",
+          "type": "object",
+          "properties": {
+            "align": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "head": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Field"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "frame"
+            },
+            "tail": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Field"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "`layers` over bytes of at least `min` bytes only: shorter ones are kept as they are (small entries left\nplain). Read, the stored length decides; saved, the plain length (a save that would store fewer than `min`\nbytes for plain bytes of `min` or more is refused, as it would read back as left plain).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "minSize"
+            },
+            "layers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Layer"
+              }
+            },
+            "min": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "min",
+            "layers"
+          ]
+        },
+        {
+          "description": "A sandboxed script run by `studio_script` (`fn decode(level)` writing `output(..)`, and `fn encode(level)` to\nwrite back; Rhai, or a WebAssembly module as base64). It runs only when the recipe's owner turned scripts on,\nand sees the key bytes of the roles in `roles` only (none when empty), as its `key(i)` in that order.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "script"
+            },
+            "lang": {
+              "$ref": "#/$defs/ScriptLang"
+            },
+            "roles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "source"
+          ]
+        }
+      ]
+    },
+    "MacField": {
+      "description": "HMAC-SHA256 of the bytes from `from` to `to`, kept at `at`.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Pos"
+        },
+        "from": {
+          "$ref": "#/$defs/Pos"
+        },
+        "key": {
+          "$ref": "#/$defs/MacKey"
+        },
+        "to": {
+          "$ref": "#/$defs/Pos"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "key",
+        "from",
+        "to"
+      ]
+    },
+    "MacKey": {
+      "description": "Which bytes key the MAC: all of them are of the cipher layer's own key file (its role's bytes as its key steps made\nthem, `Input`), or the cipher key derived from them (`Aes`). `Whole` and the halves are of the key file as its form\ndecodes it, before any reading takes the AES key and IV from it (for a stated AES layout; in a recipe file, the\nsame bytes as `Input`).",
+      "oneOf": [
+        {
+          "description": "The key file's bytes as read for the AES key.",
+          "type": "string",
+          "const": "input"
+        },
+        {
+          "description": "The key file's bytes, all of them (as decoded).",
+          "type": "string",
+          "const": "whole"
+        },
+        {
+          "description": "Their first half (Fernet's signing key).",
+          "type": "string",
+          "const": "firstHalf"
+        },
+        {
+          "description": "Their second half.",
+          "type": "string",
+          "const": "secondHalf"
+        },
+        {
+          "description": "The AES key.",
+          "type": "string",
+          "const": "aes"
+        }
+      ]
+    },
+    "Mode": {
+      "description": "The mode: a block cipher's (AES's legacy seven first, as saved layouts name them), or `stream` for the\nrecipe's stream cipher (`stream`).",
+      "oneOf": [
+        {
+          "description": "GCM (SP 800-38D): a 12-byte nonce unless `nonceLen` says, a 16-byte tag unless `tagLen` says.",
+          "type": "string",
+          "const": "gcm"
+        },
+        {
+          "description": "ECB: each block by itself, no IV.",
+          "type": "string",
+          "const": "ecb"
+        },
+        {
+          "description": "CBC (SP 800-38A).",
+          "type": "string",
+          "const": "cbc"
+        },
+        {
+          "description": "CTR (SP 800-38A): the IV the first counter block, its counter field all of it unless `counter` says.",
+          "type": "string",
+          "const": "ctr"
+        },
+        {
+          "description": "CFB, its segment `segment` bytes (a whole block unless said; 1 is CFB-8).",
+          "type": "string",
+          "const": "cfb"
+        },
+        {
+          "description": "OFB (SP 800-38A).",
+          "type": "string",
+          "const": "ofb"
+        },
+        {
+          "description": "EAX (CTR from an OMAC of the nonce, and an OMAC tag): pycryptodome's usual mode.",
+          "type": "string",
+          "const": "eax"
+        },
+        {
+          "description": "CBC with ciphertext stealing, CS1 of SP 800-38A's addendum: the last two blocks in order, the second last\ncut short. No padding; at least a block.",
+          "type": "string",
+          "const": "cbcCs1"
+        },
+        {
+          "description": "CBC with ciphertext stealing, CS2: as CS1, but the last two blocks swapped when the last is short.",
+          "type": "string",
+          "const": "cbcCs2"
+        },
+        {
+          "description": "CBC with ciphertext stealing, CS3 (Kerberos): the last two blocks always swapped.",
+          "type": "string",
+          "const": "cbcCs3"
+        },
+        {
+          "description": "PCBC: each block's input xored with the plain and cipher blocks before it.",
+          "type": "string",
+          "const": "pcbc"
+        },
+        {
+          "description": "Infinite Garble Extension: an IV of two blocks.",
+          "type": "string",
+          "const": "ige"
+        },
+        {
+          "description": "XTS (IEEE 1619): the key's two halves, data units of `xts`'s sector size numbered from its first.",
+          "type": "string",
+          "const": "xts"
+        },
+        {
+          "description": "CCM (SP 800-38C): a 12-byte nonce unless `nonceLen` says (7 to 13), an even tag.",
+          "type": "string",
+          "const": "ccm"
+        },
+        {
+          "description": "OCB3 (RFC 7253).",
+          "type": "string",
+          "const": "ocb"
+        },
+        {
+          "description": "SIV (RFC 5297): the key's two halves, its tag the synthetic IV.",
+          "type": "string",
+          "const": "siv"
+        },
+        {
+          "description": "AES-GCM-SIV (RFC 8452).",
+          "type": "string",
+          "const": "gcmSiv"
+        },
+        {
+          "description": "The recipe's stream cipher (`stream`).",
+          "type": "string",
+          "const": "stream"
+        }
+      ]
+    },
+    "NameCase": {
+      "type": "string",
+      "enum": [
+        "asIs",
+        "upper",
+        "lower"
+      ]
+    },
+    "NameOf": {
+      "type": "string",
+      "enum": [
+        "name",
+        "path"
+      ]
+    },
+    "NonceOp": {
+      "type": "string",
+      "enum": [
+        "xor",
+        "add"
+      ]
+    },
+    "NonceRule": {
+      "description": "Any other per-chunk nonce: the chunk's number xored into or added to the `width` bytes (1 to 16) at byte `at` of\nthe file's nonce, as a little- or big-endian number (an addition carries within those bytes only).",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "bigEndian": {
+          "type": "boolean",
+          "default": false
+        },
+        "op": {
+          "$ref": "#/$defs/NonceOp"
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "at",
+        "width"
+      ]
+    },
+    "OldForm": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "text",
+            "bytes",
+            "raw",
+            "hex",
+            "base64",
+            "pem",
+            "0x"
+          ]
+        },
+        {
+          "description": "A UTF-8 password file, its bytes as typed.",
+          "type": "string",
+          "const": "password"
+        }
+      ]
+    },
+    "Order": {
+      "description": "The order a shuffle stores blocks in: stored block `j` is plain block `order(j)`.",
+      "oneOf": [
+        {
+          "description": "Last first.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reverse"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Plain block `j × step mod n` (`step` and the block count share no factor).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "stride"
+            },
+            "step": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "step"
+          ]
+        },
+        {
+          "description": "Plain block `j xor with` (itself when that is past the last).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "xorIndex"
+            },
+            "with": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "with"
+          ]
+        },
+        {
+          "description": "A table before the blocks: their count, then each stored block's plain number. Written back, the table read\nis kept while the count is, else the blocks are stored in order.",
+          "type": "object",
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/Int"
+            },
+            "entry": {
+              "$ref": "#/$defs/Int"
+            },
+            "kind": {
+              "type": "string",
+              "const": "table"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "count",
+            "entry"
+          ]
+        },
+        {
+          "description": "Dealt into `ways` piles, stored one pile after another: plain blocks 0, k, 2k, …, then 1, k + 1, ….",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "deal"
+            },
+            "ways": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "ways"
+          ]
+        },
+        {
+          "description": "Sorted by the HMAC of each plain block's number (4 bytes, little-endian) under the layer's key.",
+          "type": "object",
+          "properties": {
+            "hash": {
+              "$ref": "#/$defs/HashId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "keyed"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "hash"
+          ]
+        }
+      ]
+    },
+    "Padding": {
+      "type": "string",
+      "enum": [
+        "pkcs7",
+        "zero",
+        "ansiX923",
+        "iso10126",
+        "iso7816",
+        "none"
+      ]
+    },
+    "Param": {
+      "description": "A named text the steps read: shown with the recipe, changed without touching its layers.",
+      "type": "object",
+      "properties": {
+        "about": {
+          "type": "string",
+          "default": ""
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "value"
+      ]
+    },
+    "Pos": {
+      "description": "A place in the bytes this layer is given: `at` bytes from their start, or (`fromEnd`) `at` bytes before their end.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "fromEnd": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at"
+      ]
+    },
+    "Range": {
+      "description": "A range of the bytes this layer is given, `from` to `to` (not included).",
+      "type": "object",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/Pos"
+        },
+        "to": {
+          "$ref": "#/$defs/Pos"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ]
+    },
+    "Ranges": {
+      "description": "The ranges a partial layer runs over.",
+      "oneOf": [
+        {
+          "description": "The first `len` bytes (all, when fewer).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "first"
+            },
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "len"
+          ]
+        },
+        {
+          "description": "From `start`, in every `block` bytes the first `len`.",
+          "type": "object",
+          "properties": {
+            "block": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "every"
+            },
+            "len": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "start": {
+              "type": "integer",
+              "format": "uint",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "block",
+            "len"
+          ]
+        },
+        {
+          "description": "These ranges, in order, apart.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "list"
+            },
+            "ranges": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Range"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "ranges"
+          ]
+        },
+        {
+          "description": "From `pos` to the end: the inner layers may change its length.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "from"
+            },
+            "pos": {
+              "$ref": "#/$defs/Pos"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "pos"
+          ]
+        }
+      ]
+    },
+    "Recipe": {
+      "description": "How an encrypted index lies in its file: `header` bytes, then the encrypted data, then `trailer` bytes. The\nheader and trailer are kept as they were when the index is written back, but for a new nonce or IV, the tags and\nthe size field.",
+      "type": "object",
+      "properties": {
+        "aad": {
+          "description": "Additional data from ranges of the file.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Aad"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "aadHeader": {
+          "description": "Tagged modes: the header is its additional data (each chunk's too).",
+          "type": "boolean",
+          "default": false
+        },
+        "aadZeroSize": {
+          "description": "The size field's bytes are zero in that additional data.",
+          "type": "boolean",
+          "default": false
+        },
+        "chunk": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Chunk"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "cipher": {
+          "description": "The block cipher (AES unless said).",
+          "$ref": "#/$defs/BlockSpec"
+        },
+        "counter": {
+          "description": "CTR's counter field within the counter block (all of it, big-endian, unless said).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Counter"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "counterStart": {
+          "description": "CTR: the value the counter field starts from, written over what the IV holds there or added to it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CounterStart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "freshSalt": {
+          "description": "The KDF's salt is written anew with each save (when its recipe says so), so each has its own key.",
+          "type": "boolean",
+          "default": false
+        },
+        "header": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "iv": {
+          "description": "The IV or nonce (ECB, XTS: none, kind `zero`; chunks that store their own: none).",
+          "$ref": "#/$defs/Iv"
+        },
+        "kdf": {
+          "$ref": "#/$defs/Kdf"
+        },
+        "mac": {
+          "description": "An HMAC-SHA256 kept beside the data: checked when read, written anew when written.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MacField"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/Mode"
+        },
+        "nonceLen": {
+          "description": "How many bytes of the IV or nonce the file keeps, when not the mode's own (CTR: the rest a counter from zero;\nGCM, EAX, CCM, OCB: the nonce's length; SIV: a nonce as its last additional data).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "padded": {
+          "description": "Whole-block modes: PKCS#7 padded; otherwise zero-filled to a whole block (and the fill kept). `padding`\nnames any other padding.",
+          "type": "boolean",
+          "default": false
+        },
+        "padding": {
+          "description": "Whole-block modes' padding, when not `padded`'s.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Padding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "segment": {
+          "description": "CFB's segment, 1 byte to a block.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "size": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SizeField"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stream": {
+          "description": "The stream cipher of mode `stream`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StreamSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tag": {
+          "description": "The tag, the whole data in one, anywhere in the file for any tagged mode (`{\"at\": 16, \"fromEnd\": true}`: at the\nend). `None` in chunks (each chunk's lies by it) and in untagged modes; for SIV, `None` is RFC 5297's order: the\ntag just before the ciphertext, the header's last bytes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Pos"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tagLen": {
+          "description": "The tag's length, 4 to 16 bytes (16 unless said); exactly that many are read.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "tail": {
+          "description": "ECB and CBC with no padding: how a last block shorter than a whole one is kept (none: refused).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Tail"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "description": "The whole file is text (base64, hex) holding the sealed bytes; the rest of the recipe is of those bytes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextForm"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trailer": {
+          "type": "integer",
+          "format": "uint",
+          "default": 0,
+          "minimum": 0
+        },
+        "unitFromOffset": {
+          "description": "XTS in a recipe for data.saf entries: the first data unit's number is the entry's offset in data.saf divided by\nthis many bytes (512: sectors as they lie in the file), in place of `xts.first`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "xts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Xts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "kdf",
+        "header",
+        "iv"
+      ]
+    },
+    "Role": {
+      "type": "object",
+      "properties": {
+        "about": {
+          "type": "string",
+          "default": ""
+        },
+        "form": {
+          "description": "How its key file's bytes read (as text unless said: its line breaks and surrounding spaces trimmed).",
+          "$ref": "#/$defs/KeyFormIn",
+          "default": {
+            "kind": "text"
+          }
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "Root": {
+      "description": "Whether an entry's path keeps the root folder's name.",
+      "type": "string",
+      "enum": [
+        "keep",
+        "drop"
+      ]
+    },
+    "Rounds": {
+      "type": "string",
+      "enum": [
+        "r8",
+        "r12",
+        "r20"
+      ]
+    },
+    "Scheme": {
+      "description": "A bytewise cipher, its key (for those that take one) from the layer's key steps.",
+      "oneOf": [
+        {
+          "description": "`c = p xor k`, the key repeated.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "xor"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "`c = p + k` (mod 256), the key repeated.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "add"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "`c = p - k` (mod 256), the key repeated.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sub"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Each byte rotated left by `bits` (0 to 7). No key.",
+          "type": "object",
+          "properties": {
+            "bits": {
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "rotateLeft"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "bits"
+          ]
+        },
+        {
+          "description": "Each byte rotated left by its key byte's low 3 bits.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "rotateByKey"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "`c = p xor k xor` the byte stored before it (`seed` before the first).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "xorChain"
+            },
+            "seed": {
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "seed"
+          ]
+        },
+        {
+          "description": "`c = p + k +` the byte stored before it (mod 256; `seed` before the first).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "addChain"
+            },
+            "seed": {
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "seed"
+          ]
+        },
+        {
+          "description": "Xor with a linear congruential generator's bytes: before each byte `state = state × mul + inc` (mod 2^32),\nits byte number `shift` (0 to 3, from the low byte) taken. No key.",
+          "type": "object",
+          "properties": {
+            "inc": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "lcg"
+            },
+            "mul": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "seed": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "shift": {
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "mul",
+            "inc",
+            "seed",
+            "shift"
+          ]
+        },
+        {
+          "description": "Xor with the low byte of each output of Marsaglia's xorshift32 (13, 17, 5); `seed` not 0. No key.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "xorshift32"
+            },
+            "seed": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "seed"
+          ]
+        },
+        {
+          "description": "Xor with the low byte of each tempered output of MT19937 seeded by `init_genrand(seed)`. No key.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "mt19937"
+            },
+            "seed": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "seed"
+          ]
+        },
+        {
+          "description": "`c = p xor k xor` the byte's position (mod 256).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "positionXor"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Each byte through a substitution table: the layer's key, 256 bytes, a permutation (`c = key[p]`).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sbox"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Each `width`-byte word's bytes reversed (2, 4 or 8; a last short word kept).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "swapBytes"
+            },
+            "width": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "width"
+          ]
+        },
+        {
+          "description": "Each byte plus the key's byte, then rotated left by `bits` (0 to 7): `c = rotl(p + k, bits)`.",
+          "type": "object",
+          "properties": {
+            "bits": {
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "addRotate"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "bits"
+          ]
+        },
+        {
+          "description": "Each byte less the plain byte before it (delta coding; the first less 0).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "delta"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "XXTEA (corrected block TEA) over all the bytes as one block (at least 8 bytes, a multiple of 4), its key the\nlayer's 16 bytes; words little-endian unless `bigEndian`.",
+          "type": "object",
+          "properties": {
+            "bigEndian": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "xxtea"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "A random-number generator's bytes (made as the lcg, xorshift32 and mt19937 schemes make them), combined with\neach byte by `combine` (xor unless said: add or sub, as the bytes are encrypted). Its seed is `seed`, or else\nthe first 4 bytes of the layer's key, little-endian.",
+          "type": "object",
+          "properties": {
+            "combine": {
+              "$ref": "#/$defs/Combine"
+            },
+            "generator": {
+              "$ref": "#/$defs/Gen"
+            },
+            "kind": {
+              "type": "string",
+              "const": "prng"
+            },
+            "seed": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "generator"
+          ]
+        }
+      ]
+    },
+    "ScriptLang": {
+      "type": "string",
+      "enum": [
+        "rhai",
+        "wasm"
+      ]
+    },
+    "SizeCounts": {
+      "description": "What a size field counts.",
+      "oneOf": [
+        {
+          "description": "The plain bytes.",
+          "type": "string",
+          "const": "plain"
+        },
+        {
+          "description": "The encrypted data's bytes (between the header and the trailer).",
+          "type": "string",
+          "const": "cipher"
+        },
+        {
+          "description": "Every byte after the field itself (a size relative to where it lies).",
+          "type": "string",
+          "const": "rest"
+        }
+      ]
+    },
+    "SizeField": {
+      "description": "A field holding a size: `width` 1, 2, 4 or 8 bytes, little-endian unless `bigEndian`, of what `counts` says.",
+      "type": "object",
+      "properties": {
+        "bigEndian": {
+          "type": "boolean"
+        },
+        "counts": {
+          "$ref": "#/$defs/SizeCounts"
+        },
+        "pos": {
+          "$ref": "#/$defs/Pos"
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pos",
+        "width"
+      ]
+    },
+    "SizePrefix": {
+      "type": "string",
+      "enum": [
+        "none",
+        "u32le",
+        "u32be",
+        "u64le"
+      ]
+    },
+    "SizeTable": {
+      "description": "A table of the chunks' sizes in the header: at `pos` (from the start) their count, then each chunk's stored data\nlength (its nonce and tag left out), one after another.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/Int"
+        },
+        "entry": {
+          "$ref": "#/$defs/Int"
+        },
+        "pos": {
+          "$ref": "#/$defs/Pos"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pos",
+        "count",
+        "entry"
+      ]
+    },
+    "Span": {
+      "description": "A run of the bytes this layer is given (a salt).",
+      "type": "object",
+      "properties": {
+        "len": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "pos": {
+          "$ref": "#/$defs/Pos"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pos",
+        "len"
+      ]
+    },
+    "Step": {
+      "description": "How each chunk's IV or nonce follows from the file's (the chunk's number, from the chunk's `first`).",
+      "oneOf": [
+        {
+          "description": "The chunk's number xor the IV's last 8 bytes, big-endian.",
+          "type": "string",
+          "const": "xorBe"
+        },
+        {
+          "description": "The chunk's number xor the IV's first 8 bytes, little-endian.",
+          "type": "string",
+          "const": "xorLe"
+        },
+        {
+          "description": "The IV as a big-endian number (all its bytes), plus the chunk's number.",
+          "type": "string",
+          "const": "addBe"
+        },
+        {
+          "description": "Each chunk starts with its own IV or nonce.",
+          "type": "string",
+          "const": "stored"
+        }
+      ]
+    },
+    "StreamSpec": {
+      "description": "A stream cipher (mode `stream`): `studio_crypt::stream`'s, and its two AEADs (their 16-byte tag where the\nrecipe's tag lies).",
+      "oneOf": [
+        {
+          "description": "RC4, its first `drop` keystream bytes discarded. No nonce.",
+          "type": "object",
+          "properties": {
+            "drop": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 0,
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "rc4"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "RFC 8439 ChaCha: a 12-byte nonce.",
+          "type": "object",
+          "properties": {
+            "counter": {
+              "type": "integer",
+              "format": "uint32",
+              "default": 0,
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "chaCha"
+            },
+            "rounds": {
+              "$ref": "#/$defs/Rounds"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "rounds"
+          ]
+        },
+        {
+          "description": "Bernstein's ChaCha: an 8-byte nonce.",
+          "type": "object",
+          "properties": {
+            "counter": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 0,
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "chaChaDjb"
+            },
+            "rounds": {
+              "$ref": "#/$defs/Rounds"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "rounds"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "counter": {
+              "type": "integer",
+              "format": "uint32",
+              "default": 0,
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "xChaCha20"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "counter": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 0,
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "salsa"
+            },
+            "rounds": {
+              "$ref": "#/$defs/Rounds"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "rounds"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "counter": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 0,
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "xSalsa20"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "chaCha20Poly1305"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "xChaCha20Poly1305"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "Tags": {
+      "description": "Where the tags lie when the data is in chunks.",
+      "oneOf": [
+        {
+          "description": "Right after each chunk.",
+          "type": "string",
+          "const": "afterChunk"
+        },
+        {
+          "description": "Before each chunk's data: right after its own nonce when it stores one (`stored`), else first.",
+          "type": "string",
+          "const": "afterNonce"
+        },
+        {
+          "description": "All of them, in chunk order, after the last chunk.",
+          "type": "string",
+          "const": "end"
+        }
+      ]
+    },
+    "Tail": {
+      "description": "How ECB or CBC with no padding keeps a last block shorter than a whole one.",
+      "oneOf": [
+        {
+          "description": "As it is, unencrypted.",
+          "type": "string",
+          "const": "plain"
+        },
+        {
+          "description": "Xored with the encryption of the last whole ciphertext block (the IV when there is none; zeros for ECB):\nresidual block termination.",
+          "type": "string",
+          "const": "xor"
+        }
+      ]
+    },
+    "Target": {
+      "oneOf": [
+        {
+          "description": "The data.sah index.",
+          "type": "string",
+          "const": "sah"
+        },
+        {
+          "description": "The whole data.saf, its entries read at their offsets in it.",
+          "type": "string",
+          "const": "saf"
+        },
+        {
+          "description": "Each entry of the data.saf by itself, its stored bytes only (the entry's name, path, offset, size and number\nmay go into its key).",
+          "type": "string",
+          "const": "entry"
+        }
+      ]
+    },
+    "TextEncoding": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "utf8",
+            "utf16Le",
+            "utf16Be"
+          ]
+        },
+        {
+          "description": "A WHATWG Encoding Standard label.",
+          "type": "object",
+          "properties": {
+            "codePage": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "codePage"
+          ]
+        }
+      ]
+    },
+    "TextForm": {
+      "description": "How the file's text holds the sealed bytes, so they are written back alike.",
+      "type": "object",
+      "properties": {
+        "crlf": {
+          "type": "boolean",
+          "default": false
+        },
+        "finalBreak": {
+          "description": "A line break after the last line.",
+          "type": "boolean",
+          "default": false
+        },
+        "kind": {
+          "$ref": "#/$defs/TextKind"
+        },
+        "line": {
+          "description": "Characters a line, when the text is in lines.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "default": null,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    "TextKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "base64",
+            "base64NoPad",
+            "base64Url",
+            "base64UrlNoPad",
+            "hex",
+            "hexUpper",
+            "base32NoPad"
+          ]
+        },
+        {
+          "description": "RFC 4648 base32, padded with `=`.",
+          "type": "string",
+          "const": "base32"
+        },
+        {
+          "description": "Adobe's Ascii85 with no `<~ ~>` delimiters: a group of four zero bytes is `z`.",
+          "type": "string",
+          "const": "ascii85"
+        }
+      ]
+    },
+    "UnwrapAlgo": {
+      "description": "How a key is unwrapped with another role's key.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "aesKw",
+            "aesKwp",
+            "rsaOaepSha1",
+            "rsaOaepSha256",
+            "rsaPkcs1"
+          ]
+        },
+        {
+          "description": "OAEP with SHA-256, its MGF1 SHA-1 (Java's and .NET's usual).",
+          "type": "string",
+          "const": "rsaOaepSha256Mgf1Sha1"
+        },
+        {
+          "description": "OAEP with SHA-512, its MGF1 SHA-512 too.",
+          "type": "string",
+          "const": "rsaOaepSha512"
+        }
+      ]
+    },
+    "Variant": {
+      "type": "object",
+      "properties": {
+        "delta": {
+          "description": "TEA and XTEA: the round constant in place of 0x9e3779b9.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "default": null,
+          "minimum": 0
+        },
+        "rcon": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "sbox": {
+          "description": "512 hex digits.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "swapBlockWords": {
+          "type": "boolean",
+          "default": false
+        },
+        "swapKeyWords": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "Verify": {
+      "oneOf": [
+        {
+          "description": "What it opens must read as what it is: a data.sah index parses, an entry's or data.saf's bytes are taken as\nthey come.",
+          "type": "string",
+          "const": "parse"
+        },
+        {
+          "description": "A tag of a cipher layer must check it (an index must still parse).",
+          "type": "string",
+          "const": "tag"
+        },
+        {
+          "description": "Nothing checks it: what opens is shown as unverified.",
+          "type": "string",
+          "const": "none"
+        }
+      ]
+    },
+    "Xts": {
+      "description": "XTS's data units: `sector` bytes each, the first numbered `first`.",
+      "type": "object",
+      "properties": {
+        "first": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "sector": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sector"
+      ]
+    }
+  }
+}

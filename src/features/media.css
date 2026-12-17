@@ -1,0 +1,143 @@
+/* Media documents share one compact header, instrument strip and right inspector. */
+@layer components {
+  .media-header, .media-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    flex-shrink: 0;
+    gap: 8px 14px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--color-line);
+  }
+  .media-header {
+    background: var(--raised);
+    box-shadow: inset 0 1px var(--edge-light);
+  }
+  .media-header > .media-file {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1 1 190px;
+    min-width: 140px;
+  }
+  .media-file > svg { color: var(--text-color-gold); flex: none; }
+  .media-file > div { min-width: 0; }
+  .media-file .media-title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -.025em;
+  }
+  .media-stat {
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--color-line);
+    padding-left: 14px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .media-header select { max-width: 100%; }
+  .media-header > label { min-width: 0; }
+  .media-header > .media-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  .media-header > .media-actions > .bg-line-strong:first-child { display: none; }
+  .media-compare { display: flex; align-items: center; gap: 8px; }
+  .media-texture { container-type: inline-size; }
+  @container (width < 1000px) {
+    .media-texture .media-stat { display: none; }
+    .media-texture .media-header > .media-file { flex-basis: 148px; }
+    .media-texture .media-header > .media-actions { margin-left: auto; }
+  }
+  .media-tools {
+    background-color: var(--color-bg-0);
+    padding: 7px 12px;
+    gap: 6px 10px;
+  }
+  .media-tools > [role=group] { align-items: center; }
+  .media-segments {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    gap: 2px;
+    background-color: var(--well);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-sm);
+  }
+  .media-segments > button[aria-pressed=true] {
+    background: var(--color-bg-3);
+    color: var(--text-color-gold);
+    box-shadow: var(--raised-edge);
+  }
+  .media-inspector {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    width: clamp(268px, 22vw, 332px);
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    border-left: 1px solid var(--color-line);
+    background: var(--well);
+    font-size: var(--text-sm);
+  }
+  .media-inspector > :is(section,p,div) {
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--color-line);
+  }
+  .media-inspector > :is(section,p,div):last-child { border-bottom: none; }
+  .media-inspector > .media-caption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-block: 9px;
+    background: var(--raised);
+    color: var(--color-text-0);
+    font-weight: 600;
+  }
+  .media-inspector > section > h3 {
+    margin-bottom: 10px;
+    font-size: var(--text-sm);
+    color: var(--color-text-0);
+    font-weight: 600;
+    letter-spacing: -.015em;
+  }
+  .media-inspector dl {
+    grid-template-columns: minmax(0, 40%) minmax(0, 1fr);
+    align-items: baseline;
+    row-gap: 7px;
+  }
+  .media-inspector dd { min-width: 0; text-align: right; font-size: var(--text-2xs); }
+  .texture-field {
+    background-color: var(--color-bg-1);
+    background-image: radial-gradient(ellipse 70% 85% at 50% 42%, var(--color-bg-2), transparent);
+  }
+  .media-tools [data-channel] { width: 27px; height: 24px; }
+  .media-tools [data-channel][aria-pressed=false] { background: transparent; border-color: transparent; }
+  .media-tools [data-channel][aria-pressed=false]:hover { border-color: var(--color-line-strong); }
+  .media-track {
+    background: var(--raised);
+    box-shadow: var(--raised-edge);
+  }
+  .media-track .media-signal {
+    background-color: var(--well);
+    background-image: linear-gradient(to right, var(--color-line) 1px, transparent 1px);
+    background-size: 12.5% 100%;
+  }
+  .media-track .media-signal input:focus-visible + canvas {
+    outline: 2px solid var(--color-gold);
+    outline-offset: -2px;
+  }
+  .media-readout {
+    color: var(--color-text-2);
+    background: var(--well);
+    border-top: 1px solid var(--color-line);
+  }
+}

@@ -1,0 +1,33 @@
+[package]
+name = "studio-view"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_DirectComposition",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Threading",
+] }
+
+[features]
+# The tests' own producer (the view tool's two shared slots) and hidden window, and `Compositor::read_back`.
+test-support = ["windows/Win32_Security", "windows/Win32_UI_WindowsAndMessaging"]
+
+# Not the workspace's lints: the workspace forbids `unsafe`, and `forbid` cannot be lifted. Here it is denied, and
+# lifted only in `src/win.rs` (W7 plan, Task S1).
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+
+[dev-dependencies]
+studio-view = { path = ".", features = ["test-support"] }

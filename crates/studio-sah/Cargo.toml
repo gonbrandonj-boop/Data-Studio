@@ -1,0 +1,43 @@
+[package]
+name = "studio-sah"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.studio]
+part-of = "studio-formats"
+
+[dependencies]
+studio-base = { path = "../studio-base" }
+aes = "0.9.4"
+aes-gcm = "0.11.1"
+base64 = "0.23.1"
+data-encoding = "2.11.1"
+encoding_rs = "0.8.44"
+getrandom = "0.4.3"
+ghash = "0.6.0"
+poly1305 = "0.9.1"
+hex = "0.4.3"
+hmac = "0.13.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+sha2 = "0.11.3"
+tempfile = "3.27.0"
+zeroize = "1.9.2"
+zstd = "0.14.5"
+studio-crypt = { path = "../studio-crypt" }
+studio-script = { path = "../studio-script" }
+schemars = { version = "1.2.3", features = ["derive"] }
+sha1 = "0.11.0"
+flate2 = "1.1.11"
+# A save that writes data.saf anew checks the free space beside it first.
+fs4 = "0.13"
+miniz_oxide = "0.8.9"
+md-5 = "0.11.0"
+
+[dev-dependencies]
+proptest = "1.12.0"
+
+[lints]
+workspace = true

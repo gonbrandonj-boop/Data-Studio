@@ -1,0 +1,536 @@
+//! What an old client's item or monster row draws, found as the game client finds it: the routes of
+//! [`crate::tables::models`] and [`crate::tables::looks`] (each cited there), with the old client's own `.ITM`, `.MLT`,
+//! `.MON` and `Monster.SData`, every mesh read by the reader the client gives it ([`super::reader_of`]). Nothing is
+//! opened here: the caller reads each table file a route names ([`Tables`]). A row of the client's own `.MON`,
+//! `.ITM`, `.MLT` or `.ALT` draws the files it names itself ([`Wanted::Own`]), and a row names the clips that move it
+//! ([`Drawn::clips`]), which [`super::ani`] reads. Armour, a costume, a cloak and a body part list's row are
+//! drawn on a whole character ([`body_parts`]).
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use super::{Reader, reader_of};
+use crate::fb::{Schema, Table};
+use crate::sdata::fields::{bytes_of, int_of, tables_of};
+use crate::tables::TableDocument;
+use crate::tables::characters::{CharFile, char_row_look, record_note};
+use crate::tables::looks::{
+    Body, FIRST_PET, ItemLook, PARTS, PartFiles, action_clip, action_clips, body_parts, clip_order,
+    cloak_of, cloak_paths, cloak_texture, costume_rows, creature_row_look, entity_files,
+    item_row_look, monster_model, sdata_npc_look, wing_catalog,
+};
+use crate::tables::models::{item_model_assets, item_model_table, item_row_model};
+use crate::tables::path::Step;
+
+#[cfg(test)]
+mod tests;
+
+/// The monster templates the client reads: exactly `data\Monster\Monster.SData`.
+pub const MONSTERS: &str = r"Monster\Monster.SData";
+/// The monsters' model catalog: exactly `data\Monster\Monster.MON`.
+pub const MONSTER_MODELS: &str = r"Monster\Monster.MON";
+/// The NPC model catalog `LoadNpcModel` reads.
+pub const NPC_MODELS: &str = r"Npc\Npc.MON";
+/// Episode 8's monster templates, which its client reads instead of `Monster.SData` (EP8 00442130, v68 00570D50; the
+/// `Monster.SData` beside it is an older revision), in its `BinarySData` folder.
+pub const EP8_MONSTERS: &str = r"BinarySData\DBMonsterData.SData";
+/// The costumes the client reads: `data\Item\DualLayerClothes.SData`; without it, none.
+pub const COSTUMES: &str = r"Item\DualLayerClothes.SData";
+/// Episode 8's costumes, which its client reads instead (EP8 00443710).
+pub const EP8_COSTUMES: &str = r"BinarySData\DBDualLayerClothesData.SData";
+
+/// Why a list other than an item's or a monster's, or a character file's own, draws nothing here.
+pub const ONLY_ITEMS_AND_MONSTERS: &str = "only the item, monster and NPC lists of an old client, and the rows of its \
+     .MON, .ITM, .MLT and .ALT files, draw a model here";
+
+/// One mesh a row draws: its file in the client, the reader the client reads it with, the texture it is drawn with
+/// (`None`: drawn white) and its alpha byte.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Part {
+    pub mesh: String,
+    pub reader: Reader,
+    pub texture: Option<String>,
+    pub alpha: u8,
+}
+
+/// What a row draws.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Drawn {
+    pub parts: Vec<Part>,
+    /// Files the client draws nothing without, never read here: a catalog record's clips.
+    pub needed: Vec<String>,
+    /// A part's texture missing from the client: `true`, the client draws nothing (a catalog record's
+    /// part files are all needed); `false`, that part is drawn white.
+    pub textures_needed: bool,
+    /// Where the page draws it otherwise than the game does, in words for the stage.
+    pub notes: Vec<String>,
+    /// The clips that move it, the idle one first, each once (an entity's: those its loader keeps, `kept_slot`); none:
+    /// it stands as its files store it.
+    pub clips: Vec<String>,
+    /// An entity's clips as its record names them: the animation slot, and its file.
+    pub slots: Vec<(usize, String)>,
+    /// Worn on a body: a part keeps only the bones its vertices use; otherwise the clip must move every bone.
+    pub worn: bool,
+    /// The parts (by place) the game leaves out when their mesh is not in the client (a cloak's skinned mesh): the body
+    /// around the row's own part. Any other part missing refuses the row.
+    pub optional: Vec<usize>,
+}
+
+/// What a row asks for, read from the row alone (a draft in it too).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wanted {
+    /// Record `record` of the weapon or shield table `table` (`Item\NN.ITM`).
+    Weapon { table: String, record: u32 },
+    /// What any other row draws, on `body` when it is worn. `bodies`: an item's the page may draw it on instead, those
+    /// that may wear it ([`wearers`]), `body` first.
+    Look {
+        look: ItemLook,
+        body: Body,
+        bodies: Option<Vec<Body>>,
+    },
+    /// A row of the client's own `.MON`, `.ITM` or `.ALT`: the files it names itself and what the stage calls it.
+    Own { drawn: Drawn, kind: &'static str },
+}
+
+/// A table file of the client by its path, read as the game reads it; `None` when the client has no such file.
+pub type Tables<'a> =
+    dyn FnMut(&str) -> std::result::Result<Option<Arc<TableDocument>>, String> + 'a;
+
+/// What row `row` of the list `list` of a table (`schema_id`, `schema`, `root`) at `path` in the client asks for: an
+/// item's (Item.SData's `items`), a monster's (Monster.SData's `monsters`) or a character file's own ([`own`]). `Err`:
+/// why nothing is drawn.
+pub fn wanted(
+    schema_id: &str,
+    path: &str,
+    schema: &Schema,
+    root: &Table,
+    list: &[Step],
+    row: usize,
+) -> std::result::Result<Wanted, String> {
+    if let Some(own) = own(schema_id, path, schema, root, list, row) {
+        return own;
+    }
+    // An NpcQuest.SData's NPC: its Portrait model is its body too (`sdata_npc_look`).
+    if schema_id == "NPCQ" && matches!(list, [Step::Field(f)] if f == "npcs") {
+        return Ok(Wanted::Look {
+            look: sdata_npc_look(schema, root, row)?,
+            body: Body::default(),
+            bodies: None,
+        });
+    }
+    let items = schema_id == "ITEM" && matches!(list, [Step::Field(f)] if f == "items");
+    if !items {
+        return match creature_row_look(schema_id, schema, root, list, row) {
+            Some(look) if schema_id == "MONS" => Ok(Wanted::Look {
+                look: look?,
+                body: Body::default(),
+                bodies: None,
+            }),
+            _ => Err(ONLY_ITEMS_AND_MONSTERS.to_owned()),
+        };
+    }
+    let (item_type, model) = item_row_model(schema_id, schema, root, list, row)?;
+    // `ResolveCharacterAttachment` holds a weapon or shield; any other type is worn
+    // or carried by its equipment slot.
+    if let Ok(table) = item_model_table(item_type) {
+        return Ok(Wanted::Weapon {
+            table,
+            record: model,
+        });
+    }
+    let (look, body) = item_row_look(schema, root, row, item_type, model)?;
+    let worn = matches!(
+        look,
+        ItemLook::Armour { .. }
+            | ItemLook::Costume { .. }
+            | ItemLook::Cloak { .. }
+            | ItemLook::Mount { .. }
+    );
+    let bodies = if worn {
+        Some(wearers(schema, root, row, body).map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
+    Ok(Wanted::Look { look, body, bodies })
+}
+
+/// The bodies that may wear item row `row` (`Body::may_wear`: `ItemFamilyAllowed`, `ItemSexAllowed`, `ItemJobAllowed`),
+/// `first` ([`Body::for_item`]) first; when none may, those its
+/// family rule allows, as `for_item` falls back to them.
+fn wearers(schema: &Schema, root: &Table, row: usize, first: Body) -> crate::Result<Vec<Body>> {
+    let Some(item) = tables_of(schema, root, "items")?.get(row) else {
+        return Ok(vec![first]);
+    };
+    let byte = |name| int_of(schema, item, name).map(|v| u8::try_from(v).unwrap_or(u8::MAX));
+    let (family, special) = (byte("family")?, byte("special")?);
+    let mut jobs = [false; 6];
+    for (job, value) in jobs.iter_mut().zip(bytes_of(schema, item, "jobs")?) {
+        *job = value != 0;
+    }
+    let wear = |jobs: &[bool; 6]| -> Vec<Body> {
+        let all = (0..4u8).flat_map(|race| {
+            (0..6u8).flat_map(move |job| (0..2u8).map(move |sex| Body { race, job, sex }))
+        });
+        all.filter(|b| b.may_wear(family, jobs, special)).collect()
+    };
+    let mut out = wear(&jobs);
+    if out.is_empty() {
+        out = wear(&[true; 6]);
+    }
+    out.retain(|b| *b != first);
+    out.insert(0, first);
+    Ok(out)
+}
+
+/// A pack path without Episode 8's leading `data\`: the paths the client's lookup takes.
+pub fn in_client(path: &str) -> &str {
+    match path.get(..5) {
+        Some(head) if head.eq_ignore_ascii_case("data\\") => &path[5..],
+        _ => path,
+    }
+}
+
+/// What row `row` of a character file's own list draws: a `.MON` record, an `.ITM`
+/// record, an `.MLT` row on its whole body (the studio's own look of it,
+/// the list itself is read by [`drawn`], draft and all, from `tables`) or an `.ALT` action's clip.
+/// `None`: no such list.
+fn own(
+    schema_id: &str,
+    path: &str,
+    schema: &Schema,
+    root: &Table,
+    list: &[Step],
+    row: usize,
+) -> Option<std::result::Result<Wanted, String>> {
+    let [Step::Field(field)] = list else {
+        return None;
+    };
+    let path = in_client(path);
+    let folder = path.rsplit_once('\\').map_or("", |(folder, _)| folder);
+    let file = CharFile::of(path);
+    let made = match (schema_id, field.as_str()) {
+        ("MON_", "records") => own_record(file, folder, schema, root, row),
+        ("ITM_", "entries") => {
+            let record = u32::try_from(row).unwrap_or(u32::MAX);
+            item_model_assets(record, schema, root)
+                .map_err(|why| format!("{path}: {why}, so the game draws nothing"))
+                .and_then(|(mesh, texture, alpha)| {
+                    let part = part(PartFiles {
+                        mesh,
+                        texture,
+                        alpha: alpha.unwrap_or_default(),
+                    })?;
+                    Ok(Wanted::Own {
+                        drawn: Drawn {
+                            parts: vec![part],
+                            ..Drawn::default()
+                        },
+                        kind: "held",
+                    })
+                })
+        }
+        ("MLT_", "entries") => match char_row_look(schema_id, path, (0, 0), list, row) {
+            Some((look, body)) => Ok(Wanted::Look {
+                look,
+                body,
+                bodies: None,
+            }),
+            None => Err(format!(
+                "{path} is no body part list the game names, so no body wears its rows"
+            )),
+        },
+        ("ALT_", "actions") => match action_clip(folder, schema, root, row) {
+            Ok(Some(clip)) => Ok(Wanted::Own {
+                drawn: Drawn {
+                    clips: vec![clip],
+                    ..Drawn::default()
+                },
+                kind: "clip",
+            }),
+            Ok(None) => Err("the body does not have this action".to_owned()),
+            Err(e) => Err(e.to_string()),
+        },
+        _ => return None,
+    };
+    Some(made)
+}
+
+/// Record `row` of a `.MON` catalog, its files under `folder`: drawn as the game draws it, with what the game asks of
+/// the catalog beyond that said (`record_note`).
+fn own_record(
+    file: CharFile,
+    folder: &str,
+    schema: &Schema,
+    root: &Table,
+    row: usize,
+) -> std::result::Result<Wanted, String> {
+    // Whoever uses the catalog: no monster's or wing's own rule (`char_row_look`).
+    let look = ItemLook::Record {
+        archive_id: 0,
+        entry: 0,
+        model: row,
+    };
+    let files = entity_files(&look, folder, schema, root, row).map_err(|e| e.to_string())?;
+    let note = record_note(file, schema, root, row).map_err(|e| e.to_string())?;
+    let drawn = Drawn {
+        parts: files
+            .parts
+            .into_iter()
+            .map(part)
+            .collect::<Result<_, _>>()?,
+        clips: clip_order(
+            Some(files.idle),
+            files.loaded.iter().map(|(_, c)| c.clone()),
+        ),
+        slots: files.loaded,
+        needed: files.clips.into_iter().map(|(_, clip)| clip).collect(),
+        textures_needed: true,
+        notes: note.map(str::to_owned).into_iter().collect(),
+        ..Drawn::default()
+    };
+    Ok(Wanted::Own {
+        drawn,
+        kind: "monster",
+    })
+}
+
+/// The clips of every action of the body's action list at `path` (empty actions are none), each once; when the client
+/// has no such list, a note says what the game does: it reads the list for every body and draws none without it.
+/// The row is drawn here anyway, as its files store it.
+pub(super) fn body_clips(
+    path: &str,
+    tables: &mut Tables<'_>,
+) -> std::result::Result<(Vec<String>, Option<String>), String> {
+    let Some(doc) = tables(path)? else {
+        return Ok((
+            Vec::new(),
+            Some(format!(
+                "{path} is not in this client: the game draws no body without it. Here the row stands as its files \
+                 store it."
+            )),
+        ));
+    };
+    let folder = path.rsplit_once('\\').map_or("", |(folder, _)| folder);
+    let clips = action_clips(folder, &doc.schema, &doc.root).map_err(|e| e.to_string())?;
+    Ok((clips, None))
+}
+
+/// The files `wanted` draws, its tables read with `tables`. `Err`: why the client draws nothing.
+pub fn drawn(wanted: &Wanted, tables: &mut Tables<'_>) -> std::result::Result<Drawn, String> {
+    let (look, body) = match wanted {
+        Wanted::Weapon { table, record } => return weapon(table, *record, tables),
+        Wanted::Look { look, body, .. } => (look, body),
+        Wanted::Own { drawn, .. } => return Ok(drawn.clone()),
+    };
+    let (folder, catalog, record) = match *look {
+        ItemLook::Armour { .. }
+        | ItemLook::Hair { .. }
+        | ItemLook::Costume { .. }
+        | ItemLook::Cloak { .. } => return worn(look, body, tables),
+        ItemLook::Monster { model, .. } => ("Monster", MONSTER_MODELS.to_owned(), model),
+        ItemLook::WingRow { model } => wing(1000, model),
+        ItemLook::Wing { monster, .. } => {
+            let (model, level) = template(monster, tables)?;
+            wing(level, model)
+        }
+        // `FunctionalPetTemplateBase` + the item's model.
+        ItemLook::Pet { model } => {
+            let (record, _) = template(FIRST_PET + model, tables)?;
+            ("Monster", MONSTER_MODELS.to_owned(), record)
+        }
+        ItemLook::Mount { model } => ("Vehicle", body.vehicle_catalog()?.to_owned(), model),
+        ItemLook::Npc { model } => ("Npc", NPC_MODELS.to_owned(), model),
+        ItemLook::Record { .. } | ItemLook::Held { .. } => {
+            return Err(ONLY_ITEMS_AND_MONSTERS.to_owned());
+        }
+    };
+    entity(look, folder, &catalog, record, tables)
+}
+
+/// A wing's folder and catalog. An old client's wings are only in `data\Character\Wing` (00431680);
+/// `Character\WingEp8` is the folder of Episode 8's wings.
+fn wing(level: i64, model: usize) -> (&'static str, String, usize) {
+    let (folder, catalog) = wing_catalog(level, false);
+    (folder, catalog.to_owned(), model)
+}
+
+/// `path` read with `tables`; refused when the client does not hold it.
+fn table(path: &str, tables: &mut Tables<'_>) -> std::result::Result<Arc<TableDocument>, String> {
+    tables(path)?.ok_or_else(|| format!("{path} is not in this client, so the game draws nothing"))
+}
+
+/// Template `id` of the monster table the client reads (Episode 8's [`EP8_MONSTERS`], else [`MONSTERS`]): its catalog
+/// record and level.
+fn template(id: usize, tables: &mut Tables<'_>) -> std::result::Result<(usize, i64), String> {
+    let monsters = match tables(EP8_MONSTERS)? {
+        Some(doc) => doc,
+        None => table(MONSTERS, tables)?,
+    };
+    monster_model(&monsters.schema, &monsters.root, id).map_err(|e| e.to_string())
+}
+
+/// The reader of `files`' mesh; refused for a `.glb`, which an old client does not read.
+fn part(files: PartFiles) -> std::result::Result<Part, String> {
+    let reader = reader_of(&files.mesh)
+        .ok_or_else(|| format!("{} is no mesh an old client reads", files.mesh))?;
+    Ok(Part {
+        mesh: files.mesh,
+        reader,
+        texture: files.texture,
+        alpha: files.alpha,
+    })
+}
+
+/// Record `record` of `Item\NN.ITM`, its `.3DO` and the
+/// record's texture (drawn white when it names none).
+fn weapon(path: &str, record: u32, tables: &mut Tables<'_>) -> std::result::Result<Drawn, String> {
+    let doc = table(path, tables)?;
+    let (mesh, texture, alpha) = item_model_assets(record, &doc.schema, &doc.root)
+        .map_err(|why| format!("{path}: {why}, so the game draws nothing"))?;
+    let part = part(PartFiles {
+        mesh,
+        texture,
+        alpha: alpha.unwrap_or_default(),
+    })?;
+    Ok(Drawn {
+        parts: vec![part],
+        ..Drawn::default()
+    })
+}
+
+/// `look` on the whole of `body`: its six part lists and its
+/// hair list (`<stem>_<part>.MLT`) give row 0 of each other part and face 0, the
+/// look's own row or a costume's six in their place, and the hair unless headgear hides it ([`body_parts`]); moved by
+/// the body's actions, a cloak's cloth by the game alone ([`cloak`]). A list the client lacks draws nothing there.
+fn worn(
+    look: &ItemLook,
+    body: &Body,
+    tables: &mut Tables<'_>,
+) -> std::result::Result<Drawn, String> {
+    let (race, stem) = body.profile()?;
+    let folder = format!(r"Character\{race}");
+    let costume = match *look {
+        ItemLook::Costume { model } => Some(costume(model, tables)?),
+        _ => None,
+    };
+    let mut docs = Vec::new();
+    for name in PARTS.iter().chain(&["hair"]) {
+        docs.push(tables(&format!(r"{folder}\{stem}_{name}.MLT"))?);
+    }
+    let lists: Vec<_> = docs
+        .iter()
+        .map(|d| d.as_deref().map(|d| (&*d.schema, &d.root)))
+        .collect();
+    let found = body_parts(look, costume, (&folder, stem), &lists).map_err(|e| e.to_string())?;
+    let mut drawn = Drawn {
+        worn: true,
+        ..Drawn::default()
+    };
+    for found in found? {
+        if !found.own {
+            drawn.optional.push(drawn.parts.len());
+        }
+        drawn.parts.push(part(found.files)?);
+    }
+    if let ItemLook::Cloak { model } = *look {
+        cloak(&mut drawn, body, model, tables)?;
+    } else {
+        let (clips, note) = body_clips(&format!(r"{folder}\{stem}_action.alt"), tables)?;
+        drawn.clips = clips;
+        drawn.notes.extend(note);
+    }
+    Ok(drawn)
+}
+
+/// The six body rows of costume `model` in the table the client reads (Episode 8's [`EP8_COSTUMES`], else
+/// [`COSTUMES`], none without it): without its record the game draws no body.
+fn costume(model: usize, tables: &mut Tables<'_>) -> std::result::Result<[usize; 6], String> {
+    let doc = match tables(EP8_COSTUMES)? {
+        Some(doc) => doc,
+        None => tables(COSTUMES)?.ok_or_else(|| {
+            format!("{COSTUMES} is not in this client, so the game finds no costume {model} and draws no body")
+        })?,
+    };
+    costume_rows(&doc.schema, &doc.root, model)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            format!("the costume table has no record {model}, so the game draws no body")
+        })
+}
+
+/// Cloak `model` on `body`: control record `model` of the profile of a body without upper armour (`1_<stem>.pc`;
+/// an old client's `.pc` keeps its records as `capes`), its cloth required, its skinned mesh left out when
+/// missing, both with the race list's texture.
+fn cloak(
+    drawn: &mut Drawn,
+    body: &Body,
+    model: usize,
+    tables: &mut Tables<'_>,
+) -> std::result::Result<(), String> {
+    let [profile, folder, textures] = cloak_paths(body)?;
+    let list = tables(&textures)?;
+    let doc = tables(&profile)?
+        .ok_or_else(|| format!("{profile} is not in this client, so the game draws no cloak"))?;
+    let (schema, root) = (&*doc.schema, &doc.root);
+    let read = || -> crate::Result<_> {
+        let control = match tables_of(schema, root, "capes")?.get(model) {
+            Some(cape) => {
+                let number = |name| int_of(schema, cape, name).map(|v| i64::from(v as u32 as i32));
+                Some([number("mesh")?, number("texture")?, number("static_mesh")?])
+            }
+            None => None,
+        };
+        let files = cloak_of(&folder, schema, root, model, control)?;
+        let texture = match &list {
+            Some(t) => cloak_texture(body, &t.schema, &t.root, files.texture)?,
+            None => None,
+        };
+        Ok((files, texture))
+    };
+    let (files, texture) = read().map_err(|e| e.to_string())?;
+    let cloth = |mesh| PartFiles {
+        mesh,
+        texture: texture.clone(),
+        alpha: 0,
+    };
+    drawn.parts.push(part(cloth(files.cloth))?);
+    if let Some(fixed) = files.fixed {
+        drawn.optional.push(drawn.parts.len());
+        drawn.parts.push(part(cloth(fixed))?);
+    }
+    drawn.notes.push(
+        "The game moves the cloth; it and the character are shown as their files store them."
+            .to_owned(),
+    );
+    Ok(())
+}
+
+/// `LoadEntityModelAt`: record `record` of `catalog`, its files under `folder`.
+fn entity(
+    look: &ItemLook,
+    folder: &str,
+    catalog: &str,
+    record: usize,
+    tables: &mut Tables<'_>,
+) -> std::result::Result<Drawn, String> {
+    let doc = table(catalog, tables)?;
+    let files =
+        entity_files(look, folder, &doc.schema, &doc.root, record).map_err(|e| e.to_string())?;
+    Ok(Drawn {
+        parts: files
+            .parts
+            .into_iter()
+            .map(part)
+            .collect::<Result<_, _>>()?,
+        clips: clip_order(
+            Some(files.idle),
+            files.loaded.iter().map(|(_, c)| c.clone()),
+        ),
+        slots: files.loaded,
+        needed: files.clips.into_iter().map(|(_, clip)| clip).collect(),
+        textures_needed: true,
+        ..Drawn::default()
+    })
+}

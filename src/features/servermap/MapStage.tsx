@@ -1,0 +1,347 @@
+// One of the client's maps in 3D: the canvas, its camera and what is said over it. Only drawn when something changed.
+
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { ArrowDownToLine, RotateCcw } from "lucide-react";
+import * as THREE from "three";
+import { errorMessage } from "../../lib/api";
+import { useApp } from "../../stores/app";
+import { Button } from "../../components/ui/primitives";
+import type { ClientMap } from "./legacyGround";
+import { flyCamera } from "../gameview/flyCamera";
+import { fieldBounds, problemCovers } from "../gameview/gameView";
+import { rendererNote } from "./renderer";
+import type { GameStage, GameView } from "../gameview/useGameView";
+import { FlyHint, GameViewWords } from "../gameview/GameViewWords";
+
+/** Positions are the game's. What you add to `scene` (in three.js's space: z negated) is yours to take out again: the stage is
+ *  kept when its tab is left. */
+export interface StageHandle extends GameStage {
+  /** Draws a picture soon. Call it after every change. */
+  draw: () => void;
+  /** Looks at something of this size, from where the camera looks now; not at a place that is none. */
+  goTo: (x: number, y: number, z: number, size: number) => void;
+  /** Looks straight down on the whole map, north (+z) up. */
+  above: () => void;
+  /** "game": the game's picture is under the canvas, which draws only the studio's overlays on it. */
+  mode: "studio" | "game";
+}
+
+interface Stage extends StageHandle {
+  canvas: HTMLCanvasElement;
+  /** The map's size as the page knows it, in steps (0: none): the field From above and `overview` frame while the stage
+   *  has no map of its own. */
+  side: number;
+  /** Looks at the whole map, as when it is first shown; with no bounds (no map, no `side`) the camera stays. */
+  overview: () => void;
+  map: ClientMap | null;
+  number: number | null;
+  /** The id of what the map came from. */
+  source: string | null;
+  /** The renderer ANGLE reports (WEBGL_debug_renderer_info), or null. */
+  renderer: string | null;
+  /** The graphics card dropped it. */
+  lost: boolean;
+  onLost: () => void;
+  show: (map: ClientMap) => void;
+  /** Stops the load and frees the map. */
+  clear: () => void;
+  stop: AbortController;
+  resize: (width: number, height: number) => void;
+  dispose: () => void;
+  setMode: (mode: StageHandle["mode"]) => void;
+  /** After each picture. */
+  onDrawn: () => void;
+}
+
+/** The last map is kept for coming back to its tab. Another map, project or client index frees it. */
+let kept: Stage | null = null;
+let project = useApp.getState().projectRun;
+useApp.subscribe((s) => {
+  if (s.projectRun === project) return;
+  project = s.projectRun;
+  if (kept?.canvas.isConnected) kept.clear();
+  else drop();
+});
+const drop = () => {
+  kept?.dispose();
+  kept = null;
+};
+
+/** As far as the air stays clear, and from there to nothing, over a field. */
+const CLEAR = 900, HAZE = 3500;
+/** `b` as a three.js box; null for none. */
+const boxOf = (b: { min: [number, number, number]; max: [number, number, number] } | null) => b && new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max));
+
+/** The game view's picture: clear where nothing is drawn, the map's ground drawn first and into depth only, so the overlays
+ *  hide behind hills. Undone right after, so the studio view is as it was. */
+function gameOnly(renderer: THREE.WebGLRenderer, scene: THREE.Scene, map: ClientMap | null): () => void {
+  const undo: (() => void)[] = [];
+  const set = <T extends object, K extends keyof T>(o: T, key: K, value: T[K]) => {
+    const was = o[key];
+    o[key] = value;
+    undo.push(() => void (o[key] = was));
+  };
+  set(scene, "background", null);
+  const alpha = renderer.getClearAlpha();
+  renderer.setClearAlpha(0);
+  undo.push(() => renderer.setClearAlpha(alpha));
+  map?.group.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    set(o, "renderOrder", -1); // before every overlay, which then cannot draw where a hill is in front
+    for (const m of [o.material].flat() as THREE.Material[]) set(m, "colorWrite", false);
+  });
+  return () => undo.reverse().forEach((f) => f());
+}
+
+function makeStage(): Stage {
+  const canvas = document.createElement("canvas");
+  canvas.className = "absolute inset-0 size-full";
+  canvas.tabIndex = -1; // takes the keys once clicked, or when Enter or Escape leaves a field of the panel; Tab passes it by
+  canvas.role = "img";
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
+  const gl = renderer.getContext(), unmasked = gl.getExtension("WEBGL_debug_renderer_info");
+  const value: unknown = unmasked ? gl.getParameter(unmasked.UNMASKED_RENDERER_WEBGL) : null, named = typeof value === "string" ? value : null; // which Direct3D ANGLE runs on
+  renderer.setClearAlpha(1); // the studio view clears opaque, as without `alpha`; the game view clears to nothing (gameOnly)
+  // 45 degrees in both views, as the game's.
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(45, 1, 1, 8000), lights = new THREE.Group(), box = new THREE.Box3();
+  camera.rotation.order = "YXZ";
+  scene.add(lights);
+  let frame = 0, before = 0;
+
+  const height = () => {
+    const { x, y, z } = camera.position;
+    return y - (stage.map?.floor(x, -z, y) ?? Math.min(box.min.y, y));
+  };
+  const render = () => {
+    const ratio = Math.min(devicePixelRatio, 2);
+    if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
+    const up = Math.max(0, height());
+    camera.near = THREE.MathUtils.clamp(up / 50, 0.3, 30);
+    camera.updateProjectionMatrix();
+    if (scene.fog instanceof THREE.Fog) [scene.fog.near, scene.fog.far] = [CLEAR + 2 * up, CLEAR + 2 * up + HAZE]; // from above, all is clear
+    const undo = stage.mode === "game" ? gameOnly(renderer, scene, stage.map) : null;
+    renderer.render(scene, camera);
+    undo?.();
+    stage.onDrawn();
+  };
+  const tick = (now: number) => {
+    frame = 0;
+    const flying = fly.step(before ? Math.min(0.1, (now - before) / 1000) : 0);
+    before = flying ? now : 0;
+    render();
+    if (flying) draw();
+  };
+  const draw = () => {
+    if (!frame && !stage.lost) frame = requestAnimationFrame(tick);
+  };
+  const look = (at: THREE.Vector3, away: number, down: number, turn: number) => {
+    camera.rotation.set(-down, turn, 0);
+    camera.position.copy(at).add(new THREE.Vector3(0, 0, away).applyEuler(camera.rotation));
+    draw();
+  };
+  /** How far away something this wide and high fills the canvas. */
+  const distance = (width: number, high: number) => Math.max(high, width / camera.aspect) / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  /** The map's bounds: its own once shown, else the field of the size the page knows, else none: an empty
+   *  box would put the camera at -Infinity. */
+  const bounds = () => (!box.isEmpty() ? box : boxOf(fieldBounds(stage.side)));
+  /** Looks at the whole of `b`, from its side and above. */
+  const fit = (b: THREE.Box3) => {
+    const size = b.getSize(new THREE.Vector3());
+    camera.far = Math.max(8000, size.length() * 4);
+    look(b.getCenter(new THREE.Vector3()), distance(size.x, size.z) * 1.1, 0.9, 0);
+  };
+
+  const light = (field: boolean) => {
+    lights.clear();
+    lights.add(new THREE.HemisphereLight(0xffffff, field ? 0x9a927e : 0xb8b0a0, field ? 2.1 : 3));
+    if (field) {
+      const sun = new THREE.DirectionalLight(0xfff2d8, 1.7);
+      sun.position.set(-0.5, 1, 0.6);
+      lights.add(sun);
+    }
+    scene.background = new THREE.Color(field ? 0xa9c6df : 0x15171c);
+    scene.fog = field ? new THREE.Fog(0xb3cce6) : null;
+  };
+
+  const stage: Stage = {
+    scene, camera, canvas, draw, renderer: named,
+    map: null, number: null, source: null, side: 0, lost: false, onLost: () => undefined, stop: new AbortController(), mode: "studio", onDrawn: () => undefined,
+    setMode: (mode) => {
+      if (stage.mode === mode) return;
+      stage.mode = mode;
+      draw();
+    },
+    goTo: (x, y, z, size) => {
+      if (![x, y, z, size].every(Number.isFinite)) return;
+      look(new THREE.Vector3(x, y, -z), distance(size, size) * 1.6, THREE.MathUtils.clamp(-camera.rotation.x, 0.35, 1), camera.rotation.y);
+    },
+    above: () => {
+      const b = bounds();
+      if (!b) return;
+      const size = b.getSize(new THREE.Vector3()), centre = b.getCenter(new THREE.Vector3()).setY(b.max.y);
+      look(centre, distance(size.x, size.z) * 1.04, Math.PI / 2, 0);
+    },
+    overview: () => {
+      const b = bounds();
+      if (b) fit(b);
+    },
+    show: (map) => {
+      if (stage.map === map) return draw();
+      stage.map = map;
+      scene.add(map.group);
+      light(map.field);
+      box.setFromObject(map.group);
+      if (box.isEmpty()) box.set(new THREE.Vector3(0, 0, -100), new THREE.Vector3(100, 10, 0));
+      fit(box);
+    },
+    clear: () => {
+      stage.stop.abort();
+      stage.map?.dispose();
+      stage.map = stage.number = stage.source = null;
+      box.makeEmpty(); // a map gone leaves no bounds
+      draw();
+    },
+    resize: (width, high) => {
+      if (!width || !high) return;
+      renderer.setSize(width, high, false);
+      camera.aspect = width / high;
+      render(); // at once: the new size wiped the canvas
+    },
+    dispose: () => {
+      stage.lost = true; // it says so itself below, and nothing is drawn any more
+      stage.onLost = () => undefined;
+      cancelAnimationFrame(frame);
+      fly.dispose();
+      stage.clear();
+      canvas.remove();
+      renderer.dispose();
+      renderer.forceContextLoss();
+    },
+  };
+  const fly = flyCamera(canvas, camera, height, draw);
+  canvas.addEventListener("webglcontextlost", () => {
+    stage.lost = true;
+    stage.onLost();
+  });
+  return stage;
+}
+
+/** Where a map comes from; `id` tells its loads apart. */
+export interface MapSource { id: string; load: (stop: AbortSignal) => Promise<ClientMap> }
+
+/** `onMap`: the map once it is there, and null when it is gone. `loaded`: it was not kept, so the camera shows the whole of
+ *  it. `handle` is set before that. `box`: this 3D box, and `view` the game view in it (useGameView, MapPage's);
+ *  `onStudio`: [Studio view] once the game view stopped. `side`: the map's size as the page knows it, framed until the map
+ *  is there. */
+export default function MapStage({ number, handle, onMap, source, box, view, onStudio, side }: { number: number; handle: RefObject<StageHandle | null>; onMap: (map: ClientMap | null, loaded?: boolean) => void; source: MapSource; box: RefObject<HTMLDivElement | null>; view: GameView; onStudio: () => void; side: number }) {
+  const stage = useRef<Stage | null>(null), tell = useRef(onMap);
+  tell.current = onMap;
+  const drawn = useRef(view.drawn);
+  drawn.current = view.drawn;
+  const run = useApp((s) => s.projectRun);
+  const [again, setAgain] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [drawnOn, setDrawnOn] = useState<ReturnType<typeof rendererNote> | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (kept?.lost) drop();
+    let mine: Stage;
+    try {
+      mine = kept ??= makeStage();
+    } catch (e) {
+      return setProblem(`The studio draws the map on Direct3D 11 only, and this PC could not start it: ${errorMessage(e)}`);
+    }
+    mine.onLost = () => setProblem("The graphics card stopped drawing the map.");
+    const ahead = new THREE.Vector3();
+    mine.onDrawn = () => drawn.current(mine.camera.position, mine.camera.getWorldDirection(ahead));
+    stage.current = mine;
+    setDrawnOn(rendererNote(mine.renderer));
+    handle.current = mine;
+    box.current!.prepend(mine.canvas);
+    const size = new ResizeObserver(([e]) => mine.resize(e!.contentRect.width, e!.contentRect.height));
+    size.observe(box.current!, { box: "device-pixel-content-box" }); // also when the window goes to a sharper screen
+    return () => {
+      size.disconnect();
+      stage.current = null;
+      handle.current = null;
+      mine.onLost = () => undefined;
+      mine.onDrawn = () => undefined;
+      mine.setMode("studio"); // a kept stage comes back as the studio view
+      mine.canvas.remove();
+      if (mine.source === null || mine.lost) drop();
+    };
+  }, [again, handle, box]);
+  useEffect(() => stage.current?.setMode(view.look), [view.look, again]);
+
+  useEffect(() => {
+    const mine = stage.current;
+    if (!mine) return;
+    if (mine.number !== number) mine.clear(); // the map of another tab
+    mine.side = side;
+    if (!mine.map) mine.overview(); // the camera starts over the whole field, not at its corner
+    const stop = new AbortController();
+    mine.canvas.ariaLabel = `Map ${number} in 3D`;
+    setProblem(null);
+    setNote(null);
+    setLoading(true);
+    void (async () => {
+      try {
+        const same = mine.map !== null && mine.number === number && mine.source === source.id;
+        if (!same) {
+          mine.clear();
+          mine.stop = stop;
+          mine.number = number;
+          mine.show(await source.load(stop.signal));
+          mine.source = source.id;
+        }
+        setNote(mine.map!.note);
+        tell.current(mine.map, !same);
+        setLoading(false);
+      } catch (e) {
+        if (stop.signal.aborted) return;
+        setLoading(false);
+        mine.clear();
+        tell.current(null);
+        setProblem(errorMessage(e));
+      }
+    })();
+    return () => {
+      stop.abort();
+      if (mine.source === null) mine.clear();
+      tell.current(null);
+    };
+  }, [number, run, again, source]);
+
+  const chip = "rounded-md bg-bg-0/90 px-2 py-1 text-xs text-text-1", says = view.seen;
+  return (
+    <div ref={box} data-game-box className="relative min-h-0 flex-1 overflow-hidden bg-bg-0">
+      {problem && problemCovers(says) ? (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-bg-0/90 p-6 text-center text-sm text-text-1" role="alert">
+          <p className="max-w-xl">{problem}</p>
+          <Button icon={RotateCcw} onClick={() => setAgain(again + 1)}>Load again</Button>
+        </div>
+      ) : (
+        <div className="pointer-events-none absolute inset-x-3 bottom-3 flex items-end justify-between gap-3">
+          <div className="flex flex-col items-start gap-2">
+            {problem && (
+              <div role="alert" className="pointer-events-auto flex max-w-md flex-col items-start gap-2 rounded-md border border-line bg-bg-0/95 p-3 text-sm text-text-1">
+                <p>{problem}</p>
+                <Button icon={RotateCcw} onClick={() => setAgain(again + 1)}>Load again</Button>
+              </div>
+            )}
+            <GameViewWords view={view} onStudio={onStudio} />
+            <p role="status" className={loading ? chip : "sr-only"}>{loading ? "Loading the map…" : "The map is loaded"}</p>
+            {note && <p className={`${chip} max-w-xl`}>{note}</p>}
+            {drawnOn && <p className={`${chip} max-w-xl ${drawnOn.kind === "fine" || drawnOn.kind === "unknown" ? "" : "text-warn"}`}>{drawnOn.words}</p>}
+            <FlyHint />
+          </div>
+          <div className="pointer-events-auto flex items-end gap-2">
+            <Button icon={ArrowDownToLine} onClick={() => stage.current?.above()}>From above</Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,755 @@
+import { create } from "zustand";
+import {
+  api,
+  errorMessage,
+  type ArchiveView,
+  type EntryDetail,
+  type JobFinished,
+  type JobProgress,
+  type LogRecord,
+  type ProjectView,
+  type Step,
+  type TableInfo,
+  type TableState,
+  type AssetType,
+  type Issue,
+  type StageResult,
+} from "../lib/api";
+import { undoQuestion } from "../lib/folderText";
+import { closeAssetDoc } from "./assetDocs";
+import { newTurn } from "../lib/turn";
+import { droppedTables, TABLE_FILES, TABLE_FILES_TEXT } from "../lib/droppedTables";
+import { fileTabTitle } from "../lib/tableNames";
+import { autoSaveWritten, behindSave, closeAction, fixedCodePage, keepToasts, newestState, opensBehind, perKeyOnce, savesByHand, valueBeingEdited, type OpenStart } from "../features/table/autoSave";
+import { closeAfter, holdClose, runningChange, upToDate } from "../features/table/pending";
+import { assetTitle } from "../features/legacy/clients";
+import { freeKey, keyNow } from "../features/legacy/tabKeys";
+import type { ClientPart, ClientRow, ClientTarget } from "../lib/legacy/stageApi";
+
+/** A table save: done, or why not (with the validation issues, which an auto-save checks first). */
+export type SaveOutcome = { ok: true; result: StageResult & { already?: number; backups?: string[]; oldServer?: boolean } } | { ok: false; message: string; problems: Issue[]; held?: boolean };
+
+/** A Windows path as a map key: separators and case do not matter. */
+export function pathKey(p: string): string {
+  return p.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+}
+
+/** Two spellings of one Windows path (separators, case) compare equal. */
+export function samePath(a: string, b: string): boolean {
+  return pathKey(a) === pathKey(b);
+}
+
+/** Jobs whose finish raises no toast of its own (an extraction queue reports once, at its end). */
+const quietJobs = new Set<number>();
+
+/** The toast each finished job raised, by job id, for a few seconds (a job made quiet just after it finished). */
+const jobToasts = new Map<number, number>();
+
+export interface TableFocus {
+  /** The list the row is in. */
+  path: Step[];
+  key: number | string;
+  row: number;
+  /** Asked before the row is selected: false once `row` can be another row's number. */
+  valid?: () => boolean;
+}
+
+export type ScreenKind =
+  | "dashboard"
+  | "archive"
+  | "table"
+  | "asset"
+  /** One file of a client, as text or in hex (its key names it: `legacyFileKey`). */
+  | "legacyfile"
+  | "settings"
+  /** What's new: the full changelog. */
+  | "changelog";
+
+export interface Tab {
+  key: string;
+  kind: ScreenKind;
+  title: string;
+  archiveId?: number;
+  tableId?: number;
+  /** An asset editor tab: its editor and archive entry (of a model opened from a row: its parts and alpha byte too). */
+  asset?: { type: AssetType; entry: number; alpha?: number; look?: ClientTarget["look"]; parts?: ClientPart[]; client?: ClientRow };
+  /** A file on the disk (a table, a picture): its path. */
+  file?: string;
+  /** How many times an asset tab's file was shown anew (`reloadTab`, or Refresh moved it): its editor opens it again each time. */
+  opened?: number;
+  /** A file tab's place in the list since Refresh moved its file there (its key has the first). */
+  entry?: number;
+  /** Refresh found the tab's file no more: it shows nothing and takes no edits, and keeps what was typed. */
+  gone?: true;
+}
+
+export interface Confirm {
+  title: string;
+  text: string;
+  yes: string;
+  onYes: () => void;
+  /** Closed without a yes, or another question took its place. */
+  onNo?: () => void;
+  /** Another way out, instead of a yes. */
+  also?: { label: string; onClick: () => void };
+}
+
+export interface Job extends JobProgress {
+  finished?: JobFinished;
+  startedMs: number;
+}
+
+/** `sticky`: stays until dismissed and is never pushed out by newer toasts. True: it carries typed text that was not applied. */
+export type Toast = { id: number; tone: "info" | "ok" | "warn" | "error"; text: string; sticky?: boolean | "message" };
+
+interface AppStore {
+  project: ProjectView | null;
+  tabs: Tab[];
+  activeTab: string;
+  archives: Record<number, ArchiveView>;
+  inspector: { archiveId: number; detail: EntryDetail } | null;
+  logs: LogRecord[];
+  jobs: Record<number, Job>;
+  bottomOpen: boolean;
+  bottomTab: "logs" | "jobs";
+  toasts: Toast[];
+  tables: Record<number, TableInfo>;
+  /**
+   * Bumped after every table edit, stage, undo or redo, anywhere: another table's labels can change with it, so a
+   * grid includes this in its fetch key.
+   */
+  tablesRevision: number;
+  /** Goes up when a project opens or closes: a table file's tab starts again, as its names and rows found by name change. */
+  projectRun: number;
+  /** A row that Find asks a table to show (the list, the row's key and its position); its editor takes it, once. */
+  tableFocus: Record<number, TableFocus>;
+  /** The list, and the filter in it, that Quick edit or a link asks an open table to show; its editor takes it. */
+  askedList: Record<number, { list: string; query?: string }>;
+  focusTable: (tableId: number, focus: TableFocus | null) => void;
+  /** Backend document id of each open asset tab, by tab key. */
+  assetDocs: Record<string, number>;
+  /** Tabs holding work not saved yet (a built replacement, typed text), by tab key: what would be lost. */
+  pending: Record<string, string>;
+  /** The unsaved form of an editor, by tab key: it outlives its tab's time behind another. */
+  drafts: Record<string, unknown>;
+  confirm: Confirm | null;
+  /** Find (Ctrl+K) is open, or busy opening what was chosen in it. */
+  finding: "open" | "busy" | null;
+  /**
+   * Makes `p` the open project. A new project (another folder, or `fresh`: the same project opened again, whose backend
+   * archives are gone) starts clean.
+   */
+  setProject: (p: ProjectView | null, fresh?: boolean) => void;
+  /**
+   * One project opens, closes or is made at a time: a second answer would drop what the first one opened. `next` gives
+   * the project to show; its error is the caller's to tell. False when another one was under way. `guard`: a project
+   * open now with unsaved work is asked about first, as on closing it (false: the user kept it).
+   */
+  switchProject: (next: () => Promise<ProjectView | null>, fresh?: boolean, guard?: boolean) => Promise<boolean>;
+  /** Closes the project (back to the start screen), asking first when work would be lost. Table files stay open. */
+  closeProject: () => Promise<void>;
+  openScreen: (kind: ScreenKind, title: string) => void;
+  activate: (key: string) => void;
+  /** A table tab with auto-save on saves first (`afterSave`: it has, so a table still dirty asks). */
+  /** `waited`: the call after waiting for the tab's running changes. */
+  /** `kept`: told, instead of the user being asked, when closing would lose work: the tab stays. */
+  closeTab: (key: string, afterSave?: boolean, waited?: boolean, kept?: (title: string) => void) => void;
+  /** The auto-save preference (`preferences.json`); off until read at start. */
+  autoSave: boolean;
+  /** Why the switch is disabled: the file is newer or unreadable, never written, and auto-save is off. */
+  autoSaveLocked: string | null;
+  /** Saves the preference; a refusal toasts why and leaves auto-save off (turning it off always works). */
+  setAutoSave: (on: boolean) => Promise<void>;
+  /**
+   * Stages a table, one save per table at a time, after the change it is still applying. `auto` validates first and
+   * stages nothing with errors.
+   */
+  saveTable: (tableId: number, auto: boolean) => Promise<SaveOutcome>;
+  /**
+   * (`behindSave`) A cell commit (`queue`) started during a save or a change runs after it and every commit
+   * queued behind it, in order, never refused; any other change during a save gets `refuse` (WAIT); else `run` at once.
+   */
+  runAfterSave: <T>(tableId: number, run: () => Promise<T>, queue: boolean, refuse: () => T) => Promise<T>;
+  setInspector: (v: AppStore["inspector"]) => void;
+  /** Queues a batch of log records; they are applied to `logs` once per animation frame ({@link flushLogs}). */
+  pushLogs: (records: LogRecord[]) => void;
+  setLogs: (r: LogRecord[]) => void;
+  jobProgress: (p: JobProgress) => void;
+  jobFinished: (f: JobFinished) => void;
+  /** Reads the info of every tab of a file again: a job can have changed it. */
+  refreshFileTables: () => void;
+  /**
+   * The job's finish raises no toast (the Jobs panel still shows its result); a toast it raised already is dismissed.
+   * For a queue of jobs that reports once at its end.
+   */
+  quietJob: (jobId: number) => void;
+  setBottom: (open: boolean, tab?: AppStore["bottomTab"]) => void;
+  /** Shows a toast; returns its id. */
+  toast: (tone: Toast["tone"], text: string, sticky?: Toast["sticky"]) => number;
+  dismissToast: (id: number) => void;
+  /** A table, or something a table shows, was saved into an archive: its open tables are read again. */
+  archiveChanged: (archiveId: number) => void;
+  /** Gives the table's id, or null when it failed. `file`: a file on disk instead of an archive's entry. `start`: noted before a search for the table (`openStart`). `saved`: as in `openTableFile`. */
+  openTable: (archiveId: number, entry: number, focus?: TableFocus, file?: string, list?: string, start?: OpenStart, saved?: string) => Promise<number | null>;
+  /** Opens a table file from the disk, with or without a project; without `path` it asks for one. `saved`: for a copy just
+   *  written, the start of the message when it does not open ("X was saved, but did not open: "). */
+  openTableFile: (path?: string, saved?: string) => Promise<void>;
+  /** Opens the table files among the files dropped on the window, and says which it left out. */
+  openDropped: (paths: string[]) => Promise<void>;
+  setTableInfo: (info: TableInfo) => void;
+  /** Every open table, or only `ids`, is shown in the page now. */
+  setCodePageAll: (label: string, ids?: number[]) => void;
+  setTableState: (tableId: number, state: TableState) => void;
+  askConfirm: (c: Confirm | null) => void;
+  openAsset: (type: AssetType, archiveId: number, entry: number, title: string, record?: { alpha?: number; look?: ClientTarget["look"]; parts?: ClientPart[]; client?: ClientRow }) => void;
+  setAssetDoc: (key: string, id: number | null) => void;
+  /** Shows an asset tab's file anew: its document is closed, with what was typed in it, and its
+   *  editor opens the file again. */
+  reloadTab: (key: string) => Promise<void>;
+  setPending: (key: string, what: string | null) => void;
+  /** Keeps a tab's form with what closing would lose (null: nothing). A file dialog can answer after its tab closed: then not. */
+  setDraft: (key: string, draft: unknown, what: string | null) => void;
+}
+
+const LOG_KEEP = 1000;
+
+export { losses } from "./losses";
+import { losses } from "./losses";
+
+let toastId = 0;
+let openFailure = 0;
+/** A project that did not open: said until it is closed, or until the next one fails. */
+export function saidNotOpened(name: string, e: unknown) {
+  const { toast, dismissToast } = useApp.getState();
+  dismissToast(openFailure);
+  openFailure = toast("error", `${name} did not open: ${errorMessage(e)}`, "message");
+}
+/** Whether the open project's unsaved work may go, asked when some would be lost: on closing it, or on another opening. */
+function mayDiscard(): Promise<boolean> {
+  const { project, tables, pending, askConfirm } = useApp.getState();
+  if (!project) return Promise.resolve(true);
+  const lost = losses(Object.values(tables).filter((t) => !t.file && t.state.dirty).length, Object.keys(pending).length);
+  if (!lost) return Promise.resolve(true);
+  return new Promise((answer) =>
+    askConfirm({ title: `Close ${project.manifest.name} and discard your work?`, text: lost, yes: "Discard and close", onYes: () => answer(true), onNo: () => answer(false) }),
+  );
+}
+/** The project being opened, made or closed. */
+let switching: Promise<unknown> | null = null;
+/** An open dialog or form. */
+export const FORMS = '[role="dialog"], [data-form]';
+
+const DASHBOARD: Tab = { key: "dashboard", kind: "dashboard", title: "Home" };
+
+let typed = 0;
+document.addEventListener("input", () => typed++, true);
+/** Taken when the user asks for a table, before any search for it. */
+export const openStart = (): OpenStart => ({ tab: useApp.getState().activeTab, typed });
+
+/** Whether the tab `key`, ready now, opens behind. One that takes the front is where the same opening goes on from. */
+function behind(start: OpenStart, key: string, editing = false): boolean {
+  // A project opened or closed meanwhile closes tabs and puts Home in front: that is not the user's move.
+  const tab = useApp.getState().tabs.some((t) => t.key === start.tab) ? start.tab : DASHBOARD.key;
+  const held = opensBehind({ ...start, tab }, openStart(), key, editing);
+  if (!held) start.tab = key;
+  return held;
+}
+
+export const useApp = create<AppStore>((set, get) => ({
+  project: null,
+  tabs: [DASHBOARD],
+  activeTab: "dashboard",
+  archives: {},
+  inspector: null,
+  logs: [],
+  jobs: {},
+  bottomOpen: false,
+  bottomTab: "logs",
+  toasts: [],
+  tables: {},
+  tablesRevision: 0,
+  projectRun: 0,
+  tableFocus: {},
+  askedList: {},
+  assetDocs: {},
+  pending: {},
+  drafts: {},
+  confirm: null,
+  finding: null,
+
+  setProject: (project, fresh = false) => {
+    const before = get().project;
+    const reset = fresh || project === null || project.dir !== before?.dir;
+    // Table files on the disk and the clients opened directly are the app's, not the project's: their tabs stay open (and
+    // in front) across the reset, as the backend keeps their documents.
+    const files = Object.fromEntries(Object.entries(get().tables).filter(([, t]) => t.file));
+    const clients = get().archives;
+    const kept = get().tabs.filter((t) => (t.tableId !== undefined && t.tableId in files) || (t.kind === "archive" && t.archiveId !== undefined && t.archiveId in clients));
+    const has = (key: string) => key === DASHBOARD.key || kept.some((t) => t.key === key);
+    const still = <T>(byTab: Record<string, T>) => Object.fromEntries(Object.entries(byTab).filter(([key]) => has(key)));
+    set(() => ({
+      project,
+      ...(reset
+        ? {
+            tabs: [DASHBOARD, ...kept],
+            activeTab: has(get().activeTab) ? get().activeTab : "dashboard",
+            archives: clients, inspector: null, tables: files, tableFocus: {}, askedList: {}, projectRun: get().projectRun + 1,
+            assetDocs: {}, pending: still(get().pending), drafts: still(get().drafts),
+          }
+        : {}),
+    }));
+  },
+
+  switchProject: async (next, fresh, guard) => {
+    const busy = () => (switching ? (get().toast("warn", "A project is still opening or closing: try again in a moment"), true) : false);
+    if (busy()) return false;
+    if (guard) {
+      if (valueBeingEdited(get().pending)) return get().toast("warn", "A value is being edited: Enter keeps it, Escape drops it; then try again"), false;
+      if (!(await mayDiscard()) || busy()) return false;
+    }
+    const run = next().then((p) => get().setProject(p, fresh));
+    switching = run.catch(() => undefined);
+    try {
+      await run;
+      return true;
+    } finally {
+      switching = null;
+    }
+  },
+
+  closeProject: async () => {
+    const { project, tables, pending, jobs, toast } = get();
+    if (!project) return;
+    if (valueBeingEdited(pending)) return void toast("warn", "A value is being edited: Enter keeps it, Escape drops it; then close the project again");
+    const own = Object.values(tables).filter((t) => !t.file);
+    // A change or a save still being applied is in before deciding what would be lost.
+    const writes = runningWrites();
+    if (writes.length) toast("info", "Files are still being written: the project closes when that is done");
+    const changing = [...stillWorking(own), ...writes];
+    if (changing.length) return void Promise.allSettled(changing).then(() => get().closeProject());
+    if (Object.values(jobs).some((j) => !j.finished))
+      return void toast("warn", "A job is still running: wait for it or cancel it under Jobs, then close the project");
+    const close = async () => {
+      try {
+        await get().switchProject(async () => (await api.projectClose(), null));
+      } catch (e) {
+        toast("error", errorMessage(e));
+      }
+    };
+    if (await mayDiscard()) await close();
+  },
+
+  openScreen: (kind, title) => {
+    const key = kind;
+    const { tabs } = get();
+    if (!tabs.some((t) => t.key === key)) set({ tabs: [...tabs, { key, kind, title }] });
+    set({ activeTab: key });
+  },
+
+  activate: (key) => set({ activeTab: key }),
+
+  autoSave: false,
+  autoSaveLocked: null,
+  setAutoSave: async (on) => {
+    const r = await api.prefsSetTableAutoSave(on).catch((e: unknown) => ({ error: errorMessage(e) }));
+    const { autoSave, error } = autoSaveWritten(on, r);
+    set({ autoSave });
+    if (error) get().toast("error", error);
+  },
+  saveTable: (tableId, auto) => saveOnce(tableId, auto),
+  runAfterSave: behindSave((tableId) => saveOnce.running(tableId), runningChange),
+
+  closeTab: (key, afterSave, waited = false, kept) => {
+    const { tabs, tables } = get();
+    const tab = tabs.find((t) => t.key === key);
+    if (!tab || key === "dashboard") return;
+    // This tab's table, or every table of a closing archive.
+    const affected = Object.values(tables).filter((t) =>
+      tab.kind === "table" ? t.tableId === tab.tableId : tab.kind === "archive" && t.archiveId === tab.archiveId,
+    );
+    // A change still being applied (the blur commit of a click on ×) is in before deciding what to save or
+    // ask; an archive waits for each of its tables'.
+    const running = stillWorking(affected);
+    const ids = affected.map((t) => t.tableId);
+    // A typed commit refused meanwhile keeps its text in a toast that stays: no editor comes back in a closing tab.
+    if (running.length) return void closeAfter(ids, running, () => get().closeTab(key, afterSave, true, kept));
+    // A value being edited, or a refused one coming back into its cell, is never dropped by the close.
+    const held = holdClose(ids, waited, get().pending);
+    if (held) return void get().toast("warn", held);
+    const dirty = affected.filter((t) => t.state.dirty);
+    // The tabs closing with it that can hold pending work: this one, and every asset tab of a closing archive.
+    const assetTabs = tabs.filter((t) => (t.key === key ? t.kind !== "table" : (t.asset || t.kind === "legacyfile") && tab.kind === "archive" && t.archiveId === tab.archiveId));
+    const pendingAssets = assetTabs.filter((t) => get().pending[t.key]);
+    const proceed = () => {
+      const docs = { ...get().assetDocs };
+      const pending = { ...get().pending };
+      const drafts = { ...get().drafts };
+      for (const t of assetTabs) {
+        const id = docs[t.key];
+        // A closing archive drops its documents in the backend itself.
+        if (id !== undefined && t.asset && tab.kind !== "archive") void closeAssetDoc(t.asset.type, id);
+        delete docs[t.key];
+        delete pending[t.key];
+        delete drafts[t.key];
+      }
+      set({ assetDocs: docs, pending, drafts });
+      const rest = { ...get().tables };
+      for (const t of affected) {
+        delete rest[t.tableId];
+        if (tab.kind === "table") void api.tableClose(t.tableId).catch((e) => get().toast("error", errorMessage(e), true));
+      }
+      const gone = new Set([...affected.map((t) => `table:${t.tableId}`), ...assetTabs.map((t) => t.key)]);
+      const current = get().tabs;
+      const i = current.findIndex((t) => t.key === key);
+      if (tab.archiveId !== undefined && tab.kind === "archive") {
+        void api.archiveClose(tab.archiveId);
+        const archives = { ...get().archives };
+        delete archives[tab.archiveId];
+        set({ archives, inspector: get().inspector?.archiveId === tab.archiveId ? null : get().inspector });
+      }
+      const next = current.filter((t) => t.key !== key && !gone.has(t.key));
+      const active = get().activeTab;
+      set({
+        tables: rest,
+        tabs: next,
+        activeTab: active === key || gone.has(active) ? (next[Math.max(0, Math.min(i, next.length) - 1)]?.key ?? "dashboard") : active,
+      });
+    };
+    const lost = losses(dirty.length, pendingAssets.length);
+    if (lost) {
+      const only = pendingAssets.length === 1 && dirty.length === 0 ? pendingAssets[0] : undefined;
+      const ask = (text: string) =>
+        kept ? kept(tab.title) : get().askConfirm({
+          title:
+            tab.kind === "archive"
+              ? "Close the archive and discard its changes?"
+              : only
+                ? "Discard unsaved work?"
+                : "Discard unsaved table edits?",
+          text,
+          yes: "Discard and close",
+          onYes: proceed,
+        });
+      const table = tab.kind === "table" ? dirty[0] : undefined;
+      if (table && closeAction({ dirty: true, autoSave: get().autoSave, afterSave: !!afterSave, byHand: savesByHand(table) }) === "save") {
+        // Auto-save saves a closing table first; a refused save asks, with the reason.
+        void get()
+          .saveTable(table.tableId, true)
+          .then((o) => {
+            if (o.ok) return get().closeTab(key, true, false, kept);
+            const why = o.problems.find((p) => p.severity === "error")?.message;
+            ask(`${table.title} has edits that are not saved. ${why ? `${o.message} (${why})` : o.held ? o.message.replace(/\.$/, "") : `Saving failed: ${o.message}`}. Closing discards them.`);
+          });
+        return;
+      }
+      ask(
+        only
+          ? `${only.title}: ${get().pending[only.key]}. Closing discards it.`
+          : dirty.length === 1 && pendingAssets.length === 0
+            ? `${dirty[0]?.title} has edits that are not saved. Closing discards them.`
+            : lost,
+      );
+      return;
+    }
+    proceed();
+  },
+
+  setInspector: (inspector) => (newTurn(), set({ inspector })), // an entry still being read is not shown over it
+
+  pushLogs: (records) => queueLogs(records),
+  // The records `logs_recent` gave, then any newer ones already shown (a batch can arrive before its answer).
+  setLogs: (logs) =>
+    set((s) => {
+      const last = logs.at(-1)?.seq ?? -1;
+      return { logs: logs.concat(s.logs.filter((r) => r.seq > last)).slice(-LOG_KEEP) };
+    }),
+
+  jobProgress: (p) =>
+    set((s) => ({
+      jobs: { ...s.jobs, [p.jobId]: { ...p, startedMs: s.jobs[p.jobId]?.startedMs ?? Date.now() } },
+    })),
+  jobFinished: (f) => {
+    set((s) => {
+      const job = s.jobs[f.jobId] ?? { jobId: f.jobId, label: f.label, done: 0, total: 0, startedMs: Date.now() };
+      return { jobs: { ...s.jobs, [f.jobId]: { ...job, finished: f } } };
+    });
+    get().refreshFileTables();
+    if (quietJobs.delete(f.jobId)) return;
+    // A job can finish before the command that started it answers: kept a moment, so a queue that makes it quiet
+    // then can take its toast back.
+    const toast = get().toast(f.ok ? (f.cancelled ? "warn" : "ok") : "error", `${f.label}: ${f.message}`);
+    jobToasts.set(f.jobId, toast);
+    setTimeout(() => jobToasts.delete(f.jobId), 10_000);
+  },
+  refreshFileTables: () => {
+    for (const t of Object.values(get().tables)) {
+      if (t.archiveId === 0)
+        void upToDate(() => api.tableInfo(t.tableId), () => get().tables[t.tableId]).then(get().setTableInfo).catch(() => undefined);
+    }
+  },
+  quietJob: (jobId) => {
+    const toast = jobToasts.get(jobId);
+    if (toast !== undefined) {
+      jobToasts.delete(jobId);
+      get().dismissToast(toast);
+    } else if (!get().jobs[jobId]?.finished) {
+      quietJobs.add(jobId);
+    }
+  },
+
+  setBottom: (bottomOpen, tab) => set((s) => ({ bottomOpen, bottomTab: tab ?? s.bottomTab })),
+
+  toast: (tone, text, sticky) => {
+    const id = ++toastId;
+    set((s) => ({ toasts: keepToasts(s.toasts, { id, tone, text, sticky }) }));
+    return id;
+  },
+  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  archiveChanged: (archiveId) => {
+    set((s) => ({ tablesRevision: s.tablesRevision + 1 }));
+    for (const t of Object.values(get().tables)) {
+      if (t.archiveId === archiveId)
+        void upToDate(() => api.tableInfo(t.tableId), () => get().tables[t.tableId]).then(get().setTableInfo).catch(() => undefined);
+    }
+  },
+  openTableFile: async (file, saved) => {
+    const start = openStart();
+    const path = file ?? (await api.pickFile("Open a table file", TABLE_FILES, "Tables"));
+    if (!path) return;
+    while (switching) await switching;
+    await get().openTable(0, 0, undefined, path, undefined, start, saved);
+  },
+  openDropped: async (paths) => {
+    const { pending, toast } = get();
+    const { tables, others } = droppedTables(paths);
+    if (others.length) toast("warn", `Only pictures, ${TABLE_FILES_TEXT} open by dropping them here. Left out: ${others.join(", ")}`);
+    if (!tables.length) return;
+    // Another tab in front would take away what is being typed or answered.
+    if (valueBeingEdited(pending)) return void toast("warn", "A value is being edited: Enter keeps it, Escape drops it; then drop the file again");
+    if (document.querySelector(FORMS)) return void toast("warn", "Finish or close the open form, then drop the file again");
+    const start = openStart();
+    while (switching) await switching;
+    for (const path of tables) await get().openTable(0, 0, undefined, path, undefined, start);
+  },
+  openTable: async (archiveId, entry, focus, file, list, start = openStart(), saved = "") => {
+    try {
+      const info = await forStore(() => (file ? api.tableOpenFile(file) : api.tableOpen(archiveId, entry)));
+      showTable(info, start, !!file || list !== undefined || !!focus, list, undefined, focus);
+      return info.tableId;
+    } catch (e) {
+      get().toast("error", saved + errorMessage(e));
+      return null;
+    }
+  },
+  setTableInfo: (info) =>
+    set((s) => {
+      const known = s.tables[info.tableId];
+      return known ? { tables: { ...s.tables, [info.tableId]: { ...info, state: newestState(known.state, info.state) } } } : {};
+    }),
+  setCodePageAll: (label, ids) =>
+    set((s) => ({
+      tables: Object.fromEntries(Object.entries(s.tables).map(([k, t]) => [k, fixedCodePage(t) || (ids && !ids.includes(t.tableId)) ? t : { ...t, codePage: label }])),
+      tablesRevision: s.tablesRevision + 1,
+    })),
+  setTableState: (tableId, state) =>
+    set((s) => {
+      const info = s.tables[tableId];
+      return info
+        ? { tables: { ...s.tables, [tableId]: { ...info, state: newestState(info.state, state) } }, tablesRevision: s.tablesRevision + 1 }
+        : { tablesRevision: s.tablesRevision + 1 };
+    }),
+  focusTable: (tableId, focus) =>
+    set((s) => {
+      const rest = { ...s.tableFocus };
+      if (focus) rest[tableId] = focus;
+      else delete rest[tableId];
+      return { tableFocus: rest };
+    }),
+  askConfirm: (confirm) => {
+    const before = get().confirm;
+    set({ confirm });
+    before?.onNo?.();
+  },
+  openAsset: (type, archiveId, entry, title, record) => {
+    const { alpha, look, parts, client } = record ?? {};
+    // A client's file names its client.
+    const short = assetTitle(get().archives[archiveId]?.client?.name, title);
+    // One mesh drawn by two records with another alpha byte is two tabs; so are two rows' models from one table (the tab is
+    // named after the row).
+    const key = `asset:${archiveId}:${entry}${alpha === undefined ? "" : `:a${alpha}`}${look || parts ? `:${JSON.stringify(look ?? parts)}:${title}` : ""}`;
+    // The tab showing this file now, wherever Refresh moved it; a new one never takes a key a moved tab has.
+    set((s) => {
+      const open = s.tabs.find((t) => keyNow(t) === key);
+      if (open) return { activeTab: open.key };
+      const free = freeKey(s.tabs, key);
+      return { tabs: [...s.tabs, { key: free, kind: "asset", title: short, archiveId, asset: { type, entry, ...(alpha !== undefined && { alpha }), ...(look && { look }), ...(parts && { parts }), ...(client && { client }) } }], activeTab: free };
+    });
+  },
+  reloadTab: async (key) => {
+    const tab = get().tabs.find((t) => t.key === key);
+    if (!tab?.asset) return;
+    const id = get().assetDocs[key];
+    try {
+      if (id !== undefined) await closeAssetDoc(tab.asset.type, id);
+    } catch (e) {
+      return void get().toast("error", `${tab.title} could not be shown anew: ${errorMessage(e)}`, "message");
+    }
+    set((s) => {
+      const [docs, pending, drafts] = [{ ...s.assetDocs }, { ...s.pending }, { ...s.drafts }];
+      delete docs[key];
+      delete pending[key];
+      delete drafts[key];
+      const tabs = s.tabs.map((t) => (t.key === key ? { ...t, opened: (t.opened ?? 0) + 1 } : t));
+      return { assetDocs: docs, pending, drafts, tabs };
+    });
+  },
+  setAssetDoc: (key, id) =>
+    set((s) => {
+      const docs = { ...s.assetDocs };
+      if (id === null) delete docs[key];
+      else docs[key] = id;
+      return { assetDocs: docs };
+    }),
+  setPending: (key, what) =>
+    set((s) => {
+      if ((s.pending[key] ?? null) === what) return {};
+      const pending = { ...s.pending };
+      if (what === null) delete pending[key];
+      else pending[key] = what;
+      return { pending };
+    }),
+  setDraft: (key, draft, what) => {
+    if (!get().tabs.some((t) => t.key === key)) return;
+    set((s) => ({ drafts: { ...s.drafts, [key]: draft ?? undefined } }));
+    get().setPending(key, what);
+  },
+}));
+
+const writing = new Set<Promise<unknown>>();
+/** Changes that are being written: closing waits for them, because it would cut them off. */
+export const runningWrites = (): Promise<unknown>[] => [...writing];
+
+/**
+ * Runs a write. One the backend asks about first (an Undo whose other tables are closed) is asked, and a yes counts only
+ * for what was asked. Null: the user said no, and nothing was written.
+ */
+export async function written<T>(write: (over?: string) => Promise<T>): Promise<T | null> {
+  for (let over: string | undefined; ; ) {
+    try {
+      const call = write(over);
+      writing.add(call);
+      return await call.finally(() => writing.delete(call));
+    } catch (e) {
+      const question = undoQuestion(e);
+      if (!question) throw e;
+      const { token, ...shown } = question;
+      const yes = await new Promise<boolean>((answer) => useApp.getState().askConfirm({ ...shown, onYes: () => answer(true), onNo: () => answer(false) }));
+      if (!yes) return null;
+      over = token;
+    }
+  }
+}
+
+/** A value is being edited or a form is open: a table must not take its place. */
+export const inUse = (): boolean => valueBeingEdited(useApp.getState().pending) || !!document.querySelector(FORMS);
+
+/** A table's name on its tab and in its header: its file's. */
+export const tableTitle = (info: TableInfo): string => info.title.split("\\").pop() ?? info.title;
+
+/** Reads an open table for `showTable`, which must follow with no wait between. */
+const forStore = <T>(read: () => Promise<T>): Promise<T> => upToDate(read, () => useApp.getState().tables);
+
+/** Puts an open table in its tab, at `list` filtered to `query` or at the row `focus`: in front, or behind (then true) when the
+ *  user went on since `start`. `late`: a dropped file, a Quick edit, a link or a name found: also behind while `inUse`. */
+export function showTable(info: TableInfo, start: OpenStart, late: boolean, list?: string, query?: string, focus?: TableFocus): boolean {
+  const { activeTab, tabs, toast, archives } = useApp.getState();
+  const key = `table:${info.tableId}`;
+  const name = tableTitle(info);
+  // A client's table names its client, as its files' tabs do; any other keeps its own title.
+  const client = info.file ? undefined : archives[info.archiveId]?.client?.name;
+  const title = tabs.find((t) => t.key === key)?.title ?? (info.file ? fileTabTitle(name, info.file, tabs.map((t) => t.title)) : client ? assetTitle(client, name) : name);
+  const held = behind(start, key, late && inUse());
+  const here = activeTab === key;
+  // What was asked of it before and not shown yet no longer counts.
+  const { [info.tableId]: _, ...asked } = useApp.getState().askedList;
+  const { [info.tableId]: __, ...focused } = useApp.getState().tableFocus;
+  useApp.setState((s) => ({
+    tables: { ...s.tables, [info.tableId]: info },
+    tableFocus: focus && !(held && here) ? { ...focused, [info.tableId]: focus } : focused,
+    askedList: list && !(held && here) ? { ...asked, [info.tableId]: { list, query } } : asked,
+    tabs: s.tabs.some((t) => t.key === key) ? s.tabs : [...s.tabs, { key, kind: "table", title, tableId: info.tableId, archiveId: info.file ? undefined : info.archiveId, file: info.file ?? undefined }],
+    activeTab: held ? s.activeTab : key,
+  }));
+  if (held) toast("info", here ? `${title} was not switched to ${focus ? "that row" : "another list"}: finish what you are editing, then choose it again` : `${title} opened in its own tab, behind what you are editing`);
+  return held;
+}
+
+/** The changes and saves of `tables` that are still running: what is unsaved is known once they are done. */
+export const stillWorking = (tables: TableInfo[]): Promise<unknown>[] =>
+  tables.flatMap((t) => [runningChange(t.tableId), saveOnce.running(t.tableId)].filter((p) => p != null));
+
+const saveOnce = perKeyOnce(async (tableId: number, auto: boolean): Promise<SaveOutcome> => {
+  await runningChange(tableId)?.catch(() => undefined);
+  if (auto && useApp.getState().tables[tableId]?.file) return { ok: false, message: "A file on your disk is saved by hand", problems: [] };
+  try {
+    // A client's table in a format its client does not read waits for Save anyway.
+    const held = auto && useApp.getState().tables[tableId]?.formats ? await (await import("../features/table/formatApi")).autoHeld(tableId) : null;
+    if (held) return { ok: false, message: held, problems: [], held: true };
+    if (auto) {
+      const found = await api.tableValidate(tableId);
+      const errors = found.filter((i) => i.severity === "error").length;
+      if (errors) return { ok: false, message: `Not saved: ${errors} problem${errors === 1 ? "" : "s"}`, problems: found };
+    }
+    const s = useApp.getState();
+    if (s.tables[tableId]?.file) {
+      const result = await api.tableSaveFile(tableId);
+      s.setTableState(tableId, result.state);
+      return { ok: true, result };
+    }
+    const result = await api.tableStage(tableId);
+    s.setTableState(tableId, result.state);
+    const info = useApp.getState().tables[tableId];
+    if (info) s.setTableInfo({ ...info, fromStaged: true });
+    if (info) s.archiveChanged(info.archiveId);
+    for (const id of result.tables ?? []) void api.tableInfo(id).then(s.setTableInfo).catch(() => undefined);
+    return { ok: true, result };
+  } catch (e) {
+    return { ok: false, message: errorMessage(e), problems: await api.tableValidate(tableId).catch(() => []) };
+  }
+});
+
+// ---- log batching -------------------------------------------------------------------------------------------------
+// Log records arrive in batches; however many arrive, they are applied to `logs` in one state update per animation
+// frame, so a burst re-renders the Output panel once a frame instead of once a record. The queue keeps the last
+// LOG_KEEP records only (frames do not run while the window is hidden).
+
+let logQueue: LogRecord[] = [];
+let logFrame: number | null = null;
+
+function queueLogs(records: LogRecord[]): void {
+  if (records.length === 0) return;
+  logQueue = logQueue.concat(records);
+  if (logQueue.length > LOG_KEEP) logQueue = logQueue.slice(-LOG_KEEP);
+  if (logFrame === null) logFrame = requestAnimationFrame(flushLogs);
+}
+
+/** Applies the queued records in one update, past the last one shown (`logs_recent` may have given some already). */
+function flushLogs(): void {
+  logFrame = null;
+  const queued = logQueue;
+  logQueue = [];
+  useApp.setState((s) => {
+    const last = s.logs.at(-1)?.seq ?? -1;
+    const fresh = queued.filter((r) => r.seq > last);
+    if (fresh.length === 0) return s;
+    const logs = s.logs.concat(fresh);
+    return { logs: logs.length > LOG_KEEP ? logs.slice(-LOG_KEEP) : logs };
+  });
+}
+
+/** Drops the queued records and the frame that would apply them (the log listener is going away). */
+export function cancelLogFlush(): void {
+  if (logFrame !== null) cancelAnimationFrame(logFrame);
+  logFrame = null;
+  logQueue = [];
+}

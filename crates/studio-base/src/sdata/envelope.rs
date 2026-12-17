@@ -1,0 +1,197 @@
+//! The legacy SData envelope: a 64-byte header
+//! (the 40-byte signature, the body's CRC32, its size and 16 bytes nothing reads), then the body SEED-encrypted with
+//! [`LEGACY_SCHEDULE`](super::seed::LEGACY_SCHEDULE) in 16-byte blocks.
+
+use super::seed::{LEGACY_SCHEDULE, decrypt_block, encrypt_block};
+use crate::error::{FormatError, Result};
+
+pub const SIGNATURE: &[u8; 40] = b"0001CBCEBC5B2784D3FC9A2A9DB84D1C3FEB6E99";
+/// The envelope's header: what follows it is the encrypted body.
+pub const HEADER: usize = 64;
+/// `DecodeLegacySData` refuses a larger file.
+pub const MAX_FILE: usize = 16 * 1024 * 1024;
+
+pub fn is_enveloped(bytes: &[u8]) -> bool {
+    bytes.starts_with(SIGNATURE)
+}
+
+/// The CRC32 `DecodeLegacySData` checks (reflected 0xEDB88320, initial and final value all ones).
+pub fn crc32(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(u32::MAX, |crc, &b| {
+        (0..8).fold(crc ^ u32::from(b), |c, _| {
+            (c >> 1) ^ if c & 1 == 1 { 0xEDB8_8320 } else { 0 }
+        })
+    })
+}
+
+/// A file's plain body, as `DecodeLegacySData` reads it: a file without the signature is already plain; an enveloped
+/// one is decrypted in `ceil(size / 16)` blocks of its zero-padded body (extra blocks are ignored) and its CRC32
+/// checked. Refused: a file over 16 MiB, a header shorter than 64 bytes, a size past the body, a wrong CRC32.
+pub fn open(bytes: &[u8]) -> Result<Vec<u8>> {
+    if bytes.len() > MAX_FILE {
+        return Err(FormatError::invalid("SData exceeds 16 MiB"));
+    }
+    if !is_enveloped(bytes) {
+        return Ok(bytes.to_vec());
+    }
+    let header = bytes
+        .get(..HEADER)
+        .ok_or_else(|| FormatError::invalid("SData envelope header is truncated"))?;
+    let word = |at: usize| {
+        u32::from_le_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]])
+    };
+    let (checksum, size) = (word(40), word(44) as usize);
+    let stored = &bytes[HEADER..];
+    let blocks = size.div_ceil(16);
+    if blocks > stored.len().div_ceil(16) {
+        return Err(FormatError::invalid(
+            "SData encrypted length does not match header",
+        ));
+    }
+    let mut plain = vec![0u8; blocks * 16];
+    let copied = stored.len().min(plain.len());
+    plain[..copied].copy_from_slice(&stored[..copied]);
+    for block in plain.as_chunks_mut::<16>().0 {
+        decrypt_block(&LEGACY_SCHEDULE, block);
+    }
+    plain.truncate(size);
+    if crc32(&plain) != checksum {
+        return Err(FormatError::invalid("SData CRC32 verification failed"));
+    }
+    Ok(plain)
+}
+
+/// Encrypts every whole block where it lies.
+pub fn encrypt(body: &mut [u8]) {
+    for block in body.as_chunks_mut::<16>().0 {
+        encrypt_block(&LEGACY_SCHEDULE, block);
+    }
+}
+
+/// Decrypts what [`encrypt`] encrypted.
+pub fn decrypt(body: &mut [u8]) {
+    for block in body.as_chunks_mut::<16>().0 {
+        decrypt_block(&LEGACY_SCHEDULE, block);
+    }
+}
+
+/// `plain` in the envelope: the header (signature, CRC32, size, 16 zero bytes), then the body encrypted in whole
+/// blocks, the last one zero-padded.
+pub fn seal(plain: &[u8]) -> Result<Vec<u8>> {
+    let size = u32::try_from(plain.len())
+        .ok()
+        .filter(|_| plain.len() <= MAX_FILE - HEADER - 16)
+        .ok_or_else(|| FormatError::invalid("SData body exceeds 16 MiB"))?;
+    let mut out = Vec::with_capacity(HEADER + plain.len().div_ceil(16) * 16);
+    out.extend_from_slice(SIGNATURE);
+    out.extend_from_slice(&crc32(plain).to_le_bytes());
+    out.extend_from_slice(&size.to_le_bytes());
+    out.extend_from_slice(&[0u8; 16]);
+    for chunk in plain.chunks(16) {
+        let mut block = [0u8; 16];
+        block[..chunk.len()].copy_from_slice(chunk);
+        encrypt_block(&LEGACY_SCHEDULE, &mut block);
+        out.extend_from_slice(&block);
+    }
+    Ok(out)
+}
+
+/// Where Episode 8's `DB*` tables keep the padded length of their encrypted body; the CRC32 of the body without its padding is the dword before it.
+pub const DB_LENGTH: usize = 48;
+
+/// The plain body of an Episode 8 `DB*` table, whose envelope keeps the body's CRC32 at 44 and its padded length at 48
+/// ([`open`] reads a size at 44): the padded body decrypted, cut where the CRC32 matches (padding is under 16 bytes).
+/// Refused: a header shorter than 64 bytes, a length past the body or of part of a block, no length the CRC32 matches.
+pub fn open_db(bytes: &[u8]) -> Result<Vec<u8>> {
+    let header = bytes
+        .get(..HEADER)
+        .filter(|h| is_enveloped(h))
+        .ok_or_else(|| FormatError::invalid("SData envelope header is truncated"))?;
+    let word = |at: usize| {
+        u32::from_le_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]])
+    };
+    let (checksum, padded) = (word(DB_LENGTH - 4), word(DB_LENGTH) as usize);
+    let mut plain = bytes[HEADER..]
+        .get(..padded)
+        .filter(|_| padded % 16 == 0)
+        .ok_or_else(|| FormatError::invalid("SData encrypted length does not match header"))?
+        .to_vec();
+    decrypt(&mut plain);
+    let size = (padded.saturating_sub(15)..=padded)
+        .rev()
+        .find(|&n| crc32(&plain[..n]) == checksum)
+        .ok_or_else(|| FormatError::invalid("SData CRC32 verification failed"))?;
+    plain.truncate(size);
+    Ok(plain)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// An Episode 8 `DB*` table as the game keeps it: the legacy reader refuses it, its own opens it; a
+    /// changed byte is refused.
+    #[test]
+    fn an_episode_8_table_opens_by_its_own_envelope() {
+        for len in [1usize, 15, 16, 33, 100] {
+            let body: Vec<u8> = (0..len).map(|i| (i * 11 + 5) as u8).collect();
+            let mut padded = body.clone();
+            padded.resize(len.next_multiple_of(16), 0);
+            let mut header = SIGNATURE.to_vec();
+            header.resize(HEADER, 0);
+            header[44..48].copy_from_slice(&crc32(&body).to_le_bytes());
+            header[48..52].copy_from_slice(&(padded.len() as u32).to_le_bytes());
+            encrypt(&mut padded);
+            let file = [header, padded].concat();
+            assert!(open(&file).is_err(), "{len}");
+            assert_eq!(open_db(&file).unwrap(), body, "{len}");
+            let mut changed = file.clone();
+            changed[HEADER] ^= 1;
+            assert!(open_db(&changed).unwrap_err().to_string().contains("CRC32"));
+        }
+        assert!(open_db(&seal(b"a legacy table").unwrap()).is_err());
+    }
+
+    #[test]
+    fn sealed_bodies_open_again() {
+        for len in [0usize, 1, 15, 16, 17, 100, 4096] {
+            let plain: Vec<u8> = (0..len).map(|i| (i * 7 + 3) as u8).collect();
+            let sealed = seal(&plain).unwrap();
+            assert!(is_enveloped(&sealed));
+            assert_eq!(sealed.len(), HEADER + len.div_ceil(16) * 16, "{len}");
+            assert_eq!(&sealed[44..48], &(len as u32).to_le_bytes());
+            assert_eq!(open(&sealed).unwrap(), plain, "{len}");
+        }
+    }
+
+    #[test]
+    fn a_plain_body_passes_through() {
+        let plain = b"\x02\x00\x00\x00plain body".to_vec();
+        assert_eq!(open(&plain).unwrap(), plain);
+    }
+
+    #[test]
+    fn a_damaged_envelope_is_refused() {
+        let sealed = seal(&[1, 2, 3, 4, 5, 6, 7, 8, 9]).unwrap();
+        let mut flipped = sealed.clone();
+        flipped[HEADER] ^= 1;
+        assert!(open(&flipped).unwrap_err().to_string().contains("CRC32"));
+        let mut long = sealed.clone();
+        long[44..48].copy_from_slice(&17u32.to_le_bytes());
+        assert!(open(&long).unwrap_err().to_string().contains("length"));
+        assert!(
+            open(&sealed[..63])
+                .unwrap_err()
+                .to_string()
+                .contains("truncated")
+        );
+        let mut huge = SIGNATURE.to_vec();
+        huge.resize(MAX_FILE + 1, 0);
+        assert!(open(&huge).unwrap_err().to_string().contains("16 MiB"));
+        // Bytes after the size's last block are ignored, as the client ignores them.
+        let mut extra = sealed;
+        extra.extend_from_slice(&[0xEE; 32]);
+        assert_eq!(open(&extra).unwrap(), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    }
+}
