@@ -68,3 +68,7 @@ Without it the studio works as usual and the 3D map view is unavailable; a path 
 ## Contributing
 
 Bug reports and pull requests are welcome. Please keep changes small and include a test.
+
+## Licence
+
+MIT: see `LICENSE`.

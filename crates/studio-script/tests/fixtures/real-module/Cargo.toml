@@ -2,7 +2,7 @@
 name = "real-module"
 version = "0.1.0"
 edition = "2024"
-license = "MIT OR Apache-2.0"
+license = "MIT"
 publish = false
 description = "A realistic studio-ABI decryptor (AES-128-CTR, then zlib inflate), built to wasm32 as a studio-script test fixture"
 
