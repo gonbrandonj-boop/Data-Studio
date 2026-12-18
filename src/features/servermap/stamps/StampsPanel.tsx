@@ -1,7 +1,7 @@
 // The Stamps panel of a map's 3D page: what is chosen (clicked, or a box marked with Select) saved as a stamp of both
 // halves, the client's stamps with their pictures, one put down by dragging it onto the map or in the middle of the view,
 // turned by quarter turns and linked or not; the copies on this map that stay linked, each with its own changes; and a
-// .glb made into a model of the client. Loaded when the 3D page has a map.
+// .glb or .obj made into a model of the client. Loaded when the 3D page has a map.
 
 import { useEffect, useState, type RefObject } from "react";
 import { Boxes, Link2, RotateCw, Trash2, Upload, X } from "lucide-react";
@@ -227,8 +227,8 @@ export default function StampsPanel(p: StampsPanelProps) {
       <div className="flex flex-col gap-1" role="group" aria-label="Import a model">
         <h3 className="font-medium text-text-0">A model onto the map</h3>
         <p className="text-2xs text-text-2">
-          A .glb of one mesh with one picture, read by the studio's importer and checked against the game's limits. It becomes a .smod and a .dds in the
-          client's change list, ready to put down. An .obj is not read: save it as a .glb.
+          A .glb of one mesh with one picture, or an .obj with its .mtl and picture beside it (its groups become one mesh of one picture), read by the
+          studio's importer and checked against the game's limits. It becomes a .smod and a .dds in the client's change list, ready to put down.
         </p>
         <div className="flex flex-wrap items-center gap-1">
           <select value={list} onChange={(x) => setList(Number(x.target.value))} aria-label="The placement list" className="h-7 rounded-sm border border-line-strong bg-bg-2 px-1 text-text-0">
@@ -236,7 +236,7 @@ export default function StampsPanel(p: StampsPanelProps) {
               <option key={l} value={i}>{l}</option>
             ))}
           </select>
-          <Button icon={Upload} onClick={() => void importModel()}>Import a .glb</Button>
+          <Button icon={Upload} onClick={() => void importModel()}>Import a .glb or .obj</Button>
         </div>
       </div>
     </section>

@@ -1,4 +1,4 @@
-//! A `.glb` made into a static model (`.SMOD`) a map's placement list names, and its picture as a `.dds` of the scene
+//! A `.glb` or an `.obj` (with its `.mtl` and pictures) made into a static model (`.SMOD`) a map's placement list names, and its picture as a `.dds` of the scene
 //! textures. The `.glb` is read by the studio's own importer ([`glb::decode`] as an item: one static mesh with one
 //! picture), then checked against the limits the game's readers keep ([`studio_formats::legacy`]'s SMOD reader and the
 //! picture writer); every limit it passes over is said, and nothing is made. What is made is read back by the SMOD
@@ -7,11 +7,10 @@
 //! The SMOD's collision is one mesh, the drawn one: Episodes 4 to 6 read a count of meshes (1) and Episode 8 a flag
 //! (1) followed by one mesh, the same bytes, so one file serves both.
 
-use std::sync::Arc;
-
 use studio_formats::legacy::{Reader, read};
 use studio_formats::model::PreviewMesh;
 use studio_formats::model::glb::{GlbKind, decode};
+use studio_formats::model::obj;
 use studio_formats::model::texture_ref::EmbeddedImage;
 use studio_formats::texture::import::{Image, Stored};
 use studio_formats::texture::ktx2::{TexFormat, check_size};
@@ -208,13 +207,59 @@ pub fn static_model(bytes: &[u8], name: &str) -> Result<StaticModel, Vec<String>
     let Some(part) = made.parts.first() else {
         return Err(vec!["The .glb has no mesh".to_owned()]);
     };
-    let image: Arc<EmbeddedImage> = part.image.clone();
-    let over = over_limits(&part.mesh, &image);
+    made_of(&part.mesh, &part.image, name, Vec::new())
+}
+
+/// The `.obj` `bytes`, with the `.mtl` files and pictures `open` reads beside it, as a static model named `name`. Its
+/// parts become one mesh; they must share one picture. Refused with every reason it does not fit.
+pub fn static_model_obj(
+    bytes: &[u8],
+    name: &str,
+    open: &mut obj::Open,
+) -> Result<StaticModel, Vec<String>> {
+    if let Some(problem) = name_problem(name) {
+        return Err(vec![problem]);
+    }
+    let made = obj::decode(bytes, open).map_err(|e| vec![e.to_string()])?;
+    let mut pictures: Vec<&str> = made.parts.iter().map(|p| p.picture.as_str()).collect();
+    pictures.sort_unstable();
+    pictures.dedup();
+    if pictures.len() > 1 {
+        return Err(vec![format!(
+            "A static model has one picture; the .obj's parts use {}: {}",
+            pictures.len(),
+            pictures.join(", ")
+        )]);
+    }
+    let Some(first) = made.parts.first() else {
+        return Err(vec!["The .obj has no mesh".to_owned()]);
+    };
+    let mut mesh = first.mesh.clone();
+    for part in &made.parts[1..] {
+        let base = u32::try_from(mesh.positions.len() / 3)
+            .map_err(|_| vec!["Too many vertices".to_owned()])?;
+        mesh.positions.extend(&part.mesh.positions);
+        mesh.normals.extend(&part.mesh.normals);
+        mesh.uvs.extend(&part.mesh.uvs);
+        mesh.indices
+            .extend(part.mesh.indices.iter().map(|i| i + base));
+    }
+    made_of(&mesh, &first.image, name, made.notes)
+}
+
+/// `mesh` and `image` as a static model named `name`, checked against the game's limits and read back.
+fn made_of(
+    mesh: &PreviewMesh,
+    image: &EmbeddedImage,
+    name: &str,
+    mut notes: Vec<String>,
+) -> Result<StaticModel, Vec<String>> {
+    let over = over_limits(mesh, image);
     if !over.is_empty() {
         return Err(over);
     }
     let texture_name = format!("{name}.dds");
-    let smod = smod(&part.mesh, texture_name.as_bytes()).map_err(|e| vec![e])?;
+    let smod = smod(mesh, texture_name.as_bytes()).map_err(|e| vec![e])?;
     // What is made is read as the game reads it, by each rule of collision.
     for episode8 in [false, true] {
         let opened = read(Reader::Static, &smod, episode8, 0)
@@ -225,12 +270,13 @@ pub fn static_model(bytes: &[u8], name: &str) -> Result<StaticModel, Vec<String>
             ]);
         }
     }
-    let (texture, notes) = dds(&image).map_err(|e| vec![e])?;
+    let (texture, written) = dds(image).map_err(|e| vec![e])?;
+    notes.extend(written);
     Ok(StaticModel {
         smod,
         texture,
-        vertices: part.mesh.positions.len() / 3,
-        triangles: part.mesh.indices.len() / 3,
+        vertices: mesh.positions.len() / 3,
+        triangles: mesh.indices.len() / 3,
         notes,
     })
 }

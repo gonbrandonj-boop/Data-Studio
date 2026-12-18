@@ -1,5 +1,5 @@
 // The stamps of a map's 3D page: what is chosen saved as a stamp of both halves (or as a new version of one), a stamp
-// put down on the ground, the copies of this map that stay linked to their stamp, and a .glb made into a model of the
+// put down on the ground, the copies of this map that stay linked to their stamp, and a .glb or .obj made into a model of the
 // client's change list. Every write goes through the map's tools (useMapTools' `write`): one undo step of each half.
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -248,11 +248,11 @@ export function useStamps(a: StampArgs) {
   }, [reload]);
 
   // ---- a model ----
-  /** A .glb made into a model of placement list `list`; the one-row body that places it, or null. */
+  /** A .glb or an .obj made into a model of placement list `list`; the one-row body that places it, or null. */
   const importModel = async (list: number): Promise<Body | null> => {
     const l = latest.current;
     try {
-      const [path] = await api.pickFiles("A model to put on the map", ["glb"]);
+      const [path] = await api.pickFiles("A model to put on the map", ["glb", "obj"]);
       if (!path) return null;
       const made = await stampsApi.modelImport(l.map, path, list);
       keepChanges(made.changes);

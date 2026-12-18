@@ -1,5 +1,5 @@
 //! The map tab's building blocks ([`studio_world`]): stamps, kept per client beside its maps' folders; the copies of
-//! them linked on a map, kept in the map's own folder; and a `.glb` made into a static model and its picture, put in the
+//! them linked on a map, kept in the map's own folder; and a `.glb` or an `.obj` made into a static model and its picture, put in the
 //! client's change list as two new files. Nothing here writes the client's or the server's files.
 
 use std::io::Read as _;
@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::Value;
-use studio_world::model_import::static_model;
+use studio_formats::model::obj::{MAX_OBJ_BYTES, MAX_SIDE_FILE_BYTES, beside};
+use studio_world::model_import::{static_model, static_model_obj};
 use studio_world::{Linked, LinkedCopy, Stamp, Stamps};
 use tauri::AppHandle;
 
@@ -128,20 +129,29 @@ pub struct ModelImported {
     changes: ClientChanges,
 }
 
-fn read_glb(path: &Path) -> CommandResult<Vec<u8>> {
-    refuse_key(path)?;
-    let file = std::fs::File::open(path).map_err(|e| refuse(format!("{}: {e}", path.display())))?;
+/// At most `most` bytes of `path`: a key file, or a larger one, is refused.
+fn read_bounded(path: &Path, most: u64) -> std::io::Result<Vec<u8>> {
+    if refuse_key(path).is_err() {
+        return Err(std::io::Error::other("a key file is not read"));
+    }
     let mut bytes = Vec::new();
-    file.take(MAX_GLB + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| refuse(format!("{}: {e}", path.display())))?;
-    if bytes.len() as u64 > MAX_GLB {
-        return Err(refuse("The .glb is larger than the studio reads (128 MiB)"));
+    std::fs::File::open(path)?
+        .take(most + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > most {
+        return Err(std::io::Error::other(format!(
+            "larger than the studio reads ({} MiB)",
+            most / 1024 / 1024
+        )));
     }
     Ok(bytes)
 }
 
-/// The `.glb` at `path` made into `Entity\<list's folder>\<name>.smod` and `Entity\Texture\<name>.dds`, both new files
+fn read_model(path: &Path, most: u64) -> CommandResult<Vec<u8>> {
+    read_bounded(path, most).map_err(|e| refuse(format!("{}: {e}", path.display())))
+}
+
+/// The `.glb` or `.obj` (its `.mtl` and pictures beside it) at `path` made into `Entity\<list's folder>\<name>.smod` and `Entity\Texture\<name>.dds`, both new files
 /// of the client's change list, for placement list `list` (0 to 3). Refused, with every reason, when it passes over a
 /// limit of the game's readers, or when the client has a file of either name.
 #[tauri::command]
@@ -167,17 +177,24 @@ fn model_import(
         .get(list)
         .ok_or_else(|| refuse("A model goes into placement list 0 to 3"))?;
     let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase());
-    if extension.as_deref() != Some("glb") {
-        return Err(refuse(
-            "The studio's importer reads a .glb: save the model as one (an .obj is not read)",
-        ));
-    }
     let name = path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let made = static_model(&read_glb(path)?, &name)
-        .map_err(|why| refuse(format!("Not imported: {}", why.join("; "))))?;
+    let made = match extension.as_deref() {
+        Some("glb") => static_model(&read_model(path, MAX_GLB)?, &name),
+        Some("obj") => {
+            let folder = path.parent().unwrap_or(Path::new(""));
+            // The .obj names its .mtl and pictures: only files in its folder are read.
+            let mut open = |rel: &str| {
+                let rel = beside(rel).map_err(std::io::Error::other)?;
+                read_bounded(&folder.join(rel), MAX_SIDE_FILE_BYTES)
+            };
+            static_model_obj(&read_model(path, MAX_OBJ_BYTES)?, &name, &mut open)
+        }
+        _ => return Err(refuse("The studio's importer reads a .glb or an .obj")),
+    }
+    .map_err(|why| refuse(format!("Not imported: {}", why.join("; "))))?;
     let seen = hex::encode(state.archive(id)?.pack.client().index_sha256());
     // The two files are laid out as the client has them, in a folder of the studio's own, then imported into its root.
     let staged = folder(state, map)?
@@ -201,7 +218,7 @@ fn model_import(
         let plan = import_plan(state, id, &seen, 0, &paths)?;
         if let Some(there) = plan.files.iter().find(|f| f.replaces) {
             return Err(refuse(format!(
-                "The client has {} already: rename the .glb, so nothing of the client is replaced",
+                "The client has {} already: rename the model's file, so nothing of the client is replaced",
                 there.path
             )));
         }

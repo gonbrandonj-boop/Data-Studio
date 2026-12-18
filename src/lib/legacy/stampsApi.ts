@@ -1,4 +1,4 @@
-// A client's stamps, the copies linked to them on a map, and a .glb made into a static model of the client's change list
+// A client's stamps, the copies linked to them on a map, and a .glb or .obj made into a static model of the client's change list
 // (src-tauri commands/world_stamps.rs, crates/studio-world stamps.rs, linked.rs, model_import.rs).
 
 import { invoke } from "@tauri-apps/api/core";

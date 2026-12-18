@@ -19,6 +19,7 @@ mod assemble;
 mod convert;
 pub mod glb;
 pub mod math;
+pub mod obj;
 pub mod skin;
 pub mod texture_ref;
 
