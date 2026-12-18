@@ -1,7 +1,7 @@
 // Select, move and turn places in an old client's map in 3D. A click picks the nearest
 // marker; the selected row of a moved list gets handles in the scene: its place moves it on the ground, the grip at the
 // top of the vertical line sets its height, the ring around it turns it (only where the client reads a facing). Nothing is written before the mouse is let go, Escape ends a drag, and the arrows step it the way the
-// camera looks. Each finished move or turn is one edit in the tab's own edit list, the Edit view's (Undo drops the
+// camera looks. Ctrl snaps to whole steps and 15 degrees; End puts the place on the ground. Each finished move or turn is one edit in the tab's own edit list, the Edit view's (Undo drops the
 // last, Save stays in the Edit view). Rules and maths: move3d.ts.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from "react";
@@ -12,7 +12,7 @@ import { useApp } from "../../stores/app";
 import { still } from "../gameview/gameView";
 import type { GameStage } from "../gameview/useGameView";
 import { AREA_LAYERS, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel";
-import { angleOn, gripAt, heightOn, moveBy, movedList, moveInTurn, NO_FACING, nudgeOf, onLevel, pickAt, placeOf, placeOp, RING, whyNot, withMoves, type Change, type Place, type Ray, type Screen } from "./move3d";
+import { angleOn, gripAt, groundChange, heightOn, hitsAt, moveBy, movedList, moveInTurn, NO_FACING, NO_GROUND, nextHit, nudgeOf, onLevel, placeOf, placeOp, RING, whyNot, withMoves, type Change, type Floor, type Place, type Ray, type Screen } from "./move3d";
 
 /** The handles' size, as a part of their distance from the camera. */
 const SIZE = 0.12;
@@ -35,6 +35,8 @@ interface Move3DProps {
   stage: RefObject<GameStage | null>;
   /** Before each edit: the page that is not the file's own tab opens that tab, which keeps the edit list. */
   onEdit?: () => void;
+  /** The ground or floor under a place, for End; without it End does nothing. */
+  floor?: Floor;
 }
 
 /** The camera's screen and the pointer's ray in client space (the scene's client group is scaled 1, 1, -1). */
@@ -103,7 +105,7 @@ function handlesOf(p: Place, turns: boolean) {
   return { root, at };
 }
 
-export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc, layers, visible, selection, onSelect, stage, onEdit }: Move3DProps) {
+export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc, layers, visible, selection, onSelect, stage, onEdit, floor }: Move3DProps) {
   const toast = useApp((s) => s.toast);
   const draft = useApp((s) => (tabKey ? (s.drafts[tabKey] as MapDraft | undefined) : undefined)) ?? NO_DRAFT;
   // The tab's edit list, the one the Edit view keeps (LegacyMapEdit).
@@ -179,7 +181,7 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     return job.catch((e: unknown) => void toast("error", `${about}${errorMessage(e)}`, "message")).finally(() => setBusy((n) => n - 1));
   };
   /** One edit of the selected row: `change` made to its place as the tab's edits leave it, in turn after the others. */
-  const send = (sel: MapSel, change: Change) =>
+  const send = (sel: MapSel, change: Change | ((was: Place) => Change | null)) =>
     tabKey ? (onEdit?.(), run(editInTurn(tabKey, store, moveInTurn(file, read, sel, change), call), "The move was not kept: ")) : Promise.resolve();
   const undo = () => tabKey && draft.ops.length > 0 && void run(editInTurn(tabKey, store, (d) => ({ ...d, ops: d.ops.slice(0, -1) }), call), "The last edit was not taken back: ");
 
@@ -215,7 +217,8 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
       "pointermove",
       (e: globalThis.PointerEvent) => {
         if (!change && still(down, e)) return;
-        change = dragged(grip, from, v.ray(e.clientX, e.clientY), was.position) ?? change;
+        const d = dragged(grip, from, v.ray(e.clientX, e.clientY), was.position);
+        change = d ? { ...d, ...(e.ctrlKey && { snap: true }) } : change;
         shownOp = change && placeOp(m.list, sel.row, was, moveBy(was, change));
         setGhost(shownOp);
       },
@@ -230,14 +233,20 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
   /** The pointer over a handle shows the move cursor. */
   const hover = (x: PointerEvent<HTMLDivElement>) => setOver(!x.buttons && x.target instanceof HTMLCanvasElement && !!gripUnder(x, x.target)?.grip);
 
-  /** A click that did not turn the camera picks the nearest marker shown, or none. Whether it was such a click and found
-   *  none, so that what the game's picture shows there may be selected. */
-  const pick = (x: MouseEvent<HTMLDivElement>, down: { x: number; y: number }): boolean => {
+  // The last click's spot: a click there again takes the next place under it.
+  const lastClick = useRef<{ x: number; y: number } | null>(null);
+  /** A click that did not turn the camera picks the nearest marker shown, or none; on the spot of the last click, the
+   *  next one under it. `boxes`: the boxes shown (portals, zones, named boxes) are picked too, after the marks. Whether it
+   *  was such a click and found none, so that what the game's picture shows there may be selected. */
+  const pick = (x: MouseEvent<HTMLDivElement>, down: { x: number; y: number }, boxes = false): boolean => {
     if (grabbed.current || x.detail > 1 || !(x.target instanceof HTMLCanvasElement) || !still(down, x)) return false;
     const v = viewOf(stage, x.target);
     if (!v) return false;
-    const marks = layers.filter((l) => visible[l.id] && !AREA_LAYERS.has(l.id));
-    const sel = pickAt(shown, marks, { x: x.clientX, y: x.clientY }, v.screen);
+    const shownLayers = layers.filter((l) => visible[l.id] && (boxes || !AREA_LAYERS.has(l.id)));
+    const hits = hitsAt(shown, shownLayers, { x: x.clientX, y: x.clientY }, v.screen, v.ray(x.clientX, x.clientY), boxes);
+    const again = lastClick.current !== null && still(lastClick.current, x);
+    lastClick.current = { x: x.clientX, y: x.clientY };
+    const sel = nextHit(hits, selection, again);
     onSelect(sel);
     return sel === null;
   };
@@ -250,7 +259,8 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
   const onKeyDown = (x: KeyboardEvent<HTMLDivElement>) => {
     if (x.target !== x.currentTarget && !(x.target instanceof HTMLCanvasElement)) return; // the canvas has the focus while a button is down
     if ((x.ctrlKey || x.metaKey) && !x.shiftKey && !x.altKey && x.code === "KeyZ") return (x.preventDefault(), void undo());
-    const n = selection && !x.ctrlKey && !x.metaKey && !x.altKey ? nudgeOf(x, camRight()) : null;
+    if (x.key === "End" && floor && selection && !x.ctrlKey && !x.metaKey && !x.altKey) return void toGround(x, selection, floor);
+    const n = selection && !x.metaKey && !x.altKey ? nudgeOf(x, camRight()) : null;
     if (!n || !selection) return;
     x.preventDefault();
     if (dragging.current) return;
@@ -260,6 +270,16 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     // A held key waits for the edit before it.
     if (x.repeat && busy) return;
     void send(selection, n);
+  };
+
+  /** End: the selected place on the ground or floor under it, as one edit. */
+  const toGround = (x: KeyboardEvent<HTMLDivElement>, sel: MapSel, under: Floor) => {
+    x.preventDefault();
+    if (dragging.current || (x.repeat && busy)) return;
+    if (why) return void toast("info", why);
+    if (!moved || !place) return;
+    if (!groundChange(place, under)) return void toast("info", NO_GROUND);
+    void send(sel, (was) => groundChange(was, under));
   };
 
   return {
@@ -276,7 +296,7 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
       onKeyDown,
       tabIndex: 0,
       // A focus stop that takes keys: its name says them.
-      role: "application", "aria-label": "3D view of the map. With a place selected: the arrows move it, Page Up and Page Down set its height, [ and ] turn it, Ctrl+Z takes the last edit back",
+      role: "application", "aria-label": `3D view of the map. With a place selected: the arrows move it, Page Up and Page Down set its height, [ and ] turn it${floor ? ", End puts it on the ground" : ""}; with Ctrl the steps are whole and the turns 15 degrees. Ctrl+Z takes the last edit back`,
       moving: over || ghost !== null,
     },
   };

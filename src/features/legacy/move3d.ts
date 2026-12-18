@@ -4,9 +4,10 @@
 // - an ambient sound's centre; an NPC's position (the 4 bytes after it are skipped: no facing).
 // The facing is the basis the scene loader builds from forward and up; a turn rotates both about the
 // vertical, so their lengths and their angle stay. Each finished move or turn is one edit of that row.
+// Ctrl snaps a move to whole steps and a turn to 15 degrees; End puts a place on the ground or floor under it.
 
 import type { MapDraft, MapOp } from "../../lib/legacy/mapEditApi";
-import { objectPoint, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel.ts";
+import { objectBox, objectPoint, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel.ts";
 
 /** A row's place as the 3D view moves it: no facing for an ambient sound or an NPC. */
 export interface Place {
@@ -83,19 +84,42 @@ export function placeOp(list: string, row: number, was: Place, now: Place): MapO
   return first ? { op: "set", list, row, ...first, ...(also.length ? { also } : {}) } : null;
 }
 
-/** A move or a turn: the client's x, y, z, and a turn about the vertical (radians, clockwise seen from above). */
-export type Change = { dx: number; dy: number; dz: number; turn: number };
-export const moveBy = (p: Place, c: Change): Place => turned(shifted(p, c.dx, c.dy, c.dz), c.turn);
+/** A move or a turn: the client's x, y, z, and a turn about the vertical (radians, clockwise seen from above). `snap`
+ *  (Ctrl): the axes moved end on whole steps, and the turn is whole 15 degrees. */
+export type Change = { dx: number; dy: number; dz: number; turn: number; snap?: boolean };
+/** Ctrl turns by whole steps of this: 15 degrees. */
+export const TURN_STEP = Math.PI / 12;
+/** End looks for a floor from this far over the place: one standing on it finds it. */
+const REACH = 1;
+
+export function moveBy(p: Place, c: Change): Place {
+  if (!c.snap) return turned(shifted(p, c.dx, c.dy, c.dz), c.turn);
+  const to = (from: number, by: number) => (by === 0 ? from : Math.round(from + by));
+  const { x, y, z } = p.position;
+  return turned({ ...p, position: { x: to(x, c.dx), y: to(y, c.dy), z: to(z, c.dz) } }, Math.round(c.turn / TURN_STEP) * TURN_STEP);
+}
+
+/** The floor under a place, in client space: a field's height, or a dungeon's floor at or under `below`. */
+export type Floor = (x: number, z: number, below: number) => number | null;
+export const NO_GROUND = "There is no ground under it to put it on.";
+
+/** End: the change that puts `p` on the floor under it; null when there is none. */
+export function groundChange(p: Place, floor: Floor): Change | null {
+  const { x, y, z } = p.position, at = floor(x, z, y + REACH);
+  return at === null || !Number.isFinite(at) ? null : { dx: 0, dy: at - y, dz: 0, turn: 0 };
+}
 
 /** The tab's edit list after one more move of `sel` by `change`, made when its turn comes (`editInTurn`'s `next`) to the
  *  row as the list leaves it. Refused in words, the list kept, when the list then takes a file out or began on another
  *  reading than `read`: the row at that index may be another one. The same list when no cell changes. */
-export function moveInTurn(file: WorldDoc, read: string, sel: MapSel, change: Change) {
+export function moveInTurn(file: WorldDoc, read: string, sel: MapSel, change: Change | ((was: Place) => Change | null)) {
   return (d: MapDraft): MapDraft => {
     if (d.ops.some((o) => o.op === "delete")) throw new Error(TAKEN_OUT);
     if (d.base && d.base !== read) throw new Error(OTHER_READING);
     const m = movedList(sel.layer), was = m && placeOf(withMoves(file, d.ops), sel);
-    const op = m && was && placeOp(m.list, sel.row, was, moveBy(was, change));
+    // A change worked out from the row as the edits before it leave it (End's floor) is made then.
+    const c = was && (typeof change === "function" ? change(was) : change);
+    const op = m && was && c && placeOp(m.list, sel.row, was, moveBy(was, c));
     return op ? { ...d, base: d.base ?? read, ops: [...d.ops, op] } : d;
   };
 }
@@ -136,9 +160,11 @@ const DEGREE = Math.PI / 180;
 
 /** What a key does to the selected place: the arrows step one in the direction
  *  the camera looks, rounded to a quarter turn (`right`: the camera's right in client x and z); PageUp and PageDown its
- *  height; `]` and `[` (by their place on the keyboard) turn it one degree clockwise and anticlockwise. Shift: ten. */
-export function nudgeOf(x: { code: string; key: string; shiftKey: boolean }, right: { x: number; z: number }) {
-  const by = x.shiftKey ? 10 : 1, none = { dx: 0, dy: 0, dz: 0, turn: 0 };
+ *  height; `]` and `[` (by their place on the keyboard) turn it one degree clockwise and anticlockwise. Shift: ten.
+ *  Ctrl: the step ends on whole steps, and the turn is 15 degrees. */
+export function nudgeOf(x: { code: string; key: string; shiftKey: boolean; ctrlKey?: boolean }, right: { x: number; z: number }): Change | null {
+  const by = x.shiftKey ? 10 : 1, none: Change = { dx: 0, dy: 0, dz: 0, turn: 0, ...(x.ctrlKey && { snap: true }) };
+  if (x.ctrlKey && (x.code === "BracketRight" || x.code === "BracketLeft")) return { ...none, turn: x.code === "BracketRight" ? TURN_STEP : -TURN_STEP };
   const way = ARROWS[x.key];
   if (way) {
     const [rx, rz] = Math.abs(right.x) >= Math.abs(right.z) ? [Math.sign(right.x), 0] : [0, Math.sign(right.z)];
@@ -183,16 +209,52 @@ const PICK = 8;
 /** The ring's radius, and the vertical handle's height, as parts of the handles' size. */
 export const RING = 0.6;
 
-/** The marker of a shown layer nearest to the click at `at`, within `PICK` pixels (a later layer on a tie). */
-export function pickAt(doc: WorldDoc, layers: readonly LayerDef[], at: { x: number; y: number }, screen: Screen): MapSel | null {
-  let best: MapSel | null = null, near = PICK;
+/** The client places under a click at `at`, in the order clicks on the same spot take them: the marks within `PICK`
+ *  pixels, nearest first; then, with `boxes`, the boxes `ray` passes through, smallest first. */
+export function hitsAt(doc: WorldDoc, layers: readonly LayerDef[], at: { x: number; y: number }, screen: Screen, ray: Ray, boxes: boolean): MapSel[] {
+  const marks: [MapSel, number][] = [], inside: [MapSel, number][] = [];
   for (const l of layers)
     for (const row of l.rows) {
-      const p = objectPoint(doc, { layer: l.id, row }), s = p && screen(p);
+      const sel = { layer: l.id, row }, p = objectPoint(doc, sel), s = p && screen(p);
       const d = s ? Math.hypot(s.x - at.x, s.y - at.y) : Infinity;
-      if (d <= near) [best, near] = [{ layer: l.id, row }, d];
+      if (d <= PICK) marks.push([sel, d]);
+      const b = boxes ? objectBox(doc, sel) : null, size = b && throughBox(ray, b);
+      if (size) inside.push([sel, size]);
     }
-  return best;
+  const sorted = (l: [MapSel, number][]) => l.sort((a, b) => a[1] - b[1]).map(([s]) => s);
+  return [...sorted(marks), ...sorted(inside)];
+}
+
+/** The size of a box `ray` passes through in front of the camera (angle turns it about its minimum corner, as
+ *  WorldMap2D's `rotatedCorners`); null when it misses. */
+export function throughBox(ray: Ray, b: { minimum: V3; maximum: V3; angle: number }): number | null {
+  const a = Number.isFinite(b.angle) ? b.angle : 0, c = Math.cos(a), n = Math.sin(a);
+  const local = (x: number, z: number) => ({ x: x * c - z * n, z: x * n + z * c });
+  const o = local(ray.from.x - b.minimum.x, ray.from.z - b.minimum.z), w = local(ray.way.x, ray.way.z);
+  const from = [o.x, ray.from.y, o.z], way = [w.x, ray.way.y, w.z];
+  const ends = [b.maximum.x - b.minimum.x, b.maximum.z - b.minimum.z];
+  const lows = [Math.min(0, ends[0]!), b.minimum.y, Math.min(0, ends[1]!)], highs = [Math.max(0, ends[0]!), b.maximum.y, Math.max(0, ends[1]!)];
+  let near = 0, far = Infinity;
+  for (let k = 0; k < 3; k++) {
+    const f = from[k]!, d = way[k]!, lo = lows[k]!, hi = highs[k]!;
+    if (![f, d, lo, hi].every(Number.isFinite)) return null;
+    if (d === 0) {
+      if (f < lo || f > hi) return null;
+      continue;
+    }
+    const t1 = (lo - f) / d, t2 = (hi - f) / d;
+    near = Math.max(near, Math.min(t1, t2));
+    far = Math.min(far, Math.max(t1, t2));
+    if (near > far) return null;
+  }
+  return Math.max(highs[0]! - lows[0]!, 1e-6) * Math.max(highs[1]! - lows[1]!, 1e-6) * Math.max(highs[2]! - lows[2]!, 1e-6);
+}
+
+/** What a click takes from `hits`: on the spot of the last click (`again`), the one after `current`, round again after
+ *  the last; otherwise the first. */
+export function nextHit(hits: readonly MapSel[], current: MapSel | null, again: boolean): MapSel | null {
+  const was = again && current ? hits.findIndex((h) => h.layer === current.layer && h.row === current.row) : -1;
+  return hits[(was + 1) % (hits.length || 1)] ?? null;
 }
 
 /** The handle under the pointer at `at` for a place at `place` with handles of `size`: the vertical handle's grip, the

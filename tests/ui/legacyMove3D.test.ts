@@ -18,7 +18,12 @@ import {
   OBJECTS,
   onLevel,
   OTHER_READING,
-  pickAt,
+  groundChange,
+  hitsAt,
+  moveBy,
+  nextHit,
+  throughBox,
+  TURN_STEP,
   placeOf,
   placeOp,
   READ_ONLY,
@@ -158,6 +163,8 @@ test("a click picks the nearest marker shown; a press finds the handle under it"
   // From above: client x right, z down the screen, ten pixels a unit.
   const top = (p: V3) => ({ x: p.x * 10, y: p.z * 10 });
   const layers = buildLayers(d, [], null);
+  const down = { from: v(0, 100, 0), way: v(0, -1, 0) };
+  const pickAt = (dd: WorldDoc, ls: typeof layers, at: { x: number; y: number }, screen: (p: V3) => { x: number; y: number } | null) => nextHit(hitsAt(dd, ls, at, screen, down, false), null, false);
   assert.deepEqual(pickAt(d, layers, { x: 21, y: 18 }, top), { layer: "pl:0", row: 1 });
   assert.deepEqual(pickAt(d, layers, { x: 90, y: 92 }, top), { layer: "npcs", row: 0 });
   assert.equal(pickAt(d, layers, { x: 30, y: 35 }, top), null, "nothing within 8 pixels");
@@ -246,7 +253,7 @@ test("the page and the 3D view: the page's own selection, the tab's own edit lis
   // As in useDrag, no key moves a place while a press is on.
   assert.match(hook, /if \(!n \|\| !selection\) return;\n\s+x\.preventDefault\(\);\n\s+if \(dragging\.current\) return;/);
   // The focus stop that takes the keys has a name that says them.
-  assert.match(hook, /role: "application", "aria-label": "3D view of the map\. With a place selected: the arrows move it, Page Up and Page Down set its height, \[ and \] turn it, Ctrl\+Z takes the last edit back"/);
+  assert.match(hook, /role: "application", "aria-label": `3D view of the map\. With a place selected: the arrows move it, Page Up and Page Down set its height, \[ and \] turn it\$\{floor \? ", End puts it on the ground" : ""\}; with Ctrl the steps are whole and the turns 15 degrees\. Ctrl\+Z takes the last edit back`/);
   assert.match(read("src/features/world/map3d.tsx"), /"tabIndex" \| "role" \| "aria-label" \| "className"/);
 });
 
@@ -259,4 +266,53 @@ test("what the 3D view sends is what the Rust commands take", () => {
   assert.match(rust, /pub struct Also \{\s+pub column: String,\s+pub value: String,\s+\}/);
   assert.match(read("src/lib/legacy/mapsApi.ts"), /sha256: string;/);
   assert.match(read("src-tauri/src/commands/legacy_maps.rs"), /pub sha256: String,/);
+});
+
+test("Ctrl: a move ends on whole steps on the axes it moves, a turn is whole 15 degrees; End puts a place on the floor", () => {
+  const was = { position: v(1.4, 2.6, 3.2), forward: v(0, 0, 1), up: v(0, 1, 0) };
+  assert.deepEqual(moveBy(was, { dx: 0.3, dy: 0, dz: 0, turn: 0, snap: true }).position, v(2, 2.6, 3.2), "y and z stay");
+  const t = moveBy(was, { dx: 0, dy: 0, dz: 0, turn: 0.2, snap: true });
+  assert.ok(Math.abs(t.forward!.x - Math.sin(TURN_STEP)) < 1e-9, "0.2 rad is one 15-degree step");
+  assert.deepEqual(moveBy(was, { dx: 0, dy: 0, dz: 0, turn: 0.1, snap: true }).forward, was.forward, "under half a step: no turn");
+  assert.ok(Math.abs(Math.hypot(t.forward!.x, t.forward!.z) - 1) < 1e-12, "a turn keeps lengths");
+  // Ctrl with the keys.
+  const east = { x: 1, z: 0 }, key = (code: string, ctrlKey = false) => ({ code, key: code, shiftKey: false, ctrlKey });
+  assert.deepEqual(nudgeOf(key("BracketRight", true), east), { dx: 0, dy: 0, dz: 0, turn: TURN_STEP, snap: true });
+  assert.deepEqual(nudgeOf(key("BracketLeft", true), east), { dx: 0, dy: 0, dz: 0, turn: -TURN_STEP, snap: true });
+  assert.deepEqual(nudgeOf(key("ArrowUp", true), east), { dx: 0, dy: 0, dz: 1, turn: 0, snap: true });
+  // End: the floor is looked for from one step over the place, so a place standing on it finds it.
+  let asked: number[] = [];
+  const floor = (x: number, z: number, below: number) => ((asked = [x, z, below]), 1.5);
+  assert.deepEqual(groundChange(was, floor), { dx: 0, dy: 1.5 - 2.6, dz: 0, turn: 0 });
+  assert.deepEqual(asked, [1.4, 3.2, 3.6]);
+  assert.equal(groundChange(was, () => null), null, "no ground: no change");
+  assert.equal(groundChange(was, () => NaN), null);
+});
+
+test("End is worked out on the row as the edits before it leave it", () => {
+  const d = doc(), READ = "a".repeat(64), sel = { layer: "pl:0", row: 0 };
+  const first: MapDraft = { base: READ, seen: null, list: null, ops: [{ op: "set", list: "place0", row: 0, column: "y", value: "7" }] };
+  const next = moveInTurn(d, READ, sel, (was) => groundChange(was, () => 2))(first);
+  assert.deepEqual(next.ops[1], { op: "set", list: "place0", row: 0, column: "y", value: "2" });
+  assert.equal(moveInTurn(d, READ, sel, () => null)(first), first, "no ground: the list kept");
+});
+
+test("a click takes the marks under it, nearest first, then the boxes the ray passes through, smallest first; again: the next", () => {
+  const d = doc();
+  d.namedBoxes = [{ name: "inn", type: 2, minimum: v(1, 0, 1), maximum: v(3, 2, 3), angle: 0 }];
+  const layers = buildLayers(d, [], null), top = (p: V3) => ({ x: p.x * 10, y: p.z * 10 });
+  const down = (x: number, z: number) => ({ from: v(x, 100, z), way: v(0, -1, 0) });
+  const hits = hitsAt(d, layers, { x: 20, y: 20 }, top, down(2, 2), true);
+  assert.deepEqual(hits, [{ layer: "pl:0", row: 1 }, { layer: "boxes", row: 0 }, { layer: "portals", row: 0 }]);
+  assert.deepEqual(hitsAt(d, layers, { x: 20, y: 20 }, top, down(2, 2), false), [{ layer: "pl:0", row: 1 }], "boxes only when asked");
+  assert.deepEqual(nextHit(hits, null, true), hits[0]);
+  assert.deepEqual(nextHit(hits, hits[0]!, true), hits[1]);
+  assert.deepEqual(nextHit(hits, hits[2]!, true), hits[0], "round again after the last");
+  assert.deepEqual(nextHit(hits, hits[1]!, false), hits[0], "another spot: the first");
+  assert.equal(nextHit([], hits[0]!, true), null);
+  // A box turned about its minimum corner: a quarter turn puts its far side at -z.
+  const turned = { minimum: v(0, 0, 0), maximum: v(4, 1, 1), angle: Math.PI / 2 };
+  assert.ok(throughBox({ from: v(0.5, 10, -2), way: v(0, -1, 0) }, turned));
+  assert.equal(throughBox({ from: v(2, 10, 0.5), way: v(0, -1, 0) }, turned), null);
+  assert.equal(throughBox({ from: v(2, 10, 2), way: v(0, 1, 0) }, { minimum: v(1, 0, 1), maximum: v(3, 2, 3), angle: 0 }), null, "behind the camera");
 });

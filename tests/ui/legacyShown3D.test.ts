@@ -22,10 +22,10 @@ const doc: WorldDoc = {
 const layers = buildLayers(doc, [], null);
 const on = (shown: Record<string, boolean>) => Object.keys(shown).filter((id) => shown[id]);
 
-test("Studio's picture has its dots at first, without the sound rings and the area boxes; the game's picture has no mark", () => {
+test("Studio's picture has its dots and portals at first, without the sound rings and the other boxes; the game's picture has no mark", () => {
   const studio = shownIn("studio", layers, {});
   assert.deepEqual(Object.keys(studio), layers.map((l) => l.id), "every layer is said, so none falls back to the 2D map's default");
-  for (const id of [...AREA_LAYERS, "sounds"]) assert.equal(studio[id], false, id);
+  for (const id of [...AREA_LAYERS, "sounds"]) assert.equal(studio[id], id === "portals", id);
   for (const l of layers) if (!AREA_LAYERS.has(l.id) && l.id !== "sounds") assert.equal(studio[l.id], l.defaultVisible, l.id);
   assert.ok(on(studio).includes("pl:0"));
   assert.deepEqual(on(shownIn("game", layers, {})), []);
@@ -45,7 +45,7 @@ test("a switch turned stays, also on another map's layers; the 2D map's own defa
   assert.match(page, /useMove3D\(\{[^}]*layers: view\.layers, visible,/);
   assert.match(page, /<Map3DView\s+\{\.\.\.view\}\s+doc=\{mv\.doc\}\s+visible=\{visible\}/);
   assert.doesNotMatch(read("src/features/legacy/LegacyMap.tsx").match(/<LegacyMap3D [^\n]*tabKey=[^\n]*/)![0], /visible=/);
-  assert.match(read("src/features/legacy/useMove3D.ts"), /layers\.filter\(\(l\) => visible\[l\.id\] && !AREA_LAYERS\.has\(l\.id\)\)/);
+  assert.match(read("src/features/legacy/useMove3D.ts"), /layers\.filter\(\(l\) => visible\[l\.id\] && \(boxes \|\| !AREA_LAYERS\.has\(l\.id\)\)\)/);
 });
 
 const READ = "a".repeat(64);

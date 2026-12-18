@@ -2,6 +2,7 @@
 // as the .wld page's 3D view marks them, selected, moved and turned with the same handles (useMove3D). Each move is an
 // edit in the .wld's own tab's edit list, the one its Edit view saves into the client's change list: that tab opens
 // behind the page at the first edit, so closing it asks about them and Save all saves them through its Edit view.
+// Each kind has its own switch (clientKinds.ts); the place chosen has a read-only card (ClientCard).
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
 import * as THREE from "three";
@@ -12,10 +13,11 @@ import { useKept } from "../../lib/useKept";
 import { useApp } from "../../stores/app";
 import type { TerrainLines, TerrainMarkers } from "../../components/TerrainViewport";
 import { buildLayers, describe, readMapValue, type MapSel, type WorldDoc } from "../world/mapModel";
+import type { Floor } from "../legacy/move3d";
 import { linesOf, markersOf } from "../world/marks3d";
 import { withMoves } from "../legacy/move3d";
 import { keepWorldTab, worldTabKey } from "../legacy/openMap";
-import { shownIn } from "../legacy/shown3d";
+import { cardOf, CLIENT_KEPT, clientShown, clientSwitches, keptAfter, lookOf } from "./clientKinds";
 import { useMove3D } from "../legacy/useMove3D";
 import type { StageHandle } from "./MapStage";
 
@@ -46,8 +48,8 @@ function drawMarks(markers: TerrainMarkers[], lines: TerrainLines[]) {
 }
 
 /** `archiveId`: the page's client (null: none open); `ground`: what its ground was read from, read again when it
- *  changes; `ready`: the stage shows the map. */
-export function useClientPlaces({ archiveId, number, ground, handle, ready }: { archiveId: number | null; number: number | null; ground: string; handle: RefObject<StageHandle | null>; ready: boolean }) {
+ *  changes; `ready`: the stage shows the map; `floor`: the ground or floor under a place, for End. */
+export function useClientPlaces({ archiveId, number, ground, handle, ready, floor }: { archiveId: number | null; number: number | null; ground: string; handle: RefObject<StageHandle | null>; ready: boolean; floor?: Floor }) {
   const [read, setRead] = useState<{ entry: number; file: LegacyMap } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -71,17 +73,28 @@ export function useClientPlaces({ archiveId, number, ground, handle, ready }: { 
   const lists = useMemo(() => read?.file.view.placementLists ?? [], [read]);
   const layers = useMemo(() => buildLayers(doc, lists, null), [doc, lists]);
   const [on, setOn] = useKept("server-maps:client", true);
-  const first = useMemo(() => shownIn("studio", layers, {}), [layers]);
-  const visible = useMemo(() => (on ? first : Object.fromEntries(layers.map((l) => [l.id, false]))), [on, first, layers]);
-  const count = layers.reduce((n, l) => n + (first[l.id] ? l.total : 0), 0);
+  const [kept, setKept] = useKept<Record<string, boolean>>(CLIENT_KEPT, {});
+  const kinds = useMemo(() => clientShown(layers, kept), [layers, kept]);
+  const visible = useMemo(() => (on ? kinds : Object.fromEntries(layers.map((l) => [l.id, false]))), [on, kinds, layers]);
+  const count = layers.reduce((n, l) => n + (kinds[l.id] ? l.total : 0), 0);
 
   const [sel, setSel] = useState<MapSel | null>(null);
+  // A new reading of the file keeps the place chosen only while its row is the same (clientKinds.ts `keptAfter`).
+  // Compared with the page as it showed the row, so the page's own moves, once saved, keep it.
+  const seen = useRef<{ file: WorldDoc; doc: WorldDoc } | null>(null);
+  useEffect(() => {
+    const was = seen.current;
+    seen.current = file && doc ? { file, doc } : null;
+    if (!file || !doc) setSel(null);
+    else if (was && was.file !== file) setSel((s) => s && keptAfter(s, was.doc, doc));
+  }, [file, doc]);
   const chosen = useRef<MapSel | null>(null);
   const mv = useMove3D({
     archiveId: archiveId ?? 0, entry: read?.entry ?? 0, tabKey, editable: !!file, read: read?.file.sha256 ?? "",
     file: file ?? NOTHING, doc: doc ?? NOTHING, layers, visible, selection: sel, stage: handle,
     onSelect: (s) => ((chosen.current = s), setSel(s)),
     onEdit: () => read && archiveId !== null && keepWorldTab(archiveId, read.entry, read.file.title),
+    floor,
   });
 
   const marks = useMemo(() => {
@@ -104,15 +117,31 @@ export function useClientPlaces({ archiveId, number, ground, handle, ready }: { 
     on,
     count,
     turn: () => (setOn(!on), setSel(null)),
+    /** A switch for each kind of the client's places, with its count. */
+    switches: on ? clientSwitches(layers, kinds) : [],
+    /** Turns kind `id`; its place chosen is let go when it goes. */
+    flip: (id: string) => {
+      setKept({ ...kept, [id]: !kinds[id] });
+      if (kinds[id] && sel?.layer === id) setSel(null);
+    },
     sel,
     deselect: () => setSel(null),
     described: sel && doc ? describe(doc, sel, lists) : null,
+    /** What the card of the place chosen says (ClientCard). */
+    card: sel && doc ? cardOf(doc, sel, layers, lists) : null,
+    /** Looks at the place chosen. */
+    look: () => {
+      const at = sel && doc && lookOf(doc, sel);
+      if (at) handle.current?.goTo(at.at.x, at.at.y, at.at.z, at.size);
+    },
     mv,
-    /** A click: true when it selected a client place (the server's row is then let go). */
-    pick: (x: MouseEvent<HTMLDivElement>, down: { x: number; y: number }) => {
+    /** A click: true when it selected a client place (the server's row is then let go). `boxes`: the client's boxes under
+     *  it (portals, zones, named boxes) are taken too; the page says so only where no server shape is under it, since the
+     *  server's things are taken first. */
+    pick: (x: MouseEvent<HTMLDivElement>, down: { x: number; y: number }, boxes = false) => {
       if (!on || !file) return false;
       chosen.current = null;
-      mv.pick(x, down);
+      mv.pick(x, down, boxes);
       return chosen.current !== null;
     },
   };
