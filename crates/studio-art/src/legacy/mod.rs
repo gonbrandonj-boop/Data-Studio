@@ -12,6 +12,7 @@ pub mod ani;
 pub mod ani_write;
 pub mod convert;
 pub mod dungeon;
+pub mod dungeon_write;
 pub mod effect;
 pub mod effect_write;
 pub mod looks;
