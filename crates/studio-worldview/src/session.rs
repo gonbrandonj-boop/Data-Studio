@@ -319,7 +319,10 @@ impl Session {
 
     /// How far effects are seen: to where the fog hides them.
     fn far(&self) -> f32 {
-        (self.fog_end * view::light(&self.look).fog_scale * 1.25).max(300.0)
+        let side = self.terrain.as_ref().map_or(0.0, |t| t.side as f32 * 2.0);
+        let fog = view::fog(&view::light(&self.look), [0.0, self.fog_end], side);
+        // shortcut: effects farther than this are not moved or drawn (tiny on screen); raise it if they are missed.
+        fog[1].clamp(300.0, 600.0)
     }
 
     /// The effects' pictures as the camera sees them.

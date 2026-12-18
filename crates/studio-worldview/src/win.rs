@@ -50,10 +50,12 @@ pub struct Frame {
     pub pictures: Vec<Picture>,
 }
 
+/// Effect pictures drawn in one call: blend, texture, mirrored, first corner, corners.
+type Batch = ([u8; 2], Option<usize>, bool, u32, u32);
 /// An effect picture's corner: position, uv and colour bytes (RGBA).
 type Corner = [f32; 6];
-/// The corners of the pictures a frame draws at most: two triangles each.
-const MOST_CORNERS: usize = MOST_PICTURES * 6;
+/// The corners of the pictures a frame draws at most (a picture is two triangles; a mesh's take more).
+const MOST_CORNERS: usize = 150_000;
 /// D3D11 blend factors 1 to 11 (ZERO to SRC_ALPHA_SAT), as the game's blend table names them.
 const FACTORS: usize = 11;
 
@@ -125,6 +127,7 @@ struct GpuScene {
     terrain: Option<GpuTerrain>,
     models: Vec<GpuModel>,
     fog: [f32; 2],
+    side: f32,
 }
 
 pub struct Renderer {
@@ -311,6 +314,7 @@ impl Renderer {
             terrain,
             models,
             fog: scene.fog,
+            side: scene.side as f32,
         });
         Ok(())
     }
@@ -327,6 +331,7 @@ impl Renderer {
             terrain: None,
             models,
             fog: [0.0, 0.0],
+            side: 0.0,
         });
         Ok(())
     }
@@ -422,19 +427,25 @@ impl Renderer {
         let (width, height) = target.size;
         let light = &frame.light;
         let sky = [light.sky[0], light.sky[1], light.sky[2], 1.0];
-        let fog = self
+        let (map_fog, side) = self
             .scene
             .as_ref()
-            .map_or([1000.0, 2000.0], |s| s.fog)
-            .map(|d| d * light.fog_scale);
+            .map_or(([1000.0, 2000.0], 0.0), |s| (s.fog, s.side));
+        let fog = crate::view::fog(light, map_fog, side);
         let far = (fog[1] * 1.25).max(2000.0);
+        // Players see the fog from where they stand: the point the camera looks at.
+        let from = if light.as_players {
+            frame.target
+        } else {
+            frame.eye
+        };
         let matrix = view_projection(frame.eye, frame.target, width as f32 / height as f32, far);
-        let mut constants = [0.0f32; 40];
+        let mut constants = [0.0f32; 44];
         for (i, v) in matrix.iter().flatten().enumerate() {
             constants[i] = *v;
         }
-        let rows: [[f32; 4]; 6] = [
-            [frame.eye[0], frame.eye[1], frame.eye[2], 1.0],
+        let rows: [[f32; 4]; 7] = [
+            [from[0], from[1], from[2], 1.0],
             [
                 light.sun_direction[0],
                 light.sun_direction[1],
@@ -445,6 +456,7 @@ impl Renderer {
             [light.ambient[0], light.ambient[1], light.ambient[2], 1.0],
             sky,
             [fog[0], fog[1], 0.0, 0.0],
+            [light.cover, light.grade[0], light.grade[1], 0.0],
         ];
         for (i, v) in rows.iter().flatten().enumerate() {
             constants[16 + i] = *v;
@@ -460,7 +472,7 @@ impl Renderer {
         };
         let c = &self.context;
         // SAFETY: COM calls on live interfaces; every slice and constant block outlives the call reading it, and
-        // `constants` is the 160 bytes of the shaders' `Frame`.
+        // `constants` is the 176 bytes of the shaders' `Frame`.
         unsafe {
             c.ClearRenderTargetView(&target.color_view, &sky);
             c.ClearDepthStencilView(&target.depth_view, D3D11_CLEAR_DEPTH.0, 1.0, 0);
@@ -491,25 +503,30 @@ impl Renderer {
             return;
         }
         let mut order: Vec<&Picture> = pictures.iter().take(MOST_PICTURES).collect();
-        order.sort_by_key(|p| (p.blend, p.texture));
+        order.sort_by_key(|p| (p.blend, p.texture, p.mirror));
         let mut corners: Vec<Corner> = Vec::with_capacity(order.len() * 6);
-        let mut batches: Vec<([u8; 2], Option<usize>, u32, u32)> = Vec::new();
+        let mut batches: Vec<Batch> = Vec::new();
         for p in order {
+            let n = p.corners.len() - p.corners.len() % 3;
+            if corners.len() + n > MOST_CORNERS {
+                break;
+            }
             let colour = f32::from_bits(u32::from_le_bytes(p.rgba));
-            for k in [0, 1, 2, 2, 1, 3] {
-                let (v, uv) = (p.corners[k], p.uv[k]);
+            let first = corners.len() as u32;
+            for (v, uv) in &p.corners[..n] {
                 corners.push([v[0], v[1], v[2], uv[0], uv[1], colour]);
             }
-            let first = corners.len() as u32 - 6;
             match batches.last_mut() {
-                Some(last) if last.0 == p.blend && last.1 == p.texture => last.3 += 6,
-                _ => batches.push((p.blend, p.texture, first, 6)),
+                Some(last) if (last.0, last.1, last.2) == (p.blend, p.texture, p.mirror) => {
+                    last.4 += n as u32
+                }
+                _ => batches.push((p.blend, p.texture, p.mirror, first, n as u32)),
             }
         }
         let (c, pipe) = (&self.context, &self.pipe);
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         // SAFETY: the buffer is dynamic and CPU-writable, MOST_CORNERS corners long; `corners` holds at most that many
-        // (MOST_PICTURES pictures of 6), copied while it is mapped.
+        // (checked as it is filled), copied while it is mapped.
         unsafe {
             if c.Map(
                 &pipe.corners,
@@ -531,7 +548,6 @@ impl Renderer {
             c.IASetInputLayout(&pipe.effect_layout);
             c.VSSetShader(&pipe.effect_vs, None);
             c.PSSetShader(&pipe.effect_ps, None);
-            c.PSSetSamplers(0, Some(&[Some(pipe.mirror.clone())]));
             c.OMSetDepthStencilState(&pipe.depth_read, 0);
             let (stride, offset) = (size_of::<Corner>() as u32, 0u32);
             c.IASetVertexBuffers(
@@ -542,7 +558,7 @@ impl Renderer {
                 Some(&offset),
             );
         }
-        for (blend, texture, first, count) in batches {
+        for (blend, texture, mirror, first, count) in batches {
             let at =
                 (usize::from(blend[0]) * FACTORS + usize::from(blend[1])).checked_sub(FACTORS + 1);
             let Some(state) = at
@@ -558,6 +574,8 @@ impl Renderer {
             // SAFETY: COM calls on live interfaces; the corners drawn lie in the buffer filled above.
             unsafe {
                 c.OMSetBlendState(state, None, u32::MAX);
+                let sampler = if mirror { &pipe.mirror } else { &pipe.sampler };
+                c.PSSetSamplers(0, Some(&[Some(sampler.clone())]));
                 c.PSSetShaderResources(0, Some(&[Some(view)]));
                 c.Draw(count, first);
             }
@@ -944,7 +962,7 @@ fn pipeline(device: &ID3D11Device) -> R<Pipeline> {
         ps: made(ps)?,
         terrain_layout: made(terrain_layout)?,
         model_layout: made(model_layout)?,
-        frame_cb: constant_buffer(device, 160)?,
+        frame_cb: constant_buffer(device, 176)?,
         draw_cb: constant_buffer(device, 16)?,
         sampler: made(sampler_state)?,
         raster: made(raster_state)?,

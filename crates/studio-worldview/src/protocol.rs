@@ -69,7 +69,18 @@ pub struct Look {
     pub lighting: Lighting,
     /// 0..1439; `None`: the map's own time (drawn as noon).
     pub minute: Option<u16>,
+    pub season: Season,
     pub snow: bool,
+    /// The players' view distance and fog, from the point the camera looks at; off: the whole map.
+    pub as_players: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Season {
+    None,
+    Before,
+    Active,
+    After,
 }
 
 impl Default for Look {
@@ -77,7 +88,9 @@ impl Default for Look {
         Self {
             lighting: Lighting::Original,
             minute: None,
+            season: Season::None,
             snow: false,
+            as_players: false,
         }
     }
 }
@@ -267,14 +280,21 @@ fn read_look(body: &Map<String, Value>) -> Result<Look, String> {
         Some(_) => Some(whole(body, "minute", 1439).ok_or("minute must be 0 to 1439")? as u16),
         None => return Err("minute must be 0 to 1439".into()),
     };
-    word(body, "season", &["none", "before", "active", "after"])
-        .ok_or("season must be none, before, active or after")?;
+    let season = match word(body, "season", &["none", "before", "active", "after"]) {
+        Some(0) => Season::None,
+        Some(1) => Season::Before,
+        Some(2) => Season::Active,
+        Some(_) => Season::After,
+        None => return Err("season must be none, before, active or after".into()),
+    };
     let snow = flag(body, "snow").ok_or("snow must be true or false")?;
-    flag(body, "as_players").ok_or("as_players must be true or false")?;
+    let as_players = flag(body, "as_players").ok_or("as_players must be true or false")?;
     Ok(Look {
         lighting,
         minute,
+        season,
         snow,
+        as_players,
     })
 }
 
@@ -437,7 +457,9 @@ mod tests {
                 Op::Look(Look {
                     lighting: Lighting::Ultra,
                     minute: Some(600),
+                    season: Season::After,
                     snow: true,
+                    as_players: false,
                 }),
             ),
         ];

@@ -1,9 +1,10 @@
 //! The map's effects (its `.wld` effect rows, portals among them) as the game moves them: each row plays one sequence
 //! of the map's `.EFT`, placed by the row, and starts again once it is over. Emitters move as the studio's effect page
 //! moves them (`src/features/effectMath.ts`), and every particle is a picture facing the camera.
+//! An emitter with a `.3DE` mesh draws the mesh on each particle, or moves its birth place along the mesh's last
+//! corner (the portal swirls are meshes).
 //!
-//! shortcut: no `.3DE` meshes: an emitter that draws a mesh on each particle draws a picture instead, and one that moves
-//! along a mesh's path stays at its place; read `.3DE` frames (`legacy::effect::three_de`) when an effect needs them.
+//! shortcut: a mesh's depth write (EF3) and the ground projection are not drawn; add them when an effect needs them.
 
 use crate::view::V3;
 
@@ -26,6 +27,67 @@ pub struct Record {
     pub frames: Vec<Option<usize>>,
     /// The blend's two D3D11 factors (1 to 11), or `None` when the game draws nothing.
     pub blend: Option<[u8; 2]>,
+    /// Its `.3DE`, when it names one that reads.
+    pub mesh: Option<Mesh>,
+}
+
+/// A `.3DE` as the effect draws it: its keyed frames (x, y, z and u, v per corner) and its triangles.
+#[derive(Clone)]
+pub struct Mesh {
+    pub frames: Vec<(f32, Vec<f32>, Vec<f32>)>,
+    pub indices: Vec<u16>,
+}
+
+/// The game's keys a second of a `.3DE`.
+const KEYS: f32 = 30.0;
+
+impl Mesh {
+    fn last(&self) -> f32 {
+        self.frames.iter().map(|f| f.0).fold(0.0, f32::max)
+    }
+
+    /// Its corners at `clock`, `scale` times as large, and their uvs (`EvaluateThreeDe`).
+    fn at(&self, clock: f32, scale: f32) -> (Vec<f32>, Vec<f32>) {
+        let frames = &self.frames;
+        let Some(first) = frames.first() else {
+            return (Vec::new(), Vec::new());
+        };
+        let mut at = 0;
+        while at + 1 < frames.len() && frames[at].0 <= clock - 2.0 {
+            at += 1;
+        }
+        if frames[at].0 > clock && at > 0 {
+            at -= 1;
+        }
+        let from = frames.get(at).unwrap_or(first);
+        let still = frames.len() == 1 || frames.last().is_some_and(|f| f.0 <= clock);
+        let to = if still {
+            from
+        } else {
+            frames.get(at + 1).unwrap_or(from)
+        };
+        let t = if still {
+            0.0
+        } else {
+            (clock - from.0) / (to.0 - from.0)
+        };
+        let between = |a: &[f32], b: &[f32], by: f32| -> Vec<f32> {
+            a.iter()
+                .zip(b)
+                .map(|(v, w)| (v + (w - v) * t) * by)
+                .collect()
+        };
+        (between(&from.1, &to.1, scale), between(&from.2, &to.2, 1.0))
+    }
+}
+
+fn mesh_clock(clock: f32, seconds: f32, last: f32, looping: bool) -> f32 {
+    let next = clock + seconds * KEYS;
+    match (next > last, looping) {
+        (true, true) => 0.0,
+        (true, false) => last,
+        (false, _) => next,
+    }
 }
 
 /// An emitter of a sequence: which record, and when it starts.
@@ -49,6 +111,49 @@ pub struct Row {
 pub struct Effects {
     pub records: Vec<Record>,
     pub rows: Vec<Row>,
+    /// The map's water, when its `.wtr` reads.
+    pub water: Option<Water>,
+    /// Seconds played.
+    pub clock: f32,
+}
+
+/// A `.wtr` as drawn: one quad at height 0 from -2048 to 3072 on x and z (client fact F29; the studio's own map page
+/// drew it at 0 too), its uv running to `1024 / tile`, its frames shown in turn every `interval / 2` ms.
+pub struct Water {
+    pub frames: Vec<Option<usize>>,
+    /// ARGB.
+    pub colour: u32,
+    pub interval: i32,
+    pub tile: f32,
+}
+
+const WATER_FROM: f32 = -2048.0;
+const WATER_TO: f32 = 3072.0;
+
+impl Water {
+    fn picture(&self, clock: f32) -> Picture {
+        let step = (self.interval.max(1) as f32 / 2.0) / 1000.0;
+        let frame = (clock / step) as usize % self.frames.len().max(1);
+        let uv = 1024.0 / self.tile;
+        let (a, b) = (WATER_FROM, WATER_TO);
+        let corner = |x: f32, z: f32, u: f32, v: f32| ([x, 0.0, z], [u, v]);
+        let [blue, green, red, alpha] = self.colour.to_le_bytes();
+        Picture {
+            corners: vec![
+                corner(a, b, 0.0, 0.0),
+                corner(b, b, uv, 0.0),
+                corner(a, a, 0.0, uv),
+                corner(a, a, 0.0, uv),
+                corner(b, b, uv, 0.0),
+                corner(b, a, uv, uv),
+            ],
+            rgba: [red, green, blue, alpha],
+            texture: self.frames.get(frame).copied().flatten(),
+            // SRCALPHA, INVSRCALPHA.
+            blend: [5, 6],
+            mirror: false,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -70,6 +175,7 @@ struct Particle {
     spin: f32,
     spin_speed: f32,
     initial_angle: f32,
+    mesh_clock: f32,
 }
 
 /// One emitter (`EftEmitter`).
@@ -84,15 +190,19 @@ struct Emitter {
     frame_time: f32,
     goes_on: bool,
     random: u32,
+    /// The clock of a mesh it moves along.
+    clock: f32,
 }
 
-/// One picture: its four corners (x, y, z), its texture and blend, and its colour bytes.
+/// One picture: its triangles' corners (x, y, z and u, v, three a triangle), its texture and blend, and its colour
+/// bytes.
 pub struct Picture {
-    pub corners: [V3; 4],
-    pub uv: [[f32; 2]; 4],
+    pub corners: Vec<(V3, [f32; 2])>,
     pub rgba: [u8; 4],
     pub texture: Option<usize>,
     pub blend: [u8; 2],
+    /// Its uvs past 0..1 mirror (an emitter's alternate uv) rather than repeat.
+    pub mirror: bool,
 }
 
 impl Row {
@@ -120,11 +230,13 @@ impl Row {
 impl Effects {
     /// Whether anything moves in sight: some row stands within `far` of `eye`.
     pub fn moving(&self, eye: V3, far: f32) -> bool {
-        self.rows.iter().any(|r| r.near(eye, far))
+        self.water.as_ref().is_some_and(|w| w.frames.len() > 1)
+            || self.rows.iter().any(|r| r.near(eye, far))
     }
 
     /// One step of every row within `far` of `eye` (the others wait); a finished row starts again after a pause.
     pub fn step(&mut self, eye: V3, far: f32) {
+        self.clock += TICK;
         let mut shown: usize = (self.rows.iter())
             .flat_map(|r| &r.play)
             .map(|e| e.particles.len())
@@ -163,7 +275,7 @@ impl Effects {
 
     /// Every picture now, seen by a camera with axes `camera` (right, up, forward) from `eye`, out to `far`.
     pub fn pictures(&self, camera: [V3; 3], eye: V3, far: f32) -> Vec<Picture> {
-        let mut out = Vec::new();
+        let mut out: Vec<Picture> = self.water.iter().map(|w| w.picture(self.clock)).collect();
         for row in &self.rows {
             let b = &row.basis;
             let place = |p: V3| -> V3 {
@@ -209,6 +321,7 @@ impl Emitter {
             frame_time: 0.0,
             goes_on: record.eft.continue_emission != 0,
             random: seed,
+            clock: 0.0,
         }
     }
 
@@ -238,7 +351,18 @@ impl Emitter {
             self.delay -= seconds;
             return;
         }
-        self.active = self.simulate(record, seconds, room);
+        // A mesh it moves along carries its birth place on its last corner.
+        let r = &record.eft;
+        let mut from = [0.0; 3];
+        let path = record.mesh.as_ref().filter(|_| r.mesh_animation != 0);
+        if let Some(mesh) = path {
+            self.clock = mesh_clock(self.clock, seconds, mesh.last(), r.animation_loop != 0);
+            let (corners, _) = mesh.at(self.clock, 1.0);
+            if let [.., x, y, z] = corners[..] {
+                from = [x, y, z];
+            }
+        }
+        self.active = self.simulate(record, seconds, room, from);
         if !self.active {
             return;
         }
@@ -254,7 +378,7 @@ impl Emitter {
         }
     }
 
-    fn simulate(&mut self, record: &Record, seconds: f32, room: usize) -> bool {
+    fn simulate(&mut self, record: &Record, seconds: f32, room: usize, from: V3) -> bool {
         let r = &record.eft;
         let mut particles = std::mem::take(&mut self.particles);
         particles.retain_mut(|p| {
@@ -265,6 +389,10 @@ impl Emitter {
                 }
             }
             self.moved(r, p, seconds);
+            if let Some(mesh) = record.mesh.as_ref().filter(|_| r.mesh_animation == 0) {
+                p.mesh_clock =
+                    mesh_clock(p.mesh_clock, seconds, mesh.last(), r.animation_loop != 0);
+            }
             true
         });
         self.particles = particles;
@@ -290,7 +418,8 @@ impl Emitter {
         };
         let fit = births.min(room.saturating_sub(self.particles.len()));
         for _ in 0..fit {
-            let born = self.born(r);
+            let mut born = self.born(r);
+            (0..3).for_each(|a| born.position[a] += from[a]);
             self.particles.push(born);
         }
         true
@@ -348,6 +477,7 @@ impl Emitter {
             spin: 0.0,
             spin_speed,
             initial_angle,
+            mesh_clock: 0.0,
         }
     }
 
@@ -468,6 +598,8 @@ impl Emitter {
             (0.0, 1.0)
         };
         let texture = record.frames.get(self.frame).copied().flatten();
+        let each = record.mesh.as_ref().filter(|_| r.mesh_animation == 0);
+        const QUAD: [u16; 6] = [0, 1, 2, 2, 1, 3];
         for p in &self.particles {
             let finite = (p.position.iter().chain(&p.velocity))
                 .chain([&p.size, &p.spin])
@@ -479,12 +611,31 @@ impl Emitter {
             let centre = place(std::array::from_fn(|a| {
                 p.position[a] + p.velocity[a] * moving
             }));
-            let spin = spins.then(|| turn(r.rotation_axis, -p.spin));
-            let angle = (p.initial_angle != 0.0 && axis(r.initial_angle_axis))
-                .then(|| turn(r.initial_angle_axis, p.initial_angle));
+            let spin = spins.then(|| {
+                turn(
+                    r.rotation_axis,
+                    if each.is_some() { p.spin } else { -p.spin },
+                )
+            });
+            // On a mesh the spin takes the place of the first angle.
+            let angle = (p.initial_angle != 0.0
+                && axis(r.initial_angle_axis)
+                && !(each.is_some() && spin.is_some()))
+            .then(|| turn(r.initial_angle_axis, p.initial_angle));
             let h = p.size / 2.0;
-            let corners = [[-h, h, 0.0], [h, h, 0.0], [-h, -h, 0.0], [h, -h, 0.0]].map(|v: V3| {
-                let mut v = v;
+            let (positions, uvs) = match each {
+                Some(mesh) => mesh.at(p.mesh_clock, p.size),
+                None => (
+                    vec![-h, h, 0.0, h, h, 0.0, -h, -h, 0.0, h, -h, 0.0],
+                    vec![left, 0.0, 1.0, 0.0, left, low, 1.0, low],
+                ),
+            };
+            let placed = |k: usize| -> Option<(V3, [f32; 2])> {
+                let mut v: V3 = [
+                    *positions.get(k * 3)?,
+                    *positions.get(k * 3 + 1)?,
+                    *positions.get(k * 3 + 2)?,
+                ];
                 if let Some(m) = &spin {
                     v = through(v, m);
                 }
@@ -492,11 +643,20 @@ impl Emitter {
                     v = through(v, m);
                 }
                 let v = through(v, &basis);
-                [v[0] + centre[0], v[1] + centre[1], v[2] + centre[2]]
-            });
+                let uv = [
+                    uvs.get(k * 2).copied().unwrap_or(0.0),
+                    uvs.get(k * 2 + 1).copied().unwrap_or(0.0),
+                ];
+                Some(([v[0] + centre[0], v[1] + centre[1], v[2] + centre[2]], uv))
+            };
+            let indices = each.map_or(&QUAD[..], |m| &m.indices[..]);
+            let corners: Option<Vec<_>> = indices.iter().map(|&i| placed(usize::from(i))).collect();
+            let Some(corners) = corners else {
+                continue;
+            };
             out.push(Picture {
+                mirror: r.alternate_uv != 0,
                 corners,
-                uv: [[left, 0.0], [1.0, 0.0], [left, low], [1.0, low]],
                 rgba: p.rgba.map(|v| {
                     if v > 1.0 {
                         255
@@ -616,7 +776,10 @@ mod tests {
                 eft: record(),
                 frames: vec![Some(3)],
                 blend: Some([factor("SRCALPHA").unwrap_or(0), factor("ONE").unwrap_or(0)]),
+                mesh: None,
             }],
+            water: None,
+            clock: 0.0,
             rows: vec![Row::new(
                 [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 10.0, 0.0, 10.0],
                 vec![PartOf {
@@ -638,11 +801,11 @@ mod tests {
         assert!((15..=25).contains(&shown.len()), "{}", shown.len());
         let p = &shown[0];
         assert_eq!((p.texture, p.blend), (Some(3), [5, 2]));
-        assert!((p.corners[1][0] - p.corners[0][0] - 2.0).abs() < 1e-4);
+        assert!((p.corners[1].0[0] - p.corners[0].0[0] - 2.0).abs() < 1e-4);
         assert!(
             shown
                 .iter()
-                .all(|p| p.corners[0][1] > 0.0 && p.corners[0][2] == 10.0)
+                .all(|p| p.corners[0].0[1] > 0.0 && p.corners[0].0[2] == 10.0)
         );
         assert!(
             effects

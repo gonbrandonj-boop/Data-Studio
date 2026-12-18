@@ -1,6 +1,6 @@
 //! The camera's matrices and rays (Direct3D's left-handed space, y up, row vectors) and the light a `look` gives.
 
-use crate::protocol::{Lighting, Look};
+use crate::protocol::{Lighting, Look, Season};
 
 pub type V3 = [f32; 3];
 /// Row-major, for row vectors: `v' = v * M`.
@@ -114,6 +114,24 @@ pub struct Light {
     pub ambient: V3,
     /// The map's fog distances times this: 1 as the game draws it; farther for modern and ultra, to see more of the map.
     pub fog_scale: f32,
+    /// Fog as the players see it, from the looked-at point; otherwise the whole map shows.
+    pub as_players: bool,
+    /// How much of the ground facing up is white: snow, or the season's frost.
+    pub cover: f32,
+    /// Saturation and contrast of the lighting preset.
+    pub grade: [f32; 2],
+}
+
+/// The fog's start and end: the map's own (`map_fog`, times the preset's scale) as players see it, else far enough
+/// that the whole field of side `side` shows.
+pub fn fog(light: &Light, map_fog: [f32; 2], side: f32) -> [f32; 2] {
+    match light.as_players {
+        true => map_fog.map(|d| d * light.fog_scale),
+        false => {
+            let side = side.max(512.0);
+            [side * 1.25, side * 2.0]
+        }
+    }
 }
 
 fn mix(a: V3, b: V3, t: f32) -> V3 {
@@ -136,10 +154,14 @@ pub fn light(look: &Look) -> Light {
     if look.lighting != Lighting::Original {
         ambient = scale(ambient, 1.12);
     }
-    let cold = |c: V3| match look.snow {
-        true => mix(c, [0.85, 0.9, 1.0], 0.2),
-        false => c,
+    // shortcut: no evidence of how an original client shows a season was found; it is drawn as frost (before and after)
+    // or snow (active) on the ground facing up. Replace with the client's own when its data is known.
+    let cover: f32 = match (look.snow, look.season) {
+        (true, _) | (_, Season::Active) => 0.85,
+        (_, Season::Before | Season::After) => 0.35,
+        _ => 0.0,
     };
+    let cold = |c: V3| mix(c, [0.85, 0.9, 1.0], 0.25 * cover);
     // The sun's (or by night the moon's) way runs from east (+x) to west, leaning south (-z).
     let toward = [angle.cos(), height.abs().max(0.25), -0.35];
     Light {
@@ -151,6 +173,13 @@ pub fn light(look: &Look) -> Light {
             Lighting::Original => 1.0,
             Lighting::Modern => 3.0,
             Lighting::Ultra => 6.0,
+        },
+        as_players: look.as_players,
+        cover,
+        grade: match look.lighting {
+            Lighting::Original => [1.0, 1.0],
+            Lighting::Modern => [1.15, 1.08],
+            Lighting::Ultra => [1.3, 1.15],
         },
     }
 }

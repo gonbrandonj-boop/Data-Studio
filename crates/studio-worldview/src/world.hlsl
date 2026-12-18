@@ -4,12 +4,13 @@
 cbuffer Frame : register(b0)
 {
     row_major float4x4 viewProjection;
-    float4 eye;
+    float4 eye; // where the fog is measured from
     float4 sunDirection; // toward the light
     float4 sunColor;
     float4 ambient;
     float4 fogColor;
     float4 fogRange; // start, end
+    float4 weather; // ground cover, saturation, contrast
 };
 
 cbuffer Draw : register(b1)
@@ -61,9 +62,13 @@ float4 ps(Pixel i) : SV_Target
     c.rgb *= i.color.rgb;
     float length2 = dot(i.normal, i.normal);
     float3 n = length2 > 1e-8 ? i.normal * rsqrt(length2) : float3(0.0, 1.0, 0.0);
+    // Snow or frost lies on what faces up.
+    c.rgb = lerp(c.rgb, float3(0.93, 0.95, 1.0), weather.x * saturate((n.y - 0.35) / 0.35));
     // Both faces are drawn, so either side of a face takes the light.
     float diffuse = abs(dot(n, sunDirection.xyz));
     float3 lit = c.rgb * (ambient.rgb + sunColor.rgb * diffuse);
+    float grey = dot(lit, float3(0.299, 0.587, 0.114));
+    lit = saturate((lerp(grey.xxx, lit, weather.y) - 0.5) * weather.z + 0.5);
     float distanceToEye = distance(i.world, eye.xyz);
     float fog = saturate((distanceToEye - fogRange.x) / max(fogRange.y - fogRange.x, 1.0));
     return float4(lerp(lit, fogColor.rgb, fog), 1.0);
@@ -82,7 +87,9 @@ Glow effect_vs(float3 position : POSITION, float2 uv : TEXCOORD, float4 color : 
     Glow o;
     o.position = mul(float4(position, 1.0), viewProjection);
     o.uv = uv;
-    o.color = color;
+    // In fog a picture fades away, whatever its blend.
+    float fog = saturate((distance(position, eye.xyz) - fogRange.x) / max(fogRange.y - fogRange.x, 1.0));
+    o.color = color * (1.0 - fog);
     return o;
 }
 

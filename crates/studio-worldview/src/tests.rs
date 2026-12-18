@@ -673,3 +673,333 @@ fn real_clients_maps_open_and_draw_in_time() {
         }
     }
 }
+
+/// Probe (`STUDIO_LEGACY_SAMPLES`): each sample client's portals on its first maps, the effect row nearest each.
+#[test]
+fn real_portals_and_their_effects() {
+    let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from)
+    else {
+        return;
+    };
+    for name in ["EP4", "EP5", "EP6", "EP8"] {
+        let sah = samples.join(name).join("data.sah");
+        if !sah.is_file() {
+            continue;
+        }
+        let client = crate::scene::Client::open(&sah).unwrap();
+        for map in client.maps().into_iter().take(4) {
+            let path = format!("world\\{map}.wld");
+            let Some(bytes) = client.read(path.as_bytes(), &[]) else {
+                continue;
+            };
+            let Ok(opened) = studio_formats::legacy::world::read(&path, &bytes, client.episode8)
+            else {
+                continue;
+            };
+            let studio_formats::world::scene::WorldModel::World(w) = opened.value else {
+                continue;
+            };
+            eprintln!(
+                "{name} map {map}: effect file {:?}, water {:?}, {} portals, {} effect rows",
+                String::from_utf8_lossy(&w.effect_file),
+                String::from_utf8_lossy(&w.water),
+                w.portals.len(),
+                w.effects.len()
+            );
+            for p in w.portals.iter().take(4) {
+                let c = [
+                    (p.minimum.x + p.maximum.x) / 2.0,
+                    (p.minimum.y + p.maximum.y) / 2.0,
+                    (p.minimum.z + p.maximum.z) / 2.0,
+                ];
+                let near = w
+                    .effects
+                    .iter()
+                    .map(|e| {
+                        let d = ((e.position.x - c[0]).powi(2)
+                            + (e.position.y - c[1]).powi(2)
+                            + (e.position.z - c[2]).powi(2))
+                        .sqrt();
+                        (d, e.sequence)
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
+                eprintln!(
+                    "  portal {c:?} to map {}: nearest effect row {near:?}",
+                    p.destination_map
+                );
+            }
+        }
+    }
+}
+
+/// Real (`STUDIO_LEGACY_SAMPLES`): the portal to map 3 of the first map, two seconds into its effect, into
+/// `%TEMP%\worldview-<EP>-portal.png`.
+#[test]
+fn real_portal_swirls() {
+    let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from)
+    else {
+        return;
+    };
+    for name in ["EP4", "EP5", "EP6", "EP8"] {
+        let sah = samples.join(name).join("data.sah");
+        if !sah.is_file() {
+            continue;
+        }
+        let open = Open {
+            source: sah.clone(),
+            map: 0,
+            x: 1325.0,
+            z: 958.0,
+            revision: 1,
+            world: None,
+        };
+        let Ok((mut scene, _)) = crate::scene::load(&open) else {
+            continue;
+        };
+        let at = [1325.1455, 26.47765, 958.7509];
+        let (eye, target) = (
+            [at[0] - 5.0, at[1] + 11.0, at[2] - 9.0],
+            [at[0], at[1] + 3.0, at[2]],
+        );
+        let Some(effects) = scene.effects.as_mut() else {
+            continue;
+        };
+        let row = effects.rows.iter().min_by(|a, b| {
+            let d = |r: &crate::effects::Row| {
+                (r.basis[9] - at[0]).powi(2) + (r.basis[11] - at[2]).powi(2)
+            };
+            d(a).total_cmp(&d(b))
+        });
+        for part in row.map(|r| r.parts.as_slice()).unwrap_or_default() {
+            let r = &effects.records[part.record].eft;
+            eprintln!(
+                "{name} portal emitter {}: mesh {} animation {} blend {:?} mesh {:?}",
+                part.record,
+                r.mesh_index,
+                r.mesh_animation,
+                effects.records[part.record].blend,
+                effects.records[part.record].mesh.as_ref().map(|m| (
+                    m.frames.len(),
+                    m.indices.len(),
+                    m.frames[0].1.len()
+                ))
+            );
+        }
+        for _ in 0..120 {
+            effects.step(eye, 500.0);
+        }
+        let (right, up, forward) = crate::view::axes(eye, target);
+        let pictures = effects.pictures([right, up, forward], eye, 500.0);
+        let mut renderer = crate::win::Renderer::new(false).unwrap();
+        renderer.resize(800, 600).unwrap();
+        renderer.load(&scene).unwrap();
+        let frame = crate::win::Frame {
+            eye,
+            target,
+            light: crate::view::light(&crate::protocol::Look::default()),
+            pictures,
+        };
+        assert!(renderer.draw(&frame).unwrap().is_some());
+        let png = std::env::temp_dir().join(format!("worldview-{name}-portal.png"));
+        renderer.save(&png).unwrap();
+        eprintln!("{name}: portal drawn into {}", png.display());
+    }
+}
+
+/// Real (`STUDIO_LEGACY_SAMPLES`): the first map's water seen where the ground is lowest, into
+/// `%TEMP%\worldview-<EP>-water.png`.
+#[test]
+fn real_water_where_the_ground_is_low() {
+    let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from)
+    else {
+        return;
+    };
+    for name in ["EP4", "EP5", "EP6", "EP8"] {
+        let sah = samples.join(name).join("data.sah");
+        if !sah.is_file() {
+            continue;
+        }
+        let open = Open {
+            source: sah.clone(),
+            map: 0,
+            x: 0.0,
+            z: 0.0,
+            revision: 1,
+            world: None,
+        };
+        let Ok((mut scene, _)) = crate::scene::load(&open) else {
+            continue;
+        };
+        let Some(terrain) = &scene.terrain else {
+            continue;
+        };
+        let side = terrain.side as usize;
+        let h = |r: usize, c: usize| terrain.heights[r.min(side - 1) * side + c.min(side - 1)];
+        // The sample with the most ground under the water within 24 samples around it.
+        let low = (0..side * side)
+            .step_by(7)
+            .max_by_key(|&i| {
+                let (r, c) = (i / side, i % side);
+                (0..12)
+                    .flat_map(|a| (0..12).map(move |b| (a, b)))
+                    .filter(|&(a, b)| h(r + a * 2, c + b * 2) < -1.0)
+                    .count()
+            })
+            .unwrap();
+        let at = [
+            (low % side) as f32 * 2.0,
+            terrain.heights[low],
+            (low / side) as f32 * 2.0,
+        ];
+        let effects = scene.effects.as_mut().unwrap();
+        let water = effects.water.as_ref().map(|w| {
+            (
+                w.frames.len(),
+                format!("{:08x}", w.colour),
+                w.interval,
+                w.tile,
+            )
+        });
+        eprintln!("{name}: lowest ground {at:?}; water {water:?}");
+        for _ in 0..30 {
+            effects.step(at, 300.0);
+        }
+        let (eye, target) = (
+            [at[0] - 10.0, 35.0, at[2] - 30.0],
+            [at[0] + 12.0, 0.0, at[2] + 24.0],
+        );
+        let (right, up, forward) = crate::view::axes(eye, target);
+        let pictures = effects.pictures([right, up, forward], eye, 300.0);
+        let mut renderer = crate::win::Renderer::new(false).unwrap();
+        renderer.resize(800, 600).unwrap();
+        renderer.load(&scene).unwrap();
+        let light = crate::view::light(&crate::protocol::Look {
+            lighting: crate::protocol::Lighting::Ultra,
+            ..Default::default()
+        });
+        assert!(
+            renderer
+                .draw(&crate::win::Frame {
+                    eye,
+                    target,
+                    light,
+                    pictures
+                })
+                .unwrap()
+                .is_some()
+        );
+        let png = std::env::temp_dir().join(format!("worldview-{name}-water.png"));
+        renderer.save(&png).unwrap();
+        eprintln!("{name}: water drawn into {}", png.display());
+    }
+}
+
+/// Real (`STUDIO_LEGACY_SAMPLES`): Episode 8's first map in each look, into `%TEMP%\worldview-look-<name>.png`.
+#[test]
+fn real_looks_differ() {
+    use crate::protocol::{Lighting, Look, Season};
+    let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from)
+    else {
+        return;
+    };
+    let sah = samples.join("EP8").join("data.sah");
+    if !sah.is_file() {
+        return;
+    }
+    let open = Open {
+        source: sah,
+        map: 0,
+        x: 1024.0,
+        z: 1024.0,
+        revision: 1,
+        world: None,
+    };
+    let (scene, _) = crate::scene::load(&open).unwrap();
+    let g = scene.ground(1024.0, 1024.0);
+    let mut renderer = crate::win::Renderer::new(false).unwrap();
+    renderer.load(&scene).unwrap();
+    let base = Look::default();
+    let looks = [
+        ("original", base),
+        (
+            "modern",
+            Look {
+                lighting: Lighting::Modern,
+                ..base
+            },
+        ),
+        (
+            "ultra",
+            Look {
+                lighting: Lighting::Ultra,
+                ..base
+            },
+        ),
+        (
+            "players",
+            Look {
+                as_players: true,
+                ..base
+            },
+        ),
+        (
+            "dawn",
+            Look {
+                minute: Some(380),
+                ..base
+            },
+        ),
+        (
+            "night",
+            Look {
+                minute: Some(60),
+                ..base
+            },
+        ),
+        ("snow", Look { snow: true, ..base }),
+        (
+            "season-before",
+            Look {
+                season: Season::Before,
+                ..base
+            },
+        ),
+        (
+            "season-active",
+            Look {
+                season: Season::Active,
+                ..base
+            },
+        ),
+    ];
+    let mut pixels = Vec::new();
+    for (name, look) in looks {
+        renderer.resize(480, 300).unwrap();
+        let frame = crate::win::Frame {
+            eye: [1024.0, g + 80.0, 860.0],
+            target: [1024.0, g, 1024.0],
+            light: crate::view::light(&look),
+            pictures: Vec::new(),
+        };
+        assert!(renderer.draw(&frame).unwrap().is_some());
+        let png = std::env::temp_dir().join(format!("worldview-look-{name}.png"));
+        renderer.save(&png).unwrap();
+        let mean: u64 = image::open(&png)
+            .unwrap()
+            .to_rgb8()
+            .pixels()
+            .map(|p| u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2]))
+            .sum();
+        eprintln!("{name}: {}", png.display());
+        pixels.push((name, mean));
+    }
+    // Every look changes the picture; snow and the active season are the same snow.
+    for (k, a) in pixels.iter().enumerate() {
+        for b in pixels[k + 1..]
+            .iter()
+            .filter(|b| (a.0, b.0) != ("snow", "season-active"))
+        {
+            assert_ne!(a.1, b.1, "{} and {} look alike", a.0, b.0);
+        }
+    }
+}

@@ -304,9 +304,19 @@ impl<'a> Builder<'a> {
                     .push([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
             }
         }
-        let effects = self.effects(world);
-        // shortcut: no water plane is drawn: the .wld names its water layout but no water height; upgrade when a
-        // public reader gives the height.
+        let water = self.water(world);
+        let effects = match self.effects(world) {
+            Some(mut effects) => {
+                effects.water = water;
+                Some(effects)
+            }
+            None => water.map(|water| Effects {
+                records: Vec::new(),
+                rows: Vec::new(),
+                water: Some(water),
+                clock: 0.0,
+            }),
+        };
         let side = if terrain.is_some() { world.extent } else { 0 };
         let fog = match (world.fog_start, world.fog_end) {
             (start, end) if start.is_finite() && end.is_finite() && 0.0 <= start && start < end => {
@@ -500,6 +510,24 @@ impl<'a> Builder<'a> {
         let bytes = self.client.read(&path, &[basename(&world.effect_file)])?;
         let eft = legacy::effect::eft(&bytes).ok()?;
         let summary = summarize(&eft, &effect_mesh_folder(&path));
+        // Each `.3DE` the records name, read once.
+        let meshes: Vec<Option<crate::effects::Mesh>> = (summary.meshes.iter())
+            .map(|m| {
+                let path = encode_ansi(&m.lookup.path)?;
+                let bytes = self.client.read(&path, &[])?;
+                let mesh = legacy::effect::read(&m.lookup.path, &bytes).ok()?.mesh?;
+                let mut frames: Vec<_> = (mesh.frames.into_iter())
+                    .map(|f| (f.keyframe as f32, f.positions, f.uvs))
+                    .collect();
+                if frames.is_empty() {
+                    frames.push((0.0, mesh.positions, mesh.uvs));
+                }
+                Some(crate::effects::Mesh {
+                    frames,
+                    indices: mesh.indices,
+                })
+            })
+            .collect();
         let records = (summary.records.iter())
             .map(|r| Record {
                 eft: r.record.clone(),
@@ -514,6 +542,7 @@ impl<'a> Builder<'a> {
                     .blend
                     .drawn_as
                     .and_then(|[s, d]| Some([factor(s)?, factor(d)?])),
+                mesh: r.mesh.and_then(|m| meshes.get(m).cloned().flatten()),
             })
             .collect();
         let rows = (world.effects.iter().enumerate())
@@ -544,7 +573,41 @@ impl<'a> Builder<'a> {
                 Some(Row::new(basis, parts, k as u32))
             })
             .collect();
-        Some(Effects { records, rows })
+        Some(Effects {
+            records,
+            rows,
+            water: None,
+            clock: 0.0,
+        })
+    }
+
+    /// The `.wtr` the world names (`World\\<name>`, else the name anywhere), its frames from `Entity\\Water`.
+    fn water(&mut self, world: &World) -> Option<crate::effects::Water> {
+        if world.water.is_empty() {
+            return None;
+        }
+        let path = [b"World\\".as_slice(), &world.water].concat();
+        let bytes = self.client.read(&path, &[basename(&world.water)])?;
+        let name = studio_formats::file_name::decode_ansi(&path);
+        let WorldModel::WaterLayout(layout) =
+            legacy::world::read(&name, &bytes, self.client.episode8)
+                .ok()?
+                .value
+        else {
+            return None;
+        };
+        let frames = (layout.textures.iter())
+            .map(|t| {
+                let path = [b"Entity\\Water\\".as_slice(), t].concat();
+                (!t.is_empty()).then(|| self.texture(&path, &[])).flatten()
+            })
+            .collect();
+        Some(crate::effects::Water {
+            frames,
+            colour: layout.color,
+            interval: layout.interval,
+            tile: layout.tile,
+        })
     }
 
     /// The field's grid: one vertex per sample, the cells grouped by their material slot.
