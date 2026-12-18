@@ -11,7 +11,6 @@ export const NAV: NavGroup[] = [
     title: "Studio",
     items: [
       { id: "keys", label: "Keys", dialog: "keys" },
-      { id: "settings", label: "Project settings", kind: "settings", needsProject: true },
     ],
   },
 ];

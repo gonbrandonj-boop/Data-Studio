@@ -207,7 +207,7 @@ export function TopRow() {
   );
 }
 
-const NAV_ICON: Record<string, LucideIcon> = { home: House, keys: KeyRound, settings: Settings };
+const NAV_ICON: Record<string, LucideIcon> = { home: House, keys: KeyRound };
 
 const NAV_ROW = "nav-row flex h-9 w-full shrink-0 items-center gap-[11px] rounded-sm border px-2.5 text-left text-sm font-medium";
 
