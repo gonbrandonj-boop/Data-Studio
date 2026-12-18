@@ -148,7 +148,8 @@ pub fn light(look: &Look) -> Light {
     let dusk = (1.0 - (height.abs() / 0.25)).clamp(0.0, 1.0);
     let sky = mix([0.03, 0.04, 0.10], [0.52, 0.70, 0.90], day);
     let sky = mix(sky, [0.85, 0.52, 0.32], dusk * 0.6);
-    let sun = mix([0.18, 0.22, 0.35], [1.0, 0.95, 0.85], day);
+    // Ambient plus a full sun peaks near 1.1, as the studio's own ground (0.55 + 0.55 lit): brighter washes the ground out.
+    let sun = mix([0.18, 0.22, 0.35], [0.7, 0.66, 0.6], day);
     let sun = mix(sun, [1.0, 0.62, 0.38], dusk * 0.5);
     let mut ambient = mix([0.10, 0.11, 0.18], [0.42, 0.44, 0.48], day);
     if look.lighting != Lighting::Original {

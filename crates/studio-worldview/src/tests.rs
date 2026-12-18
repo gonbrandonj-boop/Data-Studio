@@ -1003,3 +1003,73 @@ fn real_looks_differ() {
         }
     }
 }
+
+/// Real (`STUDIO_FOLDER_CLIENT`, a client's `data` folder): map 1 seen whole from above its south-west corner, into
+/// `%TEMP%\worldview-folder-1.png`.
+#[test]
+fn real_folder_client_map_one() {
+    let Some(folder) = std::env::var_os("STUDIO_FOLDER_CLIENT").map(std::path::PathBuf::from)
+    else {
+        return;
+    };
+    let open = Open {
+        source: folder,
+        map: 1,
+        x: 1024.0,
+        z: 1024.0,
+        revision: 1,
+        world: None,
+    };
+    let (mut scene, _) = crate::scene::load(&open).unwrap();
+    let water = scene
+        .effects
+        .as_ref()
+        .and_then(|e| e.water.as_ref())
+        .map(|w| (w.frames.len(), w.frames.iter().flatten().count(), w.tile));
+    let layers: Vec<_> = scene
+        .terrain
+        .as_ref()
+        .unwrap()
+        .parts
+        .iter()
+        .map(|p| (p.texture, p.tile))
+        .collect();
+    eprintln!(
+        "water {water:?}; ground parts {layers:?}; skipped textures {}",
+        scene.skipped_textures
+    );
+    let h = &scene.terrain.as_ref().unwrap().heights;
+    let below = h.iter().filter(|v| **v < 0.0).count();
+    eprintln!(
+        "heights {} to {}, {below} of {} below 0",
+        h.iter().copied().fold(f32::MAX, f32::min),
+        h.iter().copied().fold(f32::MIN, f32::max),
+        h.len()
+    );
+    let mut renderer = crate::win::Renderer::new(false).unwrap();
+    renderer.resize(1280, 720).unwrap();
+    renderer.load(&scene).unwrap();
+    let suffix = std::env::var("STUDIO_PNG_SUFFIX").unwrap_or_default();
+    let views = [
+        ("whole", [-250.0, 1400.0, -250.0], [1024.0, 0.0, 1024.0]),
+        ("near", [900.0, 160.0, 900.0], [1060.0, 40.0, 1060.0]),
+    ];
+    for (name, eye, target) in views {
+        let (right, up, forward) = crate::view::axes(eye, target);
+        let pictures = scene
+            .effects
+            .as_mut()
+            .map(|e| e.pictures([right, up, forward], eye, 600.0))
+            .unwrap_or_default();
+        let frame = crate::win::Frame {
+            eye,
+            target,
+            light: crate::view::light(&crate::protocol::Look::default()),
+            pictures,
+        };
+        assert!(renderer.draw(&frame).unwrap().is_some());
+        let png = std::env::temp_dir().join(format!("worldview-folder-1-{name}{suffix}.png"));
+        renderer.save(&png).unwrap();
+        eprintln!("drawn into {}", png.display());
+    }
+}

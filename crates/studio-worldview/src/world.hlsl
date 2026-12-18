@@ -78,6 +78,7 @@ float4 ps(Pixel i) : SV_Target
 struct Glow
 {
     float4 position : SV_Position;
+    float3 world : WORLDPOS;
     float2 uv : TEXCOORD0;
     float4 color : COLOR;
 };
@@ -86,14 +87,15 @@ Glow effect_vs(float3 position : POSITION, float2 uv : TEXCOORD, float4 color : 
 {
     Glow o;
     o.position = mul(float4(position, 1.0), viewProjection);
+    o.world = position;
     o.uv = uv;
-    // In fog a picture fades away, whatever its blend.
-    float fog = saturate((distance(position, eye.xyz) - fogRange.x) / max(fogRange.y - fogRange.x, 1.0));
-    o.color = color * (1.0 - fog);
+    o.color = color;
     return o;
 }
 
 float4 effect_ps(Glow i) : SV_Target
 {
-    return picture.Sample(linearWrap, i.uv) * i.color;
+    // In fog a picture fades away, whatever its blend; per pixel, as the water is one quad far past the fog.
+    float fog = saturate((distance(i.world, eye.xyz) - fogRange.x) / max(fogRange.y - fogRange.x, 1.0));
+    return picture.Sample(linearWrap, i.uv) * i.color * (1.0 - fog);
 }
