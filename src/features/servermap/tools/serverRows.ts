@@ -12,6 +12,14 @@ export type RowsEdit =
 
 export interface Row { list: Kind; row: number }
 
+/** What a gesture was worked out on: the table's revision and the reading of the client's file. */
+export interface Seen { revision: number; read: string }
+/** Why a gesture worked out on `seen` is not written on the map as it is now (`base`: the tab's edits' reading), else null. */
+export function staleWhy(seen: Seen, revision: number | undefined, read: string, base: string | null): string | null {
+  if (seen.revision === revision && seen.read === read && (!base || base === read)) return null;
+  return "The map changed after this was worked out: it is worked out again on the map as it is, then approve it once more";
+}
+
 /** Server lists numbered by their place: a row only goes after the last, and only the last goes (svmap rules). */
 const BY_PLACE: ReadonlySet<Kind> = new Set(["portals", "ladders"]);
 

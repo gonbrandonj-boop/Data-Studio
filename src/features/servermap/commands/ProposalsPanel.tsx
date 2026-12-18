@@ -6,7 +6,7 @@
 
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Check, FileJson, Sparkles, X } from "lucide-react";
-import { errorMessage, type ServerMapView } from "../../../lib/api";
+import { api, errorMessage, type ServerMapView, type Step } from "../../../lib/api";
 import { NO_DRAFT, type MapDraft } from "../../../lib/legacy/mapEditApi";
 import { stampsApi, STAMPS_CHANGED, type Stamp } from "../../../lib/legacy/stampsApi";
 import { worldApi, type MapRef, type ProposalFile } from "../../../lib/legacy/worldApi";
@@ -15,12 +15,12 @@ import { Button } from "../../../components/ui/primitives";
 import type { WorldDoc } from "../../world/mapModel";
 import type { ClientMap } from "../legacyGround";
 import type { StageHandle } from "../MapStage";
-import type { RowsEdit } from "../tools/serverRows";
+import type { RowsEdit, Seen } from "../tools/serverRows";
 import { wallsApi } from "../walls/wallsApi";
 import { overlay, pathPoints, ringPoints } from "../terrain/overlay";
 import catalogJson from "./catalog.json";
 import { commandWords, parseProposal, type Catalog, type Proposal } from "./registry";
-import { compile, type Compiled } from "./compile";
+import { compile, serverPath, type Compiled } from "./compile";
 
 const catalog = catalogJson as Catalog;
 /** How often the proposals folder is looked at, in milliseconds. */
@@ -40,10 +40,12 @@ export interface ProposalsProps {
   read: string;
   draft: MapDraft | null;
   walls: Uint8Array | null;
+  /** The table's revision the view shows. */
+  revision: number;
   /** The view is the table as it is now. */
   fresh: boolean;
   handle: RefObject<StageHandle | null>;
-  tools: { ready: () => boolean; write: (parts: RowsEdit[], next: ((d: MapDraft) => MapDraft) | null, about: string) => Promise<boolean> };
+  tools: { ready: () => boolean; write: (parts: RowsEdit[], next: ((d: MapDraft) => MapDraft) | null, about: string, seen?: Seen) => Promise<boolean> };
   say: (words: string) => void;
   announce: (words: string) => void;
 }
@@ -54,6 +56,12 @@ const hashOf = (text: string) => {
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
   return (h >>> 0).toString(16);
 };
+/** Whether the table has a value at `path`: its parent is read, and one of its rows is that step. */
+async function hasPath(tableId: number, path: Step[]): Promise<boolean> {
+  const last = path[path.length - 1]!, parent = path.slice(0, -1);
+  const v = await api.tableView(tableId, parent, typeof last === "number" ? last : 0, typeof last === "number" ? 1 : 4096, "", []);
+  return v.rows.some((r) => r.step === last);
+}
 const fromFolder = (f: ProposalFile): Shown => ({ key: `folder:${f.name}:${hashOf(f.text ?? f.problem ?? "")}`, source: "folder", name: f.name, read: f.text === null ? (f.problem ?? "It cannot be read") : parseProposal(catalog, f.text) });
 
 export default function ProposalsPanel(p: ProposalsProps) {
@@ -93,13 +101,33 @@ export default function ProposalsPanel(p: ProposalsProps) {
   const status = (current && statuses[current.key]) ?? proposal?.commands.map((): Status => "pending") ?? [];
 
   // ---- each command against the map as it is now ----
-  const { view, ground, doc, file, read, draft, walls } = p;
+  const { view, ground, doc, file, read, draft, walls, revision } = p;
+  // The server values a set names, looked up in the table at the view's revision: `${revision} list row path` -> found.
+  const [found, setFound] = useState<Record<string, boolean>>({});
+  const pathKey = (list: string, row: number, path: readonly Step[]) => `${revision} ${list} ${row} ${path.join(".")}`;
+  useEffect(() => {
+    let live = true;
+    for (const c of proposal?.commands ?? []) {
+      const a = c.ok && c.command.name === "set" && c.command.args.half === "server" ? c.command.args : null, path = a && serverPath(a.field as string);
+      if (!a || !path || typeof path === "string") continue;
+      const key = pathKey(a.list as string, a.row as number, path);
+      if (key in found) continue;
+      hasPath(tableId, [a.list as string, a.row as number, ...path]).then(
+        (yes) => live && setFound((was) => ({ ...was, [key]: yes })),
+        () => live && setFound((was) => ({ ...was, [key]: false })),
+      );
+    }
+    return () => void (live = false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.key, revision, tableId]);
+  // Worked out once per proposal and state of the map, not on each look at the folder or render.
+  const decidedNow = current ? statuses[current.key] : undefined;
   const compiled = useMemo<(Compiled | null)[]>(() => {
     if (!proposal) return [];
-    const ctx = { view, floor: ground, doc, file, read, draft: draft ?? NO_DRAFT, terrain: ground.terrain, walls, stamps };
+    const ctx = { view, revision, found: (list: string, row: number, path: readonly Step[]) => found[pathKey(list, row, path)] ?? null, floor: ground, doc, file, read, draft: draft ?? NO_DRAFT, terrain: ground.terrain, walls, stamps };
     return proposal.commands.map((c, i) => (status[i] !== "pending" ? null : c.ok ? compile(ctx, c.command) : { ok: false, why: c.why, marks: { lines: [], rings: [] } }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [proposal, view, ground, doc, file, read, draft, walls, stamps, statuses]);
+  }, [current?.key, revision, view, ground, doc, file, read, draft, walls, stamps, decidedNow, found]);
 
   // ---- the pending changes drawn on the map ----
   useEffect(() => {
@@ -127,12 +155,12 @@ export default function ProposalsPanel(p: ProposalsProps) {
   /** Command `i` applied as the tools apply it; false when it was not (and said why). */
   const approve = async (i: number): Promise<boolean> => {
     const c = compiled[i];
-    if (!current || !c?.ok || busy) return false;
+    if (!current || !c?.ok || busy || !p.fresh) return false; // a command worked out before the map was read again may name other rows
     setBusy(true);
     try {
       const e = c.effect, about = `Proposal: ${c.about}`;
       let done = false;
-      if (e.kind === "rows") done = p.tools.ready() && (await p.tools.write(e.parts, e.next, about));
+      if (e.kind === "rows") done = p.tools.ready() && (await p.tools.write(e.parts, e.next, about, e.seen));
       else if (e.kind === "walls" && p.tools.ready()) {
         useApp.getState().setTableState(tableId, await wallsApi.paint(tableId, e.wall, e.open));
         p.announce(about);
@@ -215,7 +243,7 @@ export default function ProposalsPanel(p: ProposalsProps) {
               <h3 className="font-semibold text-text-0">{proposal.title}</h3>
               <p className="whitespace-pre-wrap rounded-xs bg-bg-2 p-1 text-text-1" aria-label="The plan">{proposal.plan}</p>
               <div className="flex flex-wrap gap-1">
-                <Button tone="primary" icon={Check} disabled={busy || all || !compiled.some((c) => c?.ok)} onClick={() => setAll(true)} title="Applies every command that can be, one undo step each">Approve all</Button>
+                <Button tone="primary" icon={Check} disabled={busy || all || !p.fresh || !compiled.some((c) => c?.ok)} onClick={() => setAll(true)} title="Applies every command that can be, one undo step each">Approve all</Button>
                 <Button icon={X} disabled={busy || !status.includes("pending")} onClick={() => setStatuses((was) => ({ ...was, [current?.key ?? ""]: status.map((s) => (s === "pending" ? "denied" : s)) }))}>Deny all</Button>
               </div>
               <ol className="flex flex-col gap-1">
@@ -229,7 +257,7 @@ export default function ProposalsPanel(p: ProposalsProps) {
                       {r?.ok && <span className="text-text-2">{r.about}</span>}
                       {s === "pending" && (
                         <div className="flex gap-1">
-                          <Button disabled={busy || all || !r?.ok} onClick={() => void approve(i)}>Approve</Button>
+                          <Button disabled={busy || all || !p.fresh || !r?.ok} onClick={() => void approve(i)}>Approve</Button>
                           <Button tone="ghost" disabled={busy || all} onClick={() => current && setOne(current.key, i, "denied")}>Deny</Button>
                         </div>
                       )}

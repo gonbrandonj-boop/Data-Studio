@@ -7,7 +7,9 @@ import { readFileSync } from "node:fs";
 import type { ServerMapView } from "../../src/lib/api.ts";
 import { NO_DRAFT } from "../../src/lib/legacy/mapEditApi.ts";
 import { checkCommand, parseProposal, type Catalog, type Command } from "../../src/features/servermap/commands/registry.ts";
-import { compile, RUNS, type Ctx } from "../../src/features/servermap/commands/compile.ts";
+import { compile, RUNS, serverPath, type Ctx } from "../../src/features/servermap/commands/compile.ts";
+import { staleWhy } from "../../src/features/servermap/tools/serverRows.ts";
+import type { WorldDoc } from "../../src/features/world/mapModel.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const catalog = JSON.parse(read("src/features/servermap/commands/catalog.json")) as Catalog;
@@ -22,7 +24,7 @@ function ctx(more: Partial<Ctx> = {}): Ctx {
   } as unknown as ServerMapView;
   const side = 33; // 4 units a sample over the map
   return {
-    view, floor: { field: true, floor: () => 0 }, doc: null, file: null, read: "abc", draft: NO_DRAFT,
+    view, revision: 7, found: () => true, floor: { field: true, floor: () => 0 }, doc: null, file: null, read: "abc", draft: NO_DRAFT,
     terrain: { side, heights: new Float32Array(side * side), materials: new Uint8Array(side * side) }, walls: new Uint8Array(Math.ceil((100 * 100) / 8)), stamps: [],
     ...more,
   };
@@ -74,6 +76,65 @@ test("a command's arguments are of their kind and in range, and no other is take
   assert.match(why("terrain_stroke", { tool: "raise", points: [[1, Number.NaN]], size: 4, strength: 0.5 })!, /not a number/);
   assert.match(why("add_area", { list: "monster_areas", box: { x0: 5, z0: 5, x1: 5, z1: 9 } })!, /x1 above x0/);
   assert.equal(why("add_area", { list: "monster_areas", box: { x0: 5, z0: 5, x1: 9, z1: 9 } }), null);
+  assert.match(why("note_add", { x: 1, z: 1, text: "one\ntwo" })!, /control character or a line break/);
+  assert.match(why("set", { half: "server", list: "npcs", row: 0, field: "x", value: "1\u0000" })!, /control character/);
+  assert.match(why("set", { half: "server", list: "npcs", row: 0, field: "x", value: "1\u2028" })!, /line break/);
+  const box = { x0: 0, z0: 0, x1: 8192, z1: 8192 };
+  assert.match(why("scatter", { rule: "r", list: "place2", model: "t", box, density: 1, spacing: 0, seed: 1 })!, /at most 5000/);
+  assert.equal(why("scatter", { rule: "r", list: "place2", model: "t", box: { x0: 0, z0: 0, x1: 1000, z1: 1000 }, density: 5, spacing: 0, seed: 1 }), null);
+  assert.equal(catalog.limits.places, 5000);
+});
+
+test("a server set takes only a plain path that the row has, and names the value it writes", () => {
+  for (const bad of ["__proto__.x", "points.constructor", "prototype", "a-b", "a..b", "x.", "a b"]) assert.equal(typeof serverPath(bad), "string", bad);
+  assert.deepEqual(serverPath("points.0.angle"), ["points", 0, "angle"]);
+  const set = (field: string, more: Partial<Ctx> = {}) => compile(ctx(more), cmd("set", { half: "server", list: "npcs", row: 0, field, value: "12" }));
+  assert.ok(!set("__proto__.polluted").ok);
+  assert.equal(({} as Record<string, unknown>).polluted, undefined);
+  const missing = set("nope", { found: () => false });
+  assert.ok(!missing.ok && /has no value nope/.test(missing.why));
+  const looking = set("x", { found: () => null });
+  assert.ok(!looking.ok && /looked up/.test(looking.why));
+  const asked: unknown[] = [];
+  const ok = set("points.0.angle", { found: (...a) => (asked.push(a), true) });
+  assert.ok(ok.ok && ok.effect.kind === "rows");
+  assert.deepEqual(asked, [["npcs", 0, ["points", 0, "angle"]]]);
+  assert.deepEqual(ok.effect.parts[0], { kind: "set", row: ["npcs", 0], edits: [{ path: ["points", 0, "angle"], text: "12" }] });
+  assert.match(ok.about, /set to "12"/);
+  assert.ok(!compile(ctx(), cmd("set", { half: "server", list: "npcs", row: 1, field: "x", value: "1" })).ok);
+});
+
+test("a client set is range-checked against the client's map: list, row and column", () => {
+  const place = { position: { x: 1, y: 0, z: 1 }, forward: { x: 0, y: 0, z: 1 }, up: { x: 0, y: 1, z: 0 } };
+  const doc = { placements: [{ names: ["a.smod"], rows: [{ index: 0, placement: place }] }], maniRows: [], effects: [], objects: [], musicZones: [], soundZones: [], sounds: [], portals: [], namedBoxes: [], npcs: [] } as unknown as WorldDoc;
+  const set = (list: string, row: number, field: string) => compile(ctx({ doc }), cmd("set", { half: "client", list, row, field, value: "3" }));
+  const ok = set("pl:0", 0, "x");
+  assert.ok(ok.ok && ok.effect.kind === "rows" && ok.effect.next);
+  assert.deepEqual(ok.effect.next(NO_DRAFT).ops, [{ op: "set", list: "place0", row: 0, column: "x", value: "3" }]);
+  assert.match(ok.about, /set to "3"/);
+  assert.ok(set("place0", 0, "upY").ok);
+  const row = set("place0", 1, "x");
+  assert.ok(!row.ok && /no row 1/.test(row.why));
+  const column = set("place0", 0, "colour");
+  assert.ok(!column.ok && /no column "colour"/.test(column.why));
+  const list = set("__proto__", 0, "x");
+  assert.ok(!list.ok && /not a list/.test(list.why));
+  assert.ok(!set("npcs", 0, "x").ok);
+});
+
+test("an effect carries what it was worked out on, and is refused on a map that changed since", () => {
+  const raised = compile(ctx(), cmd("terrain_stroke", { tool: "raise", points: [[40, 40]], size: 8, strength: 1 }));
+  assert.ok(raised.ok && raised.effect.kind === "rows" && raised.effect.next);
+  assert.deepEqual(raised.effect.seen, { revision: 7, read: "abc" });
+  assert.throws(() => raised.effect.next!({ ...NO_DRAFT, base: "older" }), /another reading/);
+  assert.equal(staleWhy(raised.effect.seen, 7, "abc", null), null);
+  assert.equal(staleWhy(raised.effect.seen, 7, "abc", "abc"), null);
+  assert.match(staleWhy(raised.effect.seen, 8, "abc", null)!, /changed/);
+  assert.match(staleWhy(raised.effect.seen, 7, "new", null)!, /changed/);
+  assert.match(staleWhy(raised.effect.seen, 7, "abc", "older")!, /changed/);
+  const hook = read("src/features/servermap/tools/useMapTools.ts");
+  assert.match(hook, /seen && staleWhy\(seen, revisionOf\(l\.tableId\)/);
+  assert.match(hook, /writeServer\(parts, seen \? seen\.revision/);
 });
 
 test("row commands make the tools' parts, and are refused with their words", () => {
@@ -130,6 +191,9 @@ test("atmosphere, stamps and notes", () => {
   assert.ok(!missing.ok && /no stamp "Camp"/.test(missing.why));
   const note = compile(ctx(), cmd("note_add", { x: 10, z: 10, text: "Check the bridge" }));
   assert.ok(note.ok && note.effect.kind === "note" && note.effect.text === "Check the bridge");
+  assert.match(note.about, /at 10, 10: "Check the bridge"/);
+  const rule = compile(ctx(), cmd("scatter", { rule: "trees", list: "place2", model: "tree.smod", box: { x0: 10, z0: 10, x1: 60, z1: 60 }, density: 10, spacing: 2, seed: 7 }));
+  assert.ok(rule.ok && /of tree\.smod/.test(rule.about));
 });
 
 test("the panel applies only on approval, through the tools' own write, and the page loads it lazily", () => {
@@ -140,6 +204,9 @@ test("the panel applies only on approval, through the tools' own write, and the 
   const approve = panel.slice(panel.indexOf("const approve = async"), panel.indexOf("// Approve all"));
   for (const call of ["tools.write(", "wallsApi.paint(", "worldApi.noteAdd("]) assert.ok(approve.includes(call), call);
   assert.match(panel, /p\.tools\.ready\(\)/);
+  assert.match(approve, /if \(!current \|\| !c\?\.ok \|\| busy \|\| !p\.fresh\) return false/);
+  assert.match(approve, /tools\.write\(e\.parts, e\.next, about, e\.seen\)/);
+  assert.equal(panel.match(/disabled=\{busy \|\| all \|\| !p\.fresh/g)?.length, 2, "both Approve buttons wait for the map");
   const page = read("src/features/servermap/MapPage.tsx");
   assert.match(page, /const ProposalsPanel = lazy\(\(\) => import\("\.\/commands\/ProposalsPanel"\)\)/);
   assert.doesNotMatch(page, /from "\.\/commands\//);

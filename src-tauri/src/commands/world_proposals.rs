@@ -40,8 +40,16 @@ fn is_json(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("json"))
 }
 
-/// One file read whole when it is at most [`MOST_BYTES`] of UTF-8.
+/// Whether `path` is a file itself: a link, even to a file, is not.
+fn plain_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
+}
+
+/// One file read whole when it is at most [`MOST_BYTES`] of UTF-8; a link is not followed.
 fn read_one(path: &Path) -> Result<String, String> {
+    if !plain_file(path) {
+        return Err("It is a link or not a file, so it is not read".to_owned());
+    }
     let file = std::fs::File::open(path).map_err(|e| format!("It cannot be read: {e}"))?;
     let mut bytes = Vec::new();
     file.take(MOST_BYTES + 1)
@@ -60,7 +68,7 @@ pub(crate) fn list(dir: &Path) -> Vec<ProposalFile> {
     };
     let mut paths: Vec<PathBuf> = read
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| is_json(p) && p.is_file())
+        .filter(|p| is_json(p) && plain_file(p))
         .collect();
     paths.sort();
     paths
@@ -97,8 +105,13 @@ pub(crate) fn put_by(dir: &Path, name: &str) -> Result<(), String> {
         return Err("That is not a proposal of this map's folder".to_owned());
     }
     let from = dir.join(name);
+    if !plain_file(&from) {
+        return Err(format!(
+            "{name} is a link or not a file, so it is not put by"
+        ));
+    }
     let mut to = dir.join(format!("{name}.done"));
-    if to.exists() {
+    if std::fs::symlink_metadata(&to).is_ok() {
         to = dir.join(format!("{name}.{}.done", now_ms()));
     }
     std::fs::rename(&from, &to).map_err(|e| format!("{name} was not put by: {e}"))
@@ -173,5 +186,33 @@ mod tests {
         for bad in ["../p.json", "a\\p.json", "p.txt", "C:p.json", ""] {
             assert!(put_by(dir.path(), bad).is_err(), "{bad}");
         }
+    }
+
+    #[cfg(unix)]
+    fn link(to: &Path, at: &Path) -> std::io::Result<()> {
+        std::os::unix::fs::symlink(to, at)
+    }
+    #[cfg(windows)]
+    fn link(to: &Path, at: &Path) -> std::io::Result<()> {
+        std::os::windows::fs::symlink_file(to, at)
+    }
+
+    #[test]
+    fn a_link_in_the_proposals_folder_is_neither_read_nor_put_by() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside.txt");
+        std::fs::write(&outside, "{}").unwrap();
+        let folder = dir.path().join(FOLDER);
+        std::fs::create_dir(&folder).unwrap();
+        if let Err(e) = link(&outside, &folder.join("p.json")) {
+            eprintln!("skipped: links cannot be made here ({e})");
+            return;
+        }
+        assert!(list(&folder).is_empty());
+        assert!(read_one(&folder.join("p.json")).is_err());
+        assert!(put_by(&folder, "p.json").is_err());
+        assert!(folder.join("p.json").symlink_metadata().is_ok());
+        assert!(!folder.join("p.json.done").exists());
+        assert!(outside.is_file());
     }
 }

@@ -1,10 +1,10 @@
 {
   "version": 1,
   "words": "The map tab's actions as named commands. A proposal is a JSON file { \"title\", \"plan\", \"commands\": [{ \"name\", \"args\" }] } put in the map's proposals folder (data-studio.exe --map-read names it) or opened by hand; the studio draws each command's result as a pending change and applies none until it is approved. Rows are numbered from 0, as --map-read lists them; x and z are the game's units on the map.",
-  "limits": { "bytes": 262144, "title": 120, "plan": 4000, "commands": 200, "files": 32 },
+  "limits": { "bytes": 262144, "title": 120, "plan": 4000, "commands": 200, "files": 32, "places": 5000 },
   "types": {
     "number": "a number between min and max (whole when whole is true)",
-    "text": "a string of at most max characters",
+    "text": "a string of at most max characters, with no control characters or line breaks",
     "bool": "true or false",
     "choice": "one of the values",
     "things": "a list of at most max { \"half\": \"server\" | \"client\", \"list\": a server list or client layer, \"row\": a row number }",
@@ -115,7 +115,7 @@
     },
     {
       "name": "scatter",
-      "words": "Fills a box of the ground with places of one model by a rule, as the Scatter tool does.",
+      "words": "Fills a box of the ground with places of one model by a rule, as the Scatter tool does: at most limits.places places (box area / 10000 * density), and the rule itself stops there.",
       "args": [
         { "name": "rule", "type": "text", "max": 64, "words": "The rule's name; one of the same name is run again" },
         { "name": "list", "type": "choice", "values": ["place0", "place1", "place2", "place3", "place4", "place5", "place6"], "words": "The placement list" },

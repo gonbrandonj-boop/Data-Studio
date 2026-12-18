@@ -6,7 +6,7 @@
 export type ArgType = "number" | "text" | "bool" | "choice" | "things" | "points" | "box";
 export interface ArgSpec { name: string; type: ArgType; min?: number; max?: number; whole?: boolean; values?: string[]; optional?: boolean; words: string }
 export interface CommandSpec { name: string; words: string; args: ArgSpec[] }
-export interface Catalog { version: number; words: string; limits: { bytes: number; title: number; plan: number; commands: number; files: number }; commands: CommandSpec[] }
+export interface Catalog { version: number; words: string; limits: { bytes: number; title: number; plan: number; commands: number; files: number; places: number }; commands: CommandSpec[] }
 
 /** A row of either half, as the commands name it: a server list, or a client layer (`pl:2`, `npcs`, `music`...). */
 export interface Thing { half: "server" | "client"; list: string; row: number }
@@ -19,6 +19,8 @@ export interface Proposal { title: string; plan: string; commands: Checked[] }
 /** The most rows a command names; the catalogue's `max` of each list argument is lower still. */
 const MOST_ROW = 1_000_000;
 const LIST_NAME = /^[A-Za-z_][A-Za-z0-9_:]{0,39}$/;
+/** Control characters and line breaks: no text argument holds one. */
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const plain = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
@@ -41,6 +43,7 @@ function argOf(spec: ArgSpec, v: unknown): { value: Value } | { why: string } {
     case "text":
       if (typeof v !== "string") return { why: `${n} is not text` };
       if (!v.trim()) return { why: `${n} is empty` };
+      if (CONTROL.test(v)) return { why: `${n} holds a control character or a line break` };
       return v.length > (spec.max ?? 0) ? { why: `${n} is longer than ${spec.max} characters` } : { value: v };
     case "bool":
       return typeof v === "boolean" ? { value: v } : { why: `${n} is not true or false` };
@@ -102,6 +105,10 @@ export function checkCommand(catalog: Catalog, raw: unknown): Checked {
     if ("why" in got) return { ok: false, name, why: got.why };
     args[a.name] = got.value;
   }
+  if (name === "scatter") {
+    const b = args.box as Box, about = (((b.x1 - b.x0) * (b.z1 - b.z0)) / 10000) * (args.density as number);
+    if (about > catalog.limits.places) return { ok: false, name, why: `The rule would make about ${Math.round(about)} places: at most ${catalog.limits.places} a command` };
+  }
   return { ok: true, command: { name, args } };
 }
 
@@ -127,9 +134,10 @@ export function parseProposal(catalog: Catalog, text: string): Proposal | string
 export function commandWords(c: Command): string {
   const shown = Object.entries(c.args).map(([k, v]) => {
     if (Array.isArray(v) && v.length && typeof v[0] === "object" && !Array.isArray(v[0])) return `${k}: ${(v as Thing[]).map((t) => `${t.half} ${t.list} ${t.row}`).join(", ")}`;
-    if (Array.isArray(v)) return `${k}: ${v.length} point${v.length === 1 ? "" : "s"}`;
+    // Every value in full: the approval is of what is shown, so nothing is cut or summed up.
+    if (Array.isArray(v)) return `${k}: ${JSON.stringify(v)}`;
     if (typeof v === "object") return `${k}: ${v.x0},${v.z0} to ${v.x1},${v.z1}`;
-    return `${k}: ${String(v).slice(0, 60)}`;
+    return `${k}: ${JSON.stringify(v)}`;
   });
   return `${c.name.replace(/_/g, " ")} (${shown.join("; ")})`;
 }

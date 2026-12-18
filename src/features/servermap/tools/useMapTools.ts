@@ -20,7 +20,7 @@ import { hitsOf, under, type Kind, type Layer } from "../shapes";
 import { arrowStep } from "../steps";
 import type { Aimed } from "../useDrag";
 import { boundsOf, clientPick, keyOf, likeThis, serverPick, spotOf, toggled, unpaired, withHalves, type Picked, type Rect, type Spot } from "./picked";
-import { copiedRows, countOf, movedRows, newArea, pointAdded, pointRemoved, removedRows, type Row, type RowsEdit } from "./serverRows";
+import { copiedRows, countOf, movedRows, newArea, pointAdded, pointRemoved, removedRows, staleWhy, type Row, type RowsEdit, type Seen } from "./serverRows";
 import { copiedMany, movedMany, removedMany, type By } from "./clientRows";
 import { editRows } from "./rowsApi";
 import { drawPicks } from "./drawPicks";
@@ -148,13 +148,13 @@ export function useMapTools(a: ToolArgs) {
     return true;
   };
   /** The table's revision after `parts`, null when there were none; false when they were refused (and said). */
-  const writeServer = async (parts: RowsEdit[]): Promise<number | null | false> => {
+  const writeServer = async (parts: RowsEdit[], seen = revisionOf(latest.current.tableId)): Promise<number | null | false> => {
     const l = latest.current;
     if (parts.length === 0) return null;
     let after: number | null = null;
     try {
       const ok = await l.run(async () => {
-        const { state } = await editRows(l.tableId, parts, revisionOf(l.tableId));
+        const { state } = await editRows(l.tableId, parts, seen);
         stamp.current.revision = after = state.revision;
         return state;
       });
@@ -174,9 +174,10 @@ export function useMapTools(a: ToolArgs) {
     }
   };
   /** Both halves of a gesture, or neither: the client's first, which is taken back exactly when the server refuses its
-   *  half; then one step of the gesture log (gestureLog.ts). true: both halves were written. */
-  const both = async (parts: RowsEdit[], next: ((d: MapDraft) => MapDraft) | null, about: string): Promise<boolean> => {
-    const l = latest.current, why = next && clientTry(next);
+   *  half; then one step of the gesture log (gestureLog.ts). true: both halves were written. `seen`: what it was worked
+   *  out on, refused when the map is no longer that (the session refuses another revision too). */
+  const both = async (parts: RowsEdit[], next: ((d: MapDraft) => MapDraft) | null, about: string, seen?: Seen): Promise<boolean> => {
+    const l = latest.current, why = (seen && staleWhy(seen, revisionOf(l.tableId), l.client.read, l.client.draft?.base ?? null)) || (next && clientTry(next));
     if (why) return (l.say(why), false);
     let half: { from: number; ops: MapOp[] } | null = null;
     const mine = next && ((d: MapDraft) => {
@@ -187,7 +188,7 @@ export function useMapTools(a: ToolArgs) {
     });
     if (mine && !(await l.client.edit(mine, `${about}: the client's half was refused, and nothing changed: `))) return false;
     const client = half as { from: number; ops: MapOp[] } | null;
-    const written = await writeServer(parts);
+    const written = await writeServer(parts, seen ? seen.revision : revisionOf(l.tableId));
     if (written === false) {
       if (client?.ops.length) {
         const back = await l.client.edit((d) => withoutGesture(d, client), "The client's half could not be taken back: ");

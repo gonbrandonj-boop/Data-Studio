@@ -459,7 +459,7 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
           {number !== null && map && !refused && (
             <Suspense fallback={null}>
               <ProposalsPanel
-                map={worldMap} view={view} ground={map} doc={cp.doc ?? null} file={cp.file ?? null} read={cp.read?.file.sha256 ?? ""} draft={cp.draft ?? null} walls={walls} fresh={fresh} handle={handle}
+                map={worldMap} view={view} ground={map} doc={cp.doc ?? null} file={cp.file ?? null} read={cp.read?.file.sha256 ?? ""} draft={cp.draft ?? null} walls={walls} revision={read?.revision ?? -1} fresh={fresh} handle={handle}
                 tools={t} say={(words) => toast("warn", words)} announce={announce}
               />
             </Suspense>

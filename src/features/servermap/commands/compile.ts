@@ -4,17 +4,17 @@
 // pending change. Nothing here writes: the terrain brush runs on copies of the ground. A command the tools would refuse is
 // refused with their words, and cannot be approved. Pure.
 
-import type { ServerMapView } from "../../../lib/api.ts";
+import type { ServerMapView, Step } from "../../../lib/api.ts";
 import type { MapDraft, MapOp } from "../../../lib/legacy/mapEditApi.ts";
 import type { GroundOp, GroundSpot } from "../../../lib/legacy/groundApi.ts";
 import type { Stamp } from "../../../lib/legacy/stampsApi.ts";
 import { objectBox, type MapSel, type WorldDoc } from "../../world/mapModel.ts";
-import { movedList, moveInTurn } from "../../legacy/move3d.ts";
+import { movedList, moveInTurn, OTHER_READING } from "../../legacy/move3d.ts";
 import { layersOf, resized, type Floor, type Kind } from "../shapes.ts";
 import { npcTurned } from "../steps.ts";
 import { CELL } from "../place.ts";
 import { clientPick, serverPick, spotOf, unpaired, withHalves, type Picked, type Spot } from "../tools/picked.ts";
-import { copiedRows, countOf, movedRows, newArea, removedRows, type RowsEdit } from "../tools/serverRows.ts";
+import { copiedRows, countOf, movedRows, newArea, removedRows, type RowsEdit, type Seen } from "../tools/serverRows.ts";
 import { BOX_LISTS, copiedMany, movedMany, removedMany, resizedBox, unmoved } from "../tools/clientRows.ts";
 import { dab, joined, paintDab, paintOp, strokeOp, type Box as GroundBox, type Field } from "../terrain/brush.ts";
 import { randomOf, scatter } from "../terrain/scatter.ts";
@@ -24,9 +24,12 @@ import { anchorOf, clientEdits, landed, landedServer, serverParts, unpairedStamp
 import { clientCounts } from "../stamps/clientValues.ts";
 import type { Box, Command, Thing } from "./registry.ts";
 
-/** The map as the tools see it now. `doc`: the client's map with the tab's edits; `file`: as read. */
+/** The map as the tools see it now. `doc`: the client's map with the tab's edits; `file`: as read; `revision`: the
+ *  table's that `view` shows; `found`: whether a server row has a value at a path, null while that is looked up. */
 export interface Ctx {
   view: ServerMapView;
+  revision: number;
+  found: (list: string, row: number, path: readonly Step[]) => boolean | null;
   floor: Floor;
   doc: WorldDoc | null;
   file: WorldDoc | null;
@@ -38,7 +41,7 @@ export interface Ctx {
 }
 
 export type Effect =
-  | { kind: "rows"; parts: RowsEdit[]; next: ((d: MapDraft) => MapDraft) | null }
+  | { kind: "rows"; parts: RowsEdit[]; next: ((d: MapDraft) => MapDraft) | null; seen: Seen }
   | { kind: "walls"; wall: number[]; open: number[] }
   | { kind: "note"; x: number; z: number; text: string };
 /** What is drawn of a command's result, in the game's x and z: lines along the ground and rings on it. */
@@ -54,7 +57,10 @@ const refused = (why: string, marks = NO_MARKS): Compiled => ({ ok: false, why, 
 const words = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const ground = (c: Ctx, x: number, z: number) => c.floor.floor(x, z, Infinity) ?? 0;
 const boxLine = (b: Box): [number, number][] => [[b.x0, b.z0], [b.x1, b.z0], [b.x1, b.z1], [b.x0, b.z1], [b.x0, b.z0]];
-const withOps = (read: string, ops: MapOp[]) => (d: MapDraft): MapDraft => ({ ...d, base: d.base ?? read, ops: [...d.ops, ...ops] });
+const withOps = (read: string, ops: MapOp[]) => (d: MapDraft): MapDraft => {
+  if (d.base && d.base !== read) throw new Error(OTHER_READING);
+  return { ...d, base: d.base ?? read, ops: [...d.ops, ...ops] };
+};
 
 /** The client's edit tried on the tab's edits as they are: why it is refused, else null. */
 function clientWhy(c: Ctx, next: ((d: MapDraft) => MapDraft) | null): string | null {
@@ -91,7 +97,7 @@ function rows(c: Ctx, parts: RowsEdit[] | string, next: ((d: MapDraft) => MapDra
   const why = clientWhy(c, next);
   if (why) return refused(why, marks);
   if (!parts.length && (!next || next(c.draft).ops.length === c.draft.ops.length)) return refused("It changes nothing", marks);
-  return { ok: true, effect: { kind: "rows", parts, next }, marks, about };
+  return { ok: true, effect: { kind: "rows", parts, next, seen: { revision: c.revision, read: c.read } }, marks, about };
 }
 
 // ---- rows of both halves ----
@@ -177,18 +183,54 @@ function addPlace(c: Ctx, list: string, model: string, x: number, z: number): Co
   // shortcut: only a model the list already places, so no file the client lacks is named; the Place panel adds others.
   if (!names.includes(model)) return refused(`Placement list ${k} places no "${model}" yet: put the first one down with the Place panel`, marks);
   const place = [x, ground(c, x, z), z, 0, 0, 1, 0, 1, 0].map(Math.fround);
-  return rows(c, [], withOps(c.read, [{ op: "add", list, name: model, like: null, place }]), marks, `${model} placed`);
+  return rows(c, [], withOps(c.read, [{ op: "add", list, name: model, like: null, place }]), marks, `${model} placed at ${x}, ${z}`);
+}
+
+const PLACED = ["x", "y", "z", "forwardX", "forwardY", "forwardZ", "upX", "upY", "upZ"], BOXED = ["minX", "minY", "minZ", "maxX", "maxY", "maxZ"];
+/** The client's lists `set` edits: their rows in the page's map, and their columns (world_write layout.rs). */
+const CLIENT_SET: Record<string, { rows: (d: WorldDoc) => number; columns: readonly string[] }> = {
+  mani: { rows: (d) => d.maniRows.length, columns: ["building", "animation", ...PLACED] },
+  effects: { rows: (d) => d.effects.length, columns: [...PLACED, "sequence"] },
+  objects: { rows: (d) => d.objects.length, columns: ["file", ...PLACED] },
+  music: { rows: (d) => d.musicZones.length, columns: [...BOXED, "angle", "file", "value"] },
+  soundZones: { rows: (d) => d.soundZones.length, columns: BOXED },
+  sounds: { rows: (d) => d.sounds.length, columns: ["file", "x", "y", "z", "radius"] },
+  portals: { rows: (d) => d.portals.length, columns: [...BOXED, "radius", "faction", "minLevel", "maxLevel", "map", "toX", "toY", "toZ"] },
+  namedBoxes: { rows: (d) => d.namedBoxes.length, columns: [...BOXED, "angle", "name", "type"] },
+  npcs: { rows: (d) => d.npcs.length, columns: ["type", "id", "x", "y", "z"] },
+};
+for (let k = 0; k < 7; k++) CLIENT_SET[`place${k}`] = { rows: (d) => d.placements[k]?.rows.length ?? 0, columns: ["file", ...PLACED] };
+/** A client list as --map-read names it (`pl:2`, `boxes`), or as the edits do (`place2`, `namedBoxes`). */
+const clientList = (list: string) => (/^pl:[0-6]$/.test(list) ? `place${list.slice(3)}` : list === "boxes" ? "namedBoxes" : list);
+
+const NO_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
+/** A server value's path, parts split by dots (`points.0.angle`): a part is letters, digits and _, a row a number. */
+export function serverPath(field: string): Step[] | string {
+  const parts = field.split(".");
+  const bad = parts.find((s) => !/^[A-Za-z0-9_]+$/.test(s) || NO_KEYS.has(s));
+  if (bad !== undefined) return `"${field}" is not a path: parts of letters, digits and _ split by dots, and no "${bad || "empty part"}"`;
+  return parts.map((s) => (/^\d+$/.test(s) ? Number(s) : s));
 }
 
 function setValue(c: Ctx, half: string, list: string, row: number, field: string, value: string): Compiled {
+  const about = (name: string) => `${name} ${row}: ${field} set to ${JSON.stringify(value)}`;
   if (half === "client") {
     if (!c.doc) return refused("The client's map of this server map is not open");
-    return rows(c, [], withOps(c.read, [{ op: "set", list, row, column: field, value }]), NO_MARKS, `${list} ${row}: ${field} set`);
+    const key = clientList(list), lane = Object.hasOwn(CLIENT_SET, key) ? CLIENT_SET[key] : undefined;
+    if (!lane) return refused(`"${list}" is not a list the client's set edits: ${Object.keys(CLIENT_SET).join(", ")}`);
+    if (row >= lane.rows(c.doc)) return refused(`The client's ${key} have no row ${row}`);
+    if (!lane.columns.includes(field)) return refused(`The client's ${key} have no column "${field}": ${lane.columns.join(", ")}`);
+    return rows(c, [], withOps(c.read, [{ op: "set", list: key, row, column: field, value }]), NO_MARKS, about(key));
   }
   if (!KINDS.includes(list as Kind)) return refused(`"${list}" is not a list of the server's map: ${KINDS.join(", ")}`);
   if (row >= countOf(c.view, list as Kind)) return refused(`The ${list.replace("_", " ")} have no row ${row}`);
-  const at = spotOf(serverPick(list as Kind, row), layersOf(c.view, new Set(KINDS)), null), path = field.split(".").map((s) => (/^\d+$/.test(s) ? Number(s) : s));
-  return rows(c, [{ kind: "set", row: [list, row], edits: [{ path, text: value }] }], null, { lines: [], rings: at ? ringsAt([at]) : [] }, `${list.replace("_", " ")} ${row}: ${field} set`);
+  const path = serverPath(field);
+  if (typeof path === "string") return refused(path);
+  const found = c.found(list, row, path);
+  if (found === null) return refused(`The value ${field} of ${list} ${row} is being looked up`);
+  if (!found) return refused(`The ${list.replace("_", " ")} row ${row} has no value ${field}`);
+  const at = spotOf(serverPick(list as Kind, row), layersOf(c.view, new Set(KINDS)), null);
+  return rows(c, [{ kind: "set", row: [list, row], edits: [{ path, text: value }] }], null, { lines: [], rings: at ? ringsAt([at]) : [] }, about(list.replace("_", " ")));
 }
 
 // ---- the ground ----
@@ -244,7 +286,7 @@ function rule(c: Ctx, a: Record<string, unknown>): Compiled {
   const places: GroundSpot[] = scatter({ area, side: t.side, density: a.density as number, spacing: a.spacing as number, seed: a.seed as number }, (was?.places ?? []).filter((p) => p.hand));
   const marks: Marks = { lines: [boxLine(box)], rings: places.slice(0, MOST_RINGS).map((p) => ({ x: p.x, z: p.z, r: 0.8 })) };
   if (!places.length) return refused("The rule makes no place in that box", marks);
-  return groundEdit(c, { op: "scatter", rule: name, list, name: model, places }, marks, `The rule ${name} run: ${words(places.length, "place")}`);
+  return groundEdit(c, { op: "scatter", rule: name, list, name: model, places }, marks, `The rule ${name} run: ${words(places.length, "place")} of ${model}`);
 }
 
 // ---- walls, atmosphere, stamps, notes ----
@@ -318,7 +360,7 @@ export function compile(c: Ctx, cmd: Command): Compiled {
     case "wall_paint": return walls(c, pts(), n("radius"), a.wall as boolean);
     case "atmosphere_set": return atmosphere(c, s("list"), n("row"), s("column"), n("value"));
     case "stamp_drop": return stamp(c, s("stamp"), n("x"), n("z"), (a.turn as number | undefined) ?? 0);
-    case "note_add": return { ok: true, effect: { kind: "note", x: n("x"), z: n("z"), text: s("text") }, marks: { lines: [], rings: [{ x: n("x"), z: n("z"), r: 2 }] }, about: "A note pinned" };
+    case "note_add": return { ok: true, effect: { kind: "note", x: n("x"), z: n("z"), text: s("text") }, marks: { lines: [], rings: [{ x: n("x"), z: n("z"), r: 2 }] }, about: `A note pinned at ${n("x")}, ${n("z")}: ${JSON.stringify(s("text"))}` };
     default: return refused(`The studio has no way to run "${cmd.name}"`);
   }
 }
