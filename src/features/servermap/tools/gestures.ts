@@ -1,5 +1,5 @@
 // The pointer's gestures of the tool row (useMapTools.ts): a box drawn on the screen selects what lies in it; with the
-// Move tool, a drag of one of many chosen things moves them all; with an area, sound zone or named box tool, a box drawn on the
+// Move tool, a drag of one of many chosen things moves them all (or of a ladder's client object alone, with its ladder); with an area, sound zone or named box tool, a box drawn on the
 // ground is the new area; with the Size tool, a client box's corner or a sound's ring is dragged. Nothing is written
 // before the button goes up; Escape, a lost pointer or a lost focus end the gesture with nothing written.
 
@@ -9,7 +9,7 @@ import type { MapSel, V3 } from "../../world/mapModel";
 import { objectBox } from "../../world/mapModel";
 import { onLevel } from "../shapes";
 import { groundBox } from "./serverRows";
-import { radiusSet, resizedBox, BOX_LISTS } from "./clientRows";
+import { cornerTo, radiusSet, resizedBox, sizeOf } from "./clientRows";
 import { inRect, rectOf, samePick, spotOf, type Picked, type Rect, type Spot } from "./picked";
 import type { Mode, ToolArgs } from "./useMapTools";
 
@@ -29,6 +29,8 @@ interface GestureArgs {
   mode: Mode;
   picks: Picked[];
   many: Picked[];
+  /** The one thing chosen moves by these gestures too (a ladder's client object, useMapTools `alonePick`). */
+  alone: boolean;
   setMany: (p: Picked[]) => void;
   pointer: MutableRefObject<{ clientX: number; clientY: number; target: EventTarget | null } | null>;
   screenOf: () => ((s: Spot) => { x: number; y: number } | null) | null;
@@ -36,20 +38,6 @@ interface GestureArgs {
   clientShown: () => { doc: NonNullable<ToolArgs["client"]["doc"]>; layers: ToolArgs["client"]["layers"] } | null;
   moveAll: (dx: number, dz: number) => void;
   drawn: (box: { x0: number; z0: number; x1: number; z1: number }, list: Drawn) => void;
-}
-
-/** A client row the Size tool resizes: its corners (all four when it is not turned, else the far one), or a sound's ring. */
-function sizeOf(doc: NonNullable<ToolArgs["client"]["doc"]>, s: MapSel): { corners: { spot: Spot; at: [0 | 1, 0 | 1] }[]; ring: { center: V3; radius: number } | null } | null {
-  if (s.layer === "sounds") {
-    const sound = doc.sounds[s.row];
-    return sound ? { corners: [], ring: { center: sound.center, radius: sound.radius } } : null;
-  }
-  const b = BOX_LISTS[s.layer] ? objectBox(doc, s) : null;
-  if (!b) return null;
-  const a = b.angle || 0, c = Math.cos(a), n = Math.sin(a), ex = b.maximum.x - b.minimum.x, ez = b.maximum.z - b.minimum.z;
-  const world = (lx: number, lz: number): Spot => ({ x: b.minimum.x + lx * c + lz * n, y: b.minimum.y, z: b.minimum.z - lx * n + lz * c });
-  const all: [0 | 1, 0 | 1][] = a ? [[1, 1]] : [[0, 0], [1, 0], [1, 1], [0, 1]];
-  return { corners: all.map((at) => ({ spot: world(at[0] * ex, at[1] * ez), at })), ring: null };
 }
 
 export function useGestures(a: GestureArgs) {
@@ -116,7 +104,7 @@ export function useGestures(a: GestureArgs) {
     }
 
     // Many things moved together, by the one that is held.
-    const held = a.mode === "move" && a.many.length > 1 ? a.many.map((p) => spotOf(p, l.layers, l.client.doc)).find(near) : undefined;
+    const held = a.mode === "move" && (a.many.length > 1 || a.alone) ? a.picks.map((p) => spotOf(p, l.layers, l.client.doc)).find(near) : undefined;
     if (held) {
       let step: { x: number; z: number } | null = null;
       const from = onLevel(aimed.ray, held.y);
@@ -164,20 +152,13 @@ export function useGestures(a: GestureArgs) {
   const sizeCorner = (x: PointerEvent<HTMLDivElement>, s: MapSel, corner: { at: [0 | 1, 0 | 1] }) => {
     const l = a.latest.current, b = doc && objectBox(doc, s);
     if (!b) return;
-    const angle = b.angle || 0, c = Math.cos(angle), n = Math.sin(angle);
     let min = { x: b.minimum.x, z: b.minimum.z }, max = { x: b.maximum.x, z: b.maximum.z };
     const move = (m: globalThis.PointerEvent) => {
       const now = l.aim(m), to = now && onLevel(now.ray, b.minimum.y);
       if (!to) return;
-      if (angle) {
-        // The far corner of a turned box: its size in the box's own frame.
-        const dx = to[0] - b.minimum.x, dz = to[1] - b.minimum.z;
-        max = { x: b.minimum.x + dx * c - dz * n, z: b.minimum.z + dx * n + dz * c };
-      } else {
-        min = { x: corner.at[0] ? b.minimum.x : to[0], z: corner.at[1] ? b.minimum.z : to[1] };
-        max = { x: corner.at[0] ? to[0] : b.maximum.x, z: corner.at[1] ? to[1] : b.maximum.z };
-      }
-      setDragged([{ x: angle ? to[0] : corner.at[0] ? max.x : min.x, y: b.minimum.y, z: angle ? to[1] : corner.at[1] ? max.z : min.z }]);
+      const sized = cornerTo(b, corner.at, { x: to[0], z: to[1] });
+      ({ min, max } = sized);
+      setDragged([sized.spot]);
     };
     const done = () => {
       setDragged(null);

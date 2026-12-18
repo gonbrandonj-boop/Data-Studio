@@ -1,12 +1,14 @@
 // The dungeon builder of a dungeon map's 3D view: the pieces of its client .DG (an object of an octree node each)
 // listed, one chosen and moved by grid steps, turned a quarter, taken out, or copied; a piece of another .DG of the
 // client placed. Each button is one edit the panel keeps (Undo drops the last); the backend applies them to the file as
-// it is now and refuses what the client would not read. Save stages the .DG in the client's change list. The view
-// draws the dungeon as saved: a gold box shows where the chosen piece is with the edits.
+// it is now and refuses what the client would not read. Save stages the .DG in the client's change list, with the
+// lightmaps pieces of other dungeons bring. The edits are kept by the client and the .DG (dungeonDraftKey) until Save or
+// Discard: closing the tab or the studio loses none. The view draws the dungeon as saved: a gold box shows where the
+// chosen piece is with the edits.
 
 import { useCallback, useEffect, useMemo, useState, type RefObject } from "react";
 import * as THREE from "three";
-import { Blocks, Undo2 } from "lucide-react";
+import { Blocks, Trash2, Undo2 } from "lucide-react";
 import { errorMessage } from "../../../lib/api";
 import { formatCount } from "../../../lib/format";
 import { keepChanges } from "../../../lib/legacy/editApi";
@@ -17,18 +19,28 @@ import { Button, cx, Switch } from "../../../components/ui/primitives";
 import type { StageHandle } from "../MapStage";
 import { kindFiles } from "../library/kindFiles";
 import { KINDS } from "../library/library";
-import { deleteOp, GRIDS, moveOp, NO_DUNGEON_DRAFT, pieceLabel, piecesLike, placeOp, selectedAfter, turnOp, undoDungeon, withDungeonOp, type DungeonDraft } from "./dungeon";
+import { deleteOp, dungeonDraftKey, GRIDS, keepDungeonDraft, moveOp, NO_DUNGEON_DRAFT, pieceLabel, piecesLike, placeOp, readDungeonDraft, selectedAfter, turnOp, undoDungeon, withDungeonOp, type DungeonDraft } from "./dungeon";
 
 /** The most pieces listed at once; a search finds the others. */
 const SHOWN = 150;
-const UNSAVED = "Dungeon builder edits";
-/** Each map tab's edits, while the studio runs: the panel is unmounted with its tab behind another. shortcut: closing
- *  the tab drops them without asking (quitting the studio asks); give them a draft key of the store if that bites. */
-const drafts = new Map<number, DungeonDraft>();
-const pendingKey = (tableId: number) => `map-dungeon:${tableId}`;
+/** The edits by their key, while the studio runs: where the browser's storage refuses them, they live here. */
+const drafts = new Map<string, DungeonDraft>();
+
+function storage(): Storage | null {
+  try {
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** The edits kept under `key`: the browser's storage first, then this run's. */
+function keptDraft(key: string): DungeonDraft {
+  const stored = readDungeonDraft(storage()?.getItem(key) ?? null);
+  return stored.ops.length ? stored : (drafts.get(key) ?? NO_DUNGEON_DRAFT);
+}
 
 export interface DungeonPanelProps {
-  tableId: number;
   archiveId: number;
   /** The .DG the map's .wld names, below World\Dungeon. */
   layout: string;
@@ -44,11 +56,13 @@ function drawBox(p: DungeonPiece) {
   return { helper, dispose: () => (helper.geometry.dispose(), (helper.material as THREE.Material).dispose()) };
 }
 
-export default function DungeonPanel({ tableId, archiveId, layout, handle }: DungeonPanelProps) {
+export default function DungeonPanel({ archiveId, layout, handle }: DungeonPanelProps) {
   const toast = useApp((s) => s.toast);
+  const clientPath = useApp((s) => s.archives[archiveId]?.path ?? `client ${archiveId}`);
+  const key = dungeonDraftKey(clientPath, `World\\Dungeon\\${layout}`);
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<{ entry: number; name: string } | null | undefined>(undefined);
-  const [draft, setDraftState] = useState<DungeonDraft>(() => drafts.get(tableId) ?? NO_DUNGEON_DRAFT);
+  const [draft, setDraftState] = useState<DungeonDraft>(() => keptDraft(key));
   const [view, setView] = useState<DungeonView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -66,12 +80,15 @@ export default function DungeonPanel({ tableId, archiveId, layout, handle }: Dun
 
   const keep = useCallback(
     (d: DungeonDraft) => {
-      drafts.set(tableId, d);
+      if (d.ops.length) drafts.set(key, d);
+      else drafts.delete(key);
+      const store = storage();
+      if (!store || !keepDungeonDraft(store, key, d)) setProblem("The edits could not be kept on this computer: they are lost when the studio closes. Save them first.");
       setDraftState(d);
-      useApp.getState().setPending(pendingKey(tableId), d.ops.length ? UNSAVED : null);
     },
-    [tableId],
+    [key],
   );
+  useEffect(() => setDraftState(keptDraft(key)), [key]);
 
   // The map's .DG in the client.
   useEffect(() => {
@@ -140,10 +157,10 @@ export default function DungeonPanel({ tableId, archiveId, layout, handle }: Dun
     try {
       setBusy(true);
       const v = await dungeonApi.edit(archiveId, file.entry, next.name ?? file.name, next.base, next.ops);
+      setProblem(null);
       keep(next);
       setView(v);
       setChosen(selectedAfter(op, v.pieces));
-      setProblem(null);
     } catch (e) {
       setProblem(`Not done: ${errorMessage(e)}`);
     } finally {
@@ -185,7 +202,7 @@ export default function DungeonPanel({ tableId, archiveId, layout, handle }: Dun
           {file === null && <p role="note" className="text-warn">World\Dungeon\{layout} is not in this client.</p>}
           {view && (
             <p className="text-2xs text-text-2">
-              {view.title}: {formatCount(view.pieces.length)} pieces, {formatCount(view.textures.length)} textures, {view.lightmaps} lightmaps. The view draws the dungeon as saved; the gold box is the chosen piece with the edits. A move, turn or delete leaves its node's collision where it was.
+              {view.title}: {formatCount(view.pieces.length)} pieces, {formatCount(view.textures.length)} textures, {view.lightmaps} lightmaps. The view draws the dungeon as saved; the gold box is the chosen piece with the edits. A move, turn or delete takes the piece's collision along when it is the piece's own; when it cannot be told from its neighbours', only its share of its node's collision is rebuilt and the rest stays where it was (each edit's words say which). Unsaved edits are kept until Save or Discard, also when the tab or the studio closes.
             </p>
           )}
           <div className="flex flex-wrap items-center gap-2">
@@ -200,8 +217,11 @@ export default function DungeonPanel({ tableId, archiveId, layout, handle }: Dun
             <Button icon={Undo2} disabled={busy || !draft.ops.length} onClick={() => keep(undoDungeon(draft))} title="Takes the last edit back">
               Undo
             </Button>
-            <Button tone="primary" disabled={busy || !draft.ops.length} onClick={() => void save()} title="Saves the dungeon into the client's change list: save the client to write it into data.saf">
+            <Button tone="primary" disabled={busy || !draft.ops.length} onClick={() => void save()} title="Saves the dungeon, and the lightmaps pieces of other dungeons bring, into the client's change list: save the client to write them into data.saf">
               Save
+            </Button>
+            <Button icon={Trash2} tone="ghost" disabled={busy || !draft.ops.length} onClick={() => useApp.getState().askConfirm({ title: "Discard the dungeon's edits?", text: `The ${formatCount(draft.ops.length)} unsaved edits of ${file?.name ?? layout} are forgotten. This cannot be undone.`, yes: "Discard", onYes: () => keep(NO_DUNGEON_DRAFT) })} title="Forgets every unsaved edit of this dungeon">
+              Discard
             </Button>
           </div>
           {current && (
@@ -254,7 +274,7 @@ export default function DungeonPanel({ tableId, archiveId, layout, handle }: Dun
                 ))}
               </select>
             )}
-            {source && <span className="truncate text-2xs text-text-2">Placing {pieceLabel(source)}{from ? ` of ${from.name}, without its lightmap` : ""}</span>}
+            {source && <span className="truncate text-2xs text-text-2">Placing {pieceLabel(source)}{from ? ` of ${from.name}, with its lightmap` : ""}</span>}
             <div className="flex flex-wrap items-center gap-1">
               {(["x", "y", "z"] as const).map((axis, k) => (
                 <label key={axis} className="flex items-center gap-0.5">
@@ -289,6 +309,7 @@ export default function DungeonPanel({ tableId, archiveId, layout, handle }: Dun
             </p>
           )}
           {view && view.notes.length > 0 && <p className="text-2xs text-text-2">{view.notes.at(-1)}</p>}
+          {view && view.newLightmaps.length > 0 && <p className="text-2xs text-text-2">Save adds the lightmaps brought: {view.newLightmaps.join(", ")}.</p>}
         </div>
       )}
     </div>

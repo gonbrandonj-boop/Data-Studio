@@ -131,7 +131,7 @@ fn three_de() -> Vec<u8> {
 
 /// A building as a `.wld` places it: an SMOD of one mesh drawn with `wall.tga` (which the client takes as
 /// `Entity\Texture\wall.dds`), vertices with normals, colours and UVs, and one collision mesh.
-fn smod() -> Vec<u8> {
+pub(crate) fn smod() -> Vec<u8> {
     let mut w = W::default();
     w.f(&[0.5, 0.5, 0.0, 1.0]).f(&[0.0; 3]).f(&[1.0, 2.0, 1.0]);
     w.u(1).text(b"wall.tga\0").u(3);

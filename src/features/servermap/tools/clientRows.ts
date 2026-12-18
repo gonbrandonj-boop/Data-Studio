@@ -4,8 +4,8 @@
 // after the last; a placement goes from anywhere, a portal, NPC or object only from the end. Pure.
 
 import type { MapDraft, MapOp } from "../../../lib/legacy/mapEditApi.ts";
-import type { MapSel, V3, WorldDoc } from "../../world/mapModel.ts";
-import { boxShift, moveInTurn, movedList, withMoves, type Floor } from "../../legacy/move3d.ts";
+import { objectBox, type MapSel, type V3, type WorldDoc } from "../../world/mapModel.ts";
+import { BOX_LISTS, boxShift, moveInTurn, movedList, withMoves, type Floor } from "../../legacy/move3d.ts";
 
 /** The step of a gesture, in the client's x, y, z. */
 export interface By { x: number; y: number; z: number }
@@ -70,21 +70,22 @@ export function copiedMany(file: WorldDoc, read: string, doc: WorldDoc, sels: re
   };
 }
 
-/** `sels` taken out, as one step: placements and sound zones from anywhere; portals, NPCs, objects and named boxes only
- *  the last ones. Refused in words otherwise, the whole delete with them. */
+/** `sels` taken out, as one step: placements, sound zones and named boxes from anywhere (the save re-points the label
+ *  files that name a box by its row); portals, NPCs and objects only the last ones. Refused in words otherwise, the
+ *  whole delete with them. */
 export function removedMany(doc: WorldDoc, read: string, sels: readonly MapSel[]) {
-  const ends: Record<string, number> = { npcs: doc.npcs.length, portals: doc.portals.length, objects: doc.objects.length, areas: doc.namedBoxes.length };
+  const ends: Record<string, number> = { npcs: doc.npcs.length, portals: doc.portals.length, objects: doc.objects.length };
   const lists = new Map<string, number[]>();
   for (const s of sels) {
     const list = s.layer.startsWith("pl:") ? `place${s.layer.slice(3)}` : s.layer === "labels" || s.layer === "boxes" ? "areas" : s.layer;
-    if (!list.startsWith("place") && list !== "soundZones" && ends[list] === undefined) throw new Error("These rows keep their count in the client's file: the studio does not take them out");
+    if (!list.startsWith("place") && list !== "soundZones" && list !== "areas" && ends[list] === undefined) throw new Error("These rows keep their count in the client's file: the studio does not take them out");
     lists.set(list, [...(lists.get(list) ?? []), s.row]);
   }
   for (const [list, rows] of lists) {
     const end = ends[list];
     const sorted = [...new Set(rows)].sort((a, b) => a - b);
     if (end !== undefined && sorted.some((r, i) => r !== end - sorted.length + i))
-      throw new Error(`Only the last ${list === "objects" ? "objects (ladders)" : list === "npcs" ? "NPCs" : list === "areas" ? "named boxes" : "portals"} of the client's map can be taken out: ${list === "areas" ? "label files name a box" : "the game finds them"} by their place in the list`);
+      throw new Error(`Only the last ${list === "objects" ? "objects (ladders)" : list === "npcs" ? "NPCs" : "portals"} of the client's map can be taken out: the game finds them by their place in the list`);
     lists.set(list, sorted);
   }
   return (d: MapDraft): MapDraft => {
@@ -95,8 +96,8 @@ export function removedMany(doc: WorldDoc, read: string, sels: readonly MapSel[]
   };
 }
 
-/** A box's list and its cells (layout.rs `boxed!`), by the 3D view's layer. */
-export const BOX_LISTS: Record<string, string> = { portals: "portals", soundZones: "soundZones", music: "music", labels: "areas", boxes: "areas" };
+/** A box's list and its cells (layout.rs `boxed!`), by the 3D view's layer: move3d.ts moves them too. */
+export { BOX_LISTS } from "../../legacy/move3d.ts";
 
 /** The edit that sets a box's corners to `min` and `max` (x and z), or a sound's radius to `radius`. null: no change. */
 export function resizedBox(layer: string, row: number, was: { minimum: V3; maximum: V3 }, min: { x: number; z: number }, max: { x: number; z: number }): MapOp | null {
@@ -111,3 +112,30 @@ export function resizedBox(layer: string, row: number, was: { minimum: V3; maxim
 
 export const radiusSet = (row: number, was: number, now: number): MapOp | null =>
   Number.isFinite(now) && now > 0 && Math.fround(now) !== Math.fround(was) ? { op: "set", list: "sounds", row, column: "radius", value: String(Math.fround(now)) } : null;
+
+/** A client row the Size tool resizes: its corners (all four when it is not turned, else the far one), or a sound's ring. */
+export function sizeOf(doc: WorldDoc, s: MapSel): { corners: { spot: V3; at: [0 | 1, 0 | 1] }[]; ring: { center: V3; radius: number } | null } | null {
+  if (s.layer === "sounds") {
+    const sound = doc.sounds[s.row];
+    return sound ? { corners: [], ring: { center: sound.center, radius: sound.radius } } : null;
+  }
+  const b = BOX_LISTS[s.layer] ? objectBox(doc, s) : null;
+  if (!b) return null;
+  const a = b.angle || 0, c = Math.cos(a), n = Math.sin(a), ex = b.maximum.x - b.minimum.x, ez = b.maximum.z - b.minimum.z;
+  const world = (lx: number, lz: number): V3 => ({ x: b.minimum.x + lx * c + lz * n, y: b.minimum.y, z: b.minimum.z - lx * n + lz * c });
+  const all: [0 | 1, 0 | 1][] = a ? [[1, 1]] : [[0, 0], [1, 0], [1, 1], [0, 1]];
+  return { corners: all.map((at) => ({ spot: world(at[0] * ex, at[1] * ez), at })), ring: null };
+}
+
+/** Corner `at` of box `b` dragged to `to` on its floor: its corners after, and where the corner is drawn. A turned box
+ *  has one, its far corner, set in the box's own frame. */
+export function cornerTo(b: { minimum: V3; maximum: V3; angle: number }, at: [0 | 1, 0 | 1], to: { x: number; z: number }) {
+  const angle = b.angle || 0, c = Math.cos(angle), n = Math.sin(angle);
+  if (angle) {
+    const dx = to.x - b.minimum.x, dz = to.z - b.minimum.z;
+    const max = { x: b.minimum.x + dx * c - dz * n, z: b.minimum.z + dx * n + dz * c };
+    return { min: { x: b.minimum.x, z: b.minimum.z }, max, spot: { x: to.x, y: b.minimum.y, z: to.z } };
+  }
+  const min = { x: at[0] ? b.minimum.x : to.x, z: at[1] ? b.minimum.z : to.z }, max = { x: at[0] ? to.x : b.maximum.x, z: at[1] ? to.z : b.maximum.z };
+  return { min, max, spot: { x: at[0] ? max.x : min.x, y: b.minimum.y, z: at[1] ? max.z : min.z } };
+}

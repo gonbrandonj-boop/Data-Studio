@@ -236,8 +236,8 @@ test("the page and the 3D view: the page's own selection, the tab's own edit lis
   // A file the studio cannot read: the game's picture alone, never handles.
   assert.match(map, /unread=\{unread\} editable=\{false\} /);
   // The views draw the tab's edits only on the reading they were made on.
-  // The library's sounds and music zones are drawn first (library/added.ts `withSound`).
-  assert.match(map, /draft\?\.base && draft\.base !== read\?\.sha256\) \? file : withMoves\(\(draft\?\.ops \?\? \[\]\)\.reduce\(withSound, file\), draft\?\.ops \?\? \[\]\)/);
+  // The sound and music zones are drawn first, as the server map's 3D view draws them (move3d `withBoxes`).
+  assert.match(map, /draft\?\.base && draft\.base !== read\?\.sha256\) \? file : withBoxes\(file, draft\?\.ops \?\? \[\]\)/);
   const page = read("src/features/legacy/LegacyMap3D.tsx");
   assert.match(page, /useMove3D\(/);
   const hook = read("src/features/legacy/useMove3D.ts");
@@ -253,7 +253,7 @@ test("the page and the 3D view: the page's own selection, the tab's own edit lis
   // The move is checked again when its turn comes.
   assert.match(hook, /editInTurn\(tabKey, store, moveInTurn\(file, read, sel, change\), call\)/);
   // As in useDrag, no key moves a place while a press is on.
-  assert.match(hook, /if \(!n \|\| !selection\) return;\n\s+x\.preventDefault\(\);\n\s+if \(dragging\.current\) return;/);
+  assert.match(hook, /if \(!n \|\| !selection\) return false;\n\s+x\.preventDefault\(\);\n\s+if \(dragging\.current\) return true;/);
   // The focus stop that takes the keys has a name that says them.
   assert.match(hook, /role: "application", "aria-label": `3D view of the map\. With a place selected: the arrows move it, Page Up and Page Down set its height, \[ and \] turn it\$\{floor \? ", End puts it on the ground" : ""\}; with Ctrl the steps are whole and the turns 15 degrees\. Ctrl\+Z takes the last edit back`/);
   assert.match(read("src/features/world/map3d.tsx"), /"tabIndex" \| "role" \| "aria-label" \| "className"/);

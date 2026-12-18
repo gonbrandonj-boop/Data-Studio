@@ -301,7 +301,7 @@ fn while_a_save_holds_the_listing_refresh_lists_nothing() {
     );
     let source = include_str!("map_edit.rs");
     let save = &source[source.find("pub(crate) fn save_of(").unwrap()..];
-    let staged = save.find("stage_files(state, id, vec![part])").unwrap();
+    let staged = save.find("stage_files(state, id, parts)").unwrap();
     let held = save
         .find("let listed = client_seen(state, id, seen)?;")
         .unwrap();

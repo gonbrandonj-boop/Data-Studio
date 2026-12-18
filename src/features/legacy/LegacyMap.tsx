@@ -4,12 +4,13 @@
 // (LegacyMapEdit, loaded on first use); the other views show the file as saved. Loaded on first use (route.ts).
 // The 3D view of a .wld has [Studio | Game], the game's own picture of the map (LegacyMap3D); a world
 // file the studio cannot read gets that view too, with the studio's words in it.
-// Places are selected, moved and turned in the 3D view, as edits in the tab's own list (the Edit view's);
-// every view draws the tab's moves over the file read, while they are on that reading of it.
+// Places are selected, moved and turned in the 3D view, and moved in the 2D Map view (a drag of the selected place, the
+// arrows), as edits in the tab's own list (the Edit view's), both by useMove3D; every view draws the tab's edits over the
+// file read as the server map's 3D view draws them (move3d `withBoxes`), while they are on that reading of it.
 
 import { flushSync } from "react-dom";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { CircleAlert, Lock, Map as MapIcon, MapPinned } from "lucide-react";
+import { CircleAlert, Lock, Map as MapIcon, MapPinned, Undo2 } from "lucide-react";
 import "../media.css";
 import { errorMessage, isCommandError } from "../../lib/api";
 import { failureTitle, mapsApi, type LegacyMap as Read, type MapSources } from "../../lib/legacy/mapsApi";
@@ -25,8 +26,9 @@ import { buildLayers, describe, readMapValue, terrainData, type Background, type
 import { ViewTabs } from "../world/ui";
 import { useGameFile } from "../gameview/GameViewSwitch";
 import type { Unread } from "./LegacyMap3D";
-import { withMoves } from "./move3d";
-import { withSound } from "../servermap/library/added";
+import { fieldHeight, withBoxes, type Floor } from "./move3d";
+import { useMove3D } from "./useMove3D";
+import { formatCount } from "../../lib/format";
 import { mapNumberOf, mapOpens, openMapEditor } from "./openMap";
 
 const LegacyMap3D = lazy(() => import("./LegacyMap3D"));
@@ -35,6 +37,8 @@ const NO_FIELD = 1024;
 /** A world file with nothing of the studio's own to draw (one it cannot read): the game's picture alone. */
 const NOTHING = readMapValue("world", {}) as WorldDoc;
 const LegacyMapEdit = lazy(() => import("./LegacyMapEdit"));
+/** The 2D view has no 3D stage. */
+const NO_STAGE = { current: null };
 
 type ViewId = "map" | "3d" | "environment" | "edit";
 
@@ -110,7 +114,7 @@ export default function LegacyMap({ archiveId, entry, tabKey }: { archiveId: num
   const file = useMemo(() => (view ? readMapValue(view.kind, view.value) : null), [view]);
   const draft = useApp((s) => s.drafts[tabKey] as MapDraft | undefined);
   const doc = useMemo(
-    () => (!file || file.kind !== "world" || (draft?.base && draft.base !== read?.sha256) ? file : withMoves((draft?.ops ?? []).reduce(withSound, file), draft?.ops ?? [])),
+    () => (!file || file.kind !== "world" || (draft?.base && draft.base !== read?.sha256) ? file : withBoxes(file, draft?.ops ?? [])),
     [file, draft, read],
   );
   const lists = useMemo(() => view?.placementLists ?? [], [view]);
@@ -132,6 +136,12 @@ export default function LegacyMap({ archiveId, entry, tabKey }: { archiveId: num
           : [];
   const tabs = edits ? [...viewTabs, { value: "edit" as const, label: "Edit" }] : viewTabs;
   const current = tabs.find((t) => t.value === tab)?.value ?? tabs[0]?.value ?? "map";
+  // The 2D Map view moves the selected place with the 3D view's rules and edit list; it has no stage, so no handles.
+  const floor = useMemo<Floor | undefined>(() => (terrain ? (x, z) => fieldHeight(terrain, x, z) : undefined), [terrain]);
+  const flat = useMove3D({
+    archiveId, entry, tabKey, editable: kind === "world" && current === "map", read: read?.sha256 ?? "", file: file?.kind === "world" ? file : NOTHING,
+    doc: doc?.kind === "world" ? doc : NOTHING, layers, visible, selection, onSelect: setSelection, stage: NO_STAGE, floor, boxes: true,
+  });
   // What the studio says of a file it cannot draw; the game may still draw it.
   const unread: Unread | null = error ?? (read && !doc ? { title: "Nothing can be drawn", message: null } : null);
   // Save all: the edits are saved from the Edit view, which is shown for it.
@@ -181,6 +191,8 @@ export default function LegacyMap({ archiveId, entry, tabKey }: { archiveId: num
         zoneMap={zoneMap}
         onZoneMap={setZoneMap}
         fitKey={doc.kind === "tacticsZones" ? `${fitKey}:${zoneMap ?? "all"}` : fitKey}
+        onMove={doc.kind === "world" && flat.movable ? (dx, dz, snap) => void flat.move({ dx, dy: 0, dz, turn: 0, ...(snap && { snap }) }) : undefined}
+        onKey={doc.kind === "world" ? (e) => (flat.movable || e.ctrlKey || e.metaKey) && flat.key(e) : undefined}
       />
     );
   else if (current === "3d" && doc.kind === "world")
@@ -230,8 +242,24 @@ export default function LegacyMap({ archiveId, entry, tabKey }: { archiveId: num
         </div>
       ))}
       {tabs.length > 1 && (
-        <div className="border-b border-line px-3 py-1">
+        <div className="flex items-center gap-2 border-b border-line px-3 py-1">
           <ViewTabs value={current} options={tabs} onChange={setTab} label="Map views" />
+          {/* The 2D view's moves: the tab's edits, as the 3D view and the Edit view count them. */}
+          {current === "map" && kind === "world" && (
+            <div className="ml-auto flex min-w-0 items-center gap-2">
+              {flat.why && (
+                <span className="min-w-0 max-w-[28rem] truncate text-2xs text-text-2" title={flat.why} role="note">
+                  {flat.why}
+                </span>
+              )}
+              <span className="shrink-0 text-2xs text-text-2" role="status">
+                {flat.edits ? `${formatCount(flat.edits)} edit${flat.edits === 1 ? "" : "s"}, not saved: Save is in the Edit view` : "No edits"}
+              </span>
+              <Button icon={Undo2} disabled={!flat.edits || flat.busy} onClick={flat.undo} title="Takes the last edit back (Ctrl+Z)">
+                Undo
+              </Button>
+            </div>
+          )}
         </div>
       )}
       <div className="flex min-h-0 flex-1">

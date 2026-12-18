@@ -1,0 +1,5 @@
+newmtl red
+map_Kd red.png
+newmtl blue
+Kd 1 1 1
+map_Kd blue.png

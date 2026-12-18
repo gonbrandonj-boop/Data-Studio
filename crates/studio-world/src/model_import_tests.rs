@@ -147,17 +147,48 @@ fn an_objs_groups_become_one_mesh_and_its_notes_are_kept() {
 }
 
 #[test]
-fn an_obj_of_two_pictures_or_a_malformed_line_is_refused() {
+fn an_objs_two_pictures_are_packed_into_one_and_its_uvs_moved_into_their_cells() {
+    let made = obj_model("two.obj", "two").unwrap();
+    assert_eq!((made.vertices, made.triangles), (8, 4));
+    // Cells of 8 + 8 and 16 + 8 by 16: two shelves in 32 x 32. The DDS header's height, then width.
+    let side = |at: usize| u32::from_le_bytes(made.texture[at..at + 4].try_into().unwrap());
+    assert_eq!((side(12), side(16)), (32, 32));
+    assert!(
+        made.notes.iter().any(|n| n.contains("2 pictures")),
+        "{:?}",
+        made.notes
+    );
+    let opened = read(Reader::Static, &made.smod, false, 0).unwrap();
+    let mesh = &opened.model.meshes[0];
+    // Each quad's UVs, by the x of its positions: the red one left, the blue one right.
+    let cell = |left: bool| {
+        let uvs: Vec<[f32; 2]> = (0..mesh.positions.len() / 3)
+            .filter(|&v| (mesh.positions[v * 3] < 1.5) == left)
+            .map(|v| [mesh.uvs[v * 2], mesh.uvs[v * 2 + 1]])
+            .collect();
+        let low = |k: usize| uvs.iter().map(|uv| uv[k]).fold(f32::MAX, f32::min);
+        let high = |k: usize| uvs.iter().map(|uv| uv[k]).fold(f32::MIN, f32::max);
+        [low(0), low(1), high(0), high(1)].map(|x| x * 32.0)
+    };
+    assert_eq!(cell(true), [4.0, 4.0, 12.0, 12.0]);
+    assert_eq!(cell(false), [4.0, 20.0, 20.0, 28.0]);
+}
+
+#[test]
+fn an_obj_with_a_malformed_line_or_a_part_tiled_too_often_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("m.mtl"),
         "newmtl a\nKd 1 0 0\nnewmtl b\nKd 0 1 0\n",
     )
     .unwrap();
-    let obj = b"mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl a\nf 1 2 3\nusemtl b\nf 1 3 2\n";
+    let obj = b"mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 9 0\nvt 0 1\ng floor\nusemtl a\nf 1/1 2/2 3/3\ng wall\nusemtl b\nf 1/1 3/3 2/1\n";
     let why =
         static_model_obj(obj, "two", &mut |p: &str| std::fs::read(dir.path().join(p))).unwrap_err();
-    assert!(why[0].contains("one picture"), "{why:?}");
+    assert!(
+        why[0].contains("floor/a") && why[0].contains("9 times"),
+        "{why:?}"
+    );
     let why = obj_model("malformed.obj", "bad").unwrap_err();
     assert!(why[0].contains("line 3"), "{why:?}");
 }

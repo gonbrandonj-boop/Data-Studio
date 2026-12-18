@@ -38,6 +38,8 @@ export interface DungeonView {
   pieces: DungeonPiece[];
   textures: string[];
   lightmaps: number;
+  /** The lightmap files a save adds, brought with pieces of other dungeons. */
+  newLightmaps: string[];
 }
 
 interface DungeonSaved {

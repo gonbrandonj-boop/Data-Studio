@@ -1,8 +1,8 @@
 //! A sound zone or a named box added after the last of its list, and taken out again. A sound zone names its sounds by
 //! their index in the sound names (a new name goes after the last, so no index moves); nothing names a sound zone by
-//! its row, so one is taken out from anywhere. Label files rename a named box of type 0 by its row (`rules.rs`
-//! `Locked`): a new box only goes after the last, and only the last is taken out, so no other box's row moves. Every
-//! edit is read again by the client's reader; a refused one changes nothing.
+//! its row, so one is taken out from anywhere. Label files rename a named box by its row: a new box only goes after the
+//! last, so no row moves; one taken out from anywhere moves the rows after it, and the label files are re-pointed with
+//! it ([`super::box_labels`]). Every edit is read again by the client's reader; a refused one changes nothing.
 
 use super::{Form, check_name, edited, map, put_u32, refuse, slot, slot_text};
 use crate::error::Result;
@@ -127,8 +127,8 @@ pub fn add_named_box(
     Ok(n)
 }
 
-/// Takes sound zone `row` out (the zones after it move up by one; nothing names a zone by its row) or named box `row`
-/// out (only the last: label files name a box by its row). The sound names stay.
+/// Takes sound zone `row` or named box `row` out; the rows after it move up by one (nothing names a zone by its row;
+/// the label files that name a box by its row are re-pointed by [`super::box_labels::relabel`]). The sound names stay.
 pub fn remove_box(episode8: bool, bytes: &mut Vec<u8>, list: &str, row: usize) -> Result<()> {
     let form = Form::World { episode8 };
     let before = map(form, bytes)?;
@@ -138,14 +138,7 @@ pub fn remove_box(episode8: bool, bytes: &mut Vec<u8>, list: &str, row: usize) -
     let end = match list {
         "soundZones" => (rows.rows.get(row + 1).copied())
             .map_or_else(|| before.list("sounds").map(|l| l.count_at), Ok)?,
-        "areas" if row + 1 == rows.rows.len() => at + AREA_WIDTH,
-        "areas" => {
-            return Err(refuse(format!(
-                "Only the last named box is taken out, so no other box's row moves (label files name a box by its row): \
-                 row {row} is not the last of its {}",
-                rows.rows.len()
-            )));
-        }
+        "areas" => at + AREA_WIDTH,
         _ => return Err(refuse(format!("{} takes no box out here", rows.label))),
     };
     let (count_at, n) = (rows.count_at, rows.rows.len());

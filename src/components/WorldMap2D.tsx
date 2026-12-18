@@ -1,5 +1,7 @@
 // A top-down 2D map of a world: a background image (heights or surface ids) and overlay layers (points, boxes,
-// polygons, circles) in client x/z, with pan, zoom, keyboard control, a coordinate readout and click selection.
+// polygons, circles) in client x/z, with pan, zoom, keyboard control, a coordinate readout and click selection. With
+// `onMove`, a press on the selected shape drags it instead of the view: its outline follows, and the step goes to
+// `onMove` once the button is let go (a lost pointer drops it).
 //
 // Orientation follows the client's minimap: client +x to the right, client +z up (WorldMapImagePoint,
 // Image y = (size - z) / size).
@@ -82,6 +84,13 @@ function inside(pts: [number, number][], x: number, z: number): boolean {
   return hit;
 }
 
+/** `s` moved by (dx, dz). */
+function shiftedShape(s: MapShape, dx: number, dz: number): MapShape {
+  if (s.kind === "rect") return { ...s, minX: s.minX + dx, maxX: s.maxX + dx, minZ: s.minZ + dz, maxZ: s.maxZ + dz };
+  if (s.kind === "poly") return { ...s, points: s.points.map(([x, z]) => [x + dx, z + dz] as [number, number]) };
+  return { ...s, x: s.x + dx, z: s.z + dz };
+}
+
 interface View {
   /** World units per screen pixel. */
   scale: number;
@@ -97,6 +106,8 @@ export const WorldMap2D = memo(function WorldMap2D({
   selected,
   onSelect,
   onHover,
+  onMove,
+  onKey,
   grid,
   fitKey,
   label = "Map",
@@ -109,6 +120,10 @@ export const WorldMap2D = memo(function WorldMap2D({
   selected?: MapSelection | null;
   onSelect?: (s: MapSelection | null, at: { x: number; z: number; shift: boolean }) => void;
   onHover?: (h: MapHover | null) => void;
+  /** The selected shape dragged by (dx, dz) world units; `snap`: Ctrl was held. Without it a press always pans. */
+  onMove?: (dx: number, dz: number, snap: boolean) => void;
+  /** A key, before the view's own: true when it was taken. */
+  onKey?: (e: React.KeyboardEvent<HTMLDivElement>) => boolean;
   /** Grid spacing in world units (0 or absent: none). */
   grid?: number;
   /** The view is fitted to `bounds` when this changes (and on first layout); otherwise pan and zoom are kept. */
@@ -120,8 +135,10 @@ export const WorldMap2D = memo(function WorldMap2D({
   const canvas = useRef<HTMLCanvasElement>(null);
   const [view, setView] = useState<View | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const drag = useRef<{ x: number; y: number; cx: number; cz: number; moved: boolean } | null>(null);
+  const drag = useRef<{ x: number; y: number; cx: number; cz: number; moved: boolean; shape?: boolean } | null>(null);
   const [dragging, setDragging] = useState(false);
+  // The selected shape's step while it is dragged.
+  const [shift, setShift] = useState<{ dx: number; dz: number } | null>(null);
 
   const fit = useCallback(() => {
     if (size.w === 0 || size.h === 0) return;
@@ -321,7 +338,7 @@ export const WorldMap2D = memo(function WorldMap2D({
       // The selection on top, with its label.
       if (selected) {
         const layer = layers.find((l) => l.id === selected.layer && l.visible);
-        const s = layer?.shapes[selected.index];
+        const was = layer?.shapes[selected.index], s = was && shift ? shiftedShape(was, shift.dx, shift.dz) : was;
         if (layer && s) {
           g.strokeStyle = "#ffffff";
           g.fillStyle = "#ffffff";
@@ -362,7 +379,7 @@ export const WorldMap2D = memo(function WorldMap2D({
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [view, size, layers, selected, bounds, imageBounds, bitmap, grid, toScreen, toWorld]);
+  }, [view, size, layers, selected, shift, bounds, imageBounds, bitmap, grid, toScreen, toWorld]);
 
   /** The shape under a screen point: points first (top layer first), then areas, smallest first. */
   const hit = useCallback(
@@ -409,6 +426,18 @@ export const WorldMap2D = memo(function WorldMap2D({
     [layers, view, toScreen, toWorld],
   );
 
+  /** Whether the screen point is on the selected shape (a press there drags it). */
+  const onSelected = (sx: number, sy: number): boolean => {
+    const layer = selected && layers.find((l) => l.id === selected.layer && l.visible), s = layer && selected && layer.shapes[selected.index];
+    if (!view || !layer || !s) return false;
+    if (s.kind === "point" || s.kind === "circle") {
+      const [px, py] = toScreen(s.x, s.z);
+      return Math.hypot(px - sx, py - sy) <= Math.max(6, (layer.pointSize ?? 3) / 2 + 3, s.kind === "circle" ? s.r / view.scale : 0);
+    }
+    const [wx, wz] = toWorld(sx, sy);
+    return inside(s.kind === "rect" ? rotatedCorners(s) : s.points, wx, wz);
+  };
+
   const pending = useRef<{ x: number; y: number } | null>(null);
   const hoverFrame = useRef(0);
   useEffect(() => () => cancelAnimationFrame(hoverFrame.current), []);
@@ -437,14 +466,21 @@ export const WorldMap2D = memo(function WorldMap2D({
       ref={host}
       tabIndex={0}
       role="application"
-      aria-label={`${label}: drag to pan, wheel or + and - to zoom, arrow keys to move, 0 to fit, Escape to clear the selection`}
+      aria-label={`${label}: drag to pan${onMove ? ", drag the selected place to move it" : ""}, wheel or + and - to zoom, arrow keys to move, 0 to fit, Escape to clear the selection`}
       className={`relative h-full min-h-0 w-full overflow-hidden select-none focus-visible:outline-1 focus-visible:outline-gold ${dragging ? "cursor-grabbing" : "cursor-crosshair"}`}
       onWheel={(e) => {
         const r = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
         zoomBy(Math.exp(e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
       }}
       onKeyDown={(e) => {
-        if (!view) return;
+        if (e.key === "Escape" && drag.current?.shape) {
+          // Escape drops a drag of the shape: nothing is written.
+          e.preventDefault();
+          drag.current = null;
+          setDragging(false);
+          return setShift(null);
+        }
+        if (!view || onKey?.(e)) return;
         const step = Math.min(size.w, size.h) * 0.15 * view.scale;
         const moves: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
         const m = moves[e.key];
@@ -468,7 +504,8 @@ export const WorldMap2D = memo(function WorldMap2D({
       onPointerDown={(e) => {
         if (!view || e.button !== 0) return;
         (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
-        drag.current = { x: e.clientX, y: e.clientY, cx: view.cx, cz: view.cz, moved: false };
+        const r = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
+        drag.current = { x: e.clientX, y: e.clientY, cx: view.cx, cz: view.cz, moved: false, shape: !!onMove && onSelected(e.clientX - r.left, e.clientY - r.top) };
       }}
       onPointerMove={(e) => {
         const r = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
@@ -480,7 +517,8 @@ export const WorldMap2D = memo(function WorldMap2D({
             d.moved = true;
             setDragging(true);
           }
-          if (d.moved) setView({ ...view, cx: d.cx - dx * view.scale, cz: d.cz + dy * view.scale });
+          if (d.moved && d.shape) setShift({ dx: dx * view.scale, dz: -dy * view.scale });
+          else if (d.moved) setView({ ...view, cx: d.cx - dx * view.scale, cz: d.cz + dy * view.scale });
         }
         hoverAt(e.clientX - r.left, e.clientY - r.top);
       }}
@@ -488,11 +526,19 @@ export const WorldMap2D = memo(function WorldMap2D({
         const d = drag.current;
         drag.current = null;
         setDragging(false);
+        setShift(null);
+        if (d?.moved && d.shape && view) onMove?.((e.clientX - d.x) * view.scale, -(e.clientY - d.y) * view.scale, e.ctrlKey || e.metaKey);
         if (d && !d.moved && onSelect) {
           const r = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
           const [x, z] = toWorld(e.clientX - r.left, e.clientY - r.top);
           onSelect(hit(e.clientX - r.left, e.clientY - r.top), { x, z, shift: e.shiftKey });
         }
+      }}
+      onLostPointerCapture={() => {
+        // Ended by the button (pointerup ran first) or lost: a drag of the shape writes nothing then.
+        drag.current = null;
+        setDragging(false);
+        setShift(null);
       }}
       onPointerLeave={() => {
         pending.current = null;

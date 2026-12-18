@@ -69,8 +69,8 @@ pub(super) fn append(
     Ok(())
 }
 
-/// Row `row` of `list` taken out: a placement or a sound zone anywhere; a portal, NPC, object or named box only when it
-/// is the last.
+/// Row `row` of `list` taken out: a placement, a sound zone or a named box anywhere (the save re-points the label
+/// files, `map_edit_labels.rs`); a portal, NPC or object only when it is the last.
 pub(super) fn remove(
     episode8: bool,
     bytes: &mut Vec<u8>,

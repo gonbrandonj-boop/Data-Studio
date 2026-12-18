@@ -38,6 +38,8 @@ export function Map2DView({
   zoneMap,
   onZoneMap,
   fitKey,
+  onMove,
+  onKey,
 }: {
   view: MapView;
   doc: MapDoc;
@@ -53,6 +55,10 @@ export function Map2DView({
   zoneMap: number | null;
   onZoneMap: (m: number | null) => void;
   fitKey: string;
+  /** The selected place dragged by (dx, dz) (WorldMap2D `onMove`); without it the map only selects. */
+  onMove?: (dx: number, dz: number, snap: boolean) => void;
+  /** A key before the map's own (the selected place's steps): true when it was taken. */
+  onKey?: (e: React.KeyboardEvent<HTMLDivElement>) => boolean;
 }) {
   const bounds = useMemo(() => mapBounds(view, layers), [view, layers]);
   const image = useMemo(() => (terrain && background !== "none" ? terrainImage(terrain, background) : null), [terrain, background]);
@@ -243,6 +249,8 @@ export function Map2DView({
               selected={selected}
               onSelect={select}
               onHover={hover}
+              onMove={onMove}
+              onKey={onKey}
               grid={isField ? 1024 : 0}
               fitKey={fitKey}
               label={doc.kind === "tacticsZones" ? "Tactics zones" : "Map"}
@@ -251,7 +259,7 @@ export function Map2DView({
             <div className="flex h-full items-center justify-center text-sm text-text-2">Nothing is placed on this map.</div>
           )}
         </div>
-        <Readout register={register} layers={layers} terrain={terrain} isField={isField} />
+        <Readout register={register} layers={layers} terrain={terrain} isField={isField} moves={!!onMove} />
       </div>
     </div>
   );
@@ -280,11 +288,13 @@ function Readout({
   layers,
   terrain,
   isField,
+  moves,
 }: {
   register: (fn: (h: MapHover | null) => void) => void;
   layers: LayerDef[];
   terrain: TerrainData | null;
   isField: boolean;
+  moves: boolean;
 }) {
   const [h, setH] = useState<MapHover | null>(null);
   useEffect(() => {
@@ -295,7 +305,7 @@ function Readout({
   const sample = h && terrain ? sampleAt(terrain, h.x, h.z) : null;
   const layer = h?.hit ? layers.find((l) => l.id === h.hit!.layer) : undefined;
   const label = layer && h?.hit ? layer.shapes[h.hit.index]?.label : undefined;
-  const help = ["Double-click or 0 fits the map.", "Click an object to select it.", ...(isField ? ["Shift+click the ground for a height sample."] : []), "Client x right, z up."];
+  const help = ["Double-click or 0 fits the map.", "Click an object to select it.", ...(moves ? ["Drag the selected place, or press the arrows, to move it."] : []), ...(isField ? ["Shift+click the ground for a height sample."] : []), "Client x right, z up."];
   return (
     <div className="flex h-7 shrink-0 items-center gap-4 border-t border-line bg-bg-1 px-3 font-mono text-2xs text-text-2 tabular">
       {h ? (

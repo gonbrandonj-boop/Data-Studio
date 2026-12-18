@@ -1,6 +1,6 @@
 // New sound zones and named boxes of the client's map (servermap/library/added.ts, world_write/added_boxes.rs): drawn on
 // the ground by the tool row or made by a command, one edit each, drawn over the page's document as the backend writes
-// them, and taken out again: a sound zone from anywhere, a named box only the last (label files name a box by its row).
+// them, and taken out again: a sound zone or a named box from anywhere (the save re-points the label files that name a box by its row).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -59,22 +59,25 @@ test("a new sound zone is drawn with its sounds, a new name after the last, and 
   assert.equal(withMoves(out, [add]).soundZones.length, 3);
 });
 
-test("a new named box is drawn after the last, and only the last is taken out", () => {
+test("a new named box is drawn after the last, and any one is taken out", () => {
   const d = doc(), add = boxAdded("areas", BOX, 0, ["Harbour"]) as MapOp;
   const out = withMoves(d, [add]);
   assert.deepEqual(out.namedBoxes[2], { minimum: v(10, -50, 20), maximum: v(30, 200, 40), angle: 0, name: "Harbour", type: 0 });
   assert.equal(withMoves(d, [add, { op: "removeRow", list: "areas", row: 2 }]).namedBoxes.length, 2);
-  assert.equal(withMoves(d, [{ op: "removeRow", list: "areas", row: 0 }]), d, "the backend refuses a box before the last");
+  assert.deepEqual(withMoves(d, [{ op: "removeRow", list: "areas", row: 0 }]).namedBoxes, d.namedBoxes.slice(1), "the rows after it move up");
+  assert.equal(withMoves(d, [{ op: "removeRow", list: "areas", row: 9 }]), d, "no such row");
 });
 
-test("Delete takes sound zones from anywhere and named boxes only from the end, as one step", () => {
+test("Delete takes sound zones and named boxes from anywhere, as one step", () => {
   const d = doc();
   const zones = removedMany(d, "abc", [{ layer: "soundZones", row: 0 }])(NO_DRAFT);
   assert.deepEqual(zones.ops, [{ op: "removeRow", list: "soundZones", row: 0 }]);
   assert.equal(zones.base, "abc");
   const last = removedMany(d, "abc", [{ layer: "boxes", row: 1 }])(NO_DRAFT);
   assert.deepEqual(last.ops, [{ op: "removeRow", list: "areas", row: 1 }]);
-  assert.throws(() => removedMany(d, "abc", [{ layer: "labels", row: 0 }]), /last named boxes.*label files/);
+  const both = removedMany(d, "abc", [{ layer: "labels", row: 0 }, { layer: "boxes", row: 1 }])(NO_DRAFT);
+  assert.deepEqual(both.ops, [{ op: "removeRow", list: "areas", row: 1 }, { op: "removeRow", list: "areas", row: 0 }], "the last first, so each row names its box");
+  assert.deepEqual(both.joined, [1]);
 });
 
 function ctx(more: Partial<Ctx> = {}): Ctx {

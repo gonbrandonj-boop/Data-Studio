@@ -7,6 +7,7 @@ pub mod extract_words;
 pub mod game_view;
 pub mod grades;
 pub mod legacy_art;
+pub mod legacy_art_textures;
 pub mod legacy_build;
 pub mod legacy_db;
 pub mod legacy_edit;

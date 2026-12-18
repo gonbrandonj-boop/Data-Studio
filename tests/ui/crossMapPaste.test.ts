@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checked, groupOf, idsOf, npcKey, type CrossBody, type There } from "../../src/features/servermap/tools/crossMap.ts";
-import { ladderAdded, ladderHalves, ladderUnpaired, objectsMoved } from "../../src/features/servermap/tools/ladders.ts";
+import { checked, groupOf, idsOf, npcKey, textureKey, type CrossBody, type There } from "../../src/features/servermap/tools/crossMap.ts";
+import { ladderAdded, ladderHalves, laddersOutOfPair, ladderUnpaired, objectFollows, objectsMoved, objectsShifted } from "../../src/features/servermap/tools/ladders.ts";
+import { withHalves } from "../../src/features/servermap/tools/picked.ts";
 import { withGesture, withoutGesture, next, recorded, stepped, type Log } from "../../src/features/servermap/tools/gestureLog.ts";
 import type { Pair } from "../../src/features/servermap/halves.ts";
 import type { ServerMapView } from "../../src/lib/api.ts";
@@ -107,4 +108,50 @@ test("a ladder's object moved by a set is drawn where it went", async () => {
   const { withMoves } = await import("../../src/features/legacy/move3d.ts");
   const moved = withMoves(doc([object(10, 1, 10)]), [{ op: "set", list: "objects", row: 0, column: "x", value: "25", also: [{ column: "y", value: "4" }] }]);
   assert.deepEqual(moved.objects[0]!.placement.position, { x: 25, y: 4, z: 10 });
+});
+
+test("a model or effect whose textures this client lacks is refused with its name, and takes its other half", () => {
+  const b = body({
+    server: [{ list: "ladders", fields: { x: "10", z: "5" }, nested: null, group: "ladders:0" }],
+    client: [
+      { layer: "objects", list: -1, name: "Ladder.SMOD", values: { x: "10", z: "5" }, group: "ladders:0" },
+      { layer: "place", list: 0, name: "House.SMOD", values: { x: "5", z: "5" }, group: "h" },
+      { layer: "effects", list: -1, name: "1", values: { x: "5", z: "5" }, group: "e" },
+      { layer: "effects", list: -1, name: "2", values: { x: "5", z: "5" }, group: "f" },
+    ],
+  });
+  assert.equal(textureKey(b.client[0]!), "objects:ladder.smod");
+  assert.equal(textureKey(b.client[1]!), "place0:house.smod");
+  assert.equal(textureKey(b.client[2]!), "effect:1");
+  const textures = new Map([["objects:ladder.smod", [String.raw`Entity\Texture\rope.dds`]], ["place0:house.smod", []], ["effect:1", [String.raw`Effect\DDS\fire.dds`]]]);
+  const { keep, refused } = checked(b, there({ textures }));
+  assert.deepEqual(keep.client.map((r) => r.name), ["House.SMOD", "2"], "an effect not told of is not checked");
+  assert.equal(keep.server.length, 0, "the ladder goes with its object");
+  assert.ok(refused.some((w) => /object Ladder\.SMOD: this client has no texture Entity\\Texture\\rope\.dds/.test(w)), refused.join("|"));
+  assert.ok(refused.some((w) => /effect 1: this client has no texture Effect\\DDS\\fire\.dds/.test(w)), refused.join("|"));
+});
+
+test("ladders pair only while both lists have as many rows", () => {
+  const v = view([mark(0, 0, 0)]), d = doc([object(0, 0, 0), object(1, 1, 1)]);
+  assert.match(laddersOutOfPair(v, d) ?? "", /1 ladders and the client's 2 objects/);
+  assert.deepEqual(ladderHalves([{ half: "client", layer: "objects", row: 0 }], v, d), [{ half: "client", layer: "objects", row: 0 }]);
+  const full = { ...v, npcs: [], portals: [] } as unknown as ServerMapView, wd = { ...d, portals: [], npcs: [] } as unknown as WorldDoc;
+  assert.deepEqual(withHalves([{ half: "server", list: "ladders", row: 0 }], full, wd), [{ half: "server", list: "ladders", row: 0 }]);
+  assert.equal(withHalves([{ half: "server", list: "ladders", row: 0 }], full, { ...wd, objects: [object(0, 0, 0)] } as unknown as WorldDoc).length, 2);
+});
+
+test("a ladder dragged, stepped or put on the ground alone takes its object by the same step", () => {
+  const v = view([mark(10, 1, 10)]), d = doc([object(10.5, 1, 9.5)]);
+  const drag = { row: ["ladders", 0], edits: [{ path: ["x"], text: "13" }, { path: ["y"], text: "3" }, { path: ["z"], text: "8" }] };
+  assert.deepEqual(objectFollows(v, d, 0, drag), { op: "set", list: "objects", row: 0, column: "x", value: "13.5", also: [{ column: "y", value: "3" }, { column: "z", value: "7.5" }] });
+  // End: only the height.
+  assert.deepEqual(objectFollows(v, d, 0, { row: ["ladders", 0], edits: [{ path: ["y"], text: "0" }] })?.also, [{ column: "y", value: "0" }, { column: "z", value: "9.5" }]);
+  assert.equal(objectFollows(v, d, 0, { row: ["ladders", 0], edits: [{ path: ["x"], text: "10" }] }), null, "nothing moves");
+  assert.equal(objectFollows(v, doc([]), 0, drag), null, "no object of its row");
+});
+
+test("an object whose ladder does not pair moves alone, its height with the floor", () => {
+  const floor = { field: true, floor: (x: number) => (x >= 20 ? 4 : 1) };
+  assert.deepEqual(objectsShifted(doc([object(10, 1, 10)]), [0], 15, -2, floor), [{ op: "set", list: "objects", row: 0, column: "x", value: "25", also: [{ column: "y", value: "4" }, { column: "z", value: "8" }] }]);
+  assert.deepEqual(objectsShifted(doc([object(10, 1, 10)]), [0], 0, 0, floor), []);
 });

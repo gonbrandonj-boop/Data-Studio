@@ -31,9 +31,10 @@ fn a_quad_is_two_triangles_in_the_clients_space_with_its_picture() {
     assert_eq!(made.parts.len(), 1);
     let part = &made.parts[0];
     assert_eq!(part.name, "quad/stone");
-    assert_eq!(part.picture, "stone.png");
+    assert_eq!(part.picture, "stone.png times the colour 0.8 0.8 0.8");
     assert_eq!((part.image.width, part.image.height), (4, 4));
-    assert_eq!(&part.image.rgba[..4], &[200, 100, 7, 255]);
+    // The picture's [200, 100, 7] times the .mtl's Kd 0.8.
+    assert_eq!(&part.image.rgba[..4], &[160, 80, 6, 255]);
     let mesh = &part.mesh;
     assert_eq!(mesh.positions.len(), 12);
     // Fanned from corner 0, each triangle turned back for the client's winding.

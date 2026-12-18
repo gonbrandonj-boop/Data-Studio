@@ -1,6 +1,7 @@
 // A copy pasted on another map: the rows of both halves as a stamp keeps them (stampRows.ts), each with the group of
 // the thing it is a half of (a portal, NPC or ladder and its other half), and the checks of every row against the map
-// it goes to: the files its client has, the maps, monsters and NPCs that are there, and the map's size. A row refused
+// it goes to: the files its client has (with the textures a model or effect draws with), the maps, monsters and NPCs
+// that are there, and the map's size. A row refused
 // takes its other half with it. Pure: the reading is useMapTools' and stampRead.ts.
 
 import type { Pair } from "../halves.ts";
@@ -38,7 +39,14 @@ export interface There {
   files: Readonly<Record<string, ReadonlySet<string> | null>>;
   /** How many effect sequences its effect file has. */
   sequences: number | null;
+  /** The texture files its client lacks for a model (`textureKey`) or an effect sequence (`effect:<n>`); a key not
+   *  there is not checked. */
+  textures?: ReadonlyMap<string, readonly string[]>;
 }
+
+/** The key of a client row's model or effect in `There.textures`. */
+export const textureKey = (r: Pick<ClientRow, "layer" | "list" | "name">): string =>
+  r.layer === "effects" ? `effect:${Number(r.name)}` : `${r.layer === "place" ? `place${r.list}` : r.layer}:${r.name.toLowerCase()}`;
 
 export const npcKey = (type: number, id: number) => ((type & 0xff) << 16) | (id & 0xffff);
 
@@ -90,6 +98,8 @@ export function clientWhy(r: ClientRow, there: There): string | null {
   const list = r.layer === "place" ? `place${r.list}` : r.layer, files = there.files[list];
   if (files && !files.has(r.name.toLowerCase())) return `this client has no ${r.layer === "sounds" ? "sound" : "model"} ${r.name}`;
   if (r.layer === "effects" && there.sequences !== null && !(numberOf(r.name) < there.sequences)) return `this map's effect file has no sequence ${r.name} (it has ${there.sequences})`;
+  const lacking = there.textures?.get(textureKey(r));
+  if (lacking?.length) return `this client has no ${lacking.length === 1 ? "texture" : "textures"} ${lacking.join(", ")} that it draws with`;
   if (r.layer === "portals" && there.maps && !there.maps.has(numberOf(r.values.map))) return `it leads to map ${r.values.map ?? "?"}, which this client and its server do not have`;
   if (r.layer === "npcs" && there.npcs && !there.npcs.has(npcKey(numberOf(r.values.type), numberOf(r.values.id)))) return `NPC ${r.values.type ?? "?"}/${r.values.id ?? "?"} is not in this game's NPC list`;
   return null;

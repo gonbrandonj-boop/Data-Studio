@@ -2,7 +2,7 @@
 //! client's space ([`super::glb`]'s conversion: Z turned over, triangles turned back, the picture's top row first).
 //!
 //! Read: `v`, `vt`, `vn`, `f` (polygons fanned into triangles, negative indices from the end), `g`/`o` (a part each),
-//! `usemtl`/`mtllib` with `Kd` and `map_Kd`. Every other statement is passed over. A statement that is malformed is
+//! `usemtl`/`mtllib` with `Kd` and `map_Kd` (`Kd` tints the picture). Every other statement is passed over. A statement that is malformed is
 //! refused with its line number. Every count is bounded before it is kept.
 
 use std::collections::HashMap;
@@ -353,6 +353,21 @@ fn colour_image(c: [f32; 3]) -> EmbeddedImage {
     }
 }
 
+/// `image` with every pixel's red, green and blue times `c`.
+fn tinted(image: &EmbeddedImage, c: [f32; 3]) -> EmbeddedImage {
+    let mut rgba = image.rgba.clone();
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        for (channel, times) in pixel.iter_mut().zip(c) {
+            *channel = (f32::from(*channel) * times).round() as u8;
+        }
+    }
+    EmbeddedImage {
+        width: image.width,
+        height: image.height,
+        rgba,
+    }
+}
+
 /// The part in the client's space: Z turned over, triangles turned back, `vt`'s bottom row last; missing normals from
 /// the faces around each vertex.
 fn to_mesh(mut p: RawPart) -> PreviewMesh {
@@ -454,7 +469,7 @@ pub fn decode(bytes: &[u8], open: &mut Open) -> Result<ObjModel> {
         }
         let mtl = mtl.unwrap_or_default();
         let (picture, image) = match (&mtl.map, mtl.colour) {
-            (Some(map), _) => {
+            (Some(map), colour) => {
                 let path = beside(map).map_err(FormatError::invalid)?;
                 let image = match pictures.get(&path) {
                     Some(known) => known.clone(),
@@ -467,7 +482,14 @@ pub fn decode(bytes: &[u8], open: &mut Open) -> Result<ObjModel> {
                         image
                     }
                 };
-                (path, image)
+                // `Kd` tints `map_Kd`, as the format says.
+                match colour.filter(|c| *c != [1.0; 3]) {
+                    Some(c) => (
+                        format!("{path} times the colour {} {} {}", c[0], c[1], c[2]),
+                        Arc::new(tinted(&image, c)),
+                    ),
+                    None => (path, image),
+                }
             }
             (None, Some(c)) => (
                 format!("the colour {} {} {}", c[0], c[1], c[2]),

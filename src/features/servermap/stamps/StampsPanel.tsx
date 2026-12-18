@@ -227,8 +227,8 @@ export default function StampsPanel(p: StampsPanelProps) {
       <div className="flex flex-col gap-1" role="group" aria-label="Import a model">
         <h3 className="font-medium text-text-0">A model onto the map</h3>
         <p className="text-2xs text-text-2">
-          A .glb of one mesh with one picture, or an .obj with its .mtl and picture beside it (its groups become one mesh of one picture), read by the
-          studio's importer and checked against the game's limits. It becomes a .smod and a .dds in the client's change list, ready to put down.
+          A .glb, or an .obj with its .mtl and pictures beside it: its parts become one mesh and their pictures one, packed side by side (a picture
+          tiled up to 4 times each way is repeated into it). Read by the studio's importer and checked against the game's limits. It becomes a .smod and a .dds in the client's change list, ready to put down.
         </p>
         <div className="flex flex-wrap items-center gap-1">
           <select value={list} onChange={(x) => setList(Number(x.target.value))} aria-label="The placement list" className="h-7 rounded-sm border border-line-strong bg-bg-2 px-1 text-text-0">

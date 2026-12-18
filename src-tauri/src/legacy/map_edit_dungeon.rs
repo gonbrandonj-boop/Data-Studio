@@ -2,23 +2,33 @@
 //! [`dungeon_write`]). As the `.wld` side ([`super::map_edit`]), the tab keeps its edits as a list (Undo drops the
 //! last), and each call reads the file again ([`bytes_now`]: its change list's copy when it has one), checks it is
 //! still the file the edits began on, and applies them; what the client's reader would refuse is refused. Saved to the
-//! change list as one Replace that Undo takes back; never in place.
+//! change list as one change that Undo takes back whole (the `.DG`, and each lightmap a piece of another dungeon brought
+//! along); never in place.
+//!
+//! Lightmaps: the client reads lightmap `n` of `<folder>\<name>.DG` from `<folder>\<name>\<name>_L<n>.dds` (every real
+//! dungeon's set is so), and a mesh names its lightmap by number. A piece of another dungeon brings each of its
+//! lightmaps as one more of this dungeon's (its count grows by one), the file copied under the next number; one whose
+//! file is not in the client, or whose new name a file has already, is not brought, and the words say so.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use serde::{Deserialize, Serialize};
 use studio_formats::crypto::sha256;
+use studio_formats::file_name::decode_ansi;
 use studio_formats::legacy::dungeon_write::{Doc, Piece, Source};
+use studio_formats::legacy::looks::in_client;
 use studio_formats::legacy::{Reader, reader_of};
 use tauri::AppHandle;
 
-use super::changes::{ClientChanges, client_seen, refuse};
+use super::changes::{self, ClientChanges, client_seen, refuse};
+use super::glb_replace::{Made, stage};
 use super::map_edit::{Saving, bad};
 use super::route::bytes_now;
+use super::row_files::{entry_now, list_now};
 use super::tables::{Part, stage_files};
 use crate::error::{CommandError, CommandResult};
-use crate::state::AppState;
+use crate::state::{AppState, OpenArchive};
 
 /// One edit of a piece, as the tab keeps it. Pieces are named as the dungeon holds them after the edits before.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -70,6 +80,21 @@ pub struct DungeonView {
     pub pieces: Vec<Piece>,
     pub textures: Vec<String>,
     pub lightmaps: i32,
+    /// The lightmap files a save adds, brought with pieces of other dungeons.
+    pub new_lightmaps: Vec<String>,
+}
+
+/// A lightmap of another dungeon brought into this one's set: the client's entry `from`, copied as `path`.
+struct Brought {
+    from: usize,
+    path: String,
+}
+
+/// The lightmaps brought so far, each once: by the other dungeon's entry and its number, this dungeon's number.
+#[derive(Default)]
+struct Lightmaps {
+    by: HashMap<(usize, i32), i32>,
+    brought: Vec<Brought>,
 }
 
 struct Edited {
@@ -79,6 +104,71 @@ struct Edited {
     bytes: Vec<u8>,
     doc: Doc,
     notes: Vec<String>,
+    brought: Vec<Brought>,
+}
+
+/// Where the client reads lightmap `n` of the dungeon `title`: `<folder>\<name>\<name>_L<n>.dds`, in the client.
+fn lightmap_path(title: &str, n: i32) -> String {
+    let path = in_client(title);
+    let (folder, file) = path.rsplit_once('\\').unwrap_or(("", path));
+    let name = file.rsplit_once('.').map_or(file, |(name, _)| name);
+    let at = if folder.is_empty() {
+        String::new()
+    } else {
+        format!("{folder}\\")
+    };
+    format!("{at}{name}\\{name}_L{n}.dds")
+}
+
+/// The entry the client reads `path` from now, and whether the change list adds a file of that name.
+fn found(state: &AppState, id: u64, path: &str) -> CommandResult<(Option<usize>, bool)> {
+    let archive = state.archive(id)?;
+    let entry = entry_now(state, &archive, path);
+    let list = changes::work_of(state, &archive).and_then(|w| list_now(&archive, &w));
+    let added = list.is_ok_and(|l| {
+        changes::added(&l.changes).any(|p| in_client(&decode_ansi(p)).eq_ignore_ascii_case(path))
+    });
+    Ok((entry, added))
+}
+
+/// The lightmaps of piece `source` of the dungeon `from` (entry `entry`) brought into `doc` (the dungeon `title`):
+/// their numbers there by theirs, and words for those that are not brought.
+fn bring(
+    state: &AppState,
+    id: u64,
+    (title, doc): (&str, &mut Doc),
+    (entry, from_title, from): (usize, &str, &Doc),
+    source: Source,
+    lightmaps: &mut Lightmaps,
+) -> CommandResult<(HashMap<i32, i32>, Vec<String>)> {
+    let (mut map, mut words) = (HashMap::new(), Vec::new());
+    for k in from.piece_lightmaps(source).map_err(bad)? {
+        if let Some(&n) = lightmaps.by.get(&(entry, k)) {
+            map.insert(k, n);
+            continue;
+        }
+        let theirs = lightmap_path(from_title, k);
+        let Some(file) = found(state, id, &theirs)?.0 else {
+            words.push(format!("its lightmap {theirs} is not in the client"));
+            continue;
+        };
+        let n = doc.lightmap_count().max(0);
+        let ours = lightmap_path(title, n);
+        if found(state, id, &ours)? != (None, false) {
+            words.push(format!(
+                "its lightmap's new name {ours} is a file of the client or the change list already"
+            ));
+            continue;
+        }
+        let n = doc.add_lightmap().map_err(bad)?;
+        lightmaps.by.insert((entry, k), n);
+        lightmaps.brought.push(Brought {
+            from: file,
+            path: ours,
+        });
+        map.insert(k, n);
+    }
+    Ok((map, words))
 }
 
 /// The file at entry `entry` of client `id` as a dungeon, refused when it is not one or not the file `name`.
@@ -111,11 +201,14 @@ fn dungeon_at(
     Ok((title.clone(), bytes_now(state, id, entry)?))
 }
 
+/// The other dungeons read so far, by entry and the name each edit gave: their title and their file.
+type Others = HashMap<(usize, Option<String>), (String, Doc)>;
+
 fn apply(
     state: &AppState,
     id: u64,
-    doc: &mut Doc,
-    others: &mut HashMap<(usize, Option<String>), Doc>,
+    (title, doc): (&str, &mut Doc),
+    (others, lightmaps): (&mut Others, &mut Lightmaps),
     op: &DungeonOp,
 ) -> CommandResult<String> {
     match *op {
@@ -134,18 +227,28 @@ fn apply(
             quarters,
             solid,
         } => {
-            let other = match from {
-                // Kept by entry and name, so each edit's name is checked once.
-                Some(entry) => Some(&*match others.entry((entry, from_name.clone())) {
-                    Entry::Occupied(o) => o.into_mut(),
-                    Entry::Vacant(v) => {
-                        let (_, bytes) = dungeon_at(state, id, entry, from_name.as_deref())?;
-                        v.insert(Doc::parse(&bytes).map_err(bad)?)
-                    }
-                }),
-                None => None,
+            let Some(entry) = from else {
+                return doc
+                    .place_piece(None, source, at, (quarters, solid), &HashMap::new())
+                    .map_err(bad);
             };
-            doc.place_piece(other, source, at, quarters, solid)
+            // Kept by entry and name, so each edit's name is checked once.
+            let (from_title, other) = &*match others.entry((entry, from_name.clone())) {
+                Entry::Occupied(o) => o.into_mut(),
+                Entry::Vacant(v) => {
+                    let (t, bytes) = dungeon_at(state, id, entry, from_name.as_deref())?;
+                    v.insert((t, Doc::parse(&bytes).map_err(bad)?))
+                }
+            };
+            let from = (entry, from_title.as_str(), other);
+            let (map, unlit) = bring(state, id, (title, doc), from, source, lightmaps)?;
+            let mut words = doc
+                .place_piece(Some(other), source, at, (quarters, solid), &map)
+                .map_err(bad)?;
+            if !unlit.is_empty() {
+                words.push_str(&format!(" Not brought: {}.", unlit.join("; ")));
+            }
+            return Ok(words);
         }
     }
     .map_err(bad)
@@ -174,10 +277,11 @@ fn edit(
         ));
     }
     let mut doc = Doc::parse(&bytes).map_err(bad)?;
-    let mut others = HashMap::new();
+    let (mut others, mut lightmaps) = (HashMap::new(), Lightmaps::default());
     let mut notes = Vec::new();
     for (n, op) in ops.iter().enumerate() {
-        let words = apply(state, id, &mut doc, &mut others, op).map_err(|e| CommandError {
+        let kept = (&mut others, &mut lightmaps);
+        let words = apply(state, id, (&title, &mut doc), kept, op).map_err(|e| CommandError {
             message: format!("Edit {} was refused: {}", n + 1, e.message),
             ..e
         })?;
@@ -195,6 +299,7 @@ fn edit(
         bytes: edited,
         doc,
         notes,
+        brought: lightmaps.brought,
     })
 }
 
@@ -216,6 +321,7 @@ pub(crate) fn edit_view(
         pieces: e.doc.pieces(),
         textures: e.doc.texture_names(),
         lightmaps: e.doc.lightmap_count(),
+        new_lightmaps: e.brought.into_iter().map(|b| b.path).collect(),
     })
 }
 
@@ -252,12 +358,17 @@ pub(crate) fn save(
             format!("{name} is not at its place in the folder's list any more: nothing was saved."),
         ));
     }
-    let part = Part {
-        entry,
-        was: e.was,
-        bytes: e.bytes,
+    let changes = match e.brought.is_empty() {
+        true => {
+            let part = Part {
+                entry,
+                was: e.was,
+                bytes: e.bytes,
+            };
+            stage_files(state, id, vec![part])?
+        }
+        false => Some(stage_with_lightmaps(state, &listed, id, (entry, &e))?),
     };
-    let changes = stage_files(state, id, vec![part])?;
     drop(listed);
     Ok(DungeonSaved {
         message: format!(
@@ -266,6 +377,37 @@ pub(crate) fn save(
         ),
         changes,
     })
+}
+
+/// The `.DG` (entry `entry`) and the lightmaps `e` brought, staged as one change while the list is held; refused, with
+/// nothing staged, when the `.DG` is not the file the edits began on any more.
+fn stage_with_lightmaps(
+    state: &AppState,
+    archive: &OpenArchive,
+    id: u64,
+    (entry, e): (usize, &Edited),
+) -> CommandResult<ClientChanges> {
+    let work = changes::work_of(state, archive)?;
+    let _held = changes::hold(&work)?;
+    if sha256(&bytes_now(state, id, entry)?) != e.was {
+        return Err(refuse(format!(
+            "{} is not the file it was read from any more: nothing was staged.",
+            e.title
+        )));
+    }
+    let mut files = vec![Made {
+        path: in_client(&e.title).to_owned(),
+        entry: Some(entry),
+        bytes: e.bytes.clone(),
+    }];
+    for b in &e.brought {
+        files.push(Made {
+            path: b.path.clone(),
+            entry: None,
+            bytes: bytes_now(state, id, b.from)?,
+        });
+    }
+    stage(&work, archive, id, &files)
 }
 
 /// The dungeon `entry` of the open client `archive_id` with the builder's edits `ops`.

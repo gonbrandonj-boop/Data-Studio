@@ -11,7 +11,7 @@ import { kindFiles } from "../library/kindFiles";
 import { clientRow, notStamped } from "../stamps/clientValues";
 import { serverRows } from "../stamps/stampRead";
 import { relative, type Floor, type Spot } from "../stamps/stampRows";
-import { groupOf, idsOf, type CrossBody, type There } from "./crossMap";
+import { groupOf, idsOf, textureKey, type CrossBody, type There } from "./crossMap";
 import type { Picked } from "./picked";
 import { keysNamed } from "./rowsApi";
 
@@ -57,11 +57,18 @@ export async function thereOf(tableId: number, view: ServerMapView, archiveId: n
     return new Set(keys.filter((_, i) => known[i]));
   };
   const hasPortals = body.server.some((r) => r.list === "portals") || body.client.some((r) => r.layer === "portals");
-  const [maps, monsters, npcs, sequences, ...files] = await Promise.all([
+  // The models and effect sequences pasted, once each, for the textures they draw with.
+  const drawn = [...new Map(body.client.filter((r) => r.layer === "place" || r.layer === "objects" || r.layer === "effects").map((r) => [textureKey(r), r])).values()];
+  const models = drawn.filter((r) => r.layer !== "effects"), effects = drawn.filter((r) => r.layer === "effects" && Number.isInteger(Number(r.name)) && Number(r.name) >= 0);
+  const askTextures = (models.length || effects.length) && archiveId !== null && entry !== null
+    ? libraryApi.missingTextures(archiveId, entry, models.map((r) => ({ list: r.layer === "place" ? `place${r.list}` : r.layer, name: r.name })), effects.map((r) => Number(r.name)))
+    : null;
+  const [maps, monsters, npcs, sequences, textures, ...files] = await Promise.all([
     hasPortals ? quiet("the maps portals lead to", archiveId === null ? null : mapsApi.list(archiveId)) : null,
     named("monster", ids.monsters),
     named("npc", ids.npcs),
     body.client.some((r) => r.layer === "effects") ? quiet("the effect sequences", archiveId === null || entry === null ? null : libraryApi.sequences(archiveId, entry)) : null,
+    models.length || effects.length ? quiet("the textures of the models and effects", askTextures) : null,
     ...lists.map((list) => {
       const kind = KINDS.find((k) => k.list === list);
       return quiet(`the client's ${kind?.label.toLowerCase() ?? list}`, archiveId === null || !kind ? null : kindFiles(archiveId, kind));
@@ -74,6 +81,10 @@ export async function thereOf(tableId: number, view: ServerMapView, archiveId: n
     npcs,
     files: Object.fromEntries(lists.map((list, i) => [list, lower(files[i] ?? null)])),
     sequences: sequences && !sequences.problem ? sequences.names.length : null,
+    textures: new Map([
+      ...models.flatMap((r, i) => (textures?.models[i] ? [[textureKey(r), textures.models[i]!] as const] : [])),
+      ...effects.flatMap((r, i) => (textures?.effects[i] ? [[textureKey(r), textures.effects[i]!] as const] : [])),
+    ]),
   };
   return { there, unknown };
 }

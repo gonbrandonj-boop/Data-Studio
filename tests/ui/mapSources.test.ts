@@ -46,7 +46,7 @@ test("a client's .svmap and the .wld page open map n's editor by the backend's c
 test("the server map's page draws the client's places, and keeps their moves in its own tab", () => {
   const page = read("src/features/servermap/MapPage.tsx");
   assert.match(page, /useClientPlaces\(\{ tableId, archiveId, number, ground, handle, ready: !!map && !refused, floor: map\?\.floor \}\)/);
-  assert.match(page, /cp\.pick\(x, down\.current, !serverUnder\(x\)\)/, "client boxes only where no server shape is under the pointer");
+  assert.match(page, /const server = serverUnder\(x\);\s+if \(x\.detail <= 1 && cp\.pick\(x, down\.current, !server\)\)/, "client boxes only where no server shape is under the pointer");
   assert.match(page, /onPointerDownCapture=\{\(x\) => \(cp\.mv\.pointer\.onPointerDownCapture\(x\), x\.isPropagationStopped\(\) \|\| t\.onPointerDownCapture\(x\)\)\}/, "the .wld page's handles first, then the tool row's");
   assert.match(page, /name="Client's places"/, "switched on and off");
   assert.match(page, /cp\.switches\.map\(/, "a switch per kind");

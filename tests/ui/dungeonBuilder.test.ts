@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { deleteOp, moveOp, NO_DUNGEON_DRAFT, piecesLike, placeOp, selectedAfter, snap, turnOp, undoDungeon, withDungeonOp } from "../../src/features/servermap/dungeon/dungeon.ts";
+import { deleteOp, dungeonDraftKey, keepDungeonDraft, moveOp, NO_DUNGEON_DRAFT, piecesLike, placeOp, readDungeonDraft, selectedAfter, snap, turnOp, undoDungeon, withDungeonOp } from "../../src/features/servermap/dungeon/dungeon.ts";
 import type { DungeonPiece } from "../../src/lib/legacy/dungeonApi.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -58,7 +58,37 @@ test("the panel is wired: dungeon maps only, edits through legacy_dungeon_edit, 
   const panel = read("src/features/servermap/dungeon/DungeonPanel.tsx");
   assert.match(panel, /keepChanges\(/);
   assert.match(panel, /undoDungeon\(draft\)/);
+  // Kept by the client and the .DG until Save or Discard, not dropped with the tab.
+  assert.match(panel, /dungeonDraftKey\(clientPath, /);
+  assert.match(panel, /keep\(NO_DUNGEON_DRAFT\)/);
+  assert.doesNotMatch(panel, /setPending\(/);
   const lib = read("src-tauri/src/lib.rs");
   assert.match(lib, /legacy::map_edit_dungeon::legacy_dungeon_edit,/);
   assert.match(lib, /legacy::map_edit_dungeon::legacy_dungeon_save,/);
+});
+
+/** A storage held in a map, as the browser's would. */
+function memory(): Storage & { map: Map<string, string> } {
+  const map = new Map<string, string>();
+  return { map, length: 0, clear: () => map.clear(), key: () => null, getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v), removeItem: (k) => void map.delete(k) };
+}
+
+test("a dungeon's edits are kept by its client and .DG, read back, and forgotten once none is left", () => {
+  const key = dungeonDraftKey("C:\\Game\\data.sah", "World\\Dungeon\\A.dg");
+  assert.equal(key, dungeonDraftKey("c:\\game\\DATA.SAH", "world\\dungeon\\a.DG"));
+  assert.ok(key.startsWith("map-client:"));
+  const store = memory();
+  const d = withDungeonOp(NO_DUNGEON_DRAFT, here, turnOp(piece(1, 0, [0, 0, 0]), 1));
+  assert.equal(keepDungeonDraft(store, key, d), true);
+  assert.deepEqual(readDungeonDraft(store.getItem(key)), d);
+  assert.equal(keepDungeonDraft(store, key, NO_DUNGEON_DRAFT), true);
+  assert.equal(store.map.size, 0);
+  const full = { ...store, setItem: () => { throw new Error("full"); } };
+  assert.equal(keepDungeonDraft(full, key, d), false);
+});
+
+test("a kept draft that is not one reads as none", () => {
+  for (const raw of [null, "", "{", "[]", '{"base":1,"name":null,"seen":null,"ops":[{"op":"move"}]}', '{"base":null,"name":null,"seen":null,"ops":[{"op":"explode"}]}', '{"base":null,"name":null,"seen":null,"ops":[]}']) {
+    assert.deepEqual(readDungeonDraft(raw), NO_DUNGEON_DRAFT, String(raw));
+  }
 });

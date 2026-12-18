@@ -61,7 +61,8 @@ test("the editor and the 3D view are never on together, and the editor's Save wr
   // Its Save stages the file in the change list (data.sah and data.saf untouched); the client's save stops a tool that
   // holds them first (game_view::save_client, its Rust tests).
   const save = read("src-tauri/src/legacy/map_edit.rs");
-  assert.match(save, /let changes = stage_files\(state, id, vec!\[part\]\)\?;/);
+  // (with the label files a named box taken out re-points, as one change: map_edit_labels.rs)
+  assert.match(save, /let changes = stage_files\(state, id, parts\)\?;/);
   assert.match(read("src-tauri/src/commands/legacy_edit.rs"), /game_view::save_client\(/);
 });
 

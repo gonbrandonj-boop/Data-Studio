@@ -252,14 +252,17 @@ fn a_sound_zone_and_a_named_box_drawn_on_the_ground_are_edits_of_the_tab_and_go_
         ),
         (&b"Harbour"[..], 2)
     );
-    // Taken out again: the zone from anywhere, the box only as the last; the new sound name stays in its slot.
+    // Taken out again: the zone and the box from anywhere; the new sound name stays in its slot.
     let mut back = ops.clone();
     back.extend([remove("areas", area), remove("soundZones", zone)]);
     let gone = edited_bytes(&state, id, at, Some(&base), back).unwrap();
     assert_eq!(gone.len(), bytes.len() - 548 - 36);
+    // A box before the last goes too: the one after it moves up (the save re-points the label files).
     let mut first = ops;
     first.extend([add_box("areas", &["Quay"], None), remove("areas", area)]);
-    assert!(edited_bytes(&state, id, at, Some(&base), first).is_err());
+    let quay = edited_bytes(&state, id, at, Some(&base), first).unwrap();
+    let left = read_wld(&quay, false).unwrap().named_boxes;
+    assert_eq!(left[area].name, b"Quay");
     let bad = vec![add_box("areas", &["a", "b"], None)];
     assert!(edited_bytes(&state, id, at, Some(&base), bad).is_err());
     let none = vec![add_box("portals", &["a"], None)];

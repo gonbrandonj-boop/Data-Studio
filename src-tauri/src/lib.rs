@@ -211,6 +211,7 @@ pub fn run() {
             commands::legacy_art::legacy_art_use,
             commands::legacy_art::legacy_art_sequences,
             commands::legacy_art::legacy_art_hashes,
+            commands::legacy_art_textures::legacy_art_missing_textures,
             commands::legacy_map_draw::legacy_map_creatures,
             legacy::map_edit::legacy_map_edit,
             legacy::map_edit::legacy_map_save,

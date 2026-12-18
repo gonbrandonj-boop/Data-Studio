@@ -32,7 +32,7 @@ const DRAW: [Mode, string, string][] = [
   ["area", "New monster area", "Draw it on the ground with the left button held. Escape stops"],
   ["respawn", "New respawn area", "Draw it on the ground with the left button held; it copies the chosen respawn area, else the last"],
   ["soundZone", "New sound zone", "The client's: type its sounds, then draw it on the ground with the left button held. Delete takes one out"],
-  ["namedBox", "New named box", "The client's: type its name, then draw it on the ground. Only the last named box can be deleted: label files name a box by its place"],
+  ["namedBox", "New named box", "The client's: type its name, then draw it on the ground. Any named box can be deleted: the save re-points the label files that name a box by its place"],
 ];
 
 const tab = (on: boolean) => cx("h-7 rounded-xs px-2.5 text-xs font-medium", on ? "bg-bg-3 text-gold" : "text-text-1 hover:bg-bg-3 hover:text-text-0");

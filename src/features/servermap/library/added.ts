@@ -77,9 +77,10 @@ function withZone<D extends Sounds>(rows: D, op: Extract<MapOp, { op: "addBox" |
   return { ...rows, soundAssets, soundZones: [...rows.soundZones, zone] };
 }
 
-/** `doc` with `op`'s named box added after the last, or its last box taken out; `doc` itself for any other edit. */
+/** `doc` with `op`'s named box added after the last, or any box taken out (the save re-points the label files);
+ *  `doc` itself for any other edit. */
 export function withNamedBox<D extends Pick<WorldDoc, "namedBoxes">>(doc: D, op: MapOp): D {
-  if (op.op === "removeRow" && op.list === "areas") return op.row === doc.namedBoxes.length - 1 ? { ...doc, namedBoxes: doc.namedBoxes.slice(0, -1) } : doc;
+  if (op.op === "removeRow" && op.list === "areas") return op.row >= 0 && op.row < doc.namedBoxes.length ? { ...doc, namedBoxes: doc.namedBoxes.filter((_, i) => i !== op.row) } : doc;
   if (op.op !== "addBox" || op.list !== "areas" || typeof boxWhy(op) === "string") return doc;
   const box = { minimum: v3(op.minimum[0]!, op.minimum[1]!, op.minimum[2]!), maximum: v3(op.maximum[0]!, op.maximum[1]!, op.maximum[2]!), angle: 0, name: op.names[0]!, type: op.kind ?? 0 };
   return { ...doc, namedBoxes: [...doc.namedBoxes, box] };

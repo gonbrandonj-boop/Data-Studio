@@ -6,6 +6,7 @@ import { objectBox, objectPoint } from "../../world/mapModel.ts";
 import type { ServerMapView } from "../../../lib/api.ts";
 import type { Kind, Layer } from "../shapes.ts";
 import { pairsOf } from "../halves.ts";
+import { laddersOutOfPair } from "./ladders.ts";
 
 export type Picked = { half: "server"; list: Kind; row: number } | { half: "client"; layer: string; row: number };
 
@@ -106,9 +107,9 @@ export function withHalves(picks: readonly Picked[], view: ServerMapView, doc: W
   const add = (p: Picked) => out.some((q) => samePick(q, p)) || out.push(p);
   for (const p of picks) {
     if (p.half === "server" && p.list === "portals" && doc.portals[p.row]) add({ half: "client", layer: "portals", row: p.row });
-    if (p.half === "server" && p.list === "ladders" && doc.objects[p.row]) add({ half: "client", layer: "objects", row: p.row });
+    if (p.half === "server" && p.list === "ladders" && doc.objects[p.row] && !laddersOutOfPair(view, doc)) add({ half: "client", layer: "objects", row: p.row });
     if (p.half === "client" && p.layer === "portals" && view.portals[p.row]) add(serverPick("portals", p.row));
-    if (p.half === "client" && p.layer === "objects" && view.ladders[p.row]) add(serverPick("ladders", p.row));
+    if (p.half === "client" && p.layer === "objects" && view.ladders[p.row] && !laddersOutOfPair(view, doc)) add(serverPick("ladders", p.row));
     const npc = pairs.find((q) => q.kind === "npcs" && (p.half === "server" ? p.list === "npcs" && q.server === p.row : p.layer === "npcs" && q.client === p.row));
     if (npc) add(p.half === "server" ? { half: "client", layer: "npcs", row: npc.client } : serverPick("npcs", npc.server));
   }

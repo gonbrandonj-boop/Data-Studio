@@ -59,7 +59,7 @@
     },
     {
       "name": "add_named_box",
-      "words": "Adds a named box of the client's map over a box on the ground, after the last, as New named box draws one: from 50 below the ground at its middle to 200 above. Only the last named box can be deleted again, as label files name a box by its place.",
+      "words": "Adds a named box of the client's map over a box on the ground, after the last, as New named box draws one: from 50 below the ground at its middle to 200 above. Any named box can be deleted again: the save re-points the label files that name a box by its place.",
       "args": [
         { "name": "box", "type": "box", "min": 0, "max": 8192, "words": "Where" },
         { "name": "name", "type": "text", "max": 255, "words": "Its name, at most 255 bytes in the client's code page" },
@@ -78,7 +78,7 @@
     },
     {
       "name": "remove",
-      "words": "Deletes rows of both halves, as Delete does: placements and sound zones from anywhere; portals, NPCs, ladders and named boxes only the last ones.",
+      "words": "Deletes rows of both halves, as Delete does: placements, sound zones and named boxes from anywhere; portals, NPCs and ladders only the last ones.",
       "args": [{ "name": "things", "type": "things", "max": 200, "words": "What goes" }]
     },
     {

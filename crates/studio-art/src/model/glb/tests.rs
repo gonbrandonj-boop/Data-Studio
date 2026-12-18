@@ -113,9 +113,22 @@ fn a_file_is_held_to_the_rules_of_what_it_is_read_for() {
     // An item's node transform is baked in, and no skin is read.
     let mut item = gltf.clone();
     item["nodes"] = json!([{ "translation": [1, 0, 0], "children": [1] }, { "mesh": 0 }]);
-    let m = decode(&glb(item, &bin), GlbKind::Item).unwrap();
+    let m = decode(&glb(item.clone(), &bin), GlbKind::Item).unwrap();
     assert_eq!(m.parts[0].mesh.positions[..3], [1.0, 2.0, -1.0]);
     assert!(m.parts[0].mesh.skin.is_none() && m.bones.is_empty());
+
+    // An item is one primitive; a map's static model takes several.
+    let mut two = item.clone();
+    let primitive = two["meshes"][0]["primitives"][0].clone();
+    two["meshes"][0]["primitives"] = json!([primitive.clone(), primitive]);
+    assert!(refusal(&two, &bin, GlbKind::Item).contains("one primitive"));
+    assert_eq!(
+        decode(&glb(two, &bin), GlbKind::Static)
+            .unwrap()
+            .parts
+            .len(),
+        2
+    );
 }
 
 #[test]

@@ -9,6 +9,10 @@
 import type { MapDraft, MapOp } from "../../lib/legacy/mapEditApi";
 import { objectBox, objectPoint, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel.ts";
 import { withEffect, withNamedBox } from "../servermap/library/added.ts";
+import { atmosphereOf } from "../servermap/atmosphere/atmosphere.ts";
+
+/** A box's list and its cells (layout.rs `boxed!`), by the 3D view's layer. */
+export const BOX_LISTS: Record<string, string> = { portals: "portals", soundZones: "soundZones", music: "music", labels: "areas", boxes: "areas" };
 
 /** A row's place as the 3D view moves it: no facing for an ambient sound or an NPC. */
 export interface Place {
@@ -128,6 +132,13 @@ export function moveInTurn(file: WorldDoc, read: string, sel: MapSel, change: Ch
   return (d: MapDraft): MapDraft => {
     if (d.ops.some((o) => o.op === "delete")) throw new Error(TAKEN_OUT);
     if (d.base && d.base !== read) throw new Error(OTHER_READING);
+    // A box (portal, sound or music zone, named box) moves by its corners; it has no facing.
+    const box = BOX_LISTS[sel.layer];
+    if (box) {
+      const was = boxPlace(withBoxes(file, d.ops), sel), c = was && (typeof change === "function" ? change(was) : change);
+      const to = was && c && moveBy(was, { ...c, turn: 0 }).position;
+      return was && to ? boxShift(file, read, sel.row, { x: to.x - was.position.x, y: to.y - was.position.y, z: to.z - was.position.z }, box)(d) : d;
+    }
     const m = movedList(sel.layer), was = m && placeOf(withMoves(file, d.ops), sel);
     // A change worked out from the row as the edits before it leave it (End's floor) is made then.
     const c = was && (typeof change === "function" ? change(was) : change);
@@ -157,7 +168,7 @@ export function withMoves(doc: WorldDoc, ops: readonly MapOp[]): WorldDoc {
       continue;
     }
     if (op.op !== "set") continue;
-    if (op.list === "portals") {
+    if (op.list === "portals" || op.list === "areas") {
       out = withBox(out, op);
       continue;
     }
@@ -212,31 +223,47 @@ function withRow(doc: WorldDoc, op: Extract<MapOp, { op: "add" | "appendRow" | "
 /** A portal box's cells (layout.rs `boxed!`). */
 const BOX = [["minX", "minimum", "x"], ["minY", "minimum", "y"], ["minZ", "minimum", "z"], ["maxX", "maximum", "x"], ["maxY", "maximum", "y"], ["maxZ", "maximum", "z"]] as const;
 
-/** `doc` with a portal box's cells of `op` drawn over it. */
+/** Where a box list's rows are in the page's document (the sound and music zones' edits are drawn by atmosphereOf). */
+const BOX_ROWS = { portals: "portals", areas: "namedBoxes", soundZones: "soundZones", music: "musicZones" } as const;
+type Boxed = { minimum: V3; maximum: V3 };
+
+/** `doc` with a portal's or named box's cells of `op` drawn over it. */
 function withBox(doc: WorldDoc, op: Extract<MapOp, { op: "set" }>): WorldDoc {
-  const row = doc.portals[op.row];
+  const key = op.list === "areas" ? "namedBoxes" : "portals", rows = doc[key] as readonly Boxed[], row = rows[op.row];
   if (!row) return doc;
   let next = row;
   for (const { column, value } of [op, ...(op.also ?? [])]) {
     const cell = BOX.find(([key]) => key === column);
     if (cell) next = { ...next, [cell[1]]: { ...next[cell[1]], [cell[2]]: Math.fround(Number(value)) } };
   }
-  return next === row ? doc : { ...doc, portals: doc.portals.map((r, i) => (i === op.row ? next : r)) };
+  return next === row ? doc : { ...doc, [key]: rows.map((r, i) => (i === op.row ? next : r)) };
 }
 
-/** The edit that moves portal `row`'s box by `by`, as the tab's edits leave it; null when nothing changes. */
-export function boxShift(file: WorldDoc, read: string, row: number, by: V3) {
+/** The file with the tab's edits drawn as the pages draw them: sound and music zones, then the moved rows. */
+export const withBoxes = (file: WorldDoc, ops: readonly MapOp[]): WorldDoc => withMoves(atmosphereOf(file, ops), ops);
+
+/** A box's place as the handles hold it: the middle of its floor (turned about its minimum corner), no facing. */
+export function boxPlace(doc: WorldDoc, sel: MapSel): Place | null {
+  const b = BOX_LISTS[sel.layer] ? objectBox(doc, sel) : null;
+  if (!b) return null;
+  const a = b.angle || 0, lx = (b.maximum.x - b.minimum.x) / 2, lz = (b.maximum.z - b.minimum.z) / 2;
+  return { position: { x: b.minimum.x + lx * Math.cos(a) + lz * Math.sin(a), y: b.minimum.y, z: b.minimum.z - lx * Math.sin(a) + lz * Math.cos(a) } };
+}
+
+/** The edit that moves box `row` of `list` (portals, soundZones, music, areas) by `by`, as the tab's edits leave it;
+ *  the same list when nothing changes. */
+export function boxShift(file: WorldDoc, read: string, row: number, by: V3, list = "portals") {
   return (d: MapDraft): MapDraft => {
     if (d.ops.some((o) => o.op === "delete")) throw new Error(TAKEN_OUT);
     if (d.base && d.base !== read) throw new Error(OTHER_READING);
-    const was = withMoves(file, d.ops).portals[row];
+    const key = BOX_ROWS[list as keyof typeof BOX_ROWS], was = key && (withBoxes(file, d.ops)[key] as readonly Boxed[])[row];
     if (!was) return d;
     const cells = BOX.flatMap(([column, vec, axis]) => {
       const a = was[vec][axis], b = Math.fround(a + by[axis]);
       return Number.isFinite(b) && b !== Math.fround(a) ? [{ column, value: String(b) }] : [];
     });
     const [first, ...also] = cells;
-    return first ? { ...d, base: d.base ?? read, ops: [...d.ops, { op: "set", list: "portals", row, ...first, ...(also.length ? { also } : {}) }] } : d;
+    return first ? { ...d, base: d.base ?? read, ops: [...d.ops, { op: "set", list, row, ...first, ...(also.length ? { also } : {}) }] } : d;
   };
 }
 
@@ -290,7 +317,7 @@ export function angleOn(ray: Ray, at: V3): number | null {
 /** A client point on the screen, in pixels; null when it is not in front of the camera. */
 export type Screen = (p: V3) => { x: number; y: number } | null;
 /** How near the pointer must be to a marker or a handle, in pixels. */
-const PICK = 8;
+export const PICK = 8;
 /** The ring's radius, and the vertical handle's height, as parts of the handles' size. */
 export const RING = 0.6;
 
@@ -374,11 +401,11 @@ export const NO_FACING = "The client reads only its position: it is moved, not t
 
 /** Why the selected row of `layer` has no handles; null when it has. `refused`: the backend's words for this file and the
  *  tab's edits; `base`: the file the tab's edits began on; `read`: the file the page shows. */
-export function whyNot(layer: string, s: { editable: boolean; refused: string | null; base: string | null; read: string; ops: readonly MapOp[] }): string | null {
+export function whyNot(layer: string, s: { editable: boolean; refused: string | null; base: string | null; read: string; ops: readonly MapOp[]; boxes?: boolean }): string | null {
   if (!s.editable) return READ_ONLY;
   if (s.refused) return `Places cannot be moved here: ${s.refused}`;
   if (s.base && s.base !== s.read) return OTHER_READING;
   if (s.ops.some((o) => o.op === "delete")) return TAKEN_OUT;
   if (layer === "objects") return OBJECTS;
-  return movedList(layer) ? null : NOT_MOVED;
+  return movedList(layer) || (s.boxes && BOX_LISTS[layer]) ? null : NOT_MOVED;
 }

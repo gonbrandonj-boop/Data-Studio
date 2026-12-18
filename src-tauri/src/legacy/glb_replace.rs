@@ -68,10 +68,10 @@ pub async fn legacy_glb_replace(
 }
 
 /// One file of the client to write: its path, the entry it replaces (none: a new file) and its bytes.
-struct Made {
-    path: String,
-    entry: Option<usize>,
-    bytes: Vec<u8>,
+pub(super) struct Made {
+    pub(super) path: String,
+    pub(super) entry: Option<usize>,
+    pub(super) bytes: Vec<u8>,
 }
 
 /// What a `.glb` makes of a [`Shape`]'s files.
@@ -439,7 +439,7 @@ fn same_bones(path: &str, is: &[Track], was: &[Track], whole: bool) -> CommandRe
 }
 
 /// `files` as one change of the change list, which the caller holds. Refused, no copy stays and the list is as it was.
-fn stage(
+pub(super) fn stage(
     work: &Path,
     archive: &OpenArchive,
     id: u64,

@@ -96,7 +96,8 @@ pub enum Op {
         held: Option<String>,
     },
     /// Row `row` of list `list` taken out: only the last portal, NPC or object (ladders pair with the server's by order);
-    /// a placement anywhere, as nothing names a placement by its row.
+    /// a placement or sound zone anywhere, as nothing names one by its row; a named box anywhere, its label files
+    /// re-pointed on save.
     RemoveRow {
         list: String,
         row: usize,
@@ -230,6 +231,11 @@ const MOST: u64 = 16 << 20;
 
 #[path = "map_edit_ground.rs"]
 pub(crate) mod ground;
+#[path = "map_edit_labels.rs"]
+mod labels;
+#[cfg(test)]
+#[path = "map_edit_labels_tests.rs"]
+mod labels_tests;
 #[path = "map_edit_rows.rs"]
 mod rows;
 #[cfg(test)]
@@ -787,9 +793,30 @@ pub(crate) fn save_of(
                 refuse("A place holding key material was chosen: nothing was written.")
             })?;
             crate::project::refuse_export_into(state, target, "The file")?;
+            // The label files a named box taken out moves go beside the copy, named after it.
+            let before = bytes_now(state, id, entry)?;
+            let labels = labels::label_parts(state, id, (e.form, &e.title), &before, &ops)?;
+            let files = labels::beside(target, &e.title, labels)?;
+            for (path, _) in &files {
+                super::import::refuse_key(path).map_err(|_| {
+                    refuse("A place holding key material was chosen: nothing was written.")
+                })?;
+                crate::project::refuse_export_into(state, path, "The file")?;
+            }
             write_atomically(target, &e.bytes)?;
+            for (path, bytes) in &files {
+                write_atomically(path, bytes)?;
+            }
+            let also = (files.iter().map(|(p, _)| p.display().to_string()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let with = if also.is_empty() {
+                String::new()
+            } else {
+                format!(", with its label files re-pointed to the named boxes' new rows: {also}")
+            };
             Ok(message(format!(
-                "{} is saved as {}.",
+                "{} is saved as {}{with}.",
                 e.title,
                 target.display()
             )))
@@ -803,16 +830,28 @@ pub(crate) fn save_of(
             // the file at `entry` in this listing is the one the tab names.
             let listed = client_seen(state, id, seen)?;
             refuse_other(Some(name), &listed.pack.display_name(entry))?;
-            let part = Part {
+            // The label files a named box taken out moves, in the same change.
+            let before = bytes_now(state, id, entry)?;
+            let labels = labels::label_parts(state, id, (e.form, &e.title), &before, &ops)?;
+            let also = (labels.iter().map(|(n, _)| n.as_str()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut parts = vec![Part {
                 entry,
                 was: e.was,
                 bytes: e.bytes,
-            };
-            let changes = stage_files(state, id, vec![part])?;
+            }];
+            parts.extend(labels.into_iter().map(|(_, p)| p));
+            let changes = stage_files(state, id, parts)?;
             drop(listed);
+            let with = if also.is_empty() {
+                String::new()
+            } else {
+                format!(" with its label files {also}, re-pointed to the named boxes' new rows,")
+            };
             Ok(MapSaved {
                 message: format!(
-                    "{} is saved in the change list: save the client to write it into data.saf.",
+                    "{}{with} is saved in the change list: save the client to write it into data.saf.",
                     e.title
                 ),
                 changes,

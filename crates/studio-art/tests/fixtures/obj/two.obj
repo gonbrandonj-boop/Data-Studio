@@ -1,0 +1,20 @@
+# two quads, each with its own material and picture
+mtllib two.mtl
+v 0 0 0
+v 1 0 0
+v 1 1 0
+v 0 1 0
+v 2 0 0
+v 3 0 0
+v 3 1 0
+v 2 1 0
+vt 0 0
+vt 1 0
+vt 1 1
+vt 0 1
+o left
+usemtl red
+f 1/1 2/2 3/3 4/4
+o right
+usemtl blue
+f 5/1 6/2 7/3 8/4

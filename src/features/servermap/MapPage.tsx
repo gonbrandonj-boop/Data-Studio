@@ -17,7 +17,7 @@ import { WAIT } from "../table/useChange";
 import type { StageProps } from "../table/useStage";
 import { COLOURS, drawLayers, drawMonsters, drawSelected, pixelOf } from "./drawShapes";
 import { GameViewBar } from "../gameview/GameViewBar";
-import { hoverLabel, NOT_SHOWN, still } from "../gameview/gameView";
+import { gameHovers, hoverLabel, NOT_SHOWN, still } from "../gameview/gameView";
 import type { Drafts } from "./MapField";
 import { legacyGround, type ClientMap } from "./legacyGround";
 import { groundId } from "../../lib/legacy/mapsApi";
@@ -229,6 +229,9 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
   const toast = useApp((s) => s.toast), announce = useAnnounce();
   const name = `${TITLES[list]?.[0]} ${e.row}`;
   const write = async (change: Change): Promise<boolean> => {
+    // A ladder moved on its own takes its client object with it, as one step of both halves (tools/ladders.ts).
+    const both = list === "ladders" && selected ? t.moveLadder(selected.row, change) : null;
+    if (both) return both;
     const ok = await tableWrite(tableId, view, selected, layers.find((l) => l.list === list)?.count, e.run)(change);
     if (ok) announce(`${name} changed`);
     return ok;
@@ -333,13 +336,14 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
     if (x.buttons || drag.dragged.current || g.pressed() || !still(down.current, x)) return;
     // A client place under the pointer is selected before the server's shapes; the server's row is then let go.
     // The client's boxes (portals, zones, named boxes) are taken where no server shape is under the pointer.
-    if (x.detail <= 1 && cp.pick(x, down.current, !serverUnder(x))) {
+    const server = serverUnder(x);
+    if (x.detail <= 1 && cp.pick(x, down.current, !server)) {
       last.current = null;
       if (await settled()) e.show(list, null);
       return;
     }
-    // The placement clicked, in the card (read only).
-    if (gv.look === "game" && x.detail <= 1 && x.target instanceof HTMLCanvasElement) gv.choose(x);
+    // The placement clicked, in the card (read only); a server thing clicked is the studio's, never the game's pick.
+    if (gv.look === "game" && x.detail <= 1 && !server && x.target instanceof HTMLCanvasElement) gv.choose(x);
     const aimed = aim(x), from = handle.current?.camera.matrixWorld.clone();
     if (!aimed || !from) return;
     if (x.detail > 1) {
@@ -371,12 +375,15 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
     t.onMove(x);
     cp.mv.hover(x);
     cancelAnimationFrame(frame.current);
-    const box = x.currentTarget.getBoundingClientRect(), at = { clientX: x.clientX, clientY: x.clientY, target: x.target };
+    const box = x.currentTarget.getBoundingClientRect(), at = { clientX: x.clientX, clientY: x.clientY, target: x.target, buttons: x.buttons };
     if (x.buttons || !(x.target instanceof HTMLCanvasElement)) return leave();
     frame.current = requestAnimationFrame(() => {
       const aimed = aim(at), hit = aimed && map && under(hitsOf(aimed.ray, layers, map, aimed.pixel));
       const text = shapeAt(hit)?.text, holds = !!aimed && drag.holds(aimed);
-      gv.pointAt(hit ? null : at); // a server thing under the pointer is named by the studio
+      // The game names and outlines only what no studio thing or gesture has: a server thing or client place is the studio's.
+      const drawing = t.mode === "area" || t.mode === "respawn" || t.mode === "soundZone" || t.mode === "namedBox";
+      const gesture = holds || drawing || drag.moving || cp.mv.pointer.moving || g.dragging();
+      gv.pointAt(gameHovers({ buttons: at.buttons, gesture, studio: !!hit || (cp.on && cp.mv.under(at)) }) ? at : null);
       const said = hit ? `${TITLES[hit.list][0]} ${hit.row}${text ? `: ${text}` : ""}${view ? hoverWords(rows.values, view.areas, hit.list, hit.row) : ""}` : null;
       setHover(hit || holds || gv.look === "game" ? { x: at.clientX - box.left, y: at.clientY - box.top, right: at.clientX > box.left + box.width / 2, holds, text: said } : null);
     });
@@ -487,7 +494,7 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
           )}
           {cp.doc && !cp.doc.field && cp.doc.layout && archiveId !== null && (
             <Suspense fallback={null}>
-              <DungeonPanel tableId={tableId} archiveId={archiveId} layout={cp.doc.layout} handle={handle} />
+              <DungeonPanel archiveId={archiveId} layout={cp.doc.layout} handle={handle} />
             </Suspense>
           )}
           {cp.read && cp.file && archiveId !== null && map && !refused && (

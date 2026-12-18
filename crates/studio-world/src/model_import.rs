@@ -1,6 +1,6 @@
 //! A `.glb` or an `.obj` (with its `.mtl` and pictures) made into a static model (`.SMOD`) a map's placement list names, and its picture as a `.dds` of the scene
-//! textures. The `.glb` is read by the studio's own importer ([`glb::decode`] as an item: one static mesh with one
-//! picture), then checked against the limits the game's readers keep ([`studio_formats::legacy`]'s SMOD reader and the
+//! textures. The `.glb` is read by the studio's own importer ([`glb::decode`] as static primitives), its parts made one
+//! mesh and their pictures one atlas ([`atlas`]), then checked against the limits the game's readers keep ([`studio_formats::legacy`]'s SMOD reader and the
 //! picture writer); every limit it passes over is said, and nothing is made. What is made is read back by the SMOD
 //! reader of both rules of collision before it is handed out.
 //!
@@ -15,6 +15,9 @@ use studio_formats::model::texture_ref::EmbeddedImage;
 use studio_formats::texture::import::{Image, Stored};
 use studio_formats::texture::ktx2::{TexFormat, check_size};
 use studio_formats::texture::legacy_write::{Form, Own, write_form, write_new};
+
+#[path = "model_atlas.rs"]
+pub mod atlas;
 
 /// The most vertices one mesh of a static model has (the SMOD reader's count, and 16-bit triangles).
 pub const MOST_VERTICES: usize = 65_536;
@@ -198,20 +201,21 @@ fn dds(image: &EmbeddedImage) -> Result<(Vec<u8>, Vec<String>), String> {
         .map_err(|e| e.to_string())
 }
 
-/// The `.glb` `bytes` as a static model named `name` and its picture. Refused with every reason it does not fit.
+/// The `.glb` `bytes` as a static model named `name` and its picture. Its primitives become one mesh and their
+/// pictures one ([`atlas::pack`]). Refused with every reason it does not fit.
 pub fn static_model(bytes: &[u8], name: &str) -> Result<StaticModel, Vec<String>> {
     if let Some(problem) = name_problem(name) {
         return Err(vec![problem]);
     }
-    let made = decode(bytes, GlbKind::Item).map_err(|e| vec![e.to_string()])?;
-    let Some(part) = made.parts.first() else {
-        return Err(vec!["The .glb has no mesh".to_owned()]);
-    };
-    made_of(&part.mesh, &part.image, name, Vec::new())
+    let made = decode(bytes, GlbKind::Static).map_err(|e| vec![e.to_string()])?;
+    let parts: Vec<(&PreviewMesh, &EmbeddedImage)> =
+        made.parts.iter().map(|p| (&p.mesh, &*p.image)).collect();
+    let (mesh, image, notes) = merged(&parts, "The .glb")?;
+    made_of(&mesh, &image, name, notes)
 }
 
 /// The `.obj` `bytes`, with the `.mtl` files and pictures `open` reads beside it, as a static model named `name`. Its
-/// parts become one mesh; they must share one picture. Refused with every reason it does not fit.
+/// parts become one mesh and their pictures one ([`atlas::pack`]). Refused with every reason it does not fit.
 pub fn static_model_obj(
     bytes: &[u8],
     name: &str,
@@ -221,30 +225,54 @@ pub fn static_model_obj(
         return Err(vec![problem]);
     }
     let made = obj::decode(bytes, open).map_err(|e| vec![e.to_string()])?;
-    let mut pictures: Vec<&str> = made.parts.iter().map(|p| p.picture.as_str()).collect();
-    pictures.sort_unstable();
-    pictures.dedup();
-    if pictures.len() > 1 {
-        return Err(vec![format!(
-            "A static model has one picture; the .obj's parts use {}: {}",
-            pictures.len(),
-            pictures.join(", ")
-        )]);
-    }
-    let Some(first) = made.parts.first() else {
-        return Err(vec!["The .obj has no mesh".to_owned()]);
+    let parts: Vec<(&PreviewMesh, &EmbeddedImage)> =
+        made.parts.iter().map(|p| (&p.mesh, &*p.image)).collect();
+    let (mesh, image, mut notes) = merged(&parts, "The .obj")?;
+    notes.splice(0..0, made.notes);
+    made_of(&mesh, &image, name, notes)
+}
+
+/// `parts` as one mesh drawn with one picture, and what packing the pictures had to say.
+fn merged(
+    parts: &[(&PreviewMesh, &EmbeddedImage)],
+    file: &str,
+) -> Result<(PreviewMesh, EmbeddedImage, Vec<String>), Vec<String>> {
+    let Some((first, _)) = parts.first() else {
+        return Err(vec![format!("{file} has no mesh")]);
     };
-    let mut mesh = first.mesh.clone();
-    for part in &made.parts[1..] {
+    let pieces: Vec<atlas::Piece> = parts
+        .iter()
+        .map(|(mesh, image)| atlas::Piece {
+            name: &mesh.name,
+            uvs: &mesh.uvs,
+            image,
+        })
+        .collect();
+    let packed = atlas::pack(&pieces)?;
+    let coloured = parts.iter().any(|(m, _)| !m.colors.is_empty());
+    let mut mesh = PreviewMesh {
+        positions: Vec::new(),
+        normals: Vec::new(),
+        uvs: Vec::new(),
+        colors: Vec::new(),
+        indices: Vec::new(),
+        ..(*first).clone()
+    };
+    for ((part, _), uvs) in parts.iter().zip(packed.uvs) {
+        let count = part.positions.len() / 3;
         let base = u32::try_from(mesh.positions.len() / 3)
             .map_err(|_| vec!["Too many vertices".to_owned()])?;
-        mesh.positions.extend(&part.mesh.positions);
-        mesh.normals.extend(&part.mesh.normals);
-        mesh.uvs.extend(&part.mesh.uvs);
-        mesh.indices
-            .extend(part.mesh.indices.iter().map(|i| i + base));
+        mesh.positions.extend(&part.positions);
+        mesh.normals.extend(&part.normals);
+        mesh.uvs.extend(uvs);
+        if coloured {
+            let mut colors = part.colors.clone();
+            colors.resize(count, WHITE);
+            mesh.colors.extend(colors);
+        }
+        mesh.indices.extend(part.indices.iter().map(|i| i + base));
     }
-    made_of(&mesh, &first.image, name, made.notes)
+    Ok((mesh, packed.image, packed.notes))
 }
 
 /// `mesh` and `image` as a static model named `name`, checked against the game's limits and read back.

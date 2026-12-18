@@ -116,7 +116,7 @@ fn a_sound_zone_the_format_cannot_hold_changes_nothing() {
 }
 
 #[test]
-fn a_named_box_goes_after_the_last_and_only_the_last_is_taken_out() {
+fn a_named_box_goes_after_the_last_and_any_one_is_taken_out() {
     for episode8 in [false, true] {
         let before = field(episode8);
         let m = map(Form::World { episode8 }, &before).unwrap();
@@ -148,10 +148,18 @@ fn a_named_box_goes_after_the_last_and_only_the_last_is_taken_out() {
             (now.npcs, now.portals, now.sound_zones),
             (was.npcs, was.portals, was.sound_zones)
         );
-        // Row 0 is not the last: label files name it by its row.
-        assert!(remove_box(episode8, &mut bytes, "areas", 0).is_err());
+        let mut first_out = bytes.clone();
         remove_box(episode8, &mut bytes, "areas", 1).unwrap();
         assert_eq!(bytes, before);
+        // Any row goes: row 0 out moves the new box up into its row.
+        remove_box(episode8, &mut first_out, "areas", 0).unwrap();
+        let left = read_wld(&first_out, episode8).unwrap().named_boxes;
+        assert_eq!(left.len(), 1);
+        assert_eq!(
+            (left[0].name.as_slice(), left[0].kind),
+            (&b"Harbour"[..], 2)
+        );
+        assert!(remove_box(episode8, &mut first_out, "areas", 1).is_err());
     }
 }
 

@@ -58,6 +58,39 @@ export const withDungeonOp = (d: DungeonDraft, read: { base: string; name: strin
 /** `d` without its last edit; none left begins again on the file as it is then. */
 export const undoDungeon = (d: DungeonDraft): DungeonDraft => (d.ops.length > 1 ? { ...d, ops: d.ops.slice(0, -1) } : NO_DUNGEON_DRAFT);
 
+/** Where a dungeon's unsaved edits are kept, so closing its map tab or the studio loses none: by the client's path and
+ *  the .DG's name (a tab's number is new each time it opens), after the client map draft's `map-client:` key. */
+export const dungeonDraftKey = (clientPath: string, dg: string): string => `map-client:dungeon:${clientPath.toLowerCase()}|${dg.toLowerCase()}`;
+
+const OPS = new Set(["move", "turn", "delete", "place"]);
+const text = (v: unknown): v is string | null => v === null || typeof v === "string";
+
+/** A kept draft read back; anything that is not one (another version's, or edited by hand) is none. The backend checks
+ *  each edit again when it applies it. */
+export function readDungeonDraft(raw: string | null): DungeonDraft {
+  try {
+    const d = raw ? (JSON.parse(raw) as Partial<DungeonDraft>) : null;
+    const ops = d?.ops;
+    if (!d || !text(d.base) || !text(d.name) || !text(d.seen) || !Array.isArray(ops) || !ops.length) return NO_DUNGEON_DRAFT;
+    if (!ops.every((o: unknown) => typeof o === "object" && o !== null && OPS.has((o as { op?: unknown }).op as string))) return NO_DUNGEON_DRAFT;
+    return { base: d.base, name: d.name, seen: d.seen, ops };
+  } catch {
+    return NO_DUNGEON_DRAFT;
+  }
+}
+
+/** `d` kept under `key`: none left (saved, or every edit undone or discarded) forgets it. A storage that refuses
+ *  (full, or blocked) is answered false: the edits then live while the studio runs. */
+export function keepDungeonDraft(store: Pick<Storage, "setItem" | "removeItem">, key: string, d: DungeonDraft): boolean {
+  try {
+    if (d.ops.length) store.setItem(key, JSON.stringify(d));
+    else store.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** "a.dds, node 3 object 2" */
 export const pieceLabel = (p: DungeonPiece): string => `${p.texture || "(no texture)"}, node ${p.node} object ${p.object}`;
 

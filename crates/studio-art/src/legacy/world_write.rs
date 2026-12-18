@@ -24,6 +24,8 @@ mod added;
 mod added_boxes;
 /// A `.wld`'s sky and fog, and a `.env` timeline's records.
 mod atmosphere;
+/// Label files re-pointed when a named box is taken out.
+pub mod box_labels;
 /// A field's ground: boxes of heights and slots, places lifted with it, places added many at once.
 pub mod ground;
 mod heights;
@@ -574,6 +576,10 @@ mod added_boxes_real_tests;
 mod added_boxes_tests;
 #[cfg(test)]
 mod added_tests;
+#[cfg(test)]
+mod box_labels_real_tests;
+#[cfg(test)]
+mod box_labels_tests;
 #[cfg(test)]
 mod place_tests;
 #[cfg(test)]

@@ -28,6 +28,9 @@ struct Mesh {
 struct Object {
     texture: u32,
     meshes: Vec<Mesh>,
+    /// Whether its collision is rebuilt from its triangles ([`collision`]); judged when the builder first touches its
+    /// node, never written.
+    solid: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -96,7 +99,11 @@ fn node(r: &mut Cursor<'_>) -> Result<Node> {
                 indices: indices(r)?,
             });
         }
-        objects.push(Object { texture, meshes });
+        objects.push(Object {
+            texture,
+            meshes,
+            solid: None,
+        });
     }
     let collision = if r.u32()? == 1 {
         let n = r.u32()? as usize;
@@ -235,6 +242,8 @@ impl Doc {
     }
 }
 
+#[path = "dungeon_collision.rs"]
+mod collision;
 #[path = "dungeon_pieces.rs"]
 mod pieces;
 pub use pieces::*;

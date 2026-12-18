@@ -33,7 +33,8 @@ import { logOf, next as nextGesture, recorded, stepped, withGesture, withoutGest
 import type { CrossBody } from "./crossMap";
 import { bodyOf } from "./crossRead";
 import { pasteAcross } from "./crossPaste";
-import { ladderAdded, ladderHalves, ladderUnpaired, objectsMoved } from "./ladders";
+import { ladderAdded, ladderHalves, laddersOutOfPair, ladderUnpaired, objectFollows, objectsMoved, objectsShifted } from "./ladders";
+import type { Change } from "../shapes";
 
 export type Mode = "select" | "move" | "turn" | "size" | "area" | "respawn" | "soundZone" | "namedBox";
 
@@ -252,16 +253,36 @@ export function useMapTools(a: ToolArgs) {
   const moveAll = (dx: number, dz: number, all = picks) => {
     const l = latest.current, x = Math.round(dx), z = Math.round(dz);
     if ((!x && !z) || !ready() || !l.view || !l.map) return;
-    // A ladder's object moves with its server half, by the server's step (ladders.ts).
+    // A ladder's object moves with its server half, by the server's step (ladders.ts); alone, said, while the two lists'
+    // counts differ.
     const c = l.client, withLadders = ladderHalves(all, l.view, c.doc), sels = clientSels(withLadders);
-    const objects = c.doc ? objectsMoved(l.view, c.doc, sels.flatMap((s) => (s.layer === "objects" ? [s.row] : [])), x, z, l.map) : [];
+    const ladder = all.some((p) => (p.half === "server" ? p.list === "ladders" : p.layer === "objects"));
+    const alone = ladder && c.doc ? laddersOutOfPair(l.view, c.doc) : null;
+    const rows = sels.flatMap((s) => (s.layer === "objects" ? [s.row] : []));
+    const objects = !c.doc ? [] : alone ? objectsShifted(c.doc, rows, x, z, l.map) : objectsMoved(l.view, c.doc, rows, x, z, l.map);
     const many = sels.length && c.file ? movedMany(c.file, c.read, sels, { x, y: 0, z }) : null;
     const next = many || objects.length ? (d: MapDraft) => {
       const out = many ? many(d) : d;
       return joinedFrom(objects.length ? { ...out, base: out.base ?? c.read, ops: [...out.ops, ...objects] } : out, d.ops.length);
     } : null;
-    void both(movedRows(l.view, serverRows(withLadders), x, z, l.map), next, `${withLadders.length} things moved`);
+    const about = withLadders.length === 1 ? "1 thing moved" : `${withLadders.length} things moved`;
+    void both(movedRows(l.view, serverRows(withLadders), x, z, l.map), next, about).then((ok) => ok && alone && l.say(`Each ladder moved one half only: ${alone}`));
   };
+  /** Server ladder `row` moved by `change` (a drag, an arrow step or End on its own), with its client object, as one step
+   *  of both halves. null: the server's half is written alone as before, as no object pairs with it (said when the
+   *  lists' counts differ). */
+  const moveLadder = (row: number, change: Change): Promise<boolean> | null => {
+    const l = latest.current, c = l.client;
+    if (!l.view || !c.doc || !c.doc.objects[row]) return null;
+    const why = laddersOutOfPair(l.view, c.doc), op = why ? null : objectFollows(l.view, c.doc, row, change);
+    if (why) l.say(`Ladder ${row} moves on the server's map only: ${why}`);
+    if (!op) return null;
+    if (!ready()) return Promise.resolve(false);
+    const next = (d: MapDraft): MapDraft => ({ ...d, base: d.base ?? c.read, ops: [...d.ops, op] });
+    return both([{ kind: "set", row: change.row, edits: change.edits }], next, `Ladder ${row} moved, with its client object`);
+  };
+  /** A single pick that moves by the tool row's own gestures (a client object: a ladder's half), as many do. */
+  const alonePick = picks.length === 1 && picks[0]!.half === "client" && picks[0]!.layer === "objects";
 
   // ---- copy, paste, duplicate, delete ----
   const middle = (all: readonly Picked[]) => boundsOf(all.map((p) => spotOf(p, latest.current.layers, latest.current.client.doc)));
@@ -417,7 +438,7 @@ export function useMapTools(a: ToolArgs) {
     void both([], withOp(c.read, op), list === "areas" ? `A new named box "${text}" added` : "A new sound zone added").then((ok) => ok && setModeNow("move"));
   };
 
-  const g = useGestures({ latest, mode, picks, many, setMany, pointer, screenOf, pickUnder, clientShown, moveAll, drawn });
+  const g = useGestures({ latest, mode, picks, many, alone: alonePick, setMany, pointer, screenOf, pickUnder, clientShown, moveAll, drawn });
 
   // ---- drawing what is chosen ----
   const shownPicks = many.length > 0 || g.by ? picks : [];
@@ -453,7 +474,7 @@ export function useMapTools(a: ToolArgs) {
       const at = middle(many);
       return take(() => at && a.handle.current?.goTo(at.x, at.y, at.z, Math.max(24, at.size)));
     }
-    const step = many.length > 1 && !ctrl && !x.altKey && arrowStep(x.key, x.shiftKey, a.handle.current?.camera.rotation.y ?? 0);
+    const step = (many.length > 1 || alonePick) && !ctrl && !x.altKey && arrowStep(x.key, x.shiftKey, a.handle.current?.camera.rotation.y ?? 0);
     if (step) return take(() => !x.repeat && moveAll(step[0], step[1]));
     return false;
   };
@@ -478,7 +499,7 @@ export function useMapTools(a: ToolArgs) {
     onMove: (x: PointerEvent<HTMLDivElement>) => void (pointer.current = { clientX: x.clientX, clientY: x.clientY, target: x.target }),
     /** The box being drawn on the screen, relative to the page. */
     rect: g.rect as Rect | null,
-    copy, paste, duplicate, remove, selectLike, addPoint, removePoint, placeLadder,
+    copy, paste, duplicate, remove, selectLike, addPoint, removePoint, placeLadder, moveLadder,
     /** A new sound zone's sounds (split by commas) or a new named box's name, typed before it is drawn. */
     boxText, setBoxText,
     /** One Undo or Redo of a gesture of both halves; false when the next step is not one. */

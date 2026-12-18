@@ -89,7 +89,8 @@ test("the hook says which edits a card's picture drew; the page selects from it 
   assert.match(hook, /n\.reload = reload\.revision;\s+Object\.assign\(n, \{ loading: JSON\.stringify\(reload\.edits\), drawn: null \}\);/);
   assert.match(hook, /setCardDrawn\(drawn !== null && drawn === n\.drawn \? drawn : null\)/);
   const page = read("src/features/legacy/LegacyMap3D.tsx");
-  assert.match(page, /free\.current = mv\.pick\(x, down\.current\);/);
+  // The boxes of the kinds switched on are taken too, after the marks (to move and size them).
+  assert.match(page, /free\.current = mv\.pick\(x, down\.current, true\);/);
   assert.match(page, /gv\.card && free\.current \? placedBy\(gv\.card, \{ drawn: gv\.refused \? null : gv\.cardDrawn, draft, read, doc: asRead \}\) : null/);
 });
 

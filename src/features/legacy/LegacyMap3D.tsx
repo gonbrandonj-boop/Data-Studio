@@ -3,7 +3,7 @@
 // opened from: map n of `world\<n>.wld` (game_view_file, src/features/gameview). Loaded with the
 // 3D view, on first use (LegacyMap). It says what the game does not draw yet, and is shown with the
 // studio's own words, framing the field, for a map the studio cannot read.
-// A click selects a place, and the handles move and turn it (useMove3D).
+// A click selects a place, and the handles move and turn it, and move and size its boxes (useMove3D `boxes`).
 // The game draws the tab's edits, with a tool that draws them; the page says what it does not draw, and why.
 // Its own switches say which lists are marked, apart for Studio's picture and the game's, which has none at first; a click
 // on a placement of the game's picture selects it (shown3d).
@@ -16,7 +16,7 @@ import { useKept } from "../../lib/useKept";
 import { useApp } from "../../stores/app";
 import { Button, cx } from "../../components/ui/primitives";
 import { Map3DView } from "../world/map3d";
-import { editsNote, fieldBounds, fileBlocked, fileNote, gameEdits, hoverLabel, NOT_SHOWN, still, type GameFileAnswer } from "../gameview/gameView";
+import { editsNote, fieldBounds, fileBlocked, fileNote, gameEdits, gameHovers, hoverLabel, NOT_SHOWN, still, type GameFileAnswer } from "../gameview/gameView";
 import { GameViewBar } from "../gameview/GameViewBar";
 import { GameViewSwitch, useNoGameView } from "../gameview/GameViewSwitch";
 import { FlyHint, GameViewWords } from "../gameview/GameViewWords";
@@ -82,7 +82,7 @@ export default function LegacyMap3D({ archiveId, entry, side, file, unread, tabK
   // End puts a place on the field's ground; a dungeon has no grid to stand on here.
   const terrain = view.terrain;
   const floor = useMemo<Floor | undefined>(() => (terrain ? (x, z) => fieldHeight(terrain, x, z) : undefined), [terrain]);
-  const mv = useMove3D({ archiveId, entry, tabKey, editable, read, file: asRead, doc: view.doc, layers: view.layers, visible, selection: view.selection, onSelect, stage, floor });
+  const mv = useMove3D({ archiveId, entry, tabKey, editable, read, file: asRead, doc: view.doc, layers: view.layers, visible, selection: view.selection, onSelect, stage, floor, boxes: true });
   const note = fileNote(file, gv.draws);
   const said = editsNote(gv.draws, edits.ops.length, gv.refused);
 
@@ -122,12 +122,13 @@ export default function LegacyMap3D({ archiveId, entry, side, file, unread, tabK
       if (x.buttons || gv.look !== "game" || !(x.target instanceof HTMLCanvasElement)) return leave();
       const at = x.currentTarget.getBoundingClientRect();
       setHover({ x: x.clientX - at.left, y: x.clientY - at.top, right: x.clientX > at.left + at.width / 2 });
-      gv.pointAt(x);
+      gv.pointAt(gameHovers({ buttons: x.buttons, gesture: moving, studio: mv.under(x) }) ? x : null); // a place shown is the page's
     },
     onPointerLeave: leave,
     onClick: (x: MouseEvent<HTMLDivElement>) => {
       if (x.buttons) return; // the right button still looks around
-      if (x.detail <= 1) free.current = mv.pick(x, down.current); // a double-click fits the view
+      // A double-click fits the view. The boxes of the kinds switched on are picked too, after the marks, to move and size.
+      if (x.detail <= 1) free.current = mv.pick(x, down.current, true);
       if (gv.look === "game" && x.detail <= 1 && x.target instanceof HTMLCanvasElement && still(down.current, x)) gv.choose(x);
     },
   };

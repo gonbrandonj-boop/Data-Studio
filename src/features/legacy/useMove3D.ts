@@ -3,6 +3,9 @@
 // top of the vertical line sets its height, the ring around it turns it (only where the client reads a facing). Nothing is written before the mouse is let go, Escape ends a drag, and the arrows step it the way the
 // camera looks. Ctrl snaps to whole steps and 15 degrees; End puts the place on the ground. Each finished move or turn is one edit in the tab's own edit list, the Edit view's (Undo drops the
 // last, Save stays in the Edit view). Rules and maths: move3d.ts.
+// With `boxes` (the .wld page's own 2D and 3D views): portals, sound and music zones and named boxes move too, by the
+// middle of their floor, and the gold dots at a box's corners and the ring of an ambient sound size them (tools/clientRows.ts
+// `sizeOf`, as the Size tool). Without a stage (the 2D view) the keys still step the selected place, and `move` takes a drag's step.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from "react";
 import * as THREE from "three";
@@ -11,8 +14,10 @@ import { NO_DRAFT, editInTurn, mapEditApi, markOf, undoStep, type MapDraft, type
 import { useApp } from "../../stores/app";
 import { still } from "../gameview/gameView";
 import type { GameStage } from "../gameview/useGameView";
-import { AREA_LAYERS, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel";
-import { angleOn, gripAt, groundChange, heightOn, hitsAt, moveBy, movedList, moveInTurn, NO_FACING, NO_GROUND, nextHit, nudgeOf, onLevel, placeOf, placeOp, RING, whyNot, withMoves, type Change, type Floor, type Place, type Ray, type Screen } from "./move3d";
+import { AREA_LAYERS, objectBox, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel";
+import { HEARD_TIMES } from "../servermap/atmosphere/atmosphere";
+import { cornerTo, radiusSet, resizedBox, sizeOf } from "../servermap/tools/clientRows";
+import { angleOn, BOX_LISTS, boxPlace, gripAt, groundChange, heightOn, hitsAt, movedList, moveInTurn, NO_FACING, NO_GROUND, nextHit, nudgeOf, onLevel, PICK, placeOf, RING, whyNot, withBoxes, type Change, type Floor, type Place, type Ray, type Screen } from "./move3d";
 
 /** The handles' size, as a part of their distance from the camera. */
 const SIZE = 0.12;
@@ -35,6 +40,24 @@ interface Move3DProps {
   stage: RefObject<GameStage | null>;
   /** The ground or floor under a place, for End; without it End does nothing. */
   floor?: Floor;
+  /** Boxes move and are sized too, and sounds sized: the .wld page's own views, not a server map's (its portals go in pairs). */
+  boxes?: boolean;
+}
+
+/** What the Size dots and ring of the selected row are (clientRows.ts `sizeOf`). */
+type Sized = NonNullable<ReturnType<typeof sizeOf>>;
+type SizeGrip = { corner: [0 | 1, 0 | 1] } | { ring: { center: V3; radius: number } };
+
+/** The Size handle under the pointer at `at`: a box's corner dot, or a point of a sound's ring. */
+function sizeAt(at: { x: number; y: number }, sized: Sized, screen: Screen): SizeGrip | null {
+  const near = (p: V3) => {
+    const s = screen(p);
+    return !!s && Math.hypot(s.x - at.x, s.y - at.y) <= PICK;
+  };
+  const corner = sized.corners.find((c) => near(c.spot));
+  if (corner) return { corner: corner.at };
+  const ring = sized.ring, r = ring && ring.radius * HEARD_TIMES;
+  return ring && r && Array.from({ length: 64 }, (_, k) => (k / 64) * 2 * Math.PI).some((t) => near({ x: ring.center.x + Math.sin(t) * r, y: ring.center.y, z: ring.center.z + Math.cos(t) * r })) ? { ring } : null;
 }
 
 /** The camera's screen and the pointer's ray in client space (the scene's client group is scaled 1, 1, -1). */
@@ -73,8 +96,9 @@ function dragged(grip: "height" | "ground" | "turn", a: Ray, b: Ray, at: V3): Ch
   return p !== null && q !== null ? { ...none, turn: q - p } : null;
 }
 
-/** The handles of a place: unit sized, at the place, in client space; the ring and the facing line where it turns. */
-function handlesOf(p: Place, turns: boolean) {
+/** The handles of a place: unit sized, at the place, in client space; the ring and the facing line where it turns; the
+ *  corners of a box and the ring of a sound, where they are sized, at their own size. */
+function handlesOf(p: Place, turns: boolean, sized: Sized | null) {
   const root = new THREE.Group(), at = new THREE.Group();
   root.scale.set(1, 1, -1);
   at.position.set(p.position.x, p.position.y, p.position.z);
@@ -100,10 +124,23 @@ function handlesOf(p: Place, turns: boolean) {
     line(Array.from({ length: 64 }, (_, k) => [Math.sin((k / 64) * 2 * Math.PI) * RING, 0, Math.cos((k / 64) * 2 * Math.PI) * RING]).flat(), true);
     line([0, 0, 0, (f.x / flat) * RING, 0, (f.z / flat) * RING]);
   }
+  if (sized?.corners.length) {
+    const g = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(sized.corners.flatMap((c) => [c.spot.x, c.spot.y, c.spot.z]), 3));
+    const o = new THREE.Points(g, new THREE.PointsMaterial({ color: GOLD, size: 11, sizeAttenuation: false, depthTest: false, transparent: true }));
+    o.renderOrder = 13;
+    root.add(o);
+  }
+  const ring = sized?.ring;
+  if (ring) {
+    const r = ring.radius * HEARD_TIMES, pts = Array.from({ length: 64 }, (_, k) => [ring.center.x + Math.sin((k / 64) * 2 * Math.PI) * r, ring.center.y, ring.center.z + Math.cos((k / 64) * 2 * Math.PI) * r]).flat();
+    const o = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(pts, 3)), new THREE.LineBasicMaterial({ color: GOLD, depthTest: false, transparent: true }));
+    o.renderOrder = 12;
+    root.add(o);
+  }
   return { root, at };
 }
 
-export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc, layers, visible, selection, onSelect, stage, floor }: Move3DProps) {
+export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc, layers, visible, selection, onSelect, stage, floor, boxes = false }: Move3DProps) {
   const toast = useApp((s) => s.toast);
   const draft = useApp((s) => (tabKey ? (s.drafts[tabKey] as MapDraft | undefined) : undefined)) ?? NO_DRAFT;
   // The tab's edit list, the one the Edit view keeps (LegacyMapEdit).
@@ -131,21 +168,23 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
 
   // A drag's row as it would be: drawn at once, and until the edit it makes is kept.
   const [ghost, setGhost] = useState<MapOp | null>(null);
-  const shown = useMemo(() => (ghost ? withMoves(doc, [ghost]) : doc), [doc, ghost]);
+  const shown = useMemo(() => (ghost ? withBoxes(doc, [ghost]) : doc), [doc, ghost]);
   const [busy, setBusy] = useState(0);
-  const why = selection && whyNot(selection.layer, { editable: editable && !!tabKey, refused: refused ?? null, base: draft.base, read, ops: draft.ops });
+  const why = selection && whyNot(selection.layer, { editable: editable && !!tabKey, refused: refused ?? null, base: draft.base, read, ops: draft.ops, boxes });
   // The selected row's place, with handles once the backend is known to edit the file.
   const layer = selection?.layer ?? null, row = selection?.row ?? null;
-  const moved = layer !== null && why === null && refused !== undefined ? movedList(layer) : null;
+  const boxList = boxes && layer !== null ? BOX_LISTS[layer] : undefined;
+  const moved = layer !== null && why === null && refused !== undefined ? (movedList(layer) ?? (boxList ? { list: boxList, turns: false } : null)) : null;
   const turns = moved?.turns ?? false, movable = moved !== null;
-  const place = useMemo(() => (movable && layer !== null && row !== null ? placeOf(shown, { layer, row }) : null), [movable, layer, row, shown]);
+  const place = useMemo(() => (movable && layer !== null && row !== null ? (boxList ? boxPlace : placeOf)(shown, { layer, row }) : null), [movable, boxList, layer, row, shown]);
+  const sized = useMemo(() => (boxes && movable && layer !== null && row !== null ? sizeOf(shown, { layer, row }) : null), [boxes, movable, layer, row, shown]);
   const size = useRef(0);
   const handles = useRef<ReturnType<typeof handlesOf> | null>(null);
 
   useEffect(() => {
     const s = stage.current;
     if (!s || !place) return;
-    const h = handlesOf(place, turns);
+    const h = handlesOf(place, turns, sized);
     h.at.scale.setScalar(size.current || 1);
     s.scene.add(h.root);
     handles.current = h;
@@ -158,7 +197,7 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
       if (handles.current === h) handles.current = null;
       s.draw();
     };
-  }, [stage, place, turns]);
+  }, [stage, place, turns, sized]);
 
   /** After each picture: the handles keep their size on the screen. */
   const follow = useCallback(
@@ -192,8 +231,23 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
   const [over, setOver] = useState(false);
   const gripUnder = (x: { clientX: number; clientY: number }, el: Element) => {
     const v = place && viewOf(stage, el);
-    return v && place ? { v, grip: gripAt({ x: x.clientX, y: x.clientY }, place.position, size.current || 1, turns, v.screen) } : null;
+    if (!v || !place) return null;
+    const at = { x: x.clientX, y: x.clientY }, grip = gripAt(at, place.position, size.current || 1, turns, v.screen);
+    return { v, grip: grip ?? (sized && sizeAt(at, sized, v.screen)) };
   };
+  /** The edit a drag of a box's corner or a sound's ring to `ray` makes; null where the ray says nothing or nothing changes. */
+  const sizedOp = (sel: MapSel, grip: SizeGrip, ray: Ray): MapOp | null => {
+    if ("ring" in grip) {
+      const to = onLevel(ray, grip.ring.center.y);
+      return to && radiusSet(sel.row, grip.ring.radius, Math.hypot(to.x - grip.ring.center.x, to.z - grip.ring.center.z) / HEARD_TIMES);
+    }
+    const b = objectBox(doc, sel), to = b && onLevel(ray, b.minimum.y);
+    if (!b || !to) return null;
+    const { min, max } = cornerTo(b, grip.corner, to);
+    return resizedBox(sel.layer, sel.row, b, min, max);
+  };
+  const sizeKept = (op: MapOp) =>
+    tabKey ? run(editInTurn(tabKey, store, (d) => ({ ...d, base: d.base ?? read, ops: [...d.ops, op] }), call), "The size was not kept: ") : Promise.resolve(false);
   const onPointerDownCapture = (x: PointerEvent<HTMLDivElement>) => {
     grabbed.current = false;
     const box = x.currentTarget, under = x.button === 0 && x.target instanceof HTMLCanvasElement ? gripUnder(x, x.target) : null;
@@ -204,24 +258,28 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     box.focus({ preventScroll: true });
     box.setPointerCapture(x.pointerId);
     grabbed.current = dragging.current = true;
-    const m = movedList(sel.layer)!;
     let change: Change | null = null, shownOp: MapOp | null = null;
     const ab = new AbortController(), on = { signal: ab.signal };
     const end = (keep: boolean) => {
       ab.abort();
       dragging.current = false;
       if (box.hasPointerCapture(x.pointerId)) box.releasePointerCapture(x.pointerId);
-      if (!keep || !change || !shownOp) return setGhost(null);
-      const kept = shownOp;
-      void send(sel, change).finally(() => setGhost((g) => (g === kept ? null : g)));
+      // A size is the cells the drag shows; a move is worked out again on the row when its turn comes.
+      const kept = shownOp, job = !keep || !kept ? null : typeof grip !== "string" ? sizeKept(kept) : change ? send(sel, change) : null;
+      if (!job) return setGhost(null);
+      void job.finally(() => setGhost((g) => (g === kept ? null : g)));
     };
     box.addEventListener(
       "pointermove",
       (e: globalThis.PointerEvent) => {
-        if (!change && still(down, e)) return;
-        const d = dragged(grip, from, v.ray(e.clientX, e.clientY), was.position);
-        change = d ? { ...d, ...(e.ctrlKey && { snap: true }) } : change;
-        shownOp = change && placeOp(m.list, sel.row, was, moveBy(was, change));
+        if (!shownOp && still(down, e)) return;
+        const ray = v.ray(e.clientX, e.clientY);
+        if (typeof grip !== "string") shownOp = sizedOp(sel, grip, ray) ?? shownOp;
+        else {
+          const d = dragged(grip, from, ray, was.position);
+          change = d ? { ...d, ...(e.ctrlKey && { snap: true }) } : change;
+          shownOp = change && (moveInTurn(doc, read, sel, change)(NO_DRAFT).ops[0] ?? null);
+        }
         setGhost(shownOp);
       },
       on,
@@ -234,6 +292,16 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
 
   /** The pointer over a handle shows the move cursor. */
   const hover = (x: PointerEvent<HTMLDivElement>) => setOver(!x.buttons && x.target instanceof HTMLCanvasElement && !!gripUnder(x, x.target)?.grip);
+
+  /** Whether a place shown is under the pointer (a mark, or a portal's box): the game's picture then names nothing. */
+  const under = (x: { clientX: number; clientY: number; target: EventTarget | null }): boolean => {
+    if (!(x.target instanceof HTMLCanvasElement)) return false;
+    const v = viewOf(stage, x.target);
+    if (!v) return false;
+    // The large boxes (zones, named boxes) cover the ground: under them the game's picture still names its placements.
+    const shownLayers = layers.filter((l) => visible[l.id] && (!AREA_LAYERS.has(l.id) || l.id === "portals"));
+    return hitsAt(shown, shownLayers, { x: x.clientX, y: x.clientY }, v.screen, v.ray(x.clientX, x.clientY), true).length > 0;
+  };
 
   // The last click's spot: a click there again takes the next place under it.
   const lastClick = useRef<{ x: number; y: number } | null>(null);
@@ -258,24 +326,28 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     const r = c ? new THREE.Vector3().setFromMatrixColumn(c.matrixWorld, 0) : new THREE.Vector3(1, 0, 0);
     return { x: r.x, z: -r.z };
   };
+  /** A key of the view: Ctrl+Z, End, and the steps of the selected place. Whether it took the key. */
+  const key = (x: KeyboardEvent<Element>): boolean => {
+    if ((x.ctrlKey || x.metaKey) && !x.shiftKey && !x.altKey && x.code === "KeyZ") return (x.preventDefault(), undo(), true);
+    if (x.key === "End" && floor && selection && !x.ctrlKey && !x.metaKey && !x.altKey) return (toGround(x, selection, floor), true);
+    const n = selection && !x.metaKey && !x.altKey ? nudgeOf(x, camRight()) : null;
+    if (!n || !selection) return false;
+    x.preventDefault();
+    if (dragging.current) return true;
+    if (why) return (toast("info", why), true);
+    if (!moved) return true;
+    if (n.turn && !moved.turns) return (toast("info", NO_FACING), true);
+    // A held key waits for the edit before it.
+    if (!(x.repeat && busy)) void send(selection, n);
+    return true;
+  };
   const onKeyDown = (x: KeyboardEvent<HTMLDivElement>) => {
     if (x.target !== x.currentTarget && !(x.target instanceof HTMLCanvasElement)) return; // the canvas has the focus while a button is down
-    if ((x.ctrlKey || x.metaKey) && !x.shiftKey && !x.altKey && x.code === "KeyZ") return (x.preventDefault(), void undo());
-    if (x.key === "End" && floor && selection && !x.ctrlKey && !x.metaKey && !x.altKey) return void toGround(x, selection, floor);
-    const n = selection && !x.metaKey && !x.altKey ? nudgeOf(x, camRight()) : null;
-    if (!n || !selection) return;
-    x.preventDefault();
-    if (dragging.current) return;
-    if (why) return void toast("info", why);
-    if (!moved) return;
-    if (n.turn && !moved.turns) return void toast("info", NO_FACING);
-    // A held key waits for the edit before it.
-    if (x.repeat && busy) return;
-    void send(selection, n);
+    key(x);
   };
 
   /** End: the selected place on the ground or floor under it, as one edit. */
-  const toGround = (x: KeyboardEvent<HTMLDivElement>, sel: MapSel, under: Floor) => {
+  const toGround = (x: KeyboardEvent<Element>, sel: MapSel, under: Floor) => {
     x.preventDefault();
     if (dragging.current || (x.repeat && busy)) return;
     if (why) return void toast("info", why);
@@ -289,12 +361,19 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     follow,
     pick,
     hover,
+    under,
     undo,
     /** Any edit of the tab's list, in turn after the others (the other half of a pair, halves.ts). */
     edit: (next: (d: MapDraft) => MapDraft, about: string) => (tabKey ? run(editInTurn(tabKey, store, next, call), about) : Promise.resolve(false)),
     edits: draft.ops.length,
     busy: busy > 0,
     why,
+    /** Whether the selected place moves here now (its handles are shown). */
+    movable,
+    /** A key of a view without a stage (the 2D view): whether it was taken. */
+    key,
+    /** The selected place moved by `change` (a drag on the 2D view), as one edit. */
+    move: (change: Change) => (selection && movable ? send(selection, change) : Promise.resolve(false)),
     pointer: {
       onPointerDownCapture,
       onKeyDown,

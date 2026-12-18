@@ -57,6 +57,8 @@ pub enum GlbKind {
     Part,
     /// A weapon or shield: one static primitive.
     Item,
+    /// A map's static model: static primitives, each with its own picture (the importer packs them into one).
+    Static,
     /// A character's clip: exactly one animation; its meshes are not read.
     Clip,
 }
@@ -65,7 +67,7 @@ impl GlbKind {
     fn animations(self, gltf: &Value) -> &[Value] {
         match self {
             GlbKind::Entity | GlbKind::Clip => list(gltf, "animations"),
-            GlbKind::Part | GlbKind::Item => &[],
+            GlbKind::Part | GlbKind::Item | GlbKind::Static => &[],
         }
     }
 }
@@ -180,7 +182,7 @@ pub fn decode(bytes: &[u8], kind: GlbKind) -> Result<GlbModel> {
     let mut budget = Budget::default();
     // A static file has no skeleton: its nodes only place its meshes.
     let skeleton = match kind {
-        GlbKind::Item => None,
+        GlbKind::Item | GlbKind::Static => None,
         _ => Some(read_skeleton(&doc, kind, &mut budget)?),
     };
     let nodes = at(&doc.gltf, "nodes")?;
@@ -196,7 +198,7 @@ pub fn decode(bytes: &[u8], kind: GlbKind) -> Result<GlbModel> {
     if skeleton.is_none() {
         parent = parents(nodes)?;
         let primitives: usize = drawn.iter().map(|(.., p)| p.len()).sum();
-        if primitives > 1 {
+        if primitives > 1 && kind == GlbKind::Item {
             return fail(format!(
                 "GLB model: an ITM model is one primitive; this file has {primitives}"
             ));

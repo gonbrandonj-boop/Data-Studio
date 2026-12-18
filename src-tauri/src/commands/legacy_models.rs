@@ -411,4 +411,4 @@ pub(crate) fn open_effect(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
