@@ -7,3 +7,10 @@ export const isChoices = (key: string): boolean => key.startsWith("portals:");
 
 /** The closing tables' portal choices: closing asks first, as it does for other unsaved work. */
 export const heldChoices = (tableIds: number[], pending: Record<string, string>): string[] => tableIds.map(choicesKey).filter((k) => !!pending[k]);
+
+/** The `pending` and `drafts` key of a server map tab's client half: the edits of the client's world\<n>.wld made in that
+ *  tab, kept there until its Save stages them (servermap/clientHalf.ts). */
+export const clientKey = (tableId: number): string => `map-client:${tableId}`;
+
+/** The closing tables whose client half holds edits ([`clientKey`]). */
+export const heldHalves = (tableIds: number[], pending: Record<string, string>): string[] => tableIds.map(clientKey).filter((k) => !!pending[k]);

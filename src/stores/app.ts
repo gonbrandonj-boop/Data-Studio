@@ -215,6 +215,7 @@ const LOG_KEEP = 1000;
 
 export { losses } from "./losses";
 import { losses } from "./losses";
+import { clientKey, heldHalves } from "../lib/drafts";
 
 let toastId = 0;
 let openFailure = 0;
@@ -380,10 +381,16 @@ export const useApp = create<AppStore>((set, get) => ({
     // The tabs closing with it that can hold pending work: this one, and every asset tab of a closing archive.
     const assetTabs = tabs.filter((t) => (t.key === key ? t.kind !== "table" : (t.asset || t.kind === "legacyfile") && tab.kind === "archive" && t.archiveId === tab.archiveId));
     const pendingAssets = assetTabs.filter((t) => get().pending[t.key]);
+    // A server map's client half (its .wld edits) closes with its table.
+    const halves = heldHalves(ids, get().pending);
     const proceed = () => {
       const docs = { ...get().assetDocs };
       const pending = { ...get().pending };
       const drafts = { ...get().drafts };
+      for (const k of ids.map(clientKey)) {
+        delete pending[k];
+        delete drafts[k];
+      }
       for (const t of assetTabs) {
         const id = docs[t.key];
         // A closing archive drops its documents in the backend itself.
@@ -415,9 +422,9 @@ export const useApp = create<AppStore>((set, get) => ({
         activeTab: active === key || gone.has(active) ? (next[Math.max(0, Math.min(i, next.length) - 1)]?.key ?? "dashboard") : active,
       });
     };
-    const lost = losses(dirty.length, pendingAssets.length);
+    const lost = losses(dirty.length, pendingAssets.length + halves.length);
     if (lost) {
-      const only = pendingAssets.length === 1 && dirty.length === 0 ? pendingAssets[0] : undefined;
+      const only = pendingAssets.length === 1 && dirty.length === 0 && !halves.length ? pendingAssets[0] : undefined;
       const ask = (text: string) =>
         kept ? kept(tab.title) : get().askConfirm({
           title:
@@ -445,8 +452,10 @@ export const useApp = create<AppStore>((set, get) => ({
       ask(
         only
           ? `${only.title}: ${get().pending[only.key]}. Closing discards it.`
-          : dirty.length === 1 && pendingAssets.length === 0
+          : dirty.length === 1 && pendingAssets.length === 0 && !halves.length
             ? `${dirty[0]?.title} has edits that are not saved. Closing discards them.`
+            : halves.length && tab.kind === "table" && pendingAssets.length === 0
+            ? `${tab.title}: ${dirty.length ? "the server map and " : ""}the client's map: edits that are not saved. Closing discards them; Save keeps both.`
             : lost,
       );
       return;
@@ -619,7 +628,8 @@ export const useApp = create<AppStore>((set, get) => ({
       return { pending };
     }),
   setDraft: (key, draft, what) => {
-    if (!get().tabs.some((t) => t.key === key)) return;
+    // A tab's own key, or a server map tab's client half (clientKey).
+    if (!get().tabs.some((t) => t.key === key || (t.kind === "table" && t.tableId !== undefined && clientKey(t.tableId) === key))) return;
     set((s) => ({ drafts: { ...s.drafts, [key]: draft ?? undefined } }));
     get().setPending(key, what);
   },

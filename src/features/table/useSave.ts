@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { TableInfo } from "../../lib/api";
 import { ASKS, savingAll, useSaver, type Say } from "../../lib/savers";
+import { clientKey } from "../../lib/drafts";
 import { useApp, written, type SaveOutcome } from "../../stores/app";
 import { useAnnounce } from "./Announcer";
 import { AUTO_SAVE_DELAY, autoSaveStep, holding, notApplied, saveOnLeave, savesByHand, saveStatus, type SaveShown } from "./autoSave";
@@ -51,6 +52,10 @@ export function useSave(a: {
   /** Save and Ctrl+S. `all`: Save all runs it, which asks nothing and is told here how it ended. True: it was saved. */
   const stage = async (all?: Say): Promise<boolean> => {
     const say = all ?? toast;
+    // A server map's tab also keeps its client half's edits: they are staged after the map's own save.
+    const half = !!useApp.getState().pending[clientKey(tableId)];
+    const saveHalf = async () => (await import("../servermap/clientHalf")).saveClientHalf(tableId, say);
+    if (half && !info.state.dirty) return saveHalf();
     // An old client's table in another form than the client's own file is saved when the user says so.
     if (!info.file && info.formats) {
       const format = await import("./formatApi");
@@ -64,7 +69,7 @@ export function useSave(a: {
       return false;
     }
     say(...(await (await import("./savedWords")).savedWords(info, o.result)));
-    return true;
+    return half ? saveHalf() : true;
   };
   useSaver(`table:${tableId}`, async (say) => {
     if (!info.editable) return say("error", info.readOnlyReason ?? "It is read-only."), false;

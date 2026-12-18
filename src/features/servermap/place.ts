@@ -1,5 +1,7 @@
 // Where things stand on a client map: the ground's height and its normals. Pure.
 
+import { fieldHeight } from "../legacy/move3d.ts";
+
 /** The float a JSON value holds: a number, or "f32 " and its bits; anything else is NaN. */
 export function f32(v: unknown): number {
   if (typeof v === "number") return v;
@@ -33,10 +35,4 @@ export function fieldNormals(ground: { side: number; heights: Float32Array }, pa
 }
 
 /** The ground's height at the game's x and z, on the triangles that are drawn; null outside the map. */
-export function heightAt(ground: { side: number; heights: Float32Array }, x: number, z: number): number | null {
-  const { side, heights } = ground, last = side - 1, across = x / CELL, along = z / CELL;
-  if (!(across >= 0 && along >= 0 && across <= last && along <= last)) return null;
-  const c = Math.min(Math.floor(across), last - 1), r = Math.min(Math.floor(along), last - 1), u = across - c, v = along - r, at = r * side + c;
-  const a = heights[at]!, b = heights[at + 1]!, d = heights[at + side]!, e = heights[at + side + 1]!;
-  return u + v <= 1 ? a + u * (b - a) + v * (d - a) : e + (1 - u) * (d - e) + (1 - v) * (b - e);
-}
+export const heightAt = (ground: { side: number; heights: Float32Array }, x: number, z: number): number | null => fieldHeight({ ...ground, cell: CELL }, x, z);

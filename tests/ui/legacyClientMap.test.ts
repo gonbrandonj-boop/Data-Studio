@@ -29,7 +29,12 @@ test("a .svmap of the Client folder opens in the Server maps editor, and in 3D w
   // Map n's editor: the linked server's map n first, else this entry (openMap, mapSources.test.ts).
   assert.match(opener, /else void openMapEditor\(archiveId, number, entry\);/);
   assert.ok(opener.indexOf(".svmap$/i") < opener.indexOf("noViewer(row.name"), "before the No viewer words");
-  assert.match(read("src/features/servermap/MapTab.tsx"), /const mode = picked \?\? \(drawn \? first : "Table"\);/);
+  const tab = read("src/features/servermap/MapTab.tsx");
+  assert.match(tab, /const wanted = picked \?\? \(drawn \? first : "Table"\);/);
+  // An old client opens without a project: Studio and Game are offered without one, or the studio view is never reached.
+  assert.match(tab, /const noGame = useNoGameView\(on\), game = gameChosen && noGame === null;/);
+  assert.match(tab, /\{on && <GameViewSwitch game=\{game\}/);
+  assert.doesNotMatch(tab, /project/);
 });
 
 test("its 3D ground is the client's own world\\<n>.wld, and the map says what is not drawn", () => {

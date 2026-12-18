@@ -10,6 +10,7 @@ import type { MonsterWindow } from "./MoreMenu";
 import type { Run } from "./useChange";
 import { Badge, Button, cx, IconButton } from "../../components/ui/primitives";
 import { tableTitle, useApp } from "../../stores/app";
+import { clientKey } from "../../lib/drafts";
 import { valueBeingEdited, type SaveShown } from "./autoSave";
 import { modalUp, TIGHT, WORD } from "./common";
 import { compareWithFile } from "./compared";
@@ -55,6 +56,8 @@ export function FileHeader(
   },
 ) {
   const { info, busy, status, autoSave, autoSaveLocked, onStage, copying, setCopying } = p;
+  // A server map's tab: its client half's edits are saved with it.
+  const half = useApp((s) => !!s.pending[clientKey(info.tableId)]);
   // What else row 1 holds, for the words of its buttons (RowActions).
   const room = info.file ? "file" : "";
   // As on its tab: a second file of one name has its folder behind it.
@@ -153,9 +156,9 @@ export function FileHeader(
             tone="primary"
             icon={Save}
             className="max-[1439px]:[&>svg]:hidden"
-            disabled={busy || !info.state.dirty}
+            disabled={busy || !(info.state.dirty || half)}
             onClick={() => void onStage()}
-            title={!info.state.dirty ? "No edits to save" : info.file ? `Save over ${info.file}${also} (Ctrl+S)` : "Keep it in the client's change list; Save on the client writes it into data.sah and data.saf (Ctrl+S)"}
+            title={half ? "Save the server map, and keep the client's map edits of this tab in the client's change list (Ctrl+S)" : !info.state.dirty ? "No edits to save" : info.file ? `Save over ${info.file}${also} (Ctrl+S)` : "Keep it in the client's change list; Save on the client writes it into data.sah and data.saf (Ctrl+S)"}
           >
             {info.file ? "Save file" : "Save to change list"}
           </Button>

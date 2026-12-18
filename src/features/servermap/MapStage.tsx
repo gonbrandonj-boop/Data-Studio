@@ -9,7 +9,7 @@ import { Button } from "../../components/ui/primitives";
 import type { ClientMap, Loading } from "./legacyGround";
 import { missingText } from "./clientScene";
 import { flyCamera } from "../gameview/flyCamera";
-import { fieldBounds, problemCovers } from "../gameview/gameView";
+import { fieldBounds, problemCovers, VIEW_FOV } from "../gameview/gameView";
 import { rendererNote } from "./renderer";
 import type { GameStage, GameView } from "../gameview/useGameView";
 import { FlyHint, GameViewWords } from "../gameview/GameViewWords";
@@ -103,8 +103,8 @@ function makeStage(): Stage {
   const gl = renderer.getContext(), unmasked = gl.getExtension("WEBGL_debug_renderer_info");
   const value: unknown = unmasked ? gl.getParameter(unmasked.UNMASKED_RENDERER_WEBGL) : null, named = typeof value === "string" ? value : null; // which Direct3D ANGLE runs on
   renderer.setClearAlpha(1); // the studio view clears opaque, as without `alpha`; the game view clears to nothing (gameOnly)
-  // 45 degrees in both views, as the game's.
-  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(45, 1, 1, 8000), lights = new THREE.Group(), box = new THREE.Box3();
+  // The game picture's field of view in both views, so the overlays lie on it.
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(VIEW_FOV, 1, 1, 8000), lights = new THREE.Group(), box = new THREE.Box3();
   camera.rotation.order = "YXZ";
   scene.add(lights);
   let frame = 0, before = 0;

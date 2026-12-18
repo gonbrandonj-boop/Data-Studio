@@ -1,8 +1,9 @@
 // A server map in 3D, in the place of its grid: every kind of row as shapes on the client's own map, a click selects one, and
 // the panel beside it edits it through the table editor. The client's world\<n>.wld is the map's other half: its places
-// are drawn too, and a click selects either; a client place is moved as on the .wld page (useClientPlaces).
+// are drawn too, and a click selects either; a client place is moved as on the .wld page (useClientPlaces), its edits
+// kept in this tab and saved with it (clientHalf.ts). A portal or NPC moved on one side offers to move its other half.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import * as THREE from "three";
 import { Undo2 } from "lucide-react";
 import { api, errorMessage, type ServerMapView } from "../../lib/api";
@@ -34,8 +35,11 @@ import { ACTOR_LIST, CATCHING_UP } from "../gameview/actorPick";
 import { MapSwitch } from "../gameview/MapSwitch";
 import type { ActorRows } from "../gameview/actors";
 import { readNames, tellNames } from "../table/ownNames";
-import { showWorldTab } from "../legacy/openMap";
 import { useClientPlaces } from "./useClientPlaces";
+import { useBothHalves } from "./useBothHalves";
+import { gameEdits } from "../gameview/gameView";
+
+const ClientCard = lazy(() => import("./ClientCard"));
 
 /** The named areas lie over everything else, so they are off at first. */
 const FIRST: Kind[] = ["monster_areas", "npcs", "portals", "respawn_areas", "ladders"];
@@ -95,10 +99,12 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
     view && number === null ? "No 3D view: the file's name does not start with a map's number"
     : view && map?.field && map.extent !== size ? `No 3D view: this file is ${formatCount(size)} steps wide and your client's map ${number} is ${formatCount(map.extent)}`
     : null;
-  const cp = useClientPlaces({ archiveId, number, ground, handle, ready: !!map && !refused });
+  const cp = useClientPlaces({ tableId, archiveId, number, ground, handle, ready: !!map && !refused, floor: map?.floor });
   // Game draws the client's own world\<n>.wld: without one there is nothing for it to open.
   const gameFile = useMemo(() => (cp.read && archiveId !== null ? { archiveId, entry: cp.read.entry } : undefined), [cp.read, archiveId]);
-  const gv = useGameView(game && number !== null && gameFile !== undefined, number ?? 0, stageBox, handle, size, gameFile);
+  // The game draws the client half's edits of this tab too, as Save would stage them.
+  const clientEdits = useMemo(() => gameEdits(cp.draft ?? { base: null, ops: [] }, cp.read?.file.sha256 ?? ""), [cp.draft, cp.read]);
+  const gv = useGameView(game && number !== null && gameFile !== undefined, number ?? 0, stageBox, handle, size, gameFile, clientEdits);
   // The monsters and NPCs of the rows read, sent to the game view; none while a value typed is not written.
   const actorRows = useMemo<ActorRows | null>(() => (read && walls ? { revision: read.revision, size: read.view.size, walls, areas: read.view.areas, npcs: read.view.npcs, hiddenShown: read.view.hiddenShown } : null), [read, walls]);
   const ga = useGameActors(gv, useActorsSwitch(), actorRows, e.revision, e.busy || typed);
@@ -219,6 +225,14 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
     if (!info?.editable) return say(info?.readOnlyReason);
     api.tableView(tableId, [list], e.row ?? 0, 1, "", []).then((grid) => say(lockOf(grid)), (x: unknown) => say(errorMessage(x)));
   };
+  const halves = useBothHalves({
+    view, map, file: cp.file, doc: cp.doc, read: cp.read?.file.sha256 ?? "", server: selected, client: cp.sel, editClient: cp.mv.edit,
+    writeServer: async (spot, change) => {
+      const ok = await tableWrite(tableId, view, spot, layers.find((l) => l.list === spot.list)?.count, e.run)(change);
+      if (ok) announce(`${TITLES[spot.list][0]} ${spot.row} moved with its other half`);
+      return ok;
+    },
+  });
   const drag = useDrag({ view, map, shape, handle, aim, fresh, write, typing: () => open.current.size > 0, refuse, locked });
   const { shape: drawnShape, free } = drag;
   useEffect(() => {
@@ -284,10 +298,15 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
   }, [actorChosen]);
 
   const down = useRef({ x: 0, y: 0 });
+  const serverUnder = (x: MouseEvent<HTMLDivElement>) => {
+    const s = aim(x);
+    return !!s && !!map && !!under(hitsOf(s.ray, layers, map, s.pixel));
+  };
   const onClick = async (x: MouseEvent<HTMLDivElement>) => {
     if (x.buttons || drag.dragged.current || g.pressed() || !still(down.current, x)) return;
     // A client place under the pointer is selected before the server's shapes; the server's row is then let go.
-    if (x.detail <= 1 && cp.pick(x, down.current)) {
+    // The client's boxes (portals, zones, named boxes) are taken where no server shape is under the pointer.
+    if (x.detail <= 1 && cp.pick(x, down.current, !serverUnder(x))) {
       last.current = null;
       if (await settled()) e.show(list, null);
       return;
@@ -375,32 +394,36 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
           {gv.card && <PlacementCard hit={gv.card} onClose={gv.closeCard} at={actorChosen === CATCHING_UP ? null : ga.known(gv.card)} words={actorChosen === CATCHING_UP ? CATCHING_UP : null} />}
           {gv.note && <p role="note" className="max-w-xl rounded-md bg-bg-0/90 px-2 py-1 text-xs text-text-1">{gv.note}</p>}
           {cp.problem && <p role="note" className="max-w-xl rounded-md bg-bg-0/90 px-2 py-1 text-xs text-warn">{cp.problem}</p>}
+          {halves.offer && (
+            <div role="group" aria-label="Both halves" className="flex max-w-xl flex-wrap items-center gap-2 rounded-md border border-line bg-bg-0/90 px-2 py-1.5 text-xs text-text-1">
+              <span>{halves.offer.words}</span>
+              <Button onClick={() => void halves.apply()}>Move it too</Button>
+            </div>
+          )}
           {cp.read && (cp.sel || cp.mv.edits > 0) && (
             <div className="flex max-w-xl flex-col gap-1 rounded-md border border-line bg-bg-0/90 px-2 py-1.5 text-xs text-text-1" role="group" aria-label="The client's place">
-              {cp.described && (
-                <p className="truncate" title={cp.described.subtitle} data-selectable>
-                  <span className="font-medium text-text-0">{cp.described.title}</span> <span className="text-text-2">{cp.described.subtitle}</span>
-                </p>
+              {cp.card && (
+                <Suspense fallback={null}>
+                  <ClientCard card={cp.card} onLook={cp.look} onClose={cp.deselect} />
+                </Suspense>
               )}
               <div className="flex flex-wrap items-center gap-2">
                 <Button icon={Undo2} disabled={!cp.mv.edits || cp.mv.busy} onClick={cp.mv.undo} title="Takes the last edit of the client's map back (Ctrl+Z)">
                   Undo
                 </Button>
                 <span className="text-2xs text-text-2" role="status">
-                  {cp.mv.edits ? `${formatCount(cp.mv.edits)} edit${cp.mv.edits === 1 ? "" : "s"} of the client's map, not saved` : "No edits of the client's map"}
+                  {cp.mv.edits ? `${formatCount(cp.mv.edits)} edit${cp.mv.edits === 1 ? "" : "s"} of the client's map, not saved: Save keeps them with the server map` : "No edits of the client's map"}
                 </span>
-                {cp.mv.edits > 0 && (
-                  <Button tone="ghost" onClick={() => cp.read && archiveId !== null && showWorldTab(archiveId, cp.read.entry, cp.read.file.title)} title="Its tab keeps these edits: Save is in its Edit view, and Save all saves them too">
-                    Save in its tab
-                  </Button>
-                )}
               </div>
               {cp.mv.why && <p className="text-2xs text-text-2" role="note">{cp.mv.why}</p>}
             </div>
           )}
         </div>
-        <div className="absolute top-3 right-3 flex flex-col rounded-md border border-line bg-bg-0/90 p-1" role="group" aria-label="Shown in the map">
+        <div className="absolute top-3 right-3 flex max-h-[calc(100%-5rem)] flex-col overflow-y-auto rounded-md border border-line bg-bg-0/90 p-1 [&>*]:shrink-0" role="group" aria-label="Shown in the map">
           {cp.read && <MapSwitch on={cp.on} name="Client's places" more={formatCount(cp.count)} title={cp.on ? "Hide the places of the client's map" : "Show the places of the client's map"} turn={cp.turn} />}
+          {cp.switches.map((k) => (
+            <MapSwitch key={`client:${k.id}`} on={k.on} name={k.name} colour={k.colour} more={formatCount(k.count)} title={k.on ? "Hide them" : "Show them"} turn={() => cp.flip(k.id)} />
+          ))}
           {layers.map((l) => (
             <MapSwitch key={l.list} on={l.on} name={TITLES[l.list][1]} colour={COLOURS[l.list]} more={formatCount(l.count)} title={l.on ? "Hide them" : "Show them"} turn={() => setKinds((now) => (l.on ? now.filter((k) => k !== l.list) : [...now, l.list]))} />
           ))}

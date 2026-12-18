@@ -4,8 +4,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { mapNumberOf, mapOpens, worldTabKey } from "../../src/features/legacy/mapSources.ts";
-import type { Tab } from "../../src/stores/app.ts";
+import { mapNumberOf, mapOpens } from "../../src/features/legacy/mapSources.ts";
+import { clientKey, heldHalves } from "../../src/lib/drafts.ts";
+import { pairsOf, offerOf } from "../../src/features/servermap/halves.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 
@@ -24,14 +25,10 @@ test("the server's map opens first, then the client's own .svmap, else none", ()
   assert.equal(mapOpens(null), null);
 });
 
-test("the client edits are kept in the .wld's own tab: the one open on it, else the key it would get", () => {
-  const tab = (key: string, entry: number, gone = false): Tab => ({ key, kind: "asset", title: "0.wld", archiveId: 1, asset: { type: "world", entry }, ...(gone && { gone }) }) as Tab;
-  assert.equal(worldTabKey([], 1, 5), "asset:1:5");
-  assert.equal(worldTabKey([tab("asset:1:5", 5)], 1, 5), "asset:1:5");
-  // Refresh moved its file: the tab keeps its key and is still found.
-  assert.equal(worldTabKey([tab("asset:1:9", 5)], 1, 5), "asset:1:9");
-  // A gone tab's key is not taken.
-  assert.equal(worldTabKey([tab("asset:1:5", 5, true)], 1, 5), "asset:1:5|2");
+test("the client half's edits are kept in the map tab itself, under its own key", () => {
+  assert.equal(clientKey(7), "map-client:7");
+  assert.deepEqual(heldHalves([7, 8], { "map-client:8": "1 move" }), ["map-client:8"]);
+  assert.doesNotMatch(clientKey(7), /^table:/, "not a value being edited");
 });
 
 test("a client's .svmap and the .wld page open map n's editor by the backend's choice", () => {
@@ -46,17 +43,38 @@ test("a client's .svmap and the .wld page open map n's editor by the backend's c
   assert.match(page, /There is no server map \$\{number\}/);
 });
 
-test("the server map's page draws the client's places, and moves them into the .wld tab's edit list", () => {
+test("the server map's page draws the client's places, and keeps their moves in its own tab", () => {
   const page = read("src/features/servermap/MapPage.tsx");
-  assert.match(page, /useClientPlaces\(\{ archiveId, number, ground, handle, ready: !!map && !refused \}\)/);
-  assert.match(page, /if \(x\.detail <= 1 && cp\.pick\(x, down\.current\)\)/, "a click selects a client place or a server row");
+  assert.match(page, /useClientPlaces\(\{ tableId, archiveId, number, ground, handle, ready: !!map && !refused, floor: map\?\.floor \}\)/);
+  assert.match(page, /cp\.pick\(x, down\.current, !serverUnder\(x\)\)/, "client boxes only where no server shape is under the pointer");
   assert.match(page, /onPointerDownCapture=\{cp\.mv\.pointer\.onPointerDownCapture\}/, "the .wld page's handles");
   assert.match(page, /name="Client's places"/, "switched on and off");
+  assert.match(page, /cp\.switches\.map\(/, "a switch per kind");
+  assert.match(page, /<ClientCard card=\{cp\.card\}/);
+  assert.doesNotMatch(page, /showWorldTab|Save in its tab/, "no hidden second tab");
   assert.match(read("src/features/servermap/MapTab.tsx"), /const MapPage = lazy\(\(\) => import\("\.\/MapPage"\)\);/, "loaded on first use");
-  const half = read("src/features/servermap/useClientPlaces.ts");
-  assert.match(half, /useMove3D\(\{/);
-  assert.match(half, /onEdit: \(\) => read && archiveId !== null && keepWorldTab\(archiveId, read\.entry, read\.file\.title\)/);
-  // The tab is there before the edit is kept: setDraft keeps nothing for a tab that is not open.
-  assert.match(read("src/features/legacy/useMove3D.ts"), /tabKey \? \(onEdit\?\.\(\), run\(editInTurn\(tabKey, store,/);
-  assert.match(read("src/stores/app.ts"), /setDraft: \(key, draft, what\) => \{\n    if \(!get\(\)\.tabs\.some\(\(t\) => t\.key === key\)\) return;/);
+  assert.match(read("src/features/servermap/MapTab.tsx"), /<LegacyMap archiveId=\{archiveId\} entry=\{wld\} tabKey=\{clientKey\(tableId\)\} \/>/, "the .wld's own views on the same edits");
+  assert.match(read("src/features/servermap/useClientPlaces.ts"), /const tabKey = read && archiveId !== null \? clientKey\(tableId\) : undefined;/);
+  assert.match(read("src/stores/app.ts"), /clientKey\(t\.tableId\) === key/, "setDraft keeps a map tab's client half");
+  // One Save covers both halves; closing and Save all count the client half too.
+  assert.match(read("src/features/table/useSave.ts"), /const half = !!useApp\.getState\(\)\.pending\[clientKey\(tableId\)\]/);
+  assert.match(read("src/features/saveAll/documents.ts"), /pending\[clientKey\(/);
+  assert.match(read("src/stores/app.ts"), /const halves = heldHalves\(ids, get\(\)\.pending\);/);
+  // A map's .wld opens on its map's tab when the map has a server map.
+  assert.match(read("src/features/legacy/openFile.ts"), /sources\?\.wld === row\.index && \(await openMapEditor\(archiveId, number\)\)/);
+});
+
+test("both halves: a portal pairs by row, an NPC by its type and id, and a move of one offers the other", () => {
+  const view = { portals: [{ x: 10, y: 0, z: 10 }, { x: 50, y: 0, z: 50 }], npcs: [{ x: 5, y: 0, z: 5, kind: 1, id: 3 }, { x: 9, y: 0, z: 9, kind: 1, id: 3 }] };
+  const box = (x: number, z: number) => ({ minimum: { x: x - 1, y: 0, z: z - 1 }, maximum: { x: x + 1, y: 2, z: z + 1 } });
+  const doc = { portals: [box(10, 10), box(50, 50)], npcs: [{ position: { x: 5, y: 0, z: 5 }, type: 1, id: 3 }] };
+  const pairs = pairsOf(view as any, doc as any);
+  assert.deepEqual(pairs.map((p) => [p.kind, p.server, p.client]), [["portals", 0, 0], ["portals", 1, 1], ["npcs", 0, 0]]);
+  // The server's portal 0 moved 4 east: the client's portal 0 is offered the same step.
+  const moved = { ...view, portals: [{ x: 14, y: 0, z: 10 }, view.portals[1]] };
+  const o = offerOf(pairs, moved as any, doc as any, "server", "portals", 0);
+  assert.equal(o?.pair.client, 0);
+  assert.equal(o?.by.x, 4);
+  assert.equal(o?.by.z, 0);
+  assert.equal(offerOf(pairs, view as any, doc as any, "server", "portals", 0), null, "nothing moved, nothing offered");
 });

@@ -11,6 +11,7 @@ import { editorHint, openEntryEditor } from "../assets";
 import { keyNow } from "./follow";
 import { assetTitle } from "./clients";
 import { mapNumberOf, openMapEditor } from "./openMap";
+import { mapsApi } from "../../lib/legacy/mapsApi";
 
 /** The tab of the file `at` (named `name`) of the client open as `archiveId`, as text or in hex, opened or brought to
  *  the front. */
@@ -26,6 +27,8 @@ export function openClientFile(archiveId: number, row: Pick<EntryRow, "index" | 
   // A server map opens in the Server maps editor, and its save is staged in the tree's list. With a server Data folder
   // linked to the client, that folder's map of the same number opens instead (openMap).
   if (/\.svmap$/i.test(row.name)) return void openClientMap(archiveId, row.index, row.name);
+  // A map's world\<n>.wld opens on its map's one tab when the map has a .svmap; else on its own page.
+  if (/\.wld$/i.test(row.name) && mapNumberOf(row.name) !== null) return void openClientWorld(archiveId, row);
   const none = noViewer(row.name, editorHint(row.formatId, row.name));
   if (none) useApp.getState().toast("info", none);
   else openEntryEditor(archiveId, row.index, row.formatId, row.name);
@@ -36,6 +39,14 @@ function openClientMap(archiveId: number, entry: number, name: string): void {
   const number = mapNumberOf(name);
   if (number === null) void useApp.getState().openTable(archiveId, entry);
   else void openMapEditor(archiveId, number, entry);
+}
+
+/** A .wld: the editor of its map (server first, then the client's .svmap), else its own page. */
+async function openClientWorld(archiveId: number, row: Pick<EntryRow, "index" | "name" | "formatId">): Promise<void> {
+  const number = mapNumberOf(row.name);
+  const sources = number === null ? null : await mapsApi.sources(archiveId, number).catch(() => null);
+  if (number !== null && sources?.wld === row.index && (await openMapEditor(archiveId, number))) return;
+  openEntryEditor(archiveId, row.index, row.formatId, row.name);
 }
 
 /** The tab of pair `kind` of the client open as `archiveId` (its table and the linked server's copy),

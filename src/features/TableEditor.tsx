@@ -6,6 +6,7 @@ import { api, type RowView, type ColumnView, type Step, type TableInfo } from ".
 import { isCharacterFile } from "../lib/tableNames";
 import { useApp } from "../stores/app";
 import { FileHeader } from "./table/FileHeader";
+import { clientKey } from "../lib/drafts";
 import { FilterChips } from "./table/FilterChips";
 import { Grid } from "./table/Grid";
 import { TileView } from "./table/TileView";
@@ -191,7 +192,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
   const save = useSave({ info, editing: typing, inFlight, setBusy, showIssues: issues.check, toast });
   const saveNow = () => {
     if (inFlight.current) toast("warn", WAIT);
-    else if (info.editable && useApp.getState().tables[tableId]?.state.dirty) void save.stage(); // the store: a value may have been written just now
+    else if (info.editable && (useApp.getState().tables[tableId]?.state.dirty || useApp.getState().pending[clientKey(tableId)])) void save.stage(); // the store: a value may have been written just now
   };
 
   const { commit, cancelEdit, startEdit, toggle, clear, erase } = useCellEdit({

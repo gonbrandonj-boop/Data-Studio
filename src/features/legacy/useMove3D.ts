@@ -33,8 +33,6 @@ interface Move3DProps {
   selection: MapSel | null;
   onSelect: (s: MapSel | null) => void;
   stage: RefObject<GameStage | null>;
-  /** Before each edit: the page that is not the file's own tab opens that tab, which keeps the edit list. */
-  onEdit?: () => void;
   /** The ground or floor under a place, for End; without it End does nothing. */
   floor?: Floor;
 }
@@ -105,7 +103,7 @@ function handlesOf(p: Place, turns: boolean) {
   return { root, at };
 }
 
-export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc, layers, visible, selection, onSelect, stage, onEdit, floor }: Move3DProps) {
+export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc, layers, visible, selection, onSelect, stage, floor }: Move3DProps) {
   const toast = useApp((s) => s.toast);
   const draft = useApp((s) => (tabKey ? (s.drafts[tabKey] as MapDraft | undefined) : undefined)) ?? NO_DRAFT;
   // The tab's edit list, the one the Edit view keeps (LegacyMapEdit).
@@ -182,7 +180,7 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
   };
   /** One edit of the selected row: `change` made to its place as the tab's edits leave it, in turn after the others. */
   const send = (sel: MapSel, change: Change | ((was: Place) => Change | null)) =>
-    tabKey ? (onEdit?.(), run(editInTurn(tabKey, store, moveInTurn(file, read, sel, change), call), "The move was not kept: ")) : Promise.resolve();
+    tabKey ? run(editInTurn(tabKey, store, moveInTurn(file, read, sel, change), call), "The move was not kept: ") : Promise.resolve();
   const undo = () => tabKey && draft.ops.length > 0 && void run(editInTurn(tabKey, store, (d) => ({ ...d, ops: d.ops.slice(0, -1) }), call), "The last edit was not taken back: ");
 
   // The press on a handle, which OrbitControls must not see; a click after it is not a pick. `dragging`: until it ends.
@@ -288,6 +286,8 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     pick,
     hover,
     undo,
+    /** Any edit of the tab's list, in turn after the others (the other half of a pair, halves.ts). */
+    edit: (next: (d: MapDraft) => MapDraft, about: string) => (tabKey ? run(editInTurn(tabKey, store, next, call), about) : Promise.resolve()),
     edits: draft.ops.length,
     busy: busy > 0,
     why,

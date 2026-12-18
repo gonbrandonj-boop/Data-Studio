@@ -27,6 +27,7 @@ import { useActorSource, useActorsSwitch, useGameActors } from "../gameview/useG
 import { ACTOR_LIST, OPEN_SERVER_MAP } from "../gameview/actorPick";
 import type { MapSel, WorldDoc } from "../world/mapModel";
 import { placedBy, shownIn } from "./shown3d";
+import { fieldHeight, type Floor } from "./move3d";
 import { useMove3D } from "./useMove3D";
 
 /** What the studio says of its own reading of a file it cannot draw (LegacyMap's words). */
@@ -75,7 +76,10 @@ export default function LegacyMap3D({ archiveId, entry, side, file, unread, tabK
   const listed = view.layers.filter((l) => l.total > 0);
   // Room for the switches at the top right, so they cover nothing the page says.
   const beside = !listed.length ? "right-3" : open ? "right-64" : "right-44";
-  const mv = useMove3D({ archiveId, entry, tabKey, editable, read, file: asRead, doc: view.doc, layers: view.layers, visible, selection: view.selection, onSelect, stage });
+  // End puts a place on the field's ground; a dungeon has no grid to stand on here.
+  const terrain = view.terrain;
+  const floor = useMemo<Floor | undefined>(() => (terrain ? (x, z) => fieldHeight(terrain, x, z) : undefined), [terrain]);
+  const mv = useMove3D({ archiveId, entry, tabKey, editable, read, file: asRead, doc: view.doc, layers: view.layers, visible, selection: view.selection, onSelect, stage, floor });
   const note = fileNote(file, gv.draws);
   const said = editsNote(gv.draws, edits.ops.length, gv.refused);
 

@@ -119,9 +119,10 @@ test("the page draws the tab's position and facing cells over the file, up to an
   assert.deepEqual(shown.maniRows[0]!.placement.forward, v(1, 0, 0));
   assert.deepEqual(shown.sounds[0]!.center, v(8, 0, 6));
   assert.deepEqual(shown.effects[0], { position: v(6, 0, 6), forward: v(0, 0, 1), up: v(0, 1, 0.5), sequence: 3 });
-  // Not drawn from the edits: other cells, objects, boxes, a row the file has not, and anything after a file taken out.
+  // A portal box's cells are drawn (both halves move a portal's box); not drawn: other cells, objects, a row the file has
+  // not, and anything after a file taken out.
   assert.deepEqual(shown.objects, d.objects);
-  assert.deepEqual(shown.portals, d.portals);
+  assert.deepEqual(shown.portals, [{ ...d.portals[0]!, minimum: { ...d.portals[0]!.minimum, x: -1 } }]);
   assert.deepEqual(shown.placements[0]!.rows[1], d.placements[0]!.rows[1]);
   assert.equal(shown.placements[2]!.rows.length, 1);
   // The file as read is untouched, and with no such edit it is the very same object.

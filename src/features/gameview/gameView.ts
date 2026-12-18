@@ -14,6 +14,10 @@ const LARGEST = 8192;
 
 /** The studio's camera as the game takes it: z turned back (MapStage) and a point 10 steps ahead to look at; null for a
  *  place or way that is not finite, which is never sent. */
+/** The vertical field of view of the game's picture (studio-worldview `FOV_Y`), in degrees: the studio's overlays use it too, so
+ *  they lie on the picture. */
+export const VIEW_FOV = 60;
+
 export function toGameCamera(position: V3, direction: V3): { eye: Triple; target: Triple } | null {
   const eye: Triple = [position.x, position.y, -position.z];
   const camera = { eye, target: [eye[0] + 10 * direction.x, eye[1] + 10 * direction.y, eye[2] - 10 * direction.z] as Triple };

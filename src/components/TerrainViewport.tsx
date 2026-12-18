@@ -19,6 +19,7 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { flyCamera } from "../features/gameview/flyCamera";
+import { VIEW_FOV } from "../features/gameview/gameView";
 import { flyOrbit, place } from "../features/gameview/flyOrbit";
 import { seeThrough } from "../features/gameview/seeThrough";
 import type { GameStage } from "../features/gameview/useGameView";
@@ -273,7 +274,7 @@ export function TerrainViewport({
     canvas.ariaLabel = "The map in 3D";
     canvas.style.outline = "none"; // no ring after a key: only a click or a look brings the focus here
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, 1, 0.5, 100000);
+    const camera = new THREE.PerspectiveCamera(VIEW_FOV, 1, 0.5, 100000);
     camera.rotation.order = "YXZ"; // flyCamera's
     camera.position.set(0, 500, 500);
     /** The camera's, over the ground; where there is none, over the lowest of what is shown. */

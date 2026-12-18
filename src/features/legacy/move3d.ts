@@ -101,6 +101,15 @@ export function moveBy(p: Place, c: Change): Place {
 
 /** The floor under a place, in client space: a field's height, or a dungeon's floor at or under `below`. */
 export type Floor = (x: number, z: number, below: number) => number | null;
+
+/** A field's height at x and z, on the triangles that are drawn, `cell` units between samples; null outside it. */
+export function fieldHeight(ground: { side: number; heights: Float32Array; cell: number }, x: number, z: number): number | null {
+  const { side, heights, cell } = ground, last = side - 1, across = x / cell, along = z / cell;
+  if (!(across >= 0 && along >= 0 && across <= last && along <= last)) return null;
+  const c = Math.min(Math.floor(across), last - 1), r = Math.min(Math.floor(along), last - 1), u = across - c, v = along - r, at = r * side + c;
+  const a = heights[at]!, b = heights[at + 1]!, d = heights[at + side]!, e = heights[at + side + 1]!;
+  return u + v <= 1 ? a + u * (b - a) + v * (d - a) : e + (1 - u) * (d - e) + (1 - v) * (b - e);
+}
 export const NO_GROUND = "There is no ground under it to put it on.";
 
 /** End: the change that puts `p` on the floor under it; null when there is none. */
@@ -140,6 +149,10 @@ export function withMoves(doc: WorldDoc, ops: readonly MapOp[]): WorldDoc {
   for (const op of ops) {
     if (op.op === "delete") break;
     if (op.op !== "set") continue;
+    if (op.list === "portals") {
+      out = withBox(out, op);
+      continue;
+    }
     const l = lane(op.list), rows = l?.rows(out), row = rows?.[op.row];
     if (!l || !rows || !row) continue;
     let p = l.of(row);
@@ -153,6 +166,37 @@ export function withMoves(doc: WorldDoc, ops: readonly MapOp[]): WorldDoc {
     out = l.put(out, next);
   }
   return out;
+}
+
+/** A portal box's cells (layout.rs `boxed!`). */
+const BOX = [["minX", "minimum", "x"], ["minY", "minimum", "y"], ["minZ", "minimum", "z"], ["maxX", "maximum", "x"], ["maxY", "maximum", "y"], ["maxZ", "maximum", "z"]] as const;
+
+/** `doc` with a portal box's cells of `op` drawn over it. */
+function withBox(doc: WorldDoc, op: Extract<MapOp, { op: "set" }>): WorldDoc {
+  const row = doc.portals[op.row];
+  if (!row) return doc;
+  let next = row;
+  for (const { column, value } of [op, ...(op.also ?? [])]) {
+    const cell = BOX.find(([key]) => key === column);
+    if (cell) next = { ...next, [cell[1]]: { ...next[cell[1]], [cell[2]]: Math.fround(Number(value)) } };
+  }
+  return next === row ? doc : { ...doc, portals: doc.portals.map((r, i) => (i === op.row ? next : r)) };
+}
+
+/** The edit that moves portal `row`'s box by `by`, as the tab's edits leave it; null when nothing changes. */
+export function boxShift(file: WorldDoc, read: string, row: number, by: V3) {
+  return (d: MapDraft): MapDraft => {
+    if (d.ops.some((o) => o.op === "delete")) throw new Error(TAKEN_OUT);
+    if (d.base && d.base !== read) throw new Error(OTHER_READING);
+    const was = withMoves(file, d.ops).portals[row];
+    if (!was) return d;
+    const cells = BOX.flatMap(([column, vec, axis]) => {
+      const a = was[vec][axis], b = Math.fround(a + by[axis]);
+      return Number.isFinite(b) && b !== Math.fround(a) ? [{ column, value: String(b) }] : [];
+    });
+    const [first, ...also] = cells;
+    return first ? { ...d, base: d.base ?? read, ops: [...d.ops, { op: "set", list: "portals", row, ...first, ...(also.length ? { also } : {}) }] } : d;
+  };
 }
 
 const ARROWS: Record<string, [right: number, forward: number]> = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowRight: [1, 0], ArrowLeft: [-1, 0] };

@@ -1,7 +1,7 @@
 // The client half of a server map's page: the page's client's world\<n>.wld, its places drawn over the server's shapes
 // as the .wld page's 3D view marks them, selected, moved and turned with the same handles (useMove3D). Each move is an
-// edit in the .wld's own tab's edit list, the one its Edit view saves into the client's change list: that tab opens
-// behind the page at the first edit, so closing it asks about them and Save all saves them through its Edit view.
+// edit kept in the map tab's own draft (clientKey), the one its Client map view shows too; the tab's Save stages them
+// with the server map (clientHalf.ts), and closing the tab asks about them.
 // Each kind has its own switch (clientKinds.ts); the place chosen has a read-only card (ClientCard).
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
@@ -12,11 +12,11 @@ import type { MapDraft } from "../../lib/legacy/mapEditApi";
 import { useKept } from "../../lib/useKept";
 import { useApp } from "../../stores/app";
 import type { TerrainLines, TerrainMarkers } from "../../components/TerrainViewport";
-import { buildLayers, describe, readMapValue, type MapSel, type WorldDoc } from "../world/mapModel";
+import { buildLayers, readMapValue, type MapSel, type WorldDoc } from "../world/mapModel";
 import type { Floor } from "../legacy/move3d";
 import { linesOf, markersOf } from "../world/marks3d";
 import { withMoves } from "../legacy/move3d";
-import { keepWorldTab, worldTabKey } from "../legacy/openMap";
+import { clientKey } from "../../lib/drafts";
 import { cardOf, CLIENT_KEPT, clientShown, clientSwitches, keptAfter, lookOf } from "./clientKinds";
 import { useMove3D } from "../legacy/useMove3D";
 import type { StageHandle } from "./MapStage";
@@ -49,7 +49,7 @@ function drawMarks(markers: TerrainMarkers[], lines: TerrainLines[]) {
 
 /** `archiveId`: the page's client (null: none open); `ground`: what its ground was read from, read again when it
  *  changes; `ready`: the stage shows the map; `floor`: the ground or floor under a place, for End. */
-export function useClientPlaces({ archiveId, number, ground, handle, ready, floor }: { archiveId: number | null; number: number | null; ground: string; handle: RefObject<StageHandle | null>; ready: boolean; floor?: Floor }) {
+export function useClientPlaces({ tableId, archiveId, number, ground, handle, ready, floor }: { tableId: number; archiveId: number | null; number: number | null; ground: string; handle: RefObject<StageHandle | null>; ready: boolean; floor?: Floor }) {
   const [read, setRead] = useState<{ entry: number; file: LegacyMap } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -66,7 +66,7 @@ export function useClientPlaces({ archiveId, number, ground, handle, ready, floo
   }, [archiveId, number, ground]);
 
   const file = useMemo(() => (read?.file.view.kind === "world" ? (readMapValue("world", read.file.view.value) as WorldDoc | null) : null), [read]);
-  const tabKey = useApp((s) => (read && archiveId !== null ? worldTabKey(s.tabs, archiveId, read.entry) : undefined));
+  const tabKey = read && archiveId !== null ? clientKey(tableId) : undefined;
   const draft = useApp((s) => (tabKey ? (s.drafts[tabKey] as MapDraft | undefined) : undefined));
   // The tab's moves drawn over the file, while they are on this reading of it (as LegacyMap draws them).
   const doc = useMemo(() => (!file || (draft?.base && draft.base !== read?.file.sha256) ? file : withMoves(file, draft?.ops ?? [])), [file, draft, read]);
@@ -93,7 +93,6 @@ export function useClientPlaces({ archiveId, number, ground, handle, ready, floo
     archiveId: archiveId ?? 0, entry: read?.entry ?? 0, tabKey, editable: !!file, read: read?.file.sha256 ?? "",
     file: file ?? NOTHING, doc: doc ?? NOTHING, layers, visible, selection: sel, stage: handle,
     onSelect: (s) => ((chosen.current = s), setSel(s)),
-    onEdit: () => read && archiveId !== null && keepWorldTab(archiveId, read.entry, read.file.title),
     floor,
   });
 
@@ -113,6 +112,11 @@ export function useClientPlaces({ archiveId, number, ground, handle, ready, floo
   return {
     /** The .wld read, its entry and title; null without one. */
     read,
+    /** The file as read, and with the tab's edits drawn over it; null without one. */
+    file,
+    doc: mv.doc,
+    /** The tab's edits of the client's map. */
+    draft,
     problem,
     on,
     count,
@@ -126,7 +130,6 @@ export function useClientPlaces({ archiveId, number, ground, handle, ready, floo
     },
     sel,
     deselect: () => setSel(null),
-    described: sel && doc ? describe(doc, sel, lists) : null,
     /** What the card of the place chosen says (ClientCard). */
     card: sel && doc ? cardOf(doc, sel, layers, lists) : null,
     /** Looks at the place chosen. */
