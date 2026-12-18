@@ -97,6 +97,8 @@ pub struct TableInfo {
     pub formats: bool,
     /// A file of the disk whose game the studio cannot tell ([`of_unknown_game`]).
     pub unknown_game: bool,
+    /// An item table's item types, each once: a kind of item no row has (a newer client's sigils) gets no tab.
+    pub item_types: Vec<u8>,
     pub state: TableState,
 }
 
@@ -214,6 +216,24 @@ fn raw_text(doc: &TableDoc, bytes: &[u8]) -> String {
     format!(".{} ({signature})", table.trim_end_matches('_'))
 }
 
+/// The item types of an item table's rows, each once and in order; none for any other table.
+fn item_types(doc: &studio_formats::tables::TableDocument) -> Vec<u8> {
+    use studio_formats::sdata::fields::{int_of, tables_of};
+    if &doc.schema_id != b"ITEM" {
+        return Vec::new();
+    }
+    let Ok(rows) = tables_of(&doc.schema, &doc.root, "items") else {
+        return Vec::new();
+    };
+    let mut seen = [false; 256];
+    for row in rows {
+        if let Ok(key) = int_of(&doc.schema, row, "key") {
+            seen[(key >> 8 & 0xFF) as usize] = true;
+        }
+    }
+    (0..=255u8).filter(|t| seen[usize::from(*t)]).collect()
+}
+
 pub(crate) fn info(id: u64, doc: &TableDoc) -> TableInfo {
     let s = &doc.session;
     TableInfo {
@@ -255,6 +275,7 @@ pub(crate) fn info(id: u64, doc: &TableDoc) -> TableInfo {
             .map(str::to_owned)
             .collect(),
         warning: None,
+        item_types: item_types(&s.doc),
         code_page: s.code_page.label().to_owned(),
         code_pages: CODE_PAGES.iter().map(|(l, n)| ((*l).to_owned(), (*n).to_owned())).collect(),
         from_staged: doc.from_staged,

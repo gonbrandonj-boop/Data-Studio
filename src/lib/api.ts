@@ -465,6 +465,8 @@ export interface TableInfo {
   format: string;
   /** The table has other episodes' formats (its Format menu). */
   formats?: boolean;
+  /** An item table's item types, each once. */
+  itemTypes?: number[];
   state: TableState;
 }
 

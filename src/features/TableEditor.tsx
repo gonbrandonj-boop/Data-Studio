@@ -298,7 +298,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
       <Toolbar
         {...bar}
         tools={<>{stage?.tools}{paired && <Button tone="ghost" icon={Database} onClick={() => setDbOpen(true)} title="This table beside the old server's database">Database</Button>}{paired && <Suspense fallback={null}><DbMarks tableId={tableId} archiveId={info.archiveId} revision={info.state.revision} onOpen={() => setDbOpen(true)} /></Suspense>}</>}
-        quick={quick && <Suspense fallback={<div className="flex-1" />}><QuickBar list={quick} chips={chips} setChips={setChips} archiveId={info.archiveId} onGrades={quick === "ITEM:items" && info.editable ? () => setGrades(true) : null} /></Suspense>}
+        quick={quick && <Suspense fallback={<div className="flex-1" />}><QuickBar list={quick} chips={chips} setChips={setChips} archiveId={info.archiveId} itemTypes={info.itemTypes} onGrades={quick === "ITEM:items" && info.editable ? () => setGrades(true) : null} /></Suspense>}
       />
 
       {isList && (ownChips.length > 0 || adding !== null) && <FilterChips columns={columns} chips={ownChips} setChips={(c) => setChips([...chips.filter((x) => !ownChips.includes(x)), ...c])} adding={adding} setAdding={setAdding} />}

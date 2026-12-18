@@ -196,6 +196,9 @@ fn icon_in(schema: &Schema, key: u64, record_icon: u8) -> Option<IconCell> {
         })
     };
     match base_item_type(schema, own) {
+        // The newer Episode 8 client's own sheets, a type each, 32-pixel cells sixteen across like the pets'.
+        140 => in_file("icon_140_sigil.dds"),
+        t @ (201..=215 | 219 | 234) => in_file(&format!("icon_{t}_skin.dds")),
         base if !has_added(schema) => of(base),
         155..=169 | 251 => of(150),
         221 => of(121),
@@ -502,6 +505,25 @@ pub fn atlas_path(file: &str) -> String {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_newer_clients_sigils_and_weapon_skins_have_sheets_of_their_own() {
+        let schema = crate::tables::legacy_layout::schema().unwrap();
+        let cell = |key: u64, icon| {
+            let c = icon_in(&schema, key, icon).unwrap();
+            (c.file, c.columns, c.column, c.row)
+        };
+        // Inferno Sigil I (icon 2) is the sheet's second cell, its "I".
+        assert_eq!(
+            cell((140 << 8) | 2, 2),
+            ("icon_140_sigil.dds".to_owned(), 16, 1, 0)
+        );
+        assert_eq!(
+            cell((214 << 8) | 2, 18),
+            ("icon_214_skin.dds".to_owned(), 16, 1, 1)
+        );
+        assert_eq!(cell((234 << 8) | 1, 1).0, "icon_234_skin.dds");
+    }
 
     #[test]
     fn item_icons_follow_the_client_layout_groups() {

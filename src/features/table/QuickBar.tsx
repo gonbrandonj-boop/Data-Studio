@@ -6,16 +6,16 @@ import { cx } from "../../components/ui/primitives";
 import { chipLabel, type Chip } from "./filters";
 import { IconSprite } from "./IconSprite";
 import { useOwnNames } from "./ownTypes";
-import { choose, chosen, dragScroll, quickFilters, refreshed, strays, type Choice, type Quick } from "./quick";
+import { choose, chosen, dragScroll, heldKinds, quickFilters, refreshed, strays, type Choice, type Quick } from "./quick";
 
 const SELECT = "h-7 w-28 min-w-16 rounded-sm border bg-bg-2 px-1 text-xs focus:border-gold/70 focus:outline-none";
 
 /** `archiveId`: whose own categories are kinds of its items. `onGrades` opens the drop
- *  grades of an item table that can be edited. */
-export default function QuickBar({ list, chips, setChips, archiveId, onGrades }: { list: string; chips: Chip[]; setChips: (c: Chip[]) => void; archiveId: number; onGrades: (() => void) | null }) {
+ *  grades of an item table that can be edited. `itemTypes`: the item types the table holds. */
+export default function QuickBar({ list, chips, setChips, archiveId, onGrades, itemTypes }: { list: string; chips: Chip[]; setChips: (c: Chip[]) => void; archiveId: number; onGrades: (() => void) | null; itemTypes?: number[] }) {
   const own = useOwnNames(archiveId);
   const set = (q: Quick, choice: string | null) => setChips(choose(list, chips, q, choice, own));
-  const filters = quickFilters(list, chips, own);
+  const filters = heldKinds(quickFilters(list, chips, own), itemTypes);
   const now = refreshed(list, chips, own);
   useEffect(() => {
     if (now !== chips) setChips(now);

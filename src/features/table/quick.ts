@@ -109,6 +109,15 @@ function items(kind: string | null, own: OwnNames, who = kind !== null && !(isOw
   return [own.categories.length ? { ...KIND, choices: [...KIND.choices, ...ownKinds(own)] } : KIND, ...(slots.length > 1 ? [slot] : []), ...use, NAMES];
 }
 
+/** Kinds only the newer Episode 8 client's items have: a tab only where the table holds one. */
+const HELD_ONLY = ["sigils", "skins"];
+/** The kind tabs of a table that holds the item types `held`: a kind of `HELD_ONLY` none of them is of is left out. */
+export function heldKinds(filters: Quick[], held: readonly number[] | undefined): Quick[] {
+  if (!held) return filters;
+  const has = (id: string) => KINDS.find(([k]) => k === id)![2].some(([, of]) => of.some((t) => held.includes(t)));
+  return filters.map((q) => (q.id !== "kind" ? q : { ...q, choices: q.choices.filter((c) => !HELD_ONLY.includes(c.id) || has(c.id)) }));
+}
+
 /** The quick filters of a list (views.ts `viewKey`) with these chips set. `own`: the user's names and categories. */
 export function quickFilters(list: string, chips: Chip[], own = NO_OWN): Quick[] {
   switch (list) {

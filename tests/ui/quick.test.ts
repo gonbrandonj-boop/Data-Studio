@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CellKind, ColumnView, GridView } from "../../src/lib/api.ts";
 import { chipFilter, type Chip } from "../../src/features/table/filters.ts";
-import { choose, chosen, DRAG_START, dragScroll, quickFilters, strays } from "../../src/features/table/quick.ts";
+import { choose, chosen, DRAG_START, dragScroll, heldKinds, quickFilters, strays } from "../../src/features/table/quick.ts";
 import { builtinViews, QUICK_LISTS, readLayout, withQuick } from "../../src/features/table/views.ts";
 import { nameView } from "../../src/features/record/names.ts";
 import { shownKey } from "../../src/lib/format.ts";
@@ -181,4 +181,13 @@ test("quest items stand beside the consumables; a view saved as Materials still 
   assert.deepEqual(chips.map(chipFilter), ["key@6912..7167|25344..25599"]); // types 27 and 99
   const old = chips.map((c) => ({ ...c, label: "Kind: Materials" }));
   assert.deepEqual([strays(ITEMS, old), chosen(old, "kind")], [[], "materials"]);
+});
+
+test("the Sigils and Weapon skins tabs show only for a table that holds such items", () => {
+  const ids = (held?: number[]) => heldKinds(quickFilters("ITEM:items", []), held)[0]!.choices.map((c) => c.id);
+  assert.ok(!ids([1, 16, 150]).includes("sigils") && !ids([1, 16, 150]).includes("skins"), "an Episode 6 table");
+  assert.ok(ids([1, 140]).includes("sigils") && !ids([1, 140]).includes("skins"));
+  assert.ok(ids([214]).includes("skins"));
+  assert.ok(ids().includes("sigils"), "a table that says nothing keeps them all");
+  assert.ok(ids([1]).includes("pets"), "other kinds stay");
 });
