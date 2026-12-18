@@ -32,12 +32,24 @@ fn bad(why: impl Into<String>) -> CommandError {
     CommandError::new("invalid_input", why)
 }
 
-/// `path`'s bytes, up to `max`; a relative path, a missing file or a bigger one is refused.
+/// Whether `path` is a plain full path: not relative, not a network or device path (`\\..`, `//..`), and no `:` but
+/// the drive's (which would name a file's alternate data stream).
+fn plain_path(path: &Path, what: &str) -> CommandResult<()> {
+    let text = path.to_string_lossy();
+    let device = text.starts_with("\\\\") || text.starts_with("//");
+    let stream = text.char_indices().any(|(i, c)| c == ':' && i != 1);
+    if !path.is_absolute() || device || stream {
+        return Err(bad(format!(
+            "{what} is named by its full path on a drive (no network or device path, no `:` but the drive's)"
+        )));
+    }
+    Ok(())
+}
+
+/// `path`'s bytes, up to `max`; a path that is not plain ([`plain_path`]), a missing file or a bigger one is refused.
 /// Wiped when dropped, on every path: it may be a key file.
 fn read_capped(path: &Path, max: u64, what: &str) -> CommandResult<Zeroizing<Vec<u8>>> {
-    if !path.is_absolute() {
-        return Err(bad(format!("{what} is named by its full path")));
-    }
+    plain_path(path, what)?;
     let mut raw = Zeroizing::new(Vec::new());
     std::fs::File::open(path)
         .and_then(|f| f.take(max + 1).read_to_end(&mut raw))
@@ -103,14 +115,23 @@ pub async fn sah_recipe_check(text: String) -> CommandResult<RecipeChecked> {
     blocking(move || Ok(check_text(&text))).await
 }
 
-/// A recipe file's text as it is, checked or not, for the recipe editor to open (at most 1 MiB, UTF-8).
+/// A recipe file's text as it is, for the recipe editor to open: a `.json` file of at most 1 MiB that reads as a recipe
+/// (no other file's text comes back to the window).
+fn recipe_text(path: &Path) -> CommandResult<String> {
+    let json = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    if !json {
+        return Err(bad("A recipe file ends in .json"));
+    }
+    let bytes = read_capped(path, MAX_TEXT, "The recipe file")?;
+    RecipeDoc::from_json(&bytes).map_err(|why| bad(format!("The file is not a recipe: {why}")))?;
+    String::from_utf8(bytes.to_vec()).map_err(|_| bad("The recipe file is not UTF-8 text"))
+}
+
 #[tauri::command]
 pub async fn sah_recipe_text(path: PathBuf) -> CommandResult<String> {
-    blocking(move || {
-        String::from_utf8(read_capped(&path, MAX_TEXT, "The recipe file")?.to_vec())
-            .map_err(|_| bad("The recipe file is not UTF-8 text"))
-    })
-    .await
+    blocking(move || recipe_text(&path)).await
 }
 
 /// One layer of an open, as the inspector shows it: no key byte (a head that shows one is left out by the engine).
@@ -197,11 +218,17 @@ pub async fn sah_profile_read(path: PathBuf) -> CommandResult<KeyProfile> {
     .await
 }
 
-/// Whether `path` may be written as a `what` file: a full path ending `.json`, and any file already there one that
-/// `reads_as` takes (so no other file, a data.sah or a key file, is ever replaced).
-fn json_target(path: &Path, what: &str, reads_as: impl Fn(&[u8]) -> bool) -> CommandResult<()> {
-    if !path.is_absolute() {
-        return Err(bad(format!("A {what} file is named by its full path")));
+/// Whether `path` may be written as a `what` file: a plain full path ([`plain_path`]) ending `.json` in a folder that
+/// is there (none is made), and any file already there one that `reads_as` takes (so no other file, a data.sah or a
+/// key file, is ever replaced).
+pub(crate) fn json_target(
+    path: &Path,
+    what: &str,
+    reads_as: impl Fn(&[u8]) -> bool,
+) -> CommandResult<()> {
+    plain_path(path, &format!("A {what} file"))?;
+    if !path.parent().is_some_and(Path::is_dir) {
+        return Err(bad(format!("The {what} file's folder is missing")));
     }
     let json = path
         .extension()
@@ -220,11 +247,19 @@ fn json_target(path: &Path, what: &str, reads_as: impl Fn(&[u8]) -> bool) -> Com
     Ok(())
 }
 
-fn write_profile(path: &Path, profile: &KeyProfile) -> CommandResult<()> {
+/// `profile`'s text, once `path` is checked to take it ([`json_target`]).
+fn profile_json(path: &Path, profile: &KeyProfile) -> CommandResult<String> {
     json_target(path, "profile", |b| KeyProfile::from_json(b).is_ok())?;
-    let json = profile.to_json().map_err(bad)?;
+    profile.to_json().map_err(bad)
+}
+
+fn write_profile_json(path: &Path, json: &str) -> CommandResult<()> {
     crate::commands::working::write_atomic(path, json.as_bytes())
         .map_err(|e| CommandError::new("io", format!("The profile was not written: {}", e.message)))
+}
+
+fn write_profile(path: &Path, profile: &KeyProfile) -> CommandResult<()> {
+    write_profile_json(path, &profile_json(path, profile)?)
 }
 
 /// `profile` written to the file the user chose: key files by path and role only (a field that could hold key bytes
@@ -296,6 +331,18 @@ fn confirm(
         confirmed_at: confirmed_at.into(),
         ..OwnerFingerprint::of(index, &entries, complete)
     };
+    // The profile's place and new text are checked before the fingerprint is written, so a profile that cannot take
+    // it writes nothing.
+    let kept = match (profile, held) {
+        (Some(path), Some(held)) => {
+            let kept = KeyProfile {
+                owner_fingerprint: Some(fp.clone()),
+                ..held
+            };
+            Some((path, profile_json(path, &kept)?))
+        }
+        _ => None,
+    };
     let json = fp.to_json().map_err(bad)?;
     crate::commands::working::write_atomic(out, json.as_bytes()).map_err(|e| {
         CommandError::new(
@@ -303,12 +350,8 @@ fn confirm(
             format!("The fingerprint was not written: {}", e.message),
         )
     })?;
-    if let (Some(path), Some(held)) = (profile, held) {
-        let kept = KeyProfile {
-            owner_fingerprint: Some(fp.clone()),
-            ..held
-        };
-        write_profile(path, &kept)?;
+    if let Some((path, json)) = kept {
+        write_profile_json(path, &json)?;
     }
     Ok(label_words(&fp, index, &entries))
 }
@@ -462,5 +505,51 @@ mod tests {
         // An entry changed: no label.
         std::fs::write(dir.path().join("data.saf"), b"zzzzzzz").unwrap();
         assert!(label(&open, &out).unwrap().starts_with("no label"));
+    }
+
+    #[test]
+    fn a_profile_that_cannot_be_written_stops_the_fingerprint_too() {
+        let (dir, sah) = client();
+        let open = OwnerOpen {
+            sah,
+            doc: reverse(),
+            roles: BTreeMap::new(),
+            scripts: false,
+            key_writes: false,
+        };
+        let out = dir.path().join("fp.json");
+        // Read as a profile, but in place of a .txt the profile is not written: nor is the fingerprint.
+        let profile = dir.path().join("profile.txt");
+        std::fs::write(&profile, KeyProfile::new("s").to_json().unwrap()).unwrap();
+        assert!(confirm(&open, &out, Some(&profile), "2026-12-18").is_err());
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn only_a_recipe_file_s_text_is_given_and_paths_are_plain() {
+        let dir = tempfile::tempdir().unwrap();
+        let recipe = dir.path().join("r.json");
+        let text = r#"{"format":"sah-recipe","version":1,"layers":[{"kind":"reverse"}]}"#;
+        std::fs::write(&recipe, text).unwrap();
+        assert_eq!(recipe_text(&recipe).unwrap(), text);
+        let other = dir.path().join("notes.json");
+        std::fs::write(&other, r#"{"secret":"x"}"#).unwrap();
+        assert!(recipe_text(&other).is_err());
+        let txt = dir.path().join("r.txt");
+        std::fs::write(&txt, text).unwrap();
+        assert!(recipe_text(&txt).is_err());
+        for p in [
+            r"\\server\share\r.json",
+            "//server/share/r.json",
+            r"\\?\C:\r.json",
+        ] {
+            assert!(plain_path(Path::new(p), "it").is_err(), "{p}");
+        }
+        let stream = format!("{}:hidden", recipe.display());
+        assert!(plain_path(Path::new(&stream), "it").is_err());
+        assert!(plain_path(&recipe, "it").is_ok());
+        let p = KeyProfile::new("s");
+        assert!(write_profile(&dir.path().join("gone").join("p.json"), &p).is_err());
+        assert!(!dir.path().join("gone").exists());
     }
 }

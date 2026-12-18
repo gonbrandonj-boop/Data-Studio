@@ -238,7 +238,7 @@ pub(crate) fn files(state: &AppState, id: u64) -> CommandResult<ServerFiles> {
 }
 
 /// Whether the file `lower` (a name, folded to lower case) is one a save of the studio's leaves when it does not finish:
-/// The text editor's `.studio-save-<n>.tmp`, or `working::write_atomic`'s `<file>.partial` beside its file (in
+/// The text editor's `.studio-save-<n>.tmp`, or a `<file>.partial` beside its file (sounds, textures, tables) (in
 /// `names`).
 fn leftover(lower: &str, names: &HashSet<String>) -> bool {
     let (start, end) = text::SAVING;

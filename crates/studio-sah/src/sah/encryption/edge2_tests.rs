@@ -151,6 +151,10 @@ fn literals_of_eight_bytes_or_more_are_noted() {
     };
     assert!(xor("00112233445566").notes().is_empty());
     assert!(!xor("0011223344556677").notes().is_empty());
+    // On export any literal is named, however short: a recovered pattern may be keystream.
+    let short = xor("01020304").export_notes();
+    assert!(short.iter().any(|n| n.contains("xor pattern")), "{short:?}");
+    assert!(xor("01020304").notes().is_empty());
 }
 
 #[test]

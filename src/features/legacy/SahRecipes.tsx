@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { api, errorMessage, type SahRecipeDoc, type SahRecipeEntry } from "../../lib/api";
 import { hasScript, layerWords, recipeNotes, roleNames, scriptRolesWords, showsKeyWrites } from "./sahRecipe";
 import { Button } from "../../components/ui/primitives";
-import { SahRecipeEditor, type EditorProps } from "./SahRecipeEditor";
+import { exportRecipe, SahRecipeEditor, type EditorProps } from "./SahRecipeEditor";
 
 /** What the editor is open on: a library recipe (its place) or a new one. */
 type Editing = Omit<EditorProps, "onSave" | "onClose"> & { at: number | null; opened: number };
@@ -60,10 +60,7 @@ export function SahRecipes() {
       await save([...recipes, { doc, enabled: true, source: `imported from ${path}`, added, roles: {} }]);
     });
   const exportOne = (r: SahRecipeEntry) =>
-    run(async () => {
-      const path = await api.saveFile("Save the recipe (no keys are written)", `${r.doc.name || "recipe"}.json`, ["json"], "Recipe files");
-      if (path) await api.sahRecipeWrite(path, r.doc);
-    });
+    run(() => exportRecipe(r.doc));
   const update = (i: number, change: Partial<SahRecipeEntry>) => recipes && save(recipes.map((r, j) => (j === i ? { ...r, ...change } : r)));
   const bind = (i: number, role: string) =>
     run(async () => {

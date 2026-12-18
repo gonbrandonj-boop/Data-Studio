@@ -228,21 +228,29 @@ pub async fn sah_recipe_read(path: std::path::PathBuf) -> CommandResult<RecipeDo
     .await
 }
 
-/// `doc` written to a recipe file, to share: the recipe only, never the key files bound to it.
+/// `doc` written to a recipe file, to share: the recipe only, never the key files bound to it. Gives its notes for
+/// export ([`RecipeDoc::export_notes`]): any literal a key or an xor pattern is made from goes out in clear with it.
 #[tauri::command]
-pub async fn sah_recipe_write(path: std::path::PathBuf, doc: RecipeDoc) -> CommandResult<()> {
-    blocking(move || {
-        doc.check()
-            .map_err(|why| CommandError::new("invalid_input", why))?;
-        let json = doc
-            .to_json()
-            .map_err(|why| CommandError::new("internal", why))?;
-        // Into a file beside it first, then in its place: an existing recipe file is never left half written.
-        crate::commands::working::write_atomic(&path, json.as_bytes()).map_err(|e| {
-            CommandError::new("io", format!("The recipe was not written: {}", e.message))
-        })
-    })
-    .await
+pub async fn sah_recipe_write(
+    path: std::path::PathBuf,
+    doc: RecipeDoc,
+) -> CommandResult<Vec<String>> {
+    blocking(move || write_recipe(&path, &doc)).await
+}
+
+fn write_recipe(path: &std::path::Path, doc: &RecipeDoc) -> CommandResult<Vec<String>> {
+    doc.check()
+        .map_err(|why| CommandError::new("invalid_input", why))?;
+    // Only a .json file, and only over a recipe file: no other file is ever replaced.
+    crate::commands::sah_owner::json_target(path, "recipe", |b| RecipeDoc::from_json(b).is_ok())?;
+    let json = doc
+        .to_json()
+        .map_err(|why| CommandError::new("internal", why))?;
+    // Into a file beside it first, then in its place: an existing recipe file is never left half written.
+    crate::commands::working::write_atomic(path, json.as_bytes()).map_err(|e| {
+        CommandError::new("io", format!("The recipe was not written: {}", e.message))
+    })?;
+    Ok(doc.export_notes())
 }
 
 /// What can be told of a data.sah no key opens: its structure, and, given its index in plain form, what an xor or a
@@ -293,6 +301,28 @@ pub async fn sah_help(
 mod tests {
     use super::*;
     use studio_formats::sah::encryption::doc::{Layer, Role, RoleForm};
+
+    #[test]
+    fn an_exported_recipe_names_a_short_xor_pattern_and_writes_over_recipes_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = RecipeDoc::from_json(
+            br#"{"format":"sah-recipe","version":1,"layers":[{"kind":"xor","with":{"from":"hex","hex":"01020304"}}]}"#,
+        )
+        .unwrap();
+        let path = dir.path().join("r.json");
+        let notes = write_recipe(&path, &doc).unwrap();
+        assert!(notes.iter().any(|n| n.contains("xor pattern")), "{notes:?}");
+        assert!(notes.iter().all(|n| !n.contains("01020304")));
+        assert_eq!(
+            RecipeDoc::from_json(&std::fs::read(&path).unwrap()).unwrap(),
+            doc
+        );
+        let other = dir.path().join("other.json");
+        std::fs::write(&other, b"not a recipe").unwrap();
+        assert!(write_recipe(&other, &doc).is_err());
+        assert_eq!(std::fs::read(&other).unwrap(), b"not a recipe");
+        assert!(write_recipe(&dir.path().join("gone").join("r.json"), &doc).is_err());
+    }
 
     fn entry(roles: Vec<Role>, bound: &[(&str, std::path::PathBuf)]) -> SahRecipeEntry {
         let mut doc: RecipeDoc =

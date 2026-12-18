@@ -429,6 +429,8 @@ order. It may call the host's ciphers by name (`apply`). The ABI is `crates/stud
   - Rhai: 8 calls deep, 32 expression levels, 32 variables a frame, 16 arguments a call, 512 functions, strings of
     2048 bytes.
 - A script with no `encode` makes the file read only. A script given roles is key-exposing.
+- With scripts on, a script's error text is shown as it is: a script from a recipe you do not trust could put the key
+  bytes of the roles it sees into it.
 
 A layer with `"roles": ["key"]` that xors with its key (key-exposing):
 

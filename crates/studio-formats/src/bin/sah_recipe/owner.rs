@@ -186,6 +186,9 @@ pub(super) fn convert(args: &[String]) -> Result<(), String> {
             RecipeDoc::single(layout)
         }
     };
+    for note in doc.export_notes() {
+        eprintln!("note: {}", clean(&note));
+    }
     write_or_print(&doc.to_json()?, values[0].first())
 }
 
@@ -207,8 +210,8 @@ pub(super) fn export(args: &[String]) -> Result<(), String> {
         clean(&found.role),
         found.label.words()
     );
-    // A literal the search recovered (a repeating xor's pattern) is keystream: said before it is written.
-    for note in found.recipe.notes() {
+    // A literal the search recovered (a repeating xor's pattern) is keystream, however short: said before it is written.
+    for note in found.recipe.export_notes() {
         eprintln!("note: {}", clean(&note));
     }
     write_or_print(&found.recipe.to_json()?, values[0].first())
@@ -297,18 +300,23 @@ pub(super) fn confirm(raw: &[String]) -> Result<(), String> {
         confirmed_at: super::client::now_stamp(),
         ..OwnerFingerprint::of(index, &entries, complete)
     };
+    // The profile's new text is made before the fingerprint is written, so one that cannot take it writes nothing.
+    let kept = match (&a.profile, held) {
+        (Some(path), Some(held)) => {
+            let kept = KeyProfile {
+                owner_fingerprint: Some(fp.clone()),
+                ..held
+            };
+            Some((path, kept.to_json()?))
+        }
+        _ => None,
+    };
     write_or_print(&fp.to_json()?, Some(&out.display().to_string()))?;
-    if let (Some(path), Some(held)) = (&a.profile, held) {
-        let kept = KeyProfile {
-            owner_fingerprint: Some(fp.clone()),
-            ..held
-        };
-        kept.check()?;
-        let text = kept.to_json()?;
-        // Written beside it, then renamed over it: the profile is never left cut short.
-        let part = path.with_extension("json.partial");
-        std::fs::write(&part, text).map_err(|e| format!("{}: {e}", part.display()))?;
-        std::fs::rename(&part, path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Some((path, text)) = kept {
+        // A new temporary file of its own beside it, synced, then renamed over it: the profile is never left cut
+        // short, and no other file is written over.
+        studio_formats::archive::extract::write_atomically(path, text.as_bytes())
+            .map_err(|e| e.to_string())?;
         println!("kept in the profile: {}", path.display());
     }
     println!(

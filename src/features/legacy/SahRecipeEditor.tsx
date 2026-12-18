@@ -6,6 +6,15 @@ import { api, errorMessage, type SahInspection, type SahRecipeChecked, type SahR
 import { Button } from "../../components/ui/primitives";
 import { roleNames } from "./sahRecipe";
 import { applyPatch, hexGroups, RECENT_PROFILES, withRecent } from "./sahInspect";
+import { useApp } from "../../stores/app";
+
+/** Exports `doc` to a recipe file the user picks, and says what went out in clear with it. */
+export async function exportRecipe(doc: SahRecipeDoc) {
+  const path = await api.saveFile("Save the recipe (no keys are written)", `${doc.name || "recipe"}.json`, ["json"], "Recipe files");
+  if (!path) return;
+  const notes = await api.sahRecipeWrite(path, doc);
+  useApp.getState().toast(notes.length ? "warn" : "ok", [`Recipe exported to ${path}.`, ...notes].join(" "), notes.length ? "message" : undefined);
+}
 
 export interface EditorProps {
   /** The recipe's text to start from. */
@@ -53,9 +62,7 @@ export function SahRecipeEditor({ text: initial, roles: bound, scripts, keyWrite
   const doc = checked?.doc ?? null;
   const exportIt = () =>
     run(async () => {
-      if (!doc) return;
-      const path = await api.saveFile("Save the recipe (no keys are written)", `${doc.name || "recipe"}.json`, ["json"], "Recipe files");
-      if (path) await api.sahRecipeWrite(path, doc);
+      if (doc) await exportRecipe(doc);
     });
   const bind = (role: string) =>
     run(async () => {

@@ -423,10 +423,27 @@ impl RecipeDoc {
     /// Notes for its owner on importing it, none an error: a literal of [`SECRET_LIKE`] bytes or more fed into a key
     /// (a secret kept in the recipe is exported in clear with it; keys belong in roles).
     pub fn notes(&self) -> Vec<String> {
-        let long = |b: &Bytes| match b {
-            Bytes::Text { text } => text.len() >= SECRET_LIKE,
-            Bytes::Hex { hex } => hex.len() / 2 >= SECRET_LIKE,
+        self.notes_from(SECRET_LIKE)
+    }
+
+    /// [`Self::notes`] for exporting it: a key or an xor pattern made from a literal of any length is named, for a
+    /// short one may still be key or keystream bytes a search recovered (the notes of import keep [`SECRET_LIKE`]).
+    pub fn export_notes(&self) -> Vec<String> {
+        self.notes_from(1)
+    }
+
+    /// The notes, a literal fed into a key or an xor noted from `min` bytes.
+    fn notes_from(&self, min: usize) -> Vec<String> {
+        let at_least = |b: &Bytes, min: usize| match b {
+            Bytes::Text { text } => text.len() >= min,
+            Bytes::Hex { hex } => hex.len() / 2 >= min,
             _ => false,
+        };
+        let long = |b: &Bytes| at_least(b, SECRET_LIKE);
+        let sized = if min > 1 {
+            format!(" of {min} bytes or more")
+        } else {
+            String::new()
         };
         let clear =
             "is exported in clear with the recipe; if it is a secret, bind it to a role instead";
@@ -436,17 +453,17 @@ impl RecipeDoc {
         }
         layers::each_key_steps(&self.layers, &mut |at, steps| {
             let mut any = false;
-            steps::each_bytes(steps, &mut |b| any |= long(b));
+            steps::each_bytes(steps, &mut |b| any |= at_least(b, min));
             if any {
                 notes.push(format!(
-                    "layer {at}: a key is made from a literal of {SECRET_LIKE} bytes or more, which {clear}"
+                    "layer {at}: a key is made from a literal{sized}, which {clear}"
                 ));
             }
         });
         layers::each_xor(&self.layers, &mut |at, with| {
-            if long(with) {
+            if at_least(with, min) {
                 notes.push(format!(
-                    "layer {at}: its xor pattern is a literal of {SECRET_LIKE} bytes or more, which {clear}"
+                    "layer {at}: its xor pattern is a literal{sized}, which {clear}"
                 ));
             }
         });

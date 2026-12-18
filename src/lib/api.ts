@@ -986,7 +986,8 @@ export const api = {
   prefsSetSahKeys: (keys: SahKeyEntry[]) => invoke<Prefs>("prefs_set_sah_keys", { keys }),
   prefsSetSahRecipes: (recipes: SahRecipeEntry[]) => invoke<Prefs>("prefs_set_sah_recipes", { recipes }),
   sahRecipeRead: (path: string) => invoke<SahRecipeDoc>("sah_recipe_read", { path }),
-  sahRecipeWrite: (path: string, doc: SahRecipeDoc) => invoke<void>("sah_recipe_write", { path, doc }),
+  /** Writes the recipe file; gives its export notes (a literal a key or an xor pattern is made from goes out in clear). */
+  sahRecipeWrite: (path: string, doc: SahRecipeDoc) => invoke<string[]>("sah_recipe_write", { path, doc }),
   sahRecipeCheck: (text: string) => invoke<SahRecipeChecked>("sah_recipe_check", { text }),
   sahRecipeText: (path: string) => invoke<string>("sah_recipe_text", { path }),
   sahInspect: (file: string, doc: SahRecipeDoc, roles: Record<string, string>, scripts: boolean) =>

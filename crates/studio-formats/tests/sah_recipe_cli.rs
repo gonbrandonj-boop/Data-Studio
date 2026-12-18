@@ -369,6 +369,9 @@ fn confirm_writes_a_fingerprint_that_labels_the_client_and_no_other() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    // A file named like the old temporary file is not the profile's to write over.
+    let partial = s.dir.path().join("profile.json.partial");
+    std::fs::write(&partial, b"someone else's").unwrap();
     let out = run(
         "confirm",
         &folder,
@@ -385,6 +388,7 @@ fn confirm_writes_a_fingerprint_that_labels_the_client_and_no_other() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    assert_eq!(std::fs::read(&partial).unwrap(), b"someone else's");
     let text = std::fs::read_to_string(&fp).unwrap();
     assert!(text.contains(&sha(&big())), "{text}");
     // No key byte in what was written or said.
@@ -540,4 +544,25 @@ fn import_convert_and_export_give_recipe_files() {
     )
     .unwrap();
     assert!(!run_args(&["export", &p("none.json")]).status.success());
+    // A recovered xor pattern of 4 bytes is still named on export (it is keystream).
+    let xor4 = Outcome {
+        found: Some(Found {
+            key_file: 0,
+            role: "key".into(),
+            recipe: RecipeDoc::from_json(
+                br#"{"format":"sah-recipe","version":1,"layers":[{"kind":"xor","with":{"from":"hex","hex":"01020304"}}]}"#,
+            )
+            .unwrap(),
+            label: Verification::VerifiedStructure,
+            rung: "search".into(),
+            words: String::new(),
+        }),
+        ..Outcome::default()
+    };
+    std::fs::write(p("xor4.json"), serde_json::to_vec(&xor4).unwrap()).unwrap();
+    let out = run_args(&["export", &p("xor4.json")]);
+    assert!(out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("xor pattern"), "{said}");
+    assert!(!said.contains("01020304"), "{said}");
 }
