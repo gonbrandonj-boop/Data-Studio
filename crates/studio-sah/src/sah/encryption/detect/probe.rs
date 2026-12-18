@@ -46,6 +46,8 @@ pub struct Accept {
     mask: u8,
     /// Bit `w` set: plain bytes starting with the little-endian `u16` `w` may pass.
     first2: Box<[u64; 1024]>,
+    /// Bit `b` set: some plain bytes starting with byte `b` may pass.
+    first1: [u64; 4],
 }
 
 const SAH24: u128 = 0x48_41_53;
@@ -70,15 +72,19 @@ impl Accept {
             }
         });
         let mut first2 = Box::new([0u64; 1024]);
+        let mut first1 = [0u64; 4];
         for w in 0..=u16::MAX {
             if Self::may2(mask, w) {
                 first2[usize::from(w >> 6)] |= 1 << (w & 63);
+                let b0 = w as u8;
+                first1[usize::from(b0 >> 6)] |= 1 << (b0 & 63);
             }
         }
         Self {
             allowed: allowed.to_vec(),
             mask,
             first2,
+            first1,
         }
     }
 
@@ -98,6 +104,11 @@ impl Accept {
                     2 => (w >> 3) & 31 <= 29 && (w >> 8) & 31 <= 29,
                     _ => false,
                 })
+    }
+
+    /// Whether plain bytes starting with byte `b` may pass.
+    pub fn first1_ok(&self, b: u8) -> bool {
+        self.first1[usize::from(b >> 6)] >> (b & 63) & 1 == 1
     }
 
     /// Whether plain bytes starting with the little-endian `w` may pass.
@@ -172,18 +183,6 @@ fn deflate_bits(v: u128) -> bool {
         }
         _ => false,
     }
-}
-
-/// Whether plain byte `b` may start one of the `allowed` transforms' plain bytes.
-pub fn first_byte_ok(b: u8, allowed: &[Transform]) -> bool {
-    allowed.iter().any(|t| match t {
-        Transform::None => b == b'S',
-        Transform::Zstd => b == ZSTD[0],
-        Transform::Lz4Frame => b == LZ4[0],
-        Transform::Gzip => b == 0x1F,
-        Transform::Zlib => b & 0x0F == 8,
-        Transform::Deflate => b & 6 != 6,
-    })
 }
 
 /// How many plain bytes [`head_ok`] reads.
@@ -322,29 +321,53 @@ fn deflate_start(p: &[u8]) -> bool {
 /// Whether the compressed stream `p` begins (its first [`CONFIRM`] bytes or fewer) inflates to bytes that start an
 /// index. Streams too short to tell pass.
 pub fn confirm(p: &[u8], start: Start) -> bool {
-    let p = &p[..p.len().min(CONFIRM)];
+    inflate_head(&p[..p.len().min(CONFIRM)], start).is_some_and(|(_, ok)| ok)
+}
+
+/// How many plain bytes [`confirm_early`] reads: they settle nearly every stream that does not start an index.
+pub const STAGE: usize = 64;
+
+/// [`confirm`]'s answer from the stream's first bytes `p` alone, when they settle it: the stream fails in them, or
+/// they inflate to enough bytes to tell. `None`: more bytes may tell.
+pub fn confirm_early(p: &[u8], start: Start) -> Option<bool> {
+    match inflate_head(p, start) {
+        Some((true, ok)) => Some(ok),
+        _ => None,
+    }
+}
+
+thread_local! {
+    /// One decompressor per thread, reset for each stream: made afresh, it was most of a confirmation's time.
+    static INFLATER: std::cell::RefCell<Box<DecompressorOxide>> = std::cell::RefCell::default();
+}
+
+/// Inflates the start of the stream `p` (more may follow): whether what it read settles [`confirm`] (it failed, or
+/// made 7 or more bytes), and [`confirm`]'s answer on these bytes. `None` when a gzip header does not end in `p`.
+fn inflate_head(p: &[u8], start: Start) -> Option<(bool, bool)> {
     let (body, flags) = match start {
         Start::Zlib => (p, inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER),
         Start::Deflate => (p, 0),
-        Start::Gzip => match gzip_body(p) {
-            Some(b) => (b, 0),
-            None => return false,
-        },
-        _ => return true,
+        Start::Gzip => (gzip_body(p)?, 0),
+        _ => return Some((true, true)),
     };
-    let mut r = Box::<DecompressorOxide>::default();
-    let mut out = [0u8; 16];
     let flags = flags
         | inflate_flags::TINFL_FLAG_HAS_MORE_INPUT
         | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF
         | inflate_flags::TINFL_FLAG_IGNORE_ADLER32;
-    let (_, _, n) = decompress(&mut r, body, &mut out, 0, flags);
-    match n {
+    let mut out = [0u8; 16];
+    let (status, n) = INFLATER.with(|r| {
+        let mut r = r.borrow_mut();
+        r.init();
+        let (status, _, n) = decompress(&mut r, body, &mut out, 0, flags);
+        (status, n)
+    });
+    let ok = match n {
         0 => false,
         n if n >= 7 => sah(&out),
         // Too few bytes came out to tell: what came out must agree.
         n => b"SAH\0\0\0\0"[..n.min(3)] == out[..n.min(3)],
-    }
+    };
+    Some(((status as i32) < 0 || n >= 7, ok))
 }
 
 /// A gzip member's deflate data: past its header and the optional fields its flags name.
@@ -408,6 +431,11 @@ mod tests {
             assert_eq!(quick(&bytes, &ALL), Some(want));
             assert!(head_ok(&bytes, &ALL), "{want:?}");
             assert!(confirm(&bytes, want), "{want:?}");
+            assert_ne!(
+                confirm_early(&bytes[..bytes.len().min(STAGE)], want),
+                Some(false),
+                "{want:?}"
+            );
         }
         let mut fixed = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
         fixed.write_all(b"SAH\0\0\0\0\0\0\0\0").unwrap();
@@ -512,6 +540,10 @@ mod tests {
                 passed += 1;
                 if s.needs_confirm() && confirm(&block, s) {
                     confirmed += 1;
+                }
+                // An early answer is the whole one.
+                if let Some(early) = confirm_early(&block[..STAGE], s) {
+                    assert_eq!(early, confirm(&block, s));
                 }
             }
         }

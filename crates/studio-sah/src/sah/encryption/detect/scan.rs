@@ -334,12 +334,12 @@ impl Scan<'_, '_, '_, '_> {
         }
     }
 
-    /// Whether `plain` (the first plain bytes at `d`; `more` the first [`probe::CONFIRM`] when asked) starts an index.
+    /// Whether `plain` (the first plain bytes at `d`; `more(n)` the first `n` when asked) starts an index.
     fn test(
         &self,
         plain: &[u8],
         allowed: &[Transform],
-        more: impl FnOnce() -> Option<Vec<u8>>,
+        more: impl Fn(usize) -> Option<Vec<u8>>,
     ) -> Option<Start> {
         let p: [u8; probe::QUICK] = plain.get(..probe::QUICK)?.try_into().ok()?;
         let p = u128::from_le_bytes(p);
@@ -358,14 +358,18 @@ impl Scan<'_, '_, '_, '_> {
         &self,
         p: u128,
         acc: &probe::Accept,
-        more: impl FnOnce() -> Option<Vec<u8>>,
+        more: impl Fn(usize) -> Option<Vec<u8>>,
     ) -> Option<Start> {
         let s = acc.test(p)?;
         if !s.needs_confirm() {
             return Some(s);
         }
         let t = self.plan.meter.and_then(|m| m.start());
-        let ok = more().is_some_and(|p| probe::confirm(&p, s));
+        // The first bytes settle nearly every stream: all of them are made only when they do not.
+        let ok = match more(probe::STAGE).and_then(|p| probe::confirm_early(&p, s)) {
+            Some(ok) => ok,
+            None => more(probe::CONFIRM).is_some_and(|p| probe::confirm(&p, s)),
+        };
         if let Some(m) = self.plan.meter {
             m.add(|| format!("confirm {s:?}"), t);
         }
@@ -404,13 +408,7 @@ impl Scan<'_, '_, '_, '_> {
             .collect();
         let dec_heads = Heads::of(decs.iter().map(|d| d.as_deref()));
         let fast = modes::Fast::new(b.as_ref());
-        let cache = KeyCache {
-            dec16: decs
-                .iter()
-                .map(|d| d.as_deref().and_then(c16).map(u128::from_le_bytes))
-                .collect(),
-            enc_prev: std::cell::OnceCell::new(),
-        };
+        let cache = KeyCache::new(b.as_ref(), f, &self.plan.starts, &decs);
         for &(mode, mspec) in &self.plan.modes {
             if mode.on_stream() || (mode.needs_128() && bs != 16) || mspec.pass != self.pass {
                 continue;
@@ -438,15 +436,63 @@ impl Scan<'_, '_, '_, '_> {
     }
 }
 
-/// What one key's block cipher has made, shared by its modes: each start's first data block decrypted (16-byte
-/// blocks), and (made when first asked) the 16 bytes before each start encrypted, the first keystream block of
-/// OFB, CFB-128 and CTR with their IV there.
+/// What one key's block cipher has made, shared by its modes: each start's first 16 plain bytes in CBC with a zero
+/// IV (a 64-bit block: its first two blocks), ECB's and PCBC's likewise, and (made when first asked) the 16 bytes
+/// before each start encrypted, the first keystream block of OFB, CFB-128 and CTR with their IV there, and a 64-bit
+/// block's CFB first 16 plain bytes less the first block's keystream.
 pub(super) struct KeyCache {
     pub dec16: Vec<Option<u128>>,
+    ecb16: Vec<Option<u128>>,
+    pcbc16: Vec<Option<u128>>,
     enc_prev: std::cell::OnceCell<Vec<Option<u128>>>,
+    cfb16: std::cell::OnceCell<Vec<Option<u128>>>,
 }
 
+/// The low 64 bits.
+pub(super) const LOW64: u128 = u64::MAX as u128;
+
 impl KeyCache {
+    fn new(b: &dyn Block, f: &[u8], starts: &[usize], decs: &[Option<Vec<u8>>]) -> Self {
+        let mut s = Self {
+            dec16: Vec::new(),
+            ecb16: Vec::new(),
+            pcbc16: Vec::new(),
+            enc_prev: std::cell::OnceCell::new(),
+            cfb16: std::cell::OnceCell::new(),
+        };
+        match b.block_size() {
+            16 => {
+                s.dec16 = decs
+                    .iter()
+                    .map(|d| d.as_deref().and_then(c16).map(u128::from_le_bytes))
+                    .collect();
+            }
+            // The second block decrypted too: CBC's is it xor the first encrypted block, PCBC's that and the first
+            // plain block (the IV's part is xored in for each IV).
+            8 => {
+                let lo = |x: &[u8]| {
+                    let mut w = [0u8; 8];
+                    w.copy_from_slice(x.get(..8)?);
+                    Some(u128::from(u64::from_le_bytes(w)))
+                };
+                for (&d, dec) in starts.iter().zip(decs) {
+                    let both = dec.as_deref().zip(f.get(d..d + 16)).and_then(|(d0, c)| {
+                        let mut d1 = [0u8; 8];
+                        d1.copy_from_slice(&c[8..]);
+                        b.decrypt_block(&mut d1);
+                        Some((lo(d0)?, lo(&d1)?, lo(c)?))
+                    });
+                    s.ecb16.push(both.map(|(d0, d1, _)| d0 | d1 << 64));
+                    s.dec16.push(both.map(|(d0, d1, c0)| d0 | (d1 ^ c0) << 64));
+                    s.pcbc16
+                        .push(both.map(|(d0, d1, c0)| d0 | (d1 ^ c0 ^ d0) << 64));
+                }
+            }
+            _ => {}
+        }
+        s
+    }
+
     pub fn enc_prev(&self, b: &dyn Block, prev: &[Option<u128>]) -> &[Option<u128>] {
         self.enc_prev.get_or_init(|| {
             prev.iter()
@@ -459,6 +505,40 @@ impl KeyCache {
                 })
                 .collect()
         })
+    }
+
+    /// A 64-bit block's CFB first 16 plain bytes at each start, less the first block's keystream (`E(IV)`).
+    pub fn cfb16(&self, b: &dyn Block, f: &[u8], starts: &[usize]) -> &[Option<u128>] {
+        self.cfb16.get_or_init(|| {
+            starts
+                .iter()
+                .map(|&d| {
+                    let c: [u8; 16] = f.get(d..d + 16)?.try_into().ok()?;
+                    let mut e = [0u8; 8];
+                    e.copy_from_slice(&c[..8]);
+                    b.encrypt_block(&mut e);
+                    let c = u128::from_le_bytes(c);
+                    Some(c ^ u128::from(u64::from_le_bytes(e)) << 64)
+                })
+                .collect()
+        })
+    }
+
+    /// The cached first 16 plain bytes (with a zero IV) of a mode that decrypts its first block, and what `iv` xors
+    /// into them: none where they are not cached.
+    pub fn plain16(&self, mode: ModeId, bs: usize, iv: &[u8]) -> Option<(&[Option<u128>], u128)> {
+        let mut w = [0u8; 16];
+        w.iter_mut().zip(iv).for_each(|(a, b)| *a = *b);
+        let iv = u128::from_le_bytes(w);
+        match (bs, mode) {
+            (16, ModeId::Ecb | ModeId::Cbc | ModeId::CbcCts | ModeId::Pcbc) => {
+                Some((&self.dec16, iv))
+            }
+            (8, ModeId::Ecb) => Some((&self.ecb16, 0)),
+            (8, ModeId::Cbc | ModeId::CbcCts) => Some((&self.dec16, iv & LOW64)),
+            (8, ModeId::Pcbc) => Some((&self.pcbc16, (iv & LOW64) * (1 | 1 << 64))),
+            _ => None,
+        }
     }
 }
 
@@ -538,4 +618,47 @@ pub(super) fn ends(space: &Space) -> Vec<usize> {
     let mut v: Vec<usize> = (1..=space.trailer_max + tag_max + nonce_max).collect();
     v.retain(|&x| x >= 8);
     v
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use studio_crypt::block::CipherId;
+
+    /// A 64-bit block's cached first 16 plain bytes, with an IV's part xored in, are those the mode gives.
+    #[test]
+    fn short_block_caches_match_prefixes() {
+        let f: Vec<u8> = (0..200u32).map(|i| (i * 167 + 13) as u8).collect();
+        let starts: Vec<usize> = (0..190).collect();
+        let iv: Vec<u8> = (0..8u8).map(|i| i.wrapping_mul(71) ^ 0xa5).collect();
+        for (id, kl) in [(CipherId::TripleDes, 24), (CipherId::Blowfish, 16)] {
+            let b = new_search_block(&BlockSpec::new(id), &vec![9; kl]).unwrap();
+            let decs: Vec<Option<Vec<u8>>> = starts
+                .iter()
+                .map(|&d| {
+                    let mut x = f.get(d..d + 8)?.to_vec();
+                    b.decrypt_block(&mut x);
+                    Some(x)
+                })
+                .collect();
+            let cache = KeyCache::new(b.as_ref(), &f, &starts, &decs);
+            let mut e = iv.clone();
+            b.encrypt_block(&mut e);
+            let e = u128::from(u64::from_le_bytes(e.try_into().unwrap()));
+            for (k, &d) in starts.iter().enumerate() {
+                let want = |m: ModeId, iv: &[u8]| {
+                    modes::prefix(m, b.as_ref(), iv, None, &f[d..], 16)
+                        .and_then(|p| <[u8; 16]>::try_from(p).ok())
+                        .map(u128::from_le_bytes)
+                };
+                for m in [ModeId::Ecb, ModeId::Cbc, ModeId::CbcCts, ModeId::Pcbc] {
+                    let (xs, x) = cache.plain16(m, 8, &iv).unwrap();
+                    assert_eq!(xs[k].map(|c| c ^ x), want(m, &iv), "{id:?} {m:?} {d}");
+                }
+                let cfb = cache.cfb16(b.as_ref(), &f, &starts)[k].map(|c| c ^ e);
+                assert_eq!(cfb, want(ModeId::Cfb128, &iv), "{id:?} cfb {d}");
+            }
+        }
+    }
 }

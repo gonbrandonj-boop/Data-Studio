@@ -506,12 +506,14 @@ pub fn cfb8_first(
 }
 
 /// CFB-8's first 16 plain bytes of `c` under `iv` (one block of any size up to 16), a block operation per byte; it
-/// stops (`None`) as soon as the bytes made rule out every start `acc` takes: after one, two and five bytes.
+/// stops (`None`) as soon as the bytes made rule out every start `acc` takes: after one, two and five bytes. `e0` is
+/// `iv` encrypted's first byte, when made already (the same for every start with this IV).
 pub fn cfb8_head(
     b: &dyn Block,
     iv: &[u8],
     c: &[u8],
     acc: &super::probe::Accept,
+    e0: Option<u8>,
 ) -> Option<[u8; 16]> {
     let bs = b.block_size();
     if iv.len() != bs || bs > 16 || c.len() < 16 {
@@ -521,11 +523,17 @@ pub fn cfb8_head(
     reg[..bs].copy_from_slice(iv);
     let mut p = [0u8; 16];
     for i in 0..16 {
-        let mut x = reg;
-        b.encrypt_block(&mut x[..bs]);
-        p[i] = x[0] ^ c[i];
+        let k = match (i, e0) {
+            (0, Some(k)) => k,
+            _ => {
+                let mut x = reg;
+                b.encrypt_block(&mut x[..bs]);
+                x[0]
+            }
+        };
+        p[i] = k ^ c[i];
         let ok = match i {
-            0 => super::probe::first_byte_ok(p[0], &acc.allowed),
+            0 => acc.first1_ok(p[0]),
             1 => acc.first2_ok(u16::from_le_bytes([p[0], p[1]])),
             4 => super::probe::head_ok(&p[..5], &acc.allowed),
             _ => true,
@@ -565,6 +573,15 @@ fn ocb_offset0(b: &dyn Block, nonce: &[u8]) -> [u8; 16] {
     off
 }
 
+/// GCM-SIV's first keystream block under the message-encryption cipher `e` with `tag` (its first 16 bytes), as a
+/// little-endian `u128`: the counter is the tag with its top bit set.
+pub fn gcm_siv_ks(e: &dyn Block, tag: &[u8]) -> Option<u128> {
+    let mut c: [u8; 16] = tag.get(..16)?.try_into().ok()?;
+    c[15] |= 0x80;
+    e.encrypt_block(&mut c);
+    Some(u128::from_le_bytes(c))
+}
+
 /// GCM-SIV's (RFC 8452) message-encryption key for `nonce` (12 bytes) under the key-generating cipher `kg`, of
 /// `len` (16 or 32) bytes.
 pub fn gcm_siv_key(
@@ -594,6 +611,25 @@ mod tests {
 
     fn plain() -> Vec<u8> {
         (0..96u8).map(|i| i.wrapping_mul(29) ^ 0x5A).collect()
+    }
+
+    #[test]
+    fn gcm_siv_keystream_matches_its_prefix() {
+        let b = new_block(&BlockSpec::new(CipherId::Aes), &[5; 16]).unwrap();
+        let tag: Vec<u8> = (0..16u8).map(|i| i.wrapping_mul(53) ^ 0x3c).collect();
+        let ks = prefix(
+            ModeId::GcmSiv,
+            b.as_ref(),
+            &[7; 12],
+            Some(&tag),
+            &[0; 16],
+            16,
+        )
+        .unwrap();
+        assert_eq!(
+            gcm_siv_ks(b.as_ref(), &tag).unwrap().to_le_bytes().to_vec(),
+            ks
+        );
     }
 
     #[test]
