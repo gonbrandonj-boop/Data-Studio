@@ -18,6 +18,8 @@ type Tools = {
   removePoint: (point: number) => void;
   points: number;
   canPaste: () => boolean;
+  boxText: string;
+  setBoxText: (text: string) => void;
 };
 
 const TOOLS: [Mode, string, string][] = [
@@ -29,6 +31,8 @@ const TOOLS: [Mode, string, string][] = [
 const DRAW: [Mode, string, string][] = [
   ["area", "New monster area", "Draw it on the ground with the left button held. Escape stops"],
   ["respawn", "New respawn area", "Draw it on the ground with the left button held; it copies the chosen respawn area, else the last"],
+  ["soundZone", "New sound zone", "The client's: type its sounds, then draw it on the ground with the left button held. Delete takes one out"],
+  ["namedBox", "New named box", "The client's: type its name, then draw it on the ground. Only the last named box can be deleted: label files name a box by its place"],
 ];
 
 const tab = (on: boolean) => cx("h-7 rounded-xs px-2.5 text-xs font-medium", on ? "bg-bg-3 text-gold" : "text-text-1 hover:bg-bg-3 hover:text-text-0");
@@ -53,6 +57,19 @@ export default function ToolRow({ t, focusMap }: { t: Tools; focusMap: () => voi
           </button>
         ))}
       </div>
+      {(t.mode === "soundZone" || t.mode === "namedBox") && (
+        <label className="flex shrink-0 items-center gap-1 text-2xs text-text-2">
+          {t.mode === "soundZone" ? "Sounds" : "Name"}
+          <input
+            aria-label={t.mode === "soundZone" ? "The new sound zone's sounds, split by commas" : "The new named box's name"}
+            placeholder={t.mode === "soundZone" ? "wind.wav, birds.wav (1 to 4)" : "Harbour"}
+            value={t.boxText}
+            maxLength={t.mode === "soundZone" ? 1100 : 255}
+            onChange={(e) => t.setBoxText(e.target.value)}
+            className="h-6 w-48 rounded-sm border border-line bg-bg-0 px-1.5 text-xs text-text-0"
+          />
+        </label>
+      )}
       <div role="group" aria-label="What is chosen" className="flex shrink-0 items-center gap-0.5">
         <span className="px-1 text-2xs text-text-2" role="status">
           {t.many.length > 0 ? `${t.many.length} chosen` : none ? "Nothing chosen" : "1 chosen"}

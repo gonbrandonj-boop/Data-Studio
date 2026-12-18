@@ -53,6 +53,7 @@ const AtmospherePanel = lazy(() => import("./atmosphere/AtmospherePanel"));
 const HearTheMap = lazy(() => import("./atmosphere/HearTheMap"));
 const TerrainPanel = lazy(() => import("./terrain/TerrainPanel"));
 const PlacePanel = lazy(() => import("./library/PlacePanel"));
+const DungeonPanel = lazy(() => import("./dungeon/DungeonPanel"));
 const StampsPanel = lazy(() => import("./stamps/StampsPanel"));
 const ProposalsPanel = lazy(() => import("./commands/ProposalsPanel"));
 
@@ -282,7 +283,7 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
     client: { sel: cp.sel, doc: cp.doc, file: cp.file, read: cp.read?.file.sha256 ?? "", draft: cp.draft ?? null, layers: cp.layers, visible: cp.visible, edit: cp.mv.edit, deselect: cp.deselect },
     typing: () => open.current.size > 0, refuse, busy: () => g.dragging() || drag.moving || cp.mv.pointer.moving,
     ring: (on) => void g.onKey({ key: on ? "e" : "w", code: on ? "KeyE" : "KeyW", ctrlKey: false, altKey: false, metaKey: false, preventDefault: () => undefined }),
-    say: (words) => toast("warn", words), announce,
+    say: (words) => toast("warn", words), announce, clientFiles: { archiveId, entry: cp.read?.entry ?? null },
   });
   const flown = useRef(0);
   const onMap = (map: ClientMap | null, loaded?: boolean) => {
@@ -484,11 +485,16 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
               />
             </Suspense>
           )}
+          {cp.doc && !cp.doc.field && cp.doc.layout && archiveId !== null && (
+            <Suspense fallback={null}>
+              <DungeonPanel tableId={tableId} archiveId={archiveId} layout={cp.doc.layout} handle={handle} />
+            </Suspense>
+          )}
           {cp.read && cp.file && archiveId !== null && map && !refused && (
             <Suspense fallback={null}>
               <PlacePanel
                 archiveId={archiveId} entry={cp.read.entry} handle={handle} canvas={canvas} floor={map.floor} doc={cp.doc} read={cp.read.file.sha256} edit={cp.mv.edit}
-                select={(s) => (cp.choose(s), e.show(list, null))} say={(words) => toast("warn", words)}
+                select={(s) => (cp.choose(s), e.show(list, null))} say={(words) => toast("warn", words)} ladder={t.placeLadder}
               />
             </Suspense>
           )}

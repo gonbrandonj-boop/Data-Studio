@@ -119,9 +119,9 @@ test("the page draws the tab's position and facing cells over the file, up to an
   assert.deepEqual(shown.maniRows[0]!.placement.forward, v(1, 0, 0));
   assert.deepEqual(shown.sounds[0]!.center, v(8, 0, 6));
   assert.deepEqual(shown.effects[0], { position: v(6, 0, 6), forward: v(0, 0, 1), up: v(0, 1, 0.5), sequence: 3 });
-  // A portal box's cells are drawn (both halves move a portal's box); not drawn: other cells, objects, a row the file has
-  // not, and anything after a file taken out.
-  assert.deepEqual(shown.objects, d.objects);
+  // A portal box's cells are drawn (both halves move a portal's box), and an object's place (a ladder moves with its
+  // server half); not drawn: other cells, a row the file has not, and anything after a file taken out.
+  assert.deepEqual(shown.objects[0]!.placement, { ...d.objects[0]!.placement, position: { ...d.objects[0]!.placement.position, x: 70 } });
   assert.deepEqual(shown.portals, [{ ...d.portals[0]!, minimum: { ...d.portals[0]!.minimum, x: -1 } }]);
   assert.deepEqual(shown.placements[0]!.rows[1], d.placements[0]!.rows[1]);
   assert.equal(shown.placements[2]!.rows.length, 1);

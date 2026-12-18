@@ -8,7 +8,7 @@
 
 import type { MapDraft, MapOp } from "../../lib/legacy/mapEditApi";
 import { objectBox, objectPoint, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel.ts";
-import { withEffect } from "../servermap/library/added.ts";
+import { withEffect, withNamedBox } from "../servermap/library/added.ts";
 
 /** A row's place as the 3D view moves it: no facing for an ambient sound or an NPC. */
 export interface Place {
@@ -46,7 +46,7 @@ function lane(list: string): Lane | null {
       ...placed,
     };
   }
-  const simple = (key: "maniRows" | "effects" | "sounds" | "npcs", where: Pick<Lane, "of" | "with">): Lane => ({
+  const simple = (key: "maniRows" | "effects" | "sounds" | "npcs" | "objects", where: Pick<Lane, "of" | "with">): Lane => ({
     rows: (d) => d[key] as unknown as Row[],
     put: (d, rows) => ({ ...d, [key]: rows }),
     ...where,
@@ -55,6 +55,8 @@ function lane(list: string): Lane | null {
   if (list === "effects") return simple("effects", { of: (r) => ({ position: r.position, forward: r.forward, up: r.up }) as Place, with: (r, p) => ({ ...r, ...p }) });
   if (list === "sounds") return simple("sounds", point("center"));
   if (list === "npcs") return simple("npcs", point("position"));
+  // Drawn only: a ladder's object is moved with its server half (tools/ladders.ts), never by its own handles.
+  if (list === "objects") return simple("objects", placed);
   return null;
 }
 
@@ -150,7 +152,7 @@ export function withMoves(doc: WorldDoc, ops: readonly MapOp[]): WorldDoc {
   let out = doc;
   for (const op of ops) {
     if (op.op === "delete") break;
-    if (op.op === "add" || op.op === "appendRow" || op.op === "removeRow") {
+    if (op.op === "add" || op.op === "appendRow" || op.op === "removeRow" || op.op === "addBox") {
       out = withRow(out, op);
       continue;
     }
@@ -180,7 +182,9 @@ const without = <T,>(rows: readonly T[], row: number) => rows.filter((_, i) => i
 
 /** `doc` with a row added or taken out as the backend does it (map_edit_rows.rs): after the last, or a placement from
  *  anywhere. An edit it would refuse leaves `doc` as it is. */
-function withRow(doc: WorldDoc, op: Extract<MapOp, { op: "add" | "appendRow" | "removeRow" }>): WorldDoc {
+function withRow(doc: WorldDoc, op: Extract<MapOp, { op: "add" | "appendRow" | "removeRow" | "addBox" }>): WorldDoc {
+  // Sound zones are drawn with the sounds (atmosphereOf, withSound).
+  if (op.op === "addBox" || op.list === "areas") return withNamedBox(doc, op);
   const k = /^place([0-6])$/.exec(op.list)?.[1], at = k === undefined ? -1 : Number(k);
   if (op.op === "removeRow") {
     if (at >= 0) return { ...doc, placements: doc.placements.map((p, i) => (i === at ? { ...p, rows: without(p.rows, op.row) } : p)) };

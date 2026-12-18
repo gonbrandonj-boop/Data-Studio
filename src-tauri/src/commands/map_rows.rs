@@ -1,10 +1,12 @@
 //! A gesture on a server map's 3D page that changes several rows (a move of many, a paste, a delete): one undo step of
 //! its table, or nothing.
 
+use studio_formats::tables::labels::{LabelSource as _, Target};
 use studio_formats::tables::session::RowsEdit;
-use tauri::State;
+use tauri::{AppHandle, State};
 
-use crate::commands::tables::{EditResult, shown_at, state_of, with_edit};
+use crate::commands::table_files::FileFormat;
+use crate::commands::tables::{EditResult, shown_at, state_of, with_doc, with_edit};
 use crate::error::CommandResult;
 use crate::state::AppState;
 
@@ -25,4 +27,36 @@ pub fn table_edit_rows(
             note: None,
         })
     })
+}
+
+/// Which of `keys` the game's own names of server map `table_id` know as a `target` (a monster's id, an NPC's
+/// `type << 16 | id`), for a paste from another map. `None` when they cannot tell: not a server map, the names not
+/// readable, or not named there at all (an old server's monsters come from its database).
+#[tauri::command]
+pub async fn table_keys_named(
+    app: AppHandle,
+    table_id: u64,
+    target: Target,
+    keys: Vec<u64>,
+) -> CommandResult<Option<Vec<bool>>> {
+    crate::state::on_state(&app, move |state| {
+        let own = with_doc(state, table_id, |doc| {
+            let file = doc.file.as_ref();
+            let map = file.filter(|f| matches!(f.format, FileFormat::ServerMap));
+            Ok(map.and_then(|f| f.names.clone()))
+        })?;
+        // Read outside the documents' lock: a table of the names may be open.
+        let Some(names) = own.map(|own| own.read(state)) else {
+            return Ok(None);
+        };
+        if !names.covers(target) || names.failed().is_some() {
+            return Ok(None);
+        }
+        Ok(Some(
+            keys.iter()
+                .map(|&k| names.label(target, k).is_some())
+                .collect(),
+        ))
+    })
+    .await
 }

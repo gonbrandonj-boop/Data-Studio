@@ -1,7 +1,8 @@
 // The tool row of a server map's 3D page: Select (Q), Move (W), Turn (E), Size (R), and more than one thing selected
 // (Ctrl+click, a box drawn with the left button on empty ground, "Select all like this"). The handles move them all as
-// one undo step of each half; Copy, Paste under the pointer, Duplicate (Ctrl+D) and Delete take both halves of a portal,
-// NPC or ladder. A new monster or respawn area is drawn as a box on the ground; a guard's points are added and taken
+// one undo step of each half; Copy, Paste under the pointer (a copy of another map: crossPaste.ts), Duplicate (Ctrl+D)
+// and Delete take both halves of a portal, NPC or ladder. A new monster or respawn area, or a client sound zone or named box, is drawn as a box on the ground; a
+// guard's points are added and taken
 // out. Escape, a lost pointer or a lost focus end a gesture with nothing written. The rows' rules: serverRows.ts and
 // clientRows.ts; the pointer's gestures: gestures.ts.
 
@@ -21,14 +22,20 @@ import { arrowStep } from "../steps";
 import type { Aimed } from "../useDrag";
 import { boundsOf, clientPick, keyOf, likeThis, serverPick, spotOf, toggled, unpaired, withHalves, type Picked, type Rect, type Spot } from "./picked";
 import { copiedRows, countOf, movedRows, newArea, pointAdded, pointRemoved, removedRows, staleWhy, type Row, type RowsEdit, type Seen } from "./serverRows";
-import { copiedMany, movedMany, removedMany, type By } from "./clientRows";
+import { copiedMany, joinedFrom, movedMany, removedMany, type By } from "./clientRows";
 import { editRows } from "./rowsApi";
 import { drawPicks } from "./drawPicks";
-import { useGestures } from "./gestures";
+import { useGestures, type Drawn } from "./gestures";
+import { boxAdded, soundNames } from "../library/added";
+import { withOp } from "../library/library";
 import { groundUnder } from "./groundHit";
 import { logOf, next as nextGesture, recorded, stepped, withGesture, withoutGesture } from "./gestureLog";
+import type { CrossBody } from "./crossMap";
+import { bodyOf } from "./crossRead";
+import { pasteAcross } from "./crossPaste";
+import { ladderAdded, ladderHalves, ladderUnpaired, objectsMoved } from "./ladders";
 
-export type Mode = "select" | "move" | "turn" | "size" | "area" | "respawn";
+export type Mode = "select" | "move" | "turn" | "size" | "area" | "respawn" | "soundZone" | "namedBox";
 
 export interface ClientSide {
   sel: MapSel | null;
@@ -65,11 +72,13 @@ export interface ToolArgs {
   ring: (on: boolean) => void;
   say: (words: string) => void;
   announce: (words: string) => void;
+  /** This map's client and `.wld` entry: what a paste from another map is checked against. */
+  clientFiles?: { archiveId: number | null; entry: number | null };
 }
 
 /** What was copied last, in any map's page: the rows, where their middle stood, and what each held (`keyOf`), so that a
  *  row number that names another row by the paste is not copied. */
-let clip: { tableId: number; picks: Picked[]; at: Spot; keys: string[] } | null = null;
+let clip: { tableId: number; picks: Picked[]; at: Spot; keys: string[]; rows: Promise<{ body: CrossBody; left: string[] }> } | null = null;
 /** The table's revision as the editor knows it. */
 const revisionOf = (tableId: number) => useApp.getState().tables[tableId]?.state.revision;
 
@@ -83,6 +92,10 @@ export function useMapTools(a: ToolArgs) {
   latest.current = a;
   const [mode, setModeNow] = useState<Mode>("move");
   const [many, setMany] = useState<Picked[]>([]);
+  // What a new sound zone plays (names split by commas), or a new named box's name.
+  const [boxText, setBoxText] = useState("");
+  const boxTextNow = useRef(boxText);
+  boxTextNow.current = boxText;
   const pointer = useRef<{ clientX: number; clientY: number; target: EventTarget | null } | null>(null);
   // The many chosen are rows by their number: an edit of either half not made here (an undo, the panel, the grid) can
   // give the number to another row, so they are let go. A gesture here sets `stamp` to what it leaves before it is shown.
@@ -239,9 +252,15 @@ export function useMapTools(a: ToolArgs) {
   const moveAll = (dx: number, dz: number, all = picks) => {
     const l = latest.current, x = Math.round(dx), z = Math.round(dz);
     if ((!x && !z) || !ready() || !l.view || !l.map) return;
-    const sels = clientSels(all), c = l.client;
-    const next = sels.length && c.file ? movedMany(c.file, c.read, sels, { x, y: 0, z }) : null;
-    void both(movedRows(l.view, serverRows(all), x, z, l.map), next, `${all.length} things moved`);
+    // A ladder's object moves with its server half, by the server's step (ladders.ts).
+    const c = l.client, withLadders = ladderHalves(all, l.view, c.doc), sels = clientSels(withLadders);
+    const objects = c.doc ? objectsMoved(l.view, c.doc, sels.flatMap((s) => (s.layer === "objects" ? [s.row] : [])), x, z, l.map) : [];
+    const many = sels.length && c.file ? movedMany(c.file, c.read, sels, { x, y: 0, z }) : null;
+    const next = many || objects.length ? (d: MapDraft) => {
+      const out = many ? many(d) : d;
+      return joinedFrom(objects.length ? { ...out, base: out.base ?? c.read, ops: [...out.ops, ...objects] } : out, d.ops.length);
+    } : null;
+    void both(movedRows(l.view, serverRows(withLadders), x, z, l.map), next, `${withLadders.length} things moved`);
   };
 
   // ---- copy, paste, duplicate, delete ----
@@ -250,8 +269,11 @@ export function useMapTools(a: ToolArgs) {
     const l = latest.current, at = middle(picks);
     if (!l.view || !at || picks.length === 0) return void l.say("Select something to copy first.");
     const all = l.client.doc ? withHalves(picks, l.view, l.client.doc) : picks;
-    const view = l.view, doc = l.client.doc;
-    clip = { tableId: l.tableId, picks: all, at, keys: all.map((p) => keyOf(p, view, doc)) };
+    const view = l.view, doc = l.client.doc, floor = l.map?.floor ?? null;
+    // Read whole now, as a stamp keeps them, for a paste on another map.
+    const rows = bodyOf(l.tableId, view, doc, all, { x: at.x, y: floor?.(at.x, at.z, Infinity) ?? at.y, z: at.z }, floor);
+    rows.catch(() => undefined);
+    clip = { tableId: l.tableId, picks: all, at, keys: all.map((p) => keyOf(p, view, doc)), rows };
     l.announce(`${all.length} thing${all.length === 1 ? "" : "s"} copied, with their other halves`);
   };
   const pasteBy = (by: By, from: { picks: Picked[] }) => {
@@ -277,12 +299,46 @@ export function useMapTools(a: ToolArgs) {
   const paste = () => {
     const l = latest.current;
     if (!clip) return void l.say("Nothing is copied yet: select something and press Ctrl+C.");
-    if (clip.tableId !== l.tableId) return void l.say("What was copied is of another map: paste it there, or copy it again here.");
+    const ground = groundSpot();
+    if (!ground) return void l.say("Point at the ground where the copy is to go, or look at it, then paste.");
+    if (clip.tableId !== l.tableId) return pasteOther(clip.rows, ground);
     const { view, client } = l, kept = clip;
     if (!view || kept.picks.some((p, i) => keyOf(p, view, client.doc) !== kept.keys[i])) return void l.say("What was copied was changed, moved or taken out since: copy it again.");
-    const p = pointer.current, aimed = p && l.aim(p), ground = aimed && l.map && groundUnder(aimed, l.map);
-    if (!ground) return void l.say("Point at the ground where the copy is to go, then paste.");
     pasteBy({ x: Math.round(ground.x - clip.at.x), y: 0, z: Math.round(ground.z - clip.at.z) }, clip);
+  };
+  /** Where a paste goes: the ground under the pointer, else where the camera looks. */
+  const groundSpot = () => {
+    const l = latest.current, p = pointer.current, aimed = p && l.aim(p), under = aimed && l.map && groundUnder(aimed, l.map);
+    const camera = l.handle.current?.camera;
+    if (under || !camera || !l.map) return under || null;
+    camera.updateMatrixWorld();
+    const o = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld), d = camera.getWorldDirection(new THREE.Vector3());
+    return groundUnder({ ray: { from: [o.x, o.y, -o.z], way: [d.x, d.y, -d.z] }, pixel: 0 }, l.map);
+  };
+  /** A copy of another map pasted with its middle at `ground` (crossPaste.ts). */
+  const pasteOther = (rows: NonNullable<typeof clip>["rows"], ground: Spot) => {
+    const l = latest.current, map = l.map;
+    if (!ready() || !map) return;
+    const seen: Seen = { revision: revisionOf(l.tableId) ?? -1, read: l.client.read };
+    const at = { x: Math.round(ground.x), y: ground.y, z: Math.round(ground.z) };
+    void pasteAcross(rows, at, seen, {
+      tableId: l.tableId, archiveId: l.clientFiles?.archiveId ?? null, entry: l.clientFiles?.entry ?? null, floor: map.floor,
+      now: () => ({ view: latest.current.view, doc: latest.current.client.doc, read: latest.current.client.read }),
+      write: both, say: l.say, announce: l.announce, confirm: (words) => window.confirm(words),
+    }).then((placed) => placed && setMany(placed.length > 1 ? placed : []));
+  };
+  /** A ladder's object placed from the library (`op`) with its server ladder, as one step of both halves; the client's
+   *  half alone, said, when the lists are not in pairs. Whether it was placed. */
+  const placeLadder = async (op: MapOp, label: string): Promise<boolean> => {
+    const l = latest.current, c = l.client;
+    if (!ready() || !l.view || !c.doc) return false;
+    const why = ladderUnpaired(l.view, c.doc), part = ladderAdded(op);
+    if (why || !part) {
+      const ok = await c.edit(withOp(c.read, op), `${label} was not placed: `);
+      if (ok) l.say(`${label} is placed on the client's map only: ${why ?? "its place has no numbers"}, so no server ladder was added`);
+      return ok;
+    }
+    return both([part], withOp(c.read, op), `${label} placed, with its server ladder`);
   };
   const duplicate = () => {
     const l = latest.current, at = middle(picks);
@@ -334,9 +390,10 @@ export function useMapTools(a: ToolArgs) {
   };
 
   // ---- a new area drawn on the ground ----
-  const drawn = (box: { x0: number; z0: number; x1: number; z1: number }, list: "monster_areas" | "respawn_areas") => {
+  const drawn = (box: { x0: number; z0: number; x1: number; z1: number }, list: Drawn) => {
     const l = latest.current;
     if (!l.view || !l.map || !ready()) return;
+    if (list === "soundZones" || list === "areas") return drawnBox(box, list);
     const selected = l.server?.list === list ? l.server.row : null, last = countOf(l.view, list) - 1;
     const part = newArea(l.view, list, box, selected ?? (list === "respawn_areas" && last >= 0 ? last : null), l.map);
     if (typeof part === "string") return void l.say(part);
@@ -347,6 +404,17 @@ export function useMapTools(a: ToolArgs) {
       l.show(list, row);
       l.announce(`A new ${NAMES[list]} added`);
     });
+  };
+
+  /** A new sound zone or named box of the client's map over `box`, from the ground at its middle: one edit. */
+  const drawnBox = (box: { x0: number; z0: number; x1: number; z1: number }, list: "soundZones" | "areas") => {
+    const l = latest.current, c = l.client, text = boxTextNow.current.trim();
+    if (!c.doc || !l.map) return void l.say("The client's map of this server map is not open.");
+    if (!text) return void l.say(list === "areas" ? "Type the named box's name first." : "Type the sound zone's sounds first, split by commas.");
+    const y = l.map.floor((box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2, Infinity) ?? 0;
+    const op = boxAdded(list, box, y, list === "areas" ? [text] : soundNames(text));
+    if (typeof op === "string") return void l.say(op);
+    void both([], withOp(c.read, op), list === "areas" ? `A new named box "${text}" added` : "A new sound zone added").then((ok) => ok && setModeNow("move"));
   };
 
   const g = useGestures({ latest, mode, picks, many, setMany, pointer, screenOf, pickUnder, clientShown, moveAll, drawn });
@@ -379,7 +447,8 @@ export function useMapTools(a: ToolArgs) {
     if (ctrl && !x.altKey && x.code === "KeyV") return take(paste);
     if (ctrl && !x.altKey && x.code === "KeyD") return take(duplicate);
     if (!ctrl && !x.altKey && x.key === "Delete") return take(remove);
-    if (plain && x.key === "Escape" && (many.length > 0 || mode === "area" || mode === "respawn")) return take(() => (setMany([]), (mode === "area" || mode === "respawn") && setModeNow("move")));
+    const drawing = mode === "area" || mode === "respawn" || mode === "soundZone" || mode === "namedBox";
+    if (plain && x.key === "Escape" && (many.length > 0 || drawing)) return take(() => (setMany([]), drawing && setModeNow("move")));
     if (plain && x.code === "KeyF" && many.length > 1) {
       const at = middle(many);
       return take(() => at && a.handle.current?.goTo(at.x, at.y, at.z, Math.max(24, at.size)));
@@ -409,12 +478,14 @@ export function useMapTools(a: ToolArgs) {
     onMove: (x: PointerEvent<HTMLDivElement>) => void (pointer.current = { clientX: x.clientX, clientY: x.clientY, target: x.target }),
     /** The box being drawn on the screen, relative to the page. */
     rect: g.rect as Rect | null,
-    copy, paste, duplicate, remove, selectLike, addPoint, removePoint,
+    copy, paste, duplicate, remove, selectLike, addPoint, removePoint, placeLadder,
+    /** A new sound zone's sounds (split by commas) or a new named box's name, typed before it is drawn. */
+    boxText, setBoxText,
     /** One Undo or Redo of a gesture of both halves; false when the next step is not one. */
     step: stepBoth, canRedo: () => canStep("Redo") !== null,
     /** The selected NPC's way, for its points. */
     points: npc !== null ? (a.view?.npcs[npc]?.path.length ?? 0) : 0,
-    canPaste: () => clip !== null && clip.tableId === a.tableId,
+    canPaste: () => clip !== null,
     clear: () => setMany([]),
     /** Chooses these things, as a gesture of many does (a stamp's copy). */
     choose: setMany,

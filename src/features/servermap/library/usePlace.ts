@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
-import type { MapDraft } from "../../../lib/legacy/mapEditApi";
+import type { MapDraft, MapOp } from "../../../lib/legacy/mapEditApi";
 import type { MapSel, WorldDoc } from "../../world/mapModel";
 import type { GameStage } from "../../gameview/useGameView";
 import { groundUnder } from "../tools/groundHit";
@@ -29,6 +29,9 @@ export interface PlaceArgs {
   edit: (next: (d: MapDraft) => MapDraft, about: string) => Promise<unknown>;
   select: (s: MapSel) => void;
   say: (words: string) => void;
+  /** With a server map linked: places an object (a ladder) with its server ladder, as one undo step of both halves
+   *  (tools/ladders.ts); whether it was placed. Without, the client's object is placed alone. */
+  ladder?: (op: MapOp, label: string) => Promise<boolean>;
 }
 
 /** Where the pointer at (`clientX`, `clientY`) meets the ground, in the client's space (the scene's z is negated). */
@@ -46,14 +49,19 @@ export function usePlace(p: PlaceArgs) {
   now.current = p;
 
   const place = useCallback(async (kind: Kind, item: Item, at: { clientX: number; clientY: number }) => {
-    const { handle, canvas, floor, doc, read, edit, select, say } = now.current;
+    const { handle, canvas, floor, doc, read, edit, select, say, ladder } = now.current;
     const camera = handle.current?.camera, c = canvas();
     if (!camera || !c || !doc) return false;
     if (!floor) return say("This view has no ground to place on: open the map from its map tab, or a field's .wld."), false;
     const spot = spotAt(camera, c, at, floor);
     if (!spot) return say("Nothing is placed there: the pointer is not over the ground."), false;
     const { op, sel } = placedAt(doc, kind, item, spot);
-    await edit(withOp(read, op), `${item.label} was not placed: `);
+    if (kind.list === "objects" && ladder) {
+      if (!(await ladder(op, item.label))) return false;
+    } else {
+      await edit(withOp(read, op), `${item.label} was not placed: `);
+      if (kind.list === "objects") say(`${item.label} is placed on the client's map only: no server map is linked here, so no server ladder row is added for it`);
+    }
     select(sel);
     return true;
   }, []);

@@ -38,7 +38,7 @@ export const KINDS: readonly Kind[] = [
   PLACED(6, "dungeon", "Dungeon pieces", "World\\Dungeon"),
   {
     id: "objects", label: "Objects and ladders", list: "objects", layer: "objects", source: "models", folder: "Entity\\Object",
-    note: "A ladder pairs with the server map's ladder of the same place in its list: add that row on the server's Ladders too.",
+    note: "A ladder pairs with the server map's ladder of the same place in its list: on a server map's page that row is added, moved and taken out with it.",
   },
   { id: "effects", label: "Effects", list: "effects", layer: "effects", source: "sequences", folder: null },
   { id: "music", label: "Music", list: "music", layer: "music", source: "audio", folder: "Sound\\Back", note: "A music zone is added around the spot; resize it with Size." },

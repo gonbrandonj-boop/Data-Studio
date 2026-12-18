@@ -1,5 +1,5 @@
 // The pointer's gestures of the tool row (useMapTools.ts): a box drawn on the screen selects what lies in it; with the
-// Move tool, a drag of one of many chosen things moves them all; with a monster or respawn area tool, a box drawn on the
+// Move tool, a drag of one of many chosen things moves them all; with an area, sound zone or named box tool, a box drawn on the
 // ground is the new area; with the Size tool, a client box's corner or a sound's ring is dragged. Nothing is written
 // before the button goes up; Escape, a lost pointer or a lost focus end the gesture with nothing written.
 
@@ -12,6 +12,11 @@ import { groundBox } from "./serverRows";
 import { radiusSet, resizedBox, BOX_LISTS } from "./clientRows";
 import { inRect, rectOf, samePick, spotOf, type Picked, type Rect, type Spot } from "./picked";
 import type { Mode, ToolArgs } from "./useMapTools";
+
+/** The lists a box drawn on the ground adds a row to, by the tool: the server's areas, the client's sound zones and
+ *  named boxes. */
+export const DRAWN = { area: "monster_areas", respawn: "respawn_areas", soundZone: "soundZones", namedBox: "areas" } as const;
+export type Drawn = (typeof DRAWN)[keyof typeof DRAWN];
 import { groundUnder } from "./groundHit";
 
 /** How near a thing's place the pointer has to be to hold it, in pixels. */
@@ -30,7 +35,7 @@ interface GestureArgs {
   pickUnder: (x: { clientX: number; clientY: number; target: EventTarget | null }) => Picked | null;
   clientShown: () => { doc: NonNullable<ToolArgs["client"]["doc"]>; layers: ToolArgs["client"]["layers"] } | null;
   moveAll: (dx: number, dz: number) => void;
-  drawn: (box: { x0: number; z0: number; x1: number; z1: number }, list: "monster_areas" | "respawn_areas") => void;
+  drawn: (box: { x0: number; z0: number; x1: number; z1: number }, list: Drawn) => void;
 }
 
 /** A client row the Size tool resizes: its corners (all four when it is not turned, else the far one), or a sound's ring. */
@@ -96,11 +101,11 @@ export function useGestures(a: GestureArgs) {
       return !!p && Math.hypot(p.x - x.clientX, p.y - x.clientY) <= NEAR;
     };
 
-    // A new area: a box on the ground.
-    if (a.mode === "area" || a.mode === "respawn") {
+    // A new area, sound zone or named box: a box on the ground.
+    if (a.mode in DRAWN) {
       const start = groundUnder(aimed, l.map);
       if (!start) return;
-      const list = a.mode === "area" ? "monster_areas" : "respawn_areas";
+      const list = DRAWN[a.mode as keyof typeof DRAWN];
       let last: ReturnType<typeof groundBox> = null;
       const move = (m: globalThis.PointerEvent) => {
         const now = l.aim(m), to = now && onLevel(now.ray, start.y);

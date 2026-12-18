@@ -70,21 +70,21 @@ export function copiedMany(file: WorldDoc, read: string, doc: WorldDoc, sels: re
   };
 }
 
-/** `sels` taken out, as one step: placements from anywhere; portals, NPCs and objects only the last ones. Refused in
- *  words otherwise, the whole delete with them. */
+/** `sels` taken out, as one step: placements and sound zones from anywhere; portals, NPCs, objects and named boxes only
+ *  the last ones. Refused in words otherwise, the whole delete with them. */
 export function removedMany(doc: WorldDoc, read: string, sels: readonly MapSel[]) {
-  const ends: Record<string, number> = { npcs: doc.npcs.length, portals: doc.portals.length, objects: doc.objects.length };
+  const ends: Record<string, number> = { npcs: doc.npcs.length, portals: doc.portals.length, objects: doc.objects.length, areas: doc.namedBoxes.length };
   const lists = new Map<string, number[]>();
   for (const s of sels) {
-    const list = s.layer.startsWith("pl:") ? `place${s.layer.slice(3)}` : s.layer;
-    if (!list.startsWith("place") && ends[list] === undefined) throw new Error("These rows keep their count in the client's file: the studio does not take them out");
+    const list = s.layer.startsWith("pl:") ? `place${s.layer.slice(3)}` : s.layer === "labels" || s.layer === "boxes" ? "areas" : s.layer;
+    if (!list.startsWith("place") && list !== "soundZones" && ends[list] === undefined) throw new Error("These rows keep their count in the client's file: the studio does not take them out");
     lists.set(list, [...(lists.get(list) ?? []), s.row]);
   }
   for (const [list, rows] of lists) {
     const end = ends[list];
     const sorted = [...new Set(rows)].sort((a, b) => a - b);
     if (end !== undefined && sorted.some((r, i) => r !== end - sorted.length + i))
-      throw new Error(`Only the last ${list === "objects" ? "objects (ladders)" : list === "npcs" ? "NPCs" : "portals"} of the client's map can be taken out: the game finds them by their place in the list`);
+      throw new Error(`Only the last ${list === "objects" ? "objects (ladders)" : list === "npcs" ? "NPCs" : list === "areas" ? "named boxes" : "portals"} of the client's map can be taken out: ${list === "areas" ? "label files name a box" : "the game finds them"} by their place in the list`);
     lists.set(list, sorted);
   }
   return (d: MapDraft): MapDraft => {
