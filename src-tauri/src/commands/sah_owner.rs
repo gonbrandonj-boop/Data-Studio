@@ -115,8 +115,8 @@ pub async fn sah_recipe_check(text: String) -> CommandResult<RecipeChecked> {
     blocking(move || Ok(check_text(&text))).await
 }
 
-/// A recipe file's text as it is, for the recipe editor to open: a `.json` file of at most 1 MiB that reads as a recipe
-/// (no other file's text comes back to the window).
+/// A recipe file's text as it is, for the recipe editor to open: a `.json` file of at most 1 MiB that says it is a recipe,
+/// checked or not, so a broken one can be fixed by hand (no other file's text comes back to the window).
 fn recipe_text(path: &Path) -> CommandResult<String> {
     let json = path
         .extension()
@@ -125,8 +125,15 @@ fn recipe_text(path: &Path) -> CommandResult<String> {
         return Err(bad("A recipe file ends in .json"));
     }
     let bytes = read_capped(path, MAX_TEXT, "The recipe file")?;
-    RecipeDoc::from_json(&bytes).map_err(|why| bad(format!("The file is not a recipe: {why}")))?;
-    String::from_utf8(bytes.to_vec()).map_err(|_| bad("The recipe file is not UTF-8 text"))
+    let text =
+        String::from_utf8(bytes.to_vec()).map_err(|_| bad("The recipe file is not UTF-8 text"))?;
+    // A recipe that fails its checks still opens, to be fixed by hand; a .json that does not say it is a recipe does not.
+    if !text.contains("\"sah-recipe\"") {
+        return Err(bad(
+            "The file is not a recipe: it does not say \"format\": \"sah-recipe\"",
+        ));
+    }
+    Ok(text)
 }
 
 #[tauri::command]
@@ -538,6 +545,10 @@ mod tests {
         let txt = dir.path().join("r.txt");
         std::fs::write(&txt, text).unwrap();
         assert!(recipe_text(&txt).is_err());
+        let broken = dir.path().join("broken.json");
+        let half = r#"{"format":"sah-recipe","version":1,"layers":[{"kind":"#;
+        std::fs::write(&broken, half).unwrap();
+        assert_eq!(recipe_text(&broken).unwrap(), half);
         for p in [
             r"\\server\share\r.json",
             "//server/share/r.json",
