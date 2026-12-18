@@ -395,6 +395,32 @@ export interface SahRecipeEntry { doc: SahRecipeDoc; enabled: boolean; source: s
 /** What the engine says of a readable recipe (sent with the preferences, never stored): whether it combines a key
  * with the data directly and the warning then (empty otherwise), the roles each script layer sees, and its notes. */
 export interface SahRecipeFacts { exposesKeys: boolean; keyWritesWarning: string; scriptRoles: [string, string[]][]; notes: string[] }
+/** A recipe's text checked by the engine: the recipe, or why it is not one, and its notes. */
+export interface SahRecipeChecked { doc: SahRecipeDoc | null; problem: string | null; notes: string[] }
+/** One RFC 6902 operation of a hint's patch of the recipe. */
+export interface SahPatchOp { op: "add" | "remove" | "replace"; path: string; value?: unknown }
+/** One layer of an open: what it was given and made, its entropy, and the first 16 bytes it made in hex (never a key). */
+export interface SahLayerStep { kindWords: string; inLen: number; outLen: number; entropy: number; head: string | null }
+export interface SahHint { kind: string; message: string; suggestedPatch: SahPatchOp[] | null }
+export interface SahNearMiss {
+  opened: boolean;
+  failing: { layer: number; kindWords: string; reason: string } | null;
+  lastStructured: { layer: number; why: string } | null;
+  hints: SahHint[];
+}
+export interface SahInspection { layers: SahLayerStep[]; nearMiss: SahNearMiss }
+/** A key profile file (`sah::encryption::profile::KeyProfile`): key files by role and path, recipe files by path. */
+export interface SahKeyProfile {
+  format: string;
+  version: number;
+  name: string;
+  keys: { role: string; path: string }[];
+  recipes: { path: string }[];
+  ownerFingerprint?: unknown;
+  notes?: string;
+}
+/** A client opened with one recipe, its roles' key files by path, for the owner's fingerprint. */
+export interface SahOwnerOpen { sah: string; doc: SahRecipeDoc; roles: Record<string, string>; scripts?: boolean; keyWrites?: boolean }
 
 /** The game view: the view tool's build and adapter (null while it does not run; `build` null: no tool answers). */
 export interface GameViewInfo { build: string | null; luid: string | null; adapter: string | null; warp: boolean | null;
@@ -961,6 +987,15 @@ export const api = {
   prefsSetSahRecipes: (recipes: SahRecipeEntry[]) => invoke<Prefs>("prefs_set_sah_recipes", { recipes }),
   sahRecipeRead: (path: string) => invoke<SahRecipeDoc>("sah_recipe_read", { path }),
   sahRecipeWrite: (path: string, doc: SahRecipeDoc) => invoke<void>("sah_recipe_write", { path, doc }),
+  sahRecipeCheck: (text: string) => invoke<SahRecipeChecked>("sah_recipe_check", { text }),
+  sahRecipeText: (path: string) => invoke<string>("sah_recipe_text", { path }),
+  sahInspect: (file: string, doc: SahRecipeDoc, roles: Record<string, string>, scripts: boolean) =>
+    invoke<SahInspection>("sah_inspect", { file, doc, roles, scripts }),
+  sahProfileRead: (path: string) => invoke<SahKeyProfile>("sah_profile_read", { path }),
+  sahProfileWrite: (path: string, profile: SahKeyProfile) => invoke<void>("sah_profile_write", { path, profile }),
+  sahOwnerConfirm: (open: SahOwnerOpen, out: string, profile: string | null, confirmedAt: string) =>
+    invoke<string>("sah_owner_confirm", { open, out, profile, confirmedAt }),
+  sahOwnerLabel: (open: SahOwnerOpen, fingerprint: string) => invoke<string>("sah_owner_label", { open, fingerprint }),
   sahHelp: (path: string, plain: string | null) => invoke<string[]>("sah_help", { path, plain }),
   tableViews: (key: string) => invoke<ViewsOf>("table_views", { key }),
   tableViewsPut: (key: string, view: SavedView) => invoke<ViewsOf>("table_views_put", { key, view }),

@@ -2,15 +2,22 @@
 // A recipe file says how a server made its data.sah (AES and other layers); it holds no key, only the names of the
 // roles key files fill. preferences.json keeps each recipe, where it came from, and the paths bound to its roles.
 import { useEffect, useState } from "react";
-import { api, errorMessage, type SahRecipeEntry } from "../../lib/api";
+import { api, errorMessage, type SahRecipeDoc, type SahRecipeEntry } from "../../lib/api";
 import { hasScript, layerWords, recipeNotes, roleNames, scriptRolesWords, showsKeyWrites } from "./sahRecipe";
 import { Button } from "../../components/ui/primitives";
+import { SahRecipeEditor, type EditorProps } from "./SahRecipeEditor";
+
+/** What the editor is open on: a library recipe (its place) or a new one. */
+type Editing = Omit<EditorProps, "onSave" | "onClose"> & { at: number | null; opened: number };
+
+const NEW_RECIPE = JSON.stringify({ format: "sah-recipe", version: 1, name: "", layers: [] }, null, 2);
 
 /** The library: Import, Export, Remove, enable, and a key file for each role; each change is saved at once. */
 export function SahRecipes() {
   const [recipes, setRecipes] = useState<SahRecipeEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<Editing | null>(null);
   useEffect(() => {
     let live = true;
     api.prefsGet().then(
@@ -28,8 +35,10 @@ export function SahRecipes() {
     try {
       const p = await api.prefsSetSahRecipes(next);
       setRecipes(p.sahRecipes ?? []);
+      return true;
     } catch (e) {
       setError(errorMessage(e));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -62,6 +71,23 @@ export function SahRecipes() {
       const entry = recipes?.[i];
       if (path && entry) await update(i, { roles: { ...entry.roles, [role]: path } });
     });
+  const edit = (r: SahRecipeEntry, at: number | null) =>
+    setEditing({ at, opened: Date.now(), text: JSON.stringify(r.doc, null, 2), roles: r.roles, scripts: r.scripts ?? false, keyWrites: r.keyWrites ?? false });
+  const editFile = () =>
+    run(async () => {
+      const path = await api.pickFile("Choose a recipe file to edit", ["json"], "Recipe files");
+      if (path) setEditing({ at: null, opened: Date.now(), text: await api.sahRecipeText(path), roles: {}, scripts: false, keyWrites: false });
+    });
+  /** The edited recipe kept: in place of the one edited, or added; bindings to roles it no longer has are dropped. */
+  const keep = async (at: number | null, doc: SahRecipeDoc, bound: Record<string, string>) => {
+    if (!recipes) return;
+    const roles = Object.fromEntries(roleNames(doc).flatMap((n) => (bound[n] ? [[n, bound[n]]] : [])));
+    const added = new Date().toISOString().slice(0, 10);
+    const next = at === null ? [...recipes, { doc, enabled: true, source: "made in the editor", added, roles }] : recipes.map((r, j) => (j === at ? { ...r, doc, roles } : r));
+    if (!(await save(next))) throw new Error("The recipe was not saved: see the reason under the recipes");
+    // Saved as a new one: later saves replace it.
+    if (at === null) setEditing((e) => e && { ...e, at: recipes.length });
+  };
   return (
     <div className="mt-4">
       <h3 className="mb-2 border-t border-line pt-4 text-base font-semibold tracking-tight">Recipes</h3>
@@ -91,6 +117,9 @@ export function SahRecipes() {
               <span className="min-w-0 flex-1 truncate text-xs text-text-0" title={r.doc.about || undefined}>
                 {r.doc.name || `Recipe ${i + 1}`} <span className="text-text-3">({layerWords(r.doc)})</span>
               </span>
+              <Button tone="ghost" disabled={busy} onClick={() => edit(r, i)}>
+                Edit / Inspect…
+              </Button>
               <Button tone="ghost" disabled={busy} onClick={() => void exportOne(r)}>
                 Export…
               </Button>
@@ -138,7 +167,21 @@ export function SahRecipes() {
         <Button disabled={busy || recipes === null} onClick={() => void importOne()}>
           Import a recipe file…
         </Button>
+        <Button tone="ghost" disabled={busy || recipes === null} onClick={() => void editFile()}>
+          Edit a recipe file…
+        </Button>
+        <Button tone="ghost" disabled={busy || recipes === null} onClick={() => setEditing({ at: null, opened: Date.now(), text: NEW_RECIPE, roles: {}, scripts: false, keyWrites: false })}>
+          New recipe…
+        </Button>
       </div>
+      {editing && (
+        <SahRecipeEditor
+          key={editing.opened}
+          {...editing}
+          onSave={(doc, roles) => keep(editing.at, doc, roles)}
+          onClose={() => setEditing(null)}
+        />
+      )}
       {error && (
         <p className="mt-2 text-2xs text-warn" data-selectable>
           {error}

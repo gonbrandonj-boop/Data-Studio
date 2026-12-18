@@ -31,6 +31,7 @@ pub mod monster_ex;
 pub mod name_text;
 pub mod prefs;
 pub mod project;
+pub mod sah_owner;
 pub mod server_maps;
 pub mod sounds;
 pub mod system;
