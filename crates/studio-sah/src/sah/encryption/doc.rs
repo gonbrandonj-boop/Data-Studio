@@ -223,14 +223,6 @@ pub struct EntryInfo<'a> {
 }
 
 impl<'a> Context<'a> {
-    /// This context, its recipe's key-exposing writes allowed or not ([`Self::key_writes`]).
-    pub fn with_key_writes(self, on: bool) -> Self {
-        Self {
-            key_writes: on,
-            ..self
-        }
-    }
-
     /// The context of a file at the client's top, its path its name.
     pub fn new(roles: &'a [(String, Zeroizing<Vec<u8>>)], name: &'a str) -> Self {
         Self {
@@ -250,6 +242,14 @@ impl<'a> Context<'a> {
     pub fn with_entry(self, entry: EntryInfo<'a>) -> Self {
         Self {
             entry: Some(entry),
+            ..self
+        }
+    }
+
+    /// This context, its recipe's key-exposing writes allowed or not ([`Self::key_writes`]).
+    pub fn with_key_writes(self, on: bool) -> Self {
+        Self {
+            key_writes: on,
             ..self
         }
     }
@@ -347,6 +347,9 @@ pub struct Opened {
     /// Why this file cannot be written back, beyond its recipe's own reason ([`RecipeDoc::read_only_reason`]): a key
     /// read from bytes its layer changes, a tag the recipe says checks it that did not.
     pub read_only: Option<String>,
+    /// Whether its key check, as the recipe states it, shows a key the open made: the format publishes that key, so
+    /// it is key-exposing ([`KEY_WRITES`]) and saves only with key writes allowed.
+    pub publishes_key: bool,
 }
 
 /// Never the plain bytes: their length and the label only.
@@ -362,24 +365,6 @@ impl std::fmt::Debug for Opened {
 }
 
 impl RecipeDoc {
-    /// Whether the key files bound in `ctx` are those `file` was sealed with, by the recipe's fingerprint; `None` when
-    /// it has none. Nothing is decrypted, and no key or MAC byte is ever said.
-    #[cfg(test)]
-    pub fn key_fits(
-        &self,
-        file: &[u8],
-        ctx: &Context,
-    ) -> std::result::Result<Option<bool>, String> {
-        self.fits(file, &Run::new(ctx, &self.params).naming(self.role_names()))
-            .map(|(fits, _)| fits)
-    }
-
-    /// Whether every layer can be applied again.
-    #[cfg(test)]
-    pub fn writable(&self) -> bool {
-        self.read_only_reason().is_none()
-    }
-
     /// A recipe file of one cipher layer.
     pub fn single(recipe: super::Recipe) -> Self {
         Self {
@@ -527,6 +512,11 @@ impl RecipeDoc {
         } else {
             self.roles.iter().map(|r| r.name.clone()).collect()
         }
+    }
+
+    /// Whether every layer can be applied again.
+    pub fn writable(&self) -> bool {
+        self.read_only_reason().is_none()
     }
 
     /// Why it cannot be written back, naming the layer, if it cannot.
@@ -692,10 +682,12 @@ impl RecipeDoc {
             kept,
             verification,
             read_only,
+            publishes_key,
         })
     }
 
-    /// [`Self::encrypt_noting`], its bytes only.
+    /// `plain` written back through every layer, innermost first, with what reading kept: new salts, nonces and IVs
+    /// where the recipe does not pin them, the sizes and tags made again, the key fingerprint written again.
     pub fn encrypt(
         &self,
         plain: &[u8],
@@ -805,6 +797,17 @@ impl RecipeDoc {
         }
     }
 
+    /// Whether the key files bound in `ctx` are those `file` was sealed with, by the recipe's fingerprint; `None` when
+    /// it has none. Nothing is decrypted, and no key or MAC byte is ever said.
+    pub fn key_fits(
+        &self,
+        file: &[u8],
+        ctx: &Context,
+    ) -> std::result::Result<Option<bool>, String> {
+        self.fits(file, &Run::new(ctx, &self.params).naming(self.role_names()))
+            .map(|(fits, _)| fits)
+    }
+
     /// [`Self::key_fits`] within the open `run`.
     #[allow(clippy::type_complexity)] // whether it fits, and the whole check it made
     fn fits(
@@ -860,8 +863,12 @@ pub(crate) fn text_ok(text: &str, what: &str) -> std::result::Result<(), String>
 
 #[path = "doc_check.rs"]
 mod check;
+#[path = "doc_trace.rs"]
+mod trace;
 #[path = "doc_verify.rs"]
 mod verify;
+pub use trace::LayerTrace;
+pub(crate) use trace::{Step as TraceStep, entropy};
 
 use check::layers_ok;
 use verify::fingerprint_of;

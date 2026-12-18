@@ -8,6 +8,7 @@
 use zeroize::Zeroizing;
 
 use super::doc::{Context, KEY_WRITES, KEY_WRITES_SAVED, Kept, RecipeDoc};
+use super::{SahKey, open_layered};
 
 type Roles = Vec<(String, Zeroizing<Vec<u8>>)>;
 
@@ -25,6 +26,61 @@ fn sha256(b: &[u8]) -> [u8; 32] {
     studio_crypt::hash::digest(studio_crypt::hash::HashId::Sha256, &[b])
         .try_into()
         .unwrap()
+}
+
+/// A key check of `len` bytes at 16 that is SHA-256 of the role, the CTR cipher's key that same hash (`then`: its
+/// key steps after it, a no-op the recipe's shape does not show).
+fn check_is_the_key(len: usize, then: &str) -> RecipeDoc {
+    let j = format!(
+        r#"{{"format":"sah-recipe","version":1,"fingerprint":{{"hash":"sha256","role":"key","message":{{"from":"hex","hex":""}},"len":{len},"at":{{"at":16}}}},"layers":[{{"kind":"cipher","recipe":{{"mode":"ctr","kdf":{{"kind":"raw"}},"header":48,"iv":{{"kind":"at","pos":{{"at":0}}}}}},"key":[{ROLE},{{"step":"hash","hash":"sha256"}}{then}]}}]}}"#
+    );
+    RecipeDoc::from_json(j.as_bytes()).unwrap()
+}
+
+fn kept() -> Vec<Kept> {
+    vec![Kept::Cipher {
+        head: vec![0; 48],
+        tail: vec![],
+    }]
+}
+
+#[test]
+fn a_key_check_that_is_the_key_opens_read_only_until_key_writes_are_allowed() {
+    let plain: Vec<u8> = (0..64u8).collect();
+    let roles = roles();
+    // Stated by the shape, and told only at open.
+    for then in ["", r#",{"step":"rotate","bits":0}"#] {
+        for len in [32, 4, 1] {
+            let d = check_is_the_key(len, then);
+            assert_eq!(d.exposes_keys(), then.is_empty(), "{len} {then}");
+            let on = Context::new(&roles, "data.sah").with_key_writes(true);
+            let off = Context::new(&roles, "data.sah");
+            // The owner's format: saved with key writes allowed, and said.
+            let saved = d.encrypt_noting(&plain, &on, &kept()).unwrap();
+            assert_eq!(saved.warnings, vec![KEY_WRITES_SAVED.to_string()]);
+            let file = saved.bytes;
+            assert_eq!(&file[16..16 + len], &sha256(&role())[..len]);
+            // It opens and reads, read only with the plain reason, until key writes are allowed.
+            let o = d.decrypt(&file, &off).unwrap();
+            assert_eq!(&o.plain[..], &plain[..]);
+            assert!(o.publishes_key);
+            assert_eq!(o.read_only.as_deref(), Some(KEY_WRITES));
+            assert_eq!(d.encrypt(&plain, &off, &o.kept).unwrap_err(), KEY_WRITES);
+            let o = d.decrypt(&file, &on).unwrap();
+            assert_eq!(o.read_only, None);
+            // The app's path too.
+            let key = || SahKey::with_recipe(d.clone(), vec![("key".into(), role())]).unwrap();
+            let (_, l) = open_layered(&file, &[key()], |b| Some(b.len())).unwrap();
+            assert!(l.read_only_reason().unwrap().contains(KEY_WRITES));
+            let (_, l) =
+                open_layered(&file, &[key().with_key_writes(true)], |b| Some(b.len())).unwrap();
+            assert_eq!(l.read_only_reason(), None);
+            assert_eq!(
+                l.seal_noting(&plain).unwrap().warnings,
+                vec![KEY_WRITES_SAVED.to_string()]
+            );
+        }
+    }
 }
 
 /// From byte 48 on encrypted by SHA-256 of the role, the bytes before in clear; bytes 16 to 24 the key check, that

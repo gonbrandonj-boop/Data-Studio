@@ -37,6 +37,7 @@ mod engb_layout_tests;
 #[cfg(test)]
 mod engb_tests;
 mod engine;
+pub mod evidence;
 mod frame;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
@@ -51,7 +52,10 @@ mod kdf;
 pub(crate) mod layers;
 mod leak;
 pub mod mac;
+pub mod near_miss;
+pub mod owner;
 mod primitives;
+pub mod profile;
 mod recipe;
 pub mod saf;
 mod schema;
@@ -552,7 +556,6 @@ impl std::fmt::Debug for Layered {
 
 impl Layered {
     /// The plain bytes of `bytes` (this index's file) under its recipe.
-    #[cfg(test)]
     pub fn plain(&self, bytes: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
         let bound = self.key.recipe.as_ref()?;
         bound
@@ -562,8 +565,7 @@ impl Layered {
             .map(|o| o.plain)
     }
 
-    /// [`Self::seal_noting`], its bytes only.
-    #[cfg(test)]
+    /// `plain` written back through the recipe's layers; refused when a layer cannot be (a script with no `encode`).
     pub fn seal(&self, plain: &[u8]) -> Result<Vec<u8>> {
         self.seal_noting(plain).map(|s| s.bytes)
     }

@@ -24,11 +24,6 @@ pub enum Verification {
 }
 
 impl Verification {
-    #[cfg(test)]
-    pub fn verified(self) -> bool {
-        !matches!(self, Self::Unverified | Self::KeyMatched)
-    }
-
     pub fn words(self) -> &'static str {
         match self {
             Self::VerifiedTag => "verified by its tag",
@@ -43,6 +38,10 @@ impl Verification {
             Self::OwnerConfirmed => "confirmed by its owner",
             Self::Unverified => "not verified",
         }
+    }
+
+    pub fn verified(self) -> bool {
+        !matches!(self, Self::Unverified | Self::KeyMatched)
     }
 
     /// This, or [`Self::VerifiedStructure`] when nothing keyed checked and the plain bytes read whole (`parsed`) under

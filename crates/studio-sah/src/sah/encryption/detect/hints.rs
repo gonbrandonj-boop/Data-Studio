@@ -31,6 +31,17 @@ pub struct Weighted<T> {
     pub only: bool,
 }
 
+impl<T> Weighted<T> {
+    pub fn new(value: T, weight: f32, source: &str) -> Self {
+        Self {
+            value,
+            weight,
+            source: source.to_owned(),
+            only: false,
+        }
+    }
+}
+
 /// Keystream bytes known at a place in the file (its plain bytes known there: a reference archive's). Never shown:
 /// `Debug` gives the length only, the bytes are wiped when dropped, and they are written as hex only to a checkpoint
 /// or hint file the caller asked for.
@@ -186,12 +197,63 @@ impl Hints {
         self.notes.extend(other.notes);
         self
     }
+
+    /// Whether nothing is hinted.
+    pub fn is_empty(&self) -> bool {
+        *self == Hints::default()
+    }
+
+    /// The sources that hinted anything, each once.
+    pub fn sources(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut add = |s: &str| {
+            if !out.iter().any(|o| o == s) {
+                out.push(s.to_owned());
+            }
+        };
+        self.cipher_ids.iter().for_each(|w| add(&w.source));
+        self.modes.iter().for_each(|w| add(&w.source));
+        self.nonce_offsets.iter().for_each(|w| add(&w.source));
+        self.salt_offsets.iter().for_each(|w| add(&w.source));
+        self.header_len.iter().for_each(|w| add(&w.source));
+        self.chunk_size.iter().for_each(|w| add(&w.source));
+        self.compression.iter().for_each(|w| add(&w.source));
+        self.fixed_fields.iter().for_each(|w| add(&w.source));
+        self.size_fields.iter().for_each(|w| add(&w.source));
+        self.trailer_len.iter().for_each(|w| add(&w.source));
+        self.bytewise.iter().for_each(|w| add(&w.source));
+        self.known_plain.iter().for_each(|w| add(&w.source));
+        self.labels.iter().for_each(|w| add(&w.source));
+        self.rounds.iter().for_each(|w| add(&w.source));
+        if let Some(k) = &self.known_keystream {
+            add(&k.source);
+        }
+        out
+    }
 }
 
 /// A source of evidence about `target` (the encrypted data.sah's bytes). Implemented by the evidence module; the
 /// detector calls each source it is given once per search, before the search.
 pub trait EvidenceSource: Send + Sync {
     fn hints(&self, target: &[u8]) -> Hints;
+}
+
+/// Hints already known (a source run before, or read from a file).
+pub struct Given(pub Hints);
+
+impl EvidenceSource for Given {
+    fn hints(&self, _target: &[u8]) -> Hints {
+        self.0.clone()
+    }
+}
+
+/// No evidence.
+pub struct NoEvidence;
+
+impl EvidenceSource for NoEvidence {
+    fn hints(&self, _target: &[u8]) -> Hints {
+        Hints::default()
+    }
 }
 
 /// Secret bytes as hex in JSON, wiped when dropped.
@@ -208,29 +270,6 @@ mod hex_secret {
         hex::decode(text.as_bytes())
             .map(Zeroizing::new)
             .map_err(|_| serde::de::Error::custom("keystream bytes are hex"))
-    }
-}
-
-#[cfg(test)]
-impl<T> Weighted<T> {
-    pub fn new(value: T, weight: f32, source: &str) -> Self {
-        Self {
-            value,
-            weight,
-            source: source.to_owned(),
-            only: false,
-        }
-    }
-}
-
-/// Hints already known (a source run before, or read from a file).
-#[cfg(test)]
-pub struct Given(pub Hints);
-
-#[cfg(test)]
-impl EvidenceSource for Given {
-    fn hints(&self, _target: &[u8]) -> Hints {
-        self.0.clone()
     }
 }
 
@@ -256,6 +295,7 @@ mod tests {
             !format!("{h:?}").contains("171"),
             "no keystream byte in Debug"
         );
+        assert_eq!(h.sources(), ["client", "reference"]);
         let m = h.clone().merged(Hints {
             cipher_ids: vec![Weighted::new("sm4".into(), 0.95, "siblings")],
             ..Hints::default()

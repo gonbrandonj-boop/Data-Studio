@@ -305,6 +305,13 @@ impl Taint {
         self.published.get()
     }
 
+    /// Whether `out` holds 8 bytes of any value kept: a role's, a derived key's, a pinned key's.
+    pub(crate) fn shows_any(&self, out: &[u8]) -> bool {
+        found(&self.keys, &self.direct.borrow(), out, WINDOW)
+            || found(&self.keys, &self.derived.borrow(), out, WINDOW)
+            || found(&self.keys, &self.pinned.borrow(), out, WINDOW)
+    }
+
     /// Whether `out` holds 8 bytes of a direct value.
     pub(crate) fn shows_direct(&self, out: &[u8]) -> bool {
         found(&self.keys, &self.direct.borrow(), out, WINDOW)

@@ -31,6 +31,15 @@ impl Profiles {
         let print = fingerprint(key);
         self.entries.iter().filter(move |p| p.fingerprint == print)
     }
+
+    /// A profile for `found`, which opened with key file `key`.
+    pub fn profile(key: &[u8], found: &Found) -> Profile {
+        Profile {
+            fingerprint: fingerprint(key),
+            recipe: found.recipe.clone(),
+            role: found.role.clone(),
+        }
+    }
 }
 
 /// A key file's fingerprint: the SHA-256 of its bytes, in hex. It names the file without holding it.

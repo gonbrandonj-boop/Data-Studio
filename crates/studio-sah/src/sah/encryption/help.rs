@@ -259,24 +259,7 @@ fn period(ks: &[u8]) -> Option<usize> {
     ((1..=MAX_PERIOD).contains(&p) && p <= ks.len() / 2).then_some(p)
 }
 
-/// Never the keystream's bytes: its length only.
-impl std::fmt::Debug for Compared {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Compared")
-            .field("offset", &self.offset)
-            .field("period", &self.period)
-            .field("opened", &self.opened)
-            .field(
-                "keystream",
-                &format_args!("[{} bytes]", self.keystream.len()),
-            )
-            .field("words", &self.words)
-            .finish()
-    }
-}
-
 /// The plain bytes `keystream` opens in `other` (another file made with the same keystream), as far as it reaches.
-#[cfg(test)]
 pub fn open_with(
     other: &[u8],
     offset: usize,
@@ -292,6 +275,22 @@ pub fn open_with(
             .collect(),
         _ => body.iter().zip(keystream).map(|(a, b)| a ^ b).collect(),
     })
+}
+
+/// Never the keystream's bytes: its length only.
+impl std::fmt::Debug for Compared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Compared")
+            .field("offset", &self.offset)
+            .field("period", &self.period)
+            .field("opened", &self.opened)
+            .field(
+                "keystream",
+                &format_args!("[{} bytes]", self.keystream.len()),
+            )
+            .field("words", &self.words)
+            .finish()
+    }
 }
 
 #[cfg(test)]
