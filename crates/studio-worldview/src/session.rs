@@ -2,17 +2,35 @@
 //! the slots are made and the picture is shown. While both slots are held by the studio the frame is tried again every
 //! 16 ms.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::protocol::{self, Look, Op, Request};
-use crate::scene::{Pickable, Scene};
+use crate::actors::{self, Tables, Template, Who};
+use crate::effects::{Effects, TICK};
+use crate::protocol::{self, Actor, ActorKind, Look, Op, Request};
+use crate::scene::{Client, Model, Pickable, Scene, Terrain, Texture};
 use crate::view::{self, V3, hit_sphere, ray};
 use crate::win::{Frame, Renderer};
+
+/// The `list` a monster or NPC is picked from.
+const ACTOR_LIST: u8 = 255;
+/// The most reasons an actors event gives.
+const MOST_REASONS: usize = 8;
+/// A monster without a model stands as a red box, an NPC as a green one.
+const MONSTER_MARKER: u32 = 0xFFE0_3030;
+const NPC_MARKER: u32 = 0xFF30_C040;
+/// The NPC type the game stands on the ground.
+const GROUNDED_NPC: u8 = 8;
+
+/// While effects move, a frame is drawn this often.
+const MOVING: Duration = Duration::from_millis(33);
+/// The most time effects catch up at once, after a pause.
+const MOST_BEHIND: f32 = 0.25;
 
 /// While a change waits for a free slot it is tried again this often.
 const RETRY: Duration = Duration::from_millis(16);
@@ -30,6 +48,21 @@ struct Session {
     target: V3,
     look: Look,
     picks: Vec<Pickable>,
+    /// The open map's client, its tables, its ground and the monster and NPC templates read so far.
+    client: Option<Client>,
+    tables: Tables,
+    templates: HashMap<Who, Template>,
+    terrain: Option<Terrain>,
+    /// The drawn monsters and NPCs: key and pick sphere, and the list they came in.
+    actor_picks: Vec<(u32, Pickable)>,
+    actor_list: u32,
+    /// Lines written after the answer.
+    events: Vec<String>,
+    /// The map's effects, the fog's end they fade out by, and the time they have not moved yet.
+    effects: Option<Effects>,
+    fog_end: f32,
+    clock: Instant,
+    behind: f32,
 }
 
 /// Serves requests from `lines` until `bye` or their end, writing to `out`; the exit code.
@@ -55,19 +88,37 @@ pub fn serve(warp: bool, lines: Receiver<String>, out: &mut dyn Write) -> i32 {
         target: [0.0, 0.0, 0.0],
         look: Look::default(),
         picks: Vec::new(),
+        client: None,
+        tables: Tables::new(),
+        templates: HashMap::new(),
+        terrain: None,
+        actor_picks: Vec::new(),
+        actor_list: 0,
+        events: Vec::new(),
+        effects: None,
+        fog_end: 0.0,
+        clock: Instant::now(),
+        behind: 0.0,
     };
     if write(out, &hello).is_err() {
         return 0;
     }
     loop {
         let live = s.shown && s.opened.is_some() && s.size.is_some();
-        let line = match live && s.changed {
-            true => match lines.recv_timeout(RETRY) {
+        let far = s.far();
+        let moving = live && s.effects.as_ref().is_some_and(|e| e.moving(s.eye, far));
+        let wait = match (s.changed, moving) {
+            (true, _) => Some(RETRY),
+            (false, true) => Some(MOVING),
+            (false, false) => None,
+        };
+        let line = match wait {
+            Some(wait) => match lines.recv_timeout(wait) {
                 Ok(line) => Some(line),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return 0,
             },
-            false => match lines.recv() {
+            None => match lines.recv() {
                 Ok(line) => Some(line),
                 Err(_) => return 0,
             },
@@ -84,13 +135,22 @@ pub fn serve(warp: bool, lines: Receiver<String>, out: &mut dyn Write) -> i32 {
             if write(out, &answer).is_err() {
                 return 0;
             }
+            for event in std::mem::take(&mut s.events) {
+                if write(out, &event).is_err() {
+                    return 0;
+                }
+            }
         }
         let live = s.shown && s.opened.is_some() && s.size.is_some();
+        s.advance(live);
         if live && s.changed {
+            let light = view::light(&s.look);
+            let pictures = s.pictures();
             let frame = Frame {
                 eye: s.eye,
                 target: s.target,
-                light: view::light(&s.look),
+                light,
+                pictures,
             };
             match s.renderer.draw(&frame) {
                 Ok(Some(slot)) => {
@@ -158,7 +218,10 @@ impl Session {
                     Err(e) => protocol::refuse(n, &e.0),
                 };
             }
-            Op::Actors => return protocol::refuse(n, "not drawn"),
+            Op::Actors { list, actors } => match self.actors(list, &actors) {
+                Ok(()) => vec![("list", Value::from(list))],
+                Err(words) => return protocol::refuse(n, &words),
+            },
             Op::Bye => return protocol::answer(n, &[]),
         };
         // Shown again or not, every applied change asks for a fresh frame (drawn only while shown).
@@ -168,7 +231,7 @@ impl Session {
     }
 
     fn open(&mut self, open: &protocol::Open) -> Result<Vec<(&'static str, Value)>, String> {
-        let scene: Scene = crate::scene::load(open)?;
+        let (mut scene, client): (Scene, Client) = crate::scene::load(open)?;
         self.renderer.load(&scene).map_err(|e| e.0)?;
         if scene.skipped_models + scene.skipped_textures > 0 {
             eprintln!(
@@ -183,8 +246,19 @@ impl Session {
             self.target = [open.x, ground, open.z];
             self.eye = [open.x, ground + 120.0, open.z - 160.0];
         }
+        if self.opened.as_ref().map(|o| &o.0) != Some(&open.source) {
+            (self.tables, self.templates) = (Tables::new(), HashMap::new());
+        }
+        // A new map draws no monsters or NPCs until the studio sends them.
+        self.renderer.load_actors(&[], &[]).map_err(|e| e.0)?;
+        self.actor_picks.clear();
         self.opened = Some(place);
-        self.picks = scene.picks;
+        self.picks = std::mem::take(&mut scene.picks);
+        self.terrain = scene.terrain.take();
+        self.effects = scene.effects.take();
+        self.fog_end = scene.fog[1];
+        self.behind = 0.0;
+        self.client = Some(client);
         Ok(vec![
             ("map", Value::from(scene.map)),
             ("side", Value::from(scene.side)),
@@ -197,11 +271,15 @@ impl Session {
             return Value::Null;
         };
         let (origin, direction) = ray(self.eye, self.target, width, height, x, y);
-        let nearest = (self.picks.iter())
-            .filter_map(|p| hit_sphere(origin, direction, p.center, p.radius).map(|t| (t, p)))
+        let placed = self.picks.iter().map(|p| (None, p));
+        let actors = self.actor_picks.iter().map(|(key, p)| (Some(*key), p));
+        let nearest = (placed.chain(actors))
+            .filter_map(|(key, p)| {
+                hit_sphere(origin, direction, p.center, p.radius).map(|t| (t, key, p))
+            })
             .min_by(|a, b| a.0.total_cmp(&b.0));
         match nearest {
-            Some((_, p)) => json!({
+            Some((_, None, p)) => json!({
                 "list": p.list,
                 "kind": p.kind,
                 "row": p.row,
@@ -209,7 +287,184 @@ impl Session {
                 "center": p.center,
                 "radius": p.radius,
             }),
+            Some((_, Some(key), p)) => json!({
+                "list": p.list,
+                "kind": p.kind,
+                "row": p.row,
+                "key": key,
+                "actors": self.actor_list,
+                "model": p.model,
+                "center": p.center,
+                "radius": p.radius,
+            }),
             None => Value::Null,
         }
+    }
+
+    /// Moves the effects on by the time gone since the last call, while they are shown; a step asks for a frame.
+    fn advance(&mut self, live: bool) {
+        let gone = self.clock.elapsed().as_secs_f32();
+        self.clock = Instant::now();
+        let (eye, far) = (self.eye, self.far());
+        let Some(effects) = (self.effects.as_mut()).filter(|e| live && e.moving(eye, far)) else {
+            return;
+        };
+        self.behind = (self.behind + gone).min(MOST_BEHIND);
+        while self.behind >= TICK {
+            effects.step(eye, far);
+            self.behind -= TICK;
+            self.changed = true;
+        }
+    }
+
+    /// How far effects are seen: to where the fog hides them.
+    fn far(&self) -> f32 {
+        (self.fog_end * view::light(&self.look).fog_scale * 1.25).max(300.0)
+    }
+
+    /// The effects' pictures as the camera sees them.
+    fn pictures(&self) -> Vec<crate::effects::Picture> {
+        let Some(effects) = &self.effects else {
+            return Vec::new();
+        };
+        let (right, up, forward) = view::axes(self.eye, self.target);
+        effects.pictures([right, up, forward], self.eye, self.far())
+    }
+
+    /// Draws `actors` in place of those drawn, and queues the event that says what was drawn.
+    fn actors(&mut self, list: u32, actors: &[Actor]) -> Result<(), String> {
+        let Some(client) = &self.client else {
+            return Err("no map is open".into());
+        };
+        let side = self.terrain.as_ref().map_or(0, |t| t.side) as f32 * 2.0;
+        let mut drawn: Vec<(Who, [f32; 12], u32)> = Vec::with_capacity(actors.len());
+        let mut why = Vec::new();
+        let mut skipped = 0u32;
+        for actor in actors {
+            let (who, x, z, y, facing) = match actor.kind {
+                ActorKind::Monster { id, x, z, facing } => (Who::Monster(id), x, z, None, facing),
+                ActorKind::Npc {
+                    npc_type,
+                    id,
+                    x,
+                    y,
+                    z,
+                    heading,
+                } => {
+                    let y = (npc_type != GROUNDED_NPC).then_some(y);
+                    // The server's heading is the file's angle turned the other way, in degrees.
+                    (Who::Npc(npc_type, id), x, z, y, -f32::from(heading))
+                }
+            };
+            if side > 0.0 && !(0.0..=side).contains(&x) || side > 0.0 && !(0.0..=side).contains(&z)
+            {
+                skipped += 1;
+                why.push(format!(
+                    "{} (key {}): outside the map",
+                    who.key(),
+                    actor.key
+                ));
+                continue;
+            }
+            let ground = self.terrain.as_ref().map_or(0.0, |t| t.height_at(x, z));
+            let template = self
+                .templates
+                .entry(who)
+                .or_insert_with(|| actors::template(client, &mut self.tables, who));
+            if let Some(reason) = &template.why {
+                why.push(format!("{}: {reason}", who.key()));
+            }
+            drawn.push((
+                who,
+                actors::standing([x, y.unwrap_or(ground), z], facing),
+                actor.key,
+            ));
+        }
+        why.dedup();
+        why.truncate(MOST_REASONS);
+        self.upload_actors(&drawn)?;
+        self.actor_list = list;
+        let mut looks: Vec<Value> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for (who, _, _) in &drawn {
+            if let (Who::Monster(id), true) = (who, seen.insert(*who)) {
+                let t = &self.templates[who];
+                looks.push(json!({"id": id, "name": t.name, "level": t.level}));
+            }
+        }
+        self.events.push(
+            json!({"actors": {
+                "list": list,
+                "drawn": drawn.len(),
+                "skipped": skipped,
+                "why": why,
+                "looks": looks,
+            }})
+            .to_string(),
+        );
+        Ok(())
+    }
+
+    /// Uploads the actors `drawn` (template, instance, key), one model per template, and keeps their pick spheres.
+    fn upload_actors(&mut self, drawn: &[(Who, [f32; 12], u32)]) -> Result<(), String> {
+        let mut models: Vec<Model> = Vec::new();
+        let mut textures: Vec<Texture> = Vec::new();
+        let mut model_of: HashMap<Who, usize> = HashMap::new();
+        let mut picks = Vec::with_capacity(drawn.len());
+        for &(who, instance, key) in drawn {
+            let at = *model_of.entry(who).or_insert_with(|| {
+                let template = &self.templates[&who];
+                let model = match &template.model {
+                    Some((model, own)) => {
+                        let first = textures.len();
+                        textures.extend(own.iter().cloned());
+                        let mut model = model.clone();
+                        for mesh in &mut model.meshes {
+                            mesh.texture = mesh.texture.map(|t| t + first);
+                        }
+                        model
+                    }
+                    None => actors::marker(match who {
+                        Who::Monster(_) => MONSTER_MARKER,
+                        Who::Npc(..) => NPC_MARKER,
+                    }),
+                };
+                models.push(model);
+                models.len() - 1
+            });
+            let model = &mut models[at];
+            model.instances.push(instance);
+            let c = model.center;
+            let center = [
+                instance[9] + instance[0] * c[0] + instance[3] * c[1] + instance[6] * c[2],
+                instance[10] + instance[1] * c[0] + instance[4] * c[1] + instance[7] * c[2],
+                instance[11] + instance[2] * c[0] + instance[5] * c[1] + instance[8] * c[2],
+            ];
+            let template = &self.templates[&who];
+            picks.push((
+                key,
+                Pickable {
+                    list: ACTOR_LIST,
+                    kind: match who {
+                        Who::Monster(_) => "monster",
+                        Who::Npc(..) => "npc",
+                    }
+                    .to_owned(),
+                    row: 0,
+                    model: if template.name.is_empty() {
+                        template.file.clone()
+                    } else {
+                        template.name.clone()
+                    },
+                    center,
+                    radius: model.radius,
+                },
+            ));
+        }
+        self.renderer
+            .load_actors(&models, &textures)
+            .map_err(|e| e.0)?;
+        self.actor_picks = picks;
+        Ok(())
     }
 }

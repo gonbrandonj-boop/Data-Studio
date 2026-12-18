@@ -68,3 +68,25 @@ float4 ps(Pixel i) : SV_Target
     float fog = saturate((distanceToEye - fogRange.x) / max(fogRange.y - fogRange.x, 1.0));
     return float4(lerp(lit, fogColor.rgb, fog), 1.0);
 }
+
+// The map's effects: pictures already placed in the world, their texture times their colour, blended as their file says.
+struct Glow
+{
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+    float4 color : COLOR;
+};
+
+Glow effect_vs(float3 position : POSITION, float2 uv : TEXCOORD, float4 color : COLOR)
+{
+    Glow o;
+    o.position = mul(float4(position, 1.0), viewProjection);
+    o.uv = uv;
+    o.color = color;
+    return o;
+}
+
+float4 effect_ps(Glow i) : SV_Target
+{
+    return picture.Sample(linearWrap, i.uv) * i.color;
+}

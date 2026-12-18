@@ -9,6 +9,8 @@
 
 use std::ffi::OsString;
 
+mod actors;
+mod effects;
 mod protocol;
 mod scene;
 mod view;

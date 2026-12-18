@@ -155,7 +155,7 @@ fn open_line(n: u32, source: &Path, revision: u64) -> String {
 #[test]
 fn the_tiny_map_reads_with_its_terrain_texture_and_counts_what_it_skips() {
     let client = tiny_client();
-    let scene = crate::scene::load(&Open {
+    let (scene, _) = crate::scene::load(&Open {
         source: client.path().to_path_buf(),
         map: 1,
         x: 2.0,
@@ -189,7 +189,7 @@ fn about_answers_and_the_hello_names_the_warp_adapter() {
     assert_eq!(hello["build"], "public");
     assert_eq!(hello["warp"], true);
     assert_eq!(hello["world"], true);
-    assert!(hello.get("actors").is_none());
+    assert_eq!(hello["actors"], true);
     assert!(hello["adapter"].as_str().is_some_and(|a| !a.is_empty()));
     let luid = hello["luid"].as_str().unwrap();
     assert_eq!(luid.len(), 18);
@@ -216,7 +216,14 @@ fn bad_requests_are_refused_and_the_end_of_input_ends_the_view() {
     let actors = refused(r#"{"n":2,"op":"actors","list":1,"actors":[]}"#);
     assert_eq!(
         actors,
-        serde_json::json!({"n":2,"ok":false,"error":"not drawn"})
+        serde_json::json!({"n":2,"ok":false,"error":"no map is open"})
+    );
+    let twice = r#"{"key":4,"kind":"monster","id":1,"x":0,"z":0,"facing":0}"#;
+    assert_eq!(
+        refused(&format!(
+            r#"{{"n":7,"op":"actors","list":1,"actors":[{twice},{twice}]}}"#
+        )),
+        serde_json::json!({"n":7,"ok":false,"error":"actor 1: key 4 is already actor 0's"})
     );
     let missing = refused(&open_line(
         3,
@@ -335,6 +342,250 @@ fn frames_go_to_free_slots_in_the_keyed_mutex_order() {
     assert_eq!(view.code.recv_timeout(Duration::from_secs(10)), Ok(0));
 }
 
+/// Three seconds of the effects, seen from 25 units before the row with the most emitters, into
+/// `%TEMP%\worldview-<name>-effects.png`.
+fn effects_close_up(
+    renderer: &mut crate::win::Renderer,
+    effects: &mut crate::effects::Effects,
+    name: &str,
+) {
+    let Some(row) = effects.rows.iter().max_by_key(|r| r.parts.len()) else {
+        return;
+    };
+    let at = [row.basis[9], row.basis[10], row.basis[11]];
+    let (eye, target) = (
+        [at[0] - 18.0, at[1] + 8.0, at[2] - 18.0],
+        [at[0], at[1] + 3.0, at[2]],
+    );
+    for _ in 0..180 {
+        effects.step(eye, 500.0);
+    }
+    let (right, up, forward) = crate::view::axes(eye, target);
+    let pictures = effects.pictures([right, up, forward], eye, 500.0);
+    eprintln!("{name}: effect row at {at:?}, {} pictures", pictures.len());
+    let frame = crate::win::Frame {
+        eye,
+        target,
+        light: crate::view::light(&crate::protocol::Look::default()),
+        pictures,
+    };
+    // Both slots are free again only after a resize.
+    renderer.resize(640, 480).unwrap();
+    assert!(renderer.draw(&frame).unwrap().is_some());
+    let png = std::env::temp_dir().join(format!("worldview-{name}-effects.png"));
+    renderer.save(&png).unwrap();
+    eprintln!("{name}: effects drawn into {}", png.display());
+}
+
+/// The studio's compositor on the view's adapter, showing its two slots of `width` x `height`.
+fn studio_for(view: &View, width: u32, height: u32) -> (TestWindow, Compositor) {
+    let luid =
+        u64::from_str_radix(&view.line()["hello"]["luid"].as_str().unwrap()[2..], 16).unwrap();
+    let sized = view.ask(&format!(
+        r#"{{"n":1,"op":"size","width":{width},"height":{height}}}"#
+    ));
+    let handles: [u64; 2] = serde_json::from_value(sized["handles"].clone()).unwrap();
+    let window = TestWindow::new().unwrap();
+    let mut studio = Compositor::new(window.hwnd(), luid).unwrap();
+    let rect = Rect {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    studio.place(rect).unwrap();
+    studio.open_frames(-1, handles, width, height).unwrap();
+    (window, studio)
+}
+
+/// Sends `line` and reads up to its answer, giving back the slot of every frame on the way.
+fn answer_amid_frames(view: &View, studio: &mut Compositor, line: &str) -> Value {
+    view.send.send(line.to_owned()).unwrap();
+    loop {
+        let next = view.line();
+        match next["frame"]["slot"].as_u64() {
+            Some(slot) => studio.show(slot as u8).unwrap(),
+            None => return next,
+        }
+    }
+}
+
+/// Takes the next frame and gives its slot back.
+fn shown(view: &View, studio: &mut Compositor) -> Value {
+    let frame = view.line();
+    let slot = frame["frame"]["slot"].as_u64().expect("a frame");
+    studio.show(slot as u8).unwrap();
+    frame
+}
+
+/// Monsters and NPCs without tables in the client stand as markers: the list is answered, then its event, then a
+/// frame; one outside the map is skipped; a marker is picked as list 255 with its key and list.
+#[test]
+fn actors_are_answered_then_reported_then_drawn_and_picked() {
+    let client = tiny_client();
+    let view = View::start();
+    let (_window, mut studio) = studio_for(&view, 64, 48);
+    assert_eq!(view.ask(&open_line(2, client.path(), 7))["ok"], true);
+    shown(&view, &mut studio);
+    assert_eq!(
+        view.ask(r#"{"n":3,"op":"camera","eye":[2,1,-3],"target":[2,1,2]}"#)["ok"],
+        true
+    );
+    shown(&view, &mut studio);
+    let list = r#"[{"key":10,"kind":"monster","id":7,"x":2,"z":2,"facing":180},
+        {"key":11,"kind":"npc","type":1,"id":2,"x":3,"y":0,"z":3,"heading":90},
+        {"key":12,"kind":"monster","id":7,"x":90,"z":2,"facing":0}]"#
+        .replace('\n', "");
+    let answer = view.ask(&format!(
+        r#"{{"n":4,"op":"actors","list":3,"actors":{list}}}"#
+    ));
+    assert_eq!(answer, serde_json::json!({"n":4,"ok":true,"list":3}));
+    let event = view.line();
+    let done = &event["actors"];
+    assert_eq!(
+        (
+            done["list"].as_u64(),
+            done["drawn"].as_u64(),
+            done["skipped"].as_u64()
+        ),
+        (Some(3), Some(2), Some(1))
+    );
+    assert!(
+        done["why"].as_array().is_some_and(|w| w.len() == 3),
+        "{done}"
+    );
+    assert_eq!(
+        done["looks"],
+        serde_json::json!([{"id":7,"name":"","level":0}])
+    );
+    assert_eq!(shown(&view, &mut studio)["frame"]["n"], 4);
+    let pixels = studio.read_back();
+    let middle = &pixels[((24 * 64 + 32) * 4) as usize..][..4];
+    assert!(
+        middle[0] > middle[1] + 40 && middle[0] > middle[2] + 40,
+        "the red marker: {middle:?}"
+    );
+    let hit = &view.ask(r#"{"n":5,"op":"pick","x":32,"y":24}"#)["hit"];
+    assert_eq!(
+        (
+            hit["list"].as_u64(),
+            hit["row"].as_u64(),
+            hit["key"].as_u64(),
+            hit["actors"].as_u64()
+        ),
+        (Some(255), Some(0), Some(10), Some(3))
+    );
+    assert_eq!(hit["kind"], "monster");
+    assert_eq!(view.ask(r#"{"n":6,"op":"bye"}"#)["ok"], true);
+}
+
+/// Real (`STUDIO_LEGACY_SAMPLES`): ten monsters of Episode 8's first map drawn in a row, close up, into
+/// `%TEMP%\worldview-EP8-actors.png`; each is a model or its reason is given.
+#[test]
+fn real_monsters_stand_on_the_first_map() {
+    let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from)
+    else {
+        eprintln!("skipped: STUDIO_LEGACY_SAMPLES is not set");
+        return;
+    };
+    let sah = samples.join("EP8").join("data.sah");
+    if !sah.is_file() {
+        eprintln!("EP8: no data.sah, skipped");
+        return;
+    }
+    let map = crate::scene::Client::open(&sah).unwrap().maps()[0];
+    let (scene, _) = crate::scene::load(&Open {
+        source: sah.clone(),
+        map,
+        x: 1024.0,
+        z: 1024.0,
+        revision: 1,
+        world: None,
+    })
+    .unwrap();
+    let g = scene.ground(1024.0, 1024.0);
+    let view = View::start();
+    let (_window, mut studio) = studio_for(&view, 960, 540);
+    let open = format!(
+        r#"{{"n":2,"op":"open","source":{},"keys":{{"pack":null,"content":null}},"map":{map},"x":1024,"z":1024,"revision":1}}"#,
+        Value::from(sah.to_str().unwrap())
+    );
+    assert_eq!(
+        answer_amid_frames(&view, &mut studio, &open)["ok"],
+        true,
+        "open"
+    );
+    shown(&view, &mut studio);
+    let camera = format!(
+        r#"{{"n":3,"op":"camera","eye":[1024,{},1010],"target":[1024,{},1024]}}"#,
+        g + 5.0,
+        g + 1.5
+    );
+    assert_eq!(answer_amid_frames(&view, &mut studio, &camera)["ok"], true);
+    shown(&view, &mut studio);
+    let actors: Vec<String> = (1..=10)
+        .map(|k| {
+            format!(
+                r#"{{"key":{k},"kind":"monster","id":{k},"x":{},"z":1024,"facing":180}}"#,
+                1012.0 + 2.6 * k as f32
+            )
+        })
+        .chain((1..=2).map(|t| {
+            format!(
+                r#"{{"key":{},"kind":"npc","type":{t},"id":1,"x":{},"y":{g},"z":1030,"heading":0}}"#,
+                20 + t,
+                1020.0 + 6.0 * t as f32
+            )
+        }))
+        .collect();
+    let line = format!(
+        r#"{{"n":4,"op":"actors","list":1,"actors":[{}]}}"#,
+        actors.join(",")
+    );
+    assert_eq!(answer_amid_frames(&view, &mut studio, &line)["ok"], true);
+    let event = view.line();
+    eprintln!("{event}");
+    assert_eq!(event["actors"]["drawn"], 12);
+    shown(&view, &mut studio);
+    let png = std::env::temp_dir().join("worldview-EP8-actors.png");
+    let save = format!(
+        r#"{{"n":5,"op":"save","path":{}}}"#,
+        Value::from(png.to_str().unwrap())
+    );
+    assert_eq!(answer_amid_frames(&view, &mut studio, &save)["ok"], true);
+    eprintln!("drawn into {}", png.display());
+    // Looking at an effect row: frames keep coming with no request, as its pictures move.
+    let rows = scene.effects.as_ref().map(|e| &e.rows);
+    if let Some(row) = rows.and_then(|r| r.iter().max_by_key(|r| r.parts.len())) {
+        let at = [row.basis[9], row.basis[10], row.basis[11]];
+        let camera = format!(
+            r#"{{"n":7,"op":"camera","eye":[{},{},{}],"target":[{},{},{}]}}"#,
+            at[0] - 18.0,
+            at[1] + 8.0,
+            at[2] - 18.0,
+            at[0],
+            at[1] + 3.0,
+            at[2]
+        );
+        assert_eq!(answer_amid_frames(&view, &mut studio, &camera)["ok"], true);
+        let first = shown(&view, &mut studio)["frame"]["seq"].as_u64().unwrap();
+        for k in 1..=3 {
+            let frame = shown(&view, &mut studio);
+            assert_eq!(frame["frame"]["n"], 7);
+            assert_eq!(frame["frame"]["seq"].as_u64(), Some(first + k));
+        }
+        let png = std::env::temp_dir().join("worldview-EP8-moving.png");
+        let save = format!(
+            r#"{{"n":8,"op":"save","path":{}}}"#,
+            Value::from(png.to_str().unwrap())
+        );
+        assert_eq!(answer_amid_frames(&view, &mut studio, &save)["ok"], true);
+        eprintln!("moving effects drawn into {}", png.display());
+    }
+    let bye = answer_amid_frames(&view, &mut studio, r#"{"n":6,"op":"bye"}"#);
+    assert_eq!(bye["ok"], true);
+}
+
 /// Real (`STUDIO_LEGACY_SAMPLES`): the first maps of each sample client (`EP4`, `EP5`, `EP6`, `EP8`, each a `data.sah`
 /// and `data.saf`) read and, the first of each, drawn once on the graphics card, each within the 30 s an open may take.
 /// Unset, the test skips, unless `STUDIO_REQUIRE_REAL_DATA=1`.
@@ -364,7 +615,7 @@ fn real_clients_maps_open_and_draw_in_time() {
                 revision: 1,
                 world: None,
             };
-            let scene = match crate::scene::load(&open) {
+            let (mut scene, _) = match crate::scene::load(&open) {
                 Ok(scene) => scene,
                 Err(e) => {
                     eprintln!("{name} map {map}: refused: {e}");
@@ -384,13 +635,26 @@ fn real_clients_maps_open_and_draw_in_time() {
                         lighting: crate::protocol::Lighting::Ultra,
                         ..crate::protocol::Look::default()
                     }),
+                    pictures: Vec::new(),
                 };
                 assert!(renderer.draw(&frame).unwrap().is_some());
                 let png = std::env::temp_dir().join(format!("worldview-{name}-{map}.png"));
                 renderer.save(&png).unwrap();
                 eprintln!("{name} map {map}: drawn into {}", png.display());
+                if let Some(effects) = scene.effects.as_mut() {
+                    effects_close_up(&mut renderer, effects, &format!("{name}-{map}"));
+                }
             }
             let instances: usize = scene.models.iter().map(|m| m.instances.len()).sum();
+            if let Some(e) = &scene.effects {
+                let parts: usize = e.rows.iter().map(|r| r.parts.len()).sum();
+                let drawn = e.records.iter().filter(|r| r.blend.is_some()).count();
+                eprintln!(
+                    "{name} map {map}: {} effect rows ({parts} emitters), {} records ({drawn} drawn)",
+                    e.rows.len(),
+                    e.records.len()
+                );
+            }
             eprintln!(
                 "{name} map {map}: fog {:?}, side {}, {} models ({instances} placed, {} skipped), {} textures ({} skipped), \
                  read in {read:?}, ready in {:?}",

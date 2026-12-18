@@ -17,12 +17,14 @@ use studio_formats::world::scene::{
     PLACEMENT_LISTS, PlacementOutcome, TERRAIN_CELL, World, WorldModel, placement_basis,
 };
 
+use crate::effects::{Effects, PartOf, Record, Row, factor};
 use crate::protocol::Open;
 use crate::view::{V3, add, cross, scale, sub, unit};
 
 /// The largest texture side uploaded (Direct3D 11's limit).
 const MOST_TEXTURE_SIDE: u32 = 16384;
 
+#[derive(Clone)]
 pub struct Texture {
     pub width: u32,
     pub height: u32,
@@ -45,6 +47,7 @@ pub struct Terrain {
     pub parts: Vec<Part>,
 }
 
+#[derive(Clone)]
 pub struct Mesh {
     /// Position, normal, uv, then the vertex colour's bits (`0xAARRGGBB`).
     pub vertices: Vec<[f32; 9]>,
@@ -52,6 +55,7 @@ pub struct Mesh {
     pub texture: Option<usize>,
 }
 
+#[derive(Clone)]
 pub struct Model {
     pub meshes: Vec<Mesh>,
     /// Model-space centre and radius of its box.
@@ -82,6 +86,8 @@ pub struct Scene {
     pub picks: Vec<Pickable>,
     /// Fog start and end, in world units.
     pub fog: [f32; 2],
+    /// The map's effects, when its effect file reads.
+    pub effects: Option<Effects>,
     pub skipped_models: u32,
     pub skipped_textures: u32,
 }
@@ -94,7 +100,7 @@ impl Scene {
 }
 
 impl Terrain {
-    fn height_at(&self, x: f32, z: f32) -> f32 {
+    pub fn height_at(&self, x: f32, z: f32) -> f32 {
         let last = self.side.saturating_sub(1) as f32;
         let (c, r) = (
             (x / TERRAIN_CELL).clamp(0.0, last),
@@ -118,7 +124,7 @@ pub struct Client {
     archive: ClientArchive,
     ids: HashMap<u64, usize>,
     names: HashMap<Vec<u8>, usize>,
-    episode8: bool,
+    pub(crate) episode8: bool,
 }
 
 /// Used by the archive to tell that the file it holds is the one its path names.
@@ -172,7 +178,7 @@ impl Client {
     }
 
     /// The file `path`, or the first of its last names found anywhere in the client.
-    fn read(&self, path: &[u8], elsewhere: &[&[u8]]) -> Option<Vec<u8>> {
+    pub(crate) fn read(&self, path: &[u8], elsewhere: &[&[u8]]) -> Option<Vec<u8>> {
         let entry = self.find(path).or_else(|| {
             elsewhere
                 .iter()
@@ -201,7 +207,7 @@ impl Client {
 }
 
 /// Reads the map `open` names and makes it ready to draw.
-pub fn load(open: &Open) -> Result<Scene, String> {
+pub fn load(open: &Open) -> Result<(Scene, Client), String> {
     let client = Client::open(&open.source)?;
     let name = format!("world\\{}.wld", open.map);
     let bytes = match &open.world {
@@ -229,13 +235,14 @@ pub fn load(open: &Open) -> Result<Scene, String> {
         },
         Err(e) => return Err(format!("Map {} does not read: {e}", open.map)),
     };
-    Ok(Builder::new(&client).build(open.map, &world))
+    let scene = Builder::new(&client).build(open.map, &world);
+    Ok((scene, client))
 }
 
 /// Makes a scene, reading each model and texture once.
-struct Builder<'a> {
+pub(crate) struct Builder<'a> {
     client: &'a Client,
-    textures: Vec<Texture>,
+    pub(crate) textures: Vec<Texture>,
     texture_at: HashMap<Vec<u8>, Option<usize>>,
     models: Vec<Model>,
     model_at: HashMap<Vec<u8>, Option<usize>>,
@@ -244,7 +251,7 @@ struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    fn new(client: &'a Client) -> Self {
+    pub(crate) fn new(client: &'a Client) -> Self {
         Self {
             client,
             textures: Vec::new(),
@@ -297,6 +304,7 @@ impl<'a> Builder<'a> {
                     .push([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
             }
         }
+        let effects = self.effects(world);
         // shortcut: no water plane is drawn: the .wld names its water layout but no water height; upgrade when a
         // public reader gives the height.
         let side = if terrain.is_some() { world.extent } else { 0 };
@@ -315,6 +323,7 @@ impl<'a> Builder<'a> {
             models: self.models,
             picks,
             fog,
+            effects,
             skipped_models: self.skipped_models,
             skipped_textures: self.skipped_textures,
         }
@@ -388,6 +397,11 @@ impl<'a> Builder<'a> {
         let model = legacy::read(reader, &bytes, self.client.episode8, 0)
             .ok()?
             .model;
+        self.convert(&model)
+    }
+
+    /// `model`'s meshes as drawn, each texture read once; `None` when no mesh draws.
+    pub(crate) fn convert(&mut self, model: &studio_formats::model::PreviewModel) -> Option<Model> {
         let textures: Vec<Option<usize>> = (model.textures.iter())
             .map(|t| {
                 let path = t.path.as_deref().and_then(encode_ansi)?;
@@ -472,6 +486,65 @@ impl<'a> Builder<'a> {
             height: image.height,
             rgba,
         })
+    }
+
+    /// The map's effect rows, each playing its sequence of the map's effect file (`Effect\<name>`, else the name
+    /// anywhere in the client); `None` when there are none or the file does not read.
+    fn effects(&mut self, world: &World) -> Option<Effects> {
+        use studio_formats::effect::eft::summarize;
+        use studio_formats::effect::lookup::effect_mesh_folder;
+        if world.effects.is_empty() || world.effect_file.is_empty() {
+            return None;
+        }
+        let path = [b"Effect\\".as_slice(), &world.effect_file].concat();
+        let bytes = self.client.read(&path, &[basename(&world.effect_file)])?;
+        let eft = legacy::effect::eft(&bytes).ok()?;
+        let summary = summarize(&eft, &effect_mesh_folder(&path));
+        let records = (summary.records.iter())
+            .map(|r| Record {
+                eft: r.record.clone(),
+                frames: (r.texture_frames.iter())
+                    .map(|t| {
+                        let name = eft.textures.get((*t)?)?;
+                        let path = [b"Effect\\DDS\\".as_slice(), name].concat();
+                        self.texture(&path, &[])
+                    })
+                    .collect(),
+                blend: r
+                    .blend
+                    .drawn_as
+                    .and_then(|[s, d]| Some([factor(s)?, factor(d)?])),
+            })
+            .collect();
+        let rows = (world.effects.iter().enumerate())
+            .filter_map(|(k, row)| {
+                let placement = studio_formats::world::codec::Object {
+                    position: row.position,
+                    forward: row.forward,
+                    up: row.up,
+                };
+                let PlacementOutcome::Placed(b) = placement_basis(&placement) else {
+                    return None;
+                };
+                let sequence = eft.sequences.get(usize::try_from(row.sequence).ok()?)?;
+                let parts = (sequence.entries.iter())
+                    .map_while(|e| {
+                        let record = usize::try_from(e.effect_id).ok()?;
+                        (record < eft.records.len()).then_some(PartOf {
+                            record,
+                            delay: e.time,
+                        })
+                    })
+                    .collect();
+                let v = |v: studio_formats::world::codec::Vec3| [v.x, v.y, v.z];
+                let (r, u, f, p) = (v(b.right), v(b.up), v(b.forward), v(b.position));
+                let basis = [
+                    r[0], r[1], r[2], u[0], u[1], u[2], f[0], f[1], f[2], p[0], p[1], p[2],
+                ];
+                Some(Row::new(basis, parts, k as u32))
+            })
+            .collect();
+        Some(Effects { records, rows })
     }
 
     /// The field's grid: one vertex per sample, the cells grouped by their material slot.

@@ -41,7 +41,7 @@ pub fn unit(a: V3) -> Option<V3> {
 }
 
 /// The camera's axes: right, up, forward. Looking straight up or down, +z is the picture's up.
-fn axes(eye: V3, target: V3) -> (V3, V3, V3) {
+pub fn axes(eye: V3, target: V3) -> (V3, V3, V3) {
     let forward = unit(sub(target, eye)).unwrap_or([0.0, 0.0, 1.0]);
     let right = unit(cross([0.0, 1.0, 0.0], forward))
         .or_else(|| unit(cross([0.0, 0.0, 1.0], forward)))

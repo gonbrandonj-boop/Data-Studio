@@ -39,8 +39,11 @@ pub enum Op {
     Save {
         path: PathBuf,
     },
-    /// Never drawn here (the hello does not say `actors`): always refused.
-    Actors,
+    /// The monsters and NPCs to draw, as list `list`.
+    Actors {
+        list: u32,
+        actors: Vec<Actor>,
+    },
     Bye,
 }
 
@@ -82,6 +85,35 @@ impl Default for Look {
 /// A line that is no request, or a request refused: the answer line to write.
 pub type Refusal = String;
 
+/// The most monsters and NPCs the game draws at once.
+pub const MOST_ACTORS: usize = 1024;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Actor {
+    pub key: u32,
+    pub kind: ActorKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ActorKind {
+    /// At x, y, z (type 8 on the ground); `heading` 0..359 as the server sends it.
+    Npc {
+        npc_type: u8,
+        id: u16,
+        x: f32,
+        y: f32,
+        z: f32,
+        heading: u16,
+    },
+    /// On the ground at x, z; `facing` in degrees, 0 toward +z, 90 toward +x.
+    Monster {
+        id: u16,
+        x: f32,
+        z: f32,
+        facing: f32,
+    },
+}
+
 /// `{"build":"public","version":1,"world":true}`.
 pub fn about() -> String {
     format!(r#"{{"build":"{BUILD}","version":{VERSION},"world":true}}"#)
@@ -90,7 +122,7 @@ pub fn about() -> String {
 /// The first line after `--hardware` or `--warp`.
 pub fn hello(luid: u64, adapter: &str, warp: bool) -> String {
     format!(
-        r#"{{"hello":{{"version":{VERSION},"build":"{BUILD}","luid":"0x{luid:016x}","adapter":{},"warp":{warp},"world":true}}}}"#,
+        r#"{{"hello":{{"version":{VERSION},"build":"{BUILD}","luid":"0x{luid:016x}","adapter":{},"warp":{warp},"world":true,"actors":true}}}}"#,
         Value::from(adapter)
     )
 }
@@ -137,7 +169,7 @@ pub fn parse(line: &str) -> Result<Request, Refusal> {
         "save" => path(&body, "path")
             .map(|path| Op::Save { path })
             .ok_or("path is missing".to_owned()),
-        "actors" => Ok(Op::Actors),
+        "actors" => read_actors(&body),
         "bye" => Ok(Op::Bye),
         other => Err(format!("unknown op {other}")),
     };
@@ -246,6 +278,69 @@ fn read_look(body: &Map<String, Value>) -> Result<Look, String> {
     })
 }
 
+fn read_actors(body: &Map<String, Value>) -> Result<Op, String> {
+    let list =
+        whole(body, "list", u64::from(u32::MAX)).ok_or("list must be 0 to 4294967295")? as u32;
+    let rows = body
+        .get("actors")
+        .and_then(Value::as_array)
+        .ok_or("actors must be a list")?;
+    if rows.len() > MOST_ACTORS {
+        return Err(format!(
+            "actors holds {}; the game draws at most {MOST_ACTORS} at once",
+            rows.len()
+        ));
+    }
+    let mut keys = std::collections::HashMap::with_capacity(rows.len());
+    let mut actors = Vec::with_capacity(rows.len());
+    for (at, row) in rows.iter().enumerate() {
+        let actor = read_actor(row).map_err(|what| format!("actor {at}: {what}"))?;
+        if let Some(first) = keys.insert(actor.key, at) {
+            return Err(format!(
+                "actor {at}: key {} is already actor {first}'s",
+                actor.key
+            ));
+        }
+        actors.push(actor);
+    }
+    Ok(Op::Actors { list, actors })
+}
+
+/// One actor, its fields read in the protocol's order.
+fn read_actor(row: &Value) -> Result<Actor, String> {
+    let body = row.as_object().ok_or("must be an object")?;
+    let key = whole(body, "key", u64::from(u32::MAX)).ok_or("key must be 0 to 4294967295")? as u32;
+    let float = |name: &str| {
+        body.get(name)
+            .and_then(number)
+            .ok_or(format!("{name} must be a number"))
+    };
+    let kind = match body.get("kind").and_then(Value::as_str) {
+        Some("npc") => {
+            let npc_type = whole(body, "type", 255).ok_or("type must be 0 to 255")? as u8;
+            let id = whole(body, "id", 65535).ok_or("id must be 0 to 65535")? as u16;
+            let (x, y, z) = (float("x")?, float("y")?, float("z")?);
+            let heading = whole(body, "heading", 359).ok_or("heading must be 0 to 359")? as u16;
+            ActorKind::Npc {
+                npc_type,
+                id,
+                x,
+                y,
+                z,
+                heading,
+            }
+        }
+        Some("monster") => {
+            let id = whole(body, "id", 65535).ok_or("id must be 0 to 65535")? as u16;
+            let (x, z) = (float("x")?, float("z")?);
+            let facing = float("facing")?;
+            ActorKind::Monster { id, x, z, facing }
+        }
+        _ => return Err("kind must be npc or monster".into()),
+    };
+    Ok(Actor { key, kind })
+}
+
 fn read_pick(body: &Map<String, Value>) -> Result<Op, String> {
     let most = u64::from(u32::MAX);
     let x = whole(body, "x", most).ok_or("x must be 0 to 4294967295")? as u32;
@@ -263,14 +358,14 @@ mod tests {
     }
 
     #[test]
-    fn about_and_hello_say_public_world_and_no_actors() {
+    fn about_and_hello_say_public_world_and_actors() {
         assert_eq!(about(), r#"{"build":"public","version":1,"world":true}"#);
         let line = hello(0x0000_0001_0000_abcd, "Card \"X\"", true);
         assert_eq!(
             line,
-            r#"{"hello":{"version":1,"build":"public","luid":"0x000000010000abcd","adapter":"Card \"X\"","warp":true,"world":true}}"#
+            r#"{"hello":{"version":1,"build":"public","luid":"0x000000010000abcd","adapter":"Card \"X\"","warp":true,"world":true,"actors":true}}"#
         );
-        assert!(!line.contains("actors"));
+        assert!(line.contains(r#""actors":true"#));
     }
 
     #[test]
@@ -330,7 +425,13 @@ mod tests {
                 },
             ),
             (r#"{"n":7,"op":"bye"}"#, Op::Bye),
-            (r#"{"n":8,"op":"actors","list":1,"actors":[]}"#, Op::Actors),
+            (
+                r#"{"n":8,"op":"actors","list":1,"actors":[]}"#,
+                Op::Actors {
+                    list: 1,
+                    actors: Vec::new(),
+                },
+            ),
             (
                 r#"{"n":9,"op":"look","lighting":"ultra","minute":600,"season":"after","snow":true,"as_players":false}"#,
                 Op::Look(Look {
@@ -347,6 +448,32 @@ mod tests {
 
     #[test]
     fn bad_lines_are_refused_in_words() {
+        let actor = r#"{"key":1,"kind":"monster","id":5,"x":1,"z":2,"facing":90}"#;
+        assert_eq!(
+            refused(&format!(
+                r#"{{"n":1,"op":"actors","list":2,"actors":[{actor},{actor}]}}"#
+            )),
+            refuse(1, "actor 1: key 1 is already actor 0's")
+        );
+        assert_eq!(
+            refused(
+                r#"{"n":1,"op":"actors","list":2,"actors":[{"key":1,"kind":"npc","type":1,"id":2,"x":0,"y":null,"z":0,"heading":0}]}"#
+            ),
+            refuse(1, "actor 0: y must be a number")
+        );
+        assert_eq!(
+            refused(
+                r#"{"n":1,"op":"actors","list":2,"actors":[{"key":1,"kind":"npc","type":1,"id":2,"x":0,"y":0,"z":0,"heading":360}]}"#
+            ),
+            refuse(1, "actor 0: heading must be 0 to 359")
+        );
+        let many = vec![actor; MOST_ACTORS + 1].join(",");
+        assert_eq!(
+            refused(&format!(
+                r#"{{"n":1,"op":"actors","list":2,"actors":[{many}]}}"#
+            )),
+            refuse(1, "actors holds 1025; the game draws at most 1024 at once")
+        );
         assert_eq!(
             refused("nope"),
             r#"{"n":0,"ok":false,"error":"not a request"}"#

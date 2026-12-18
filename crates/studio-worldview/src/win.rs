@@ -23,7 +23,8 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows::core::{Interface, PCSTR, PCWSTR, s};
 
-use crate::scene::Scene;
+use crate::effects::{MOST_PICTURES, Picture};
+use crate::scene::{Model, Scene, Texture};
 use crate::view::{Light, V3, view_projection};
 
 /// Why a Direct3D call failed, in Windows' words.
@@ -45,7 +46,16 @@ pub struct Frame {
     pub eye: V3,
     pub target: V3,
     pub light: Light,
+    /// The effects' pictures now.
+    pub pictures: Vec<Picture>,
 }
+
+/// An effect picture's corner: position, uv and colour bytes (RGBA).
+type Corner = [f32; 6];
+/// The corners of the pictures a frame draws at most: two triangles each.
+const MOST_CORNERS: usize = MOST_PICTURES * 6;
+/// D3D11 blend factors 1 to 11 (ZERO to SRC_ALPHA_SAT), as the game's blend table names them.
+const FACTORS: usize = 11;
 
 struct Pipeline {
     terrain_vs: ID3D11VertexShader,
@@ -58,6 +68,15 @@ struct Pipeline {
     sampler: ID3D11SamplerState,
     raster: ID3D11RasterizerState,
     depth: ID3D11DepthStencilState,
+    effect_vs: ID3D11VertexShader,
+    effect_ps: ID3D11PixelShader,
+    effect_layout: ID3D11InputLayout,
+    /// The effects: depth tested but not written, a mirroring sampler, and a state for each blend pair.
+    depth_read: ID3D11DepthStencilState,
+    mirror: ID3D11SamplerState,
+    blends: Vec<Option<ID3D11BlendState>>,
+    corners: ID3D11Buffer,
+    white: ID3D11ShaderResourceView,
 }
 
 struct Slot {
@@ -116,6 +135,8 @@ pub struct Renderer {
     pipe: Pipeline,
     target: Option<Target>,
     scene: Option<GpuScene>,
+    /// The monsters and NPCs, with their own textures.
+    actors: Option<GpuScene>,
     /// The slot tried first for the next frame.
     next: usize,
     drawn: bool,
@@ -171,6 +192,7 @@ impl Renderer {
             scene: None,
             next: 0,
             drawn: false,
+            actors: None,
         })
     }
 
@@ -283,8 +305,35 @@ impl Renderer {
             }
             None => None,
         };
+        let models = self.upload_models(&scene.models)?;
+        self.scene = Some(GpuScene {
+            textures,
+            terrain,
+            models,
+            fog: scene.fog,
+        });
+        Ok(())
+    }
+
+    /// Uploads the monsters and NPCs (`models` with `textures`), in place of those drawn.
+    pub fn load_actors(&mut self, models: &[Model], textures: &[Texture]) -> R<()> {
+        let mut views = Vec::with_capacity(textures.len());
+        for t in textures {
+            views.push(self.upload_texture(t.width, t.height, &t.rgba)?);
+        }
+        let models = self.upload_models(models)?;
+        self.actors = Some(GpuScene {
+            textures: views,
+            terrain: None,
+            models,
+            fog: [0.0, 0.0],
+        });
+        Ok(())
+    }
+
+    fn upload_models(&self, list: &[Model]) -> R<Vec<GpuModel>> {
         let mut models = Vec::new();
-        for model in &scene.models {
+        for model in list.iter().filter(|m| !m.instances.is_empty()) {
             let mut meshes = Vec::new();
             for mesh in &model.meshes {
                 meshes.push(GpuMesh {
@@ -300,13 +349,7 @@ impl Renderer {
                 meshes,
             });
         }
-        self.scene = Some(GpuScene {
-            textures,
-            terrain,
-            models,
-            fog: scene.fog,
-        });
-        Ok(())
+        Ok(models)
     }
 
     /// A texture with its full mip chain, made from level 0.
@@ -434,8 +477,95 @@ impl Renderer {
             c.PSSetShader(&p.ps, None);
             c.PSSetSamplers(0, Some(&[Some(p.sampler.clone())]));
         }
-        if let Some(scene) = &self.scene {
+        for scene in [&self.scene, &self.actors].into_iter().flatten() {
             self.draw_scene(scene);
+        }
+        if let Some(scene) = &self.scene {
+            self.draw_effects(scene, &frame.pictures);
+        }
+    }
+
+    /// The effects' pictures, after everything solid, in batches of one texture and blend.
+    fn draw_effects(&self, scene: &GpuScene, pictures: &[Picture]) {
+        if pictures.is_empty() {
+            return;
+        }
+        let mut order: Vec<&Picture> = pictures.iter().take(MOST_PICTURES).collect();
+        order.sort_by_key(|p| (p.blend, p.texture));
+        let mut corners: Vec<Corner> = Vec::with_capacity(order.len() * 6);
+        let mut batches: Vec<([u8; 2], Option<usize>, u32, u32)> = Vec::new();
+        for p in order {
+            let colour = f32::from_bits(u32::from_le_bytes(p.rgba));
+            for k in [0, 1, 2, 2, 1, 3] {
+                let (v, uv) = (p.corners[k], p.uv[k]);
+                corners.push([v[0], v[1], v[2], uv[0], uv[1], colour]);
+            }
+            let first = corners.len() as u32 - 6;
+            match batches.last_mut() {
+                Some(last) if last.0 == p.blend && last.1 == p.texture => last.3 += 6,
+                _ => batches.push((p.blend, p.texture, first, 6)),
+            }
+        }
+        let (c, pipe) = (&self.context, &self.pipe);
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: the buffer is dynamic and CPU-writable, MOST_CORNERS corners long; `corners` holds at most that many
+        // (MOST_PICTURES pictures of 6), copied while it is mapped.
+        unsafe {
+            if c.Map(
+                &pipe.corners,
+                0,
+                D3D11_MAP_WRITE_DISCARD,
+                0,
+                Some(&mut mapped),
+            )
+            .is_err()
+            {
+                return;
+            }
+            std::ptr::copy_nonoverlapping(
+                corners.as_ptr(),
+                mapped.pData.cast::<Corner>(),
+                corners.len().min(MOST_CORNERS),
+            );
+            c.Unmap(&pipe.corners, 0);
+            c.IASetInputLayout(&pipe.effect_layout);
+            c.VSSetShader(&pipe.effect_vs, None);
+            c.PSSetShader(&pipe.effect_ps, None);
+            c.PSSetSamplers(0, Some(&[Some(pipe.mirror.clone())]));
+            c.OMSetDepthStencilState(&pipe.depth_read, 0);
+            let (stride, offset) = (size_of::<Corner>() as u32, 0u32);
+            c.IASetVertexBuffers(
+                0,
+                1,
+                Some(&Some(pipe.corners.clone())),
+                Some(&stride),
+                Some(&offset),
+            );
+        }
+        for (blend, texture, first, count) in batches {
+            let at =
+                (usize::from(blend[0]) * FACTORS + usize::from(blend[1])).checked_sub(FACTORS + 1);
+            let Some(state) = at
+                .and_then(|at| pipe.blends.get(at))
+                .and_then(Option::as_ref)
+            else {
+                continue;
+            };
+            let view = texture
+                .and_then(|t| scene.textures.get(t))
+                .unwrap_or(&pipe.white)
+                .clone();
+            // SAFETY: COM calls on live interfaces; the corners drawn lie in the buffer filled above.
+            unsafe {
+                c.OMSetBlendState(state, None, u32::MAX);
+                c.PSSetShaderResources(0, Some(&[Some(view)]));
+                c.Draw(count, first);
+            }
+        }
+        // SAFETY: COM calls on live interfaces: the solid drawing's states back.
+        unsafe {
+            c.OMSetBlendState(None, None, u32::MAX);
+            c.OMSetDepthStencilState(&pipe.depth, 0);
         }
     }
 
@@ -706,6 +836,94 @@ fn pipeline(device: &ID3D11Device) -> R<Pipeline> {
         DepthFunc: D3D11_COMPARISON_LESS,
         ..Default::default()
     };
+    let effect_code = compile(s!("effect_vs"), s!("vs_5_0"))?;
+    let effect_ps_code = compile(s!("effect_ps"), s!("ps_5_0"))?;
+    let effect_input = [
+        element(s!("POSITION"), f3, 0, 0),
+        element(s!("TEXCOORD"), DXGI_FORMAT_R32G32_FLOAT, 0, 12),
+        element(s!("COLOR"), DXGI_FORMAT_R8G8B8A8_UNORM, 0, 20),
+    ];
+    let mirror = D3D11_SAMPLER_DESC {
+        AddressU: D3D11_TEXTURE_ADDRESS_MIRROR,
+        AddressV: D3D11_TEXTURE_ADDRESS_MIRROR,
+        AddressW: D3D11_TEXTURE_ADDRESS_MIRROR,
+        Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+        MaxAnisotropy: 1,
+        ..sampler
+    };
+    let depth_read = D3D11_DEPTH_STENCIL_DESC {
+        DepthWriteMask: D3D11_DEPTH_WRITE_MASK_ZERO,
+        ..depth
+    };
+    let corners = D3D11_BUFFER_DESC {
+        ByteWidth: (MOST_CORNERS * size_of::<Corner>()) as u32,
+        Usage: D3D11_USAGE_DYNAMIC,
+        BindFlags: D3D11_BIND_VERTEX_BUFFER.0 as u32,
+        CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
+        ..Default::default()
+    };
+    let white = [255u8; 4];
+    let white_desc = D3D11_TEXTURE2D_DESC {
+        Width: 1,
+        Height: 1,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_IMMUTABLE,
+        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+    };
+    let white_data = D3D11_SUBRESOURCE_DATA {
+        pSysMem: white.as_ptr().cast(),
+        SysMemPitch: 4,
+        SysMemSlicePitch: 0,
+    };
+    let white_texture = texture(device, &white_desc, Some(&white_data))?;
+    let (mut effect_vs, mut effect_ps, mut effect_layout) = (None, None, None);
+    let (mut mirror_state, mut depth_read_state, mut corners_buffer, mut white_view) =
+        (None, None, None, None);
+    let mut blends = Vec::with_capacity(FACTORS * FACTORS);
+    // SAFETY: COM calls on live interfaces; every description, code slice and out pointer outlives its call.
+    unsafe {
+        device.CreateVertexShader(&effect_code, None, Some(&mut effect_vs))?;
+        device.CreatePixelShader(&effect_ps_code, None, Some(&mut effect_ps))?;
+        device.CreateInputLayout(&effect_input, &effect_code, Some(&mut effect_layout))?;
+        device.CreateSamplerState(&mirror, Some(&mut mirror_state))?;
+        device.CreateDepthStencilState(&depth_read, Some(&mut depth_read_state))?;
+        device.CreateBuffer(&corners, None, Some(&mut corners_buffer))?;
+        device.CreateShaderResourceView(&white_texture, None, Some(&mut white_view))?;
+        for source in 1..=FACTORS as i32 {
+            for destination in 1..=FACTORS as i32 {
+                let mut desc = D3D11_BLEND_DESC::default();
+                desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+                    BlendEnable: true.into(),
+                    SrcBlend: D3D11_BLEND(source),
+                    DestBlend: D3D11_BLEND(destination),
+                    BlendOp: D3D11_BLEND_OP_ADD,
+                    SrcBlendAlpha: D3D11_BLEND_ZERO,
+                    DestBlendAlpha: D3D11_BLEND_ONE,
+                    BlendOpAlpha: D3D11_BLEND_OP_ADD,
+                    // The frame stays opaque for the studio: colour only.
+                    RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_RED.0 as u8
+                        | D3D11_COLOR_WRITE_ENABLE_GREEN.0 as u8
+                        | D3D11_COLOR_WRITE_ENABLE_BLUE.0 as u8,
+                };
+                let mut state = None;
+                // A pair Direct3D refuses draws nothing.
+                blends.push(
+                    device
+                        .CreateBlendState(&desc, Some(&mut state))
+                        .ok()
+                        .and(state),
+                );
+            }
+        }
+    }
     let (mut terrain_vs, mut model_vs, mut ps) = (None, None, None);
     let (mut terrain_layout, mut model_layout) = (None, None);
     let (mut sampler_state, mut raster_state, mut depth_state) = (None, None, None);
@@ -731,6 +949,14 @@ fn pipeline(device: &ID3D11Device) -> R<Pipeline> {
         sampler: made(sampler_state)?,
         raster: made(raster_state)?,
         depth: made(depth_state)?,
+        effect_vs: made(effect_vs)?,
+        effect_ps: made(effect_ps)?,
+        effect_layout: made(effect_layout)?,
+        depth_read: made(depth_read_state)?,
+        mirror: made(mirror_state)?,
+        blends,
+        corners: made(corners_buffer)?,
+        white: made(white_view)?,
     })
 }
 
