@@ -1,6 +1,7 @@
 // What the old-client map's 3D view marks, and what a click on the game's picture selects there, as pure rules. Thousands
-// of dots, zone boxes and sound rings would bury the game's picture, so it has none at first; Studio draws no models, so
-// its dots stay, without the rings and boxes. A map has few portals, and they are where players cross maps: their boxes stay.
+// of dots, zone boxes and sound rings would bury the game's picture, so it has none at first. Studio draws the placed
+// models themselves (clientDraw.ts), so their dots are off at first too, as are the rings and boxes. A map has few portals,
+// and they are where players cross maps: their boxes stay.
 
 import type { GameViewHit } from "../../lib/api.ts";
 import type { MapDraft } from "../../lib/legacy/mapEditApi.ts";
@@ -11,7 +12,7 @@ import { OTHER_READING, TAKEN_OUT } from "./move3d.ts";
 /** Which of `layers` picture `on` marks: those switched by hand (`kept`), else the first ones. Every layer is said, so
  *  none falls back to the 2D map's default. */
 export const shownIn = (on: "studio" | "game", layers: readonly LayerDef[], kept: Readonly<Record<string, boolean>>): Record<string, boolean> =>
-  Object.fromEntries(layers.map((l) => [l.id, kept[l.id] ?? (on === "studio" && l.defaultVisible && l.id !== "sounds" && (l.id === "portals" || !AREA_LAYERS.has(l.id)))]));
+  Object.fromEntries(layers.map((l) => [l.id, kept[l.id] ?? (on === "studio" && l.defaultVisible && l.id !== "sounds" && !l.id.startsWith("pl:") && (l.id === "portals" || !AREA_LAYERS.has(l.id)))]));
 
 /** The lists a hit numbers as the file does: 0 building, 1 shape, 2 tree, 3 grass. */
 const FILE_LISTS = 4;

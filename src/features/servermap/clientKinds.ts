@@ -11,10 +11,10 @@ export const CLIENT_KEPT = "server-maps:client-kinds";
  *  are few and are where players cross maps: they are shown. */
 const BY_CHOICE = new Set(["music", "soundZones", "boxes", "labels"]);
 
-/** Which client kinds are drawn: those turned by hand (`kept`), else the first ones. Grass is off at first, as on the
- *  .wld page; effects are on, as the private studio has them. */
+/** Which client kinds are drawn: those turned by hand (`kept`), else the first ones. The placed models are drawn by both
+ *  pictures, so their thousands of dots are off at first, as on the .wld page; effects are on, as the private studio has them. */
 export const clientShown = (layers: readonly LayerDef[], kept: Readonly<Record<string, boolean>>): Record<string, boolean> =>
-  Object.fromEntries(layers.map((l) => [l.id, kept[l.id] ?? (!BY_CHOICE.has(l.id) && (l.defaultVisible || l.id === "effects"))]));
+  Object.fromEntries(layers.map((l) => [l.id, kept[l.id] ?? (!BY_CHOICE.has(l.id) && !l.id.startsWith("pl:") && (l.defaultVisible || l.id === "effects"))]));
 
 export interface ClientSwitch {
   id: string;

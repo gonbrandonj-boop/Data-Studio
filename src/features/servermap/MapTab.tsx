@@ -97,11 +97,14 @@ export default function MapTab({ tableId }: { tableId: number }) {
   );
   if (mode === "Client map" && archiveId !== null && wld !== null)
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
+      // The tab's box is not a flex column, so the page takes its whole height and the .wld page the rest of it.
+      <div className="flex h-full min-h-0 flex-col">
         <div className="flex items-center gap-2 border-b border-line px-3 py-2">{tools}</div>
-        <Suspense fallback={<Loading />}>
-          <LegacyMap archiveId={archiveId} entry={wld} tabKey={clientKey(tableId)} />
-        </Suspense>
+        <div className="min-h-0 flex-1">
+          <Suspense fallback={<Loading />}>
+            <LegacyMap archiveId={archiveId} entry={wld} tabKey={clientKey(tableId)} />
+          </Suspense>
+        </div>
       </div>
     );
   return (

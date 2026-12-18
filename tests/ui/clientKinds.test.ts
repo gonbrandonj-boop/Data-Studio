@@ -23,13 +23,13 @@ function doc(): WorldDoc {
   };
 }
 
-test("each kind has its switch with its count; portals, places and effects are shown, zones and named boxes by choice", () => {
+test("each kind has its switch with its count; portals and effects are shown, placed models' dots, zones and named boxes by choice", () => {
   const layers = buildLayers(doc(), [], null), shown = clientShown(layers, {});
-  for (const id of ["pl:0", "effects", "sounds", "portals", "npcs"]) assert.equal(shown[id], true, id);
-  for (const id of ["music", "soundZones", "boxes", "labels"]) assert.equal(shown[id], false, id);
+  for (const id of ["effects", "sounds", "portals", "npcs"]) assert.equal(shown[id], true, id);
+  for (const id of ["pl:0", "music", "soundZones", "boxes", "labels"]) assert.equal(shown[id], false, id);
   const switches = clientSwitches(layers, shown);
   assert.deepEqual(switches.map((s) => s.id), ["pl:0", "effects", "music", "sounds", "boxes", "portals", "npcs"], "only kinds the file has rows of");
-  assert.deepEqual(switches.find((s) => s.id === "pl:0"), { id: "pl:0", name: "List 0", colour: "#c6a15b", count: 2, on: true });
+  assert.deepEqual(switches.find((s) => s.id === "pl:0"), { id: "pl:0", name: "List 0", colour: "#c6a15b", count: 2, on: false });
   // A switch turned by hand stays.
   const turned = clientShown(layers, { portals: false, boxes: true });
   assert.equal(turned.portals, false);

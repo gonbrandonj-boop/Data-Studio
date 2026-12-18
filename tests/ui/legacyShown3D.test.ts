@@ -22,12 +22,12 @@ const doc: WorldDoc = {
 const layers = buildLayers(doc, [], null);
 const on = (shown: Record<string, boolean>) => Object.keys(shown).filter((id) => shown[id]);
 
-test("Studio's picture has its dots and portals at first, without the sound rings and the other boxes; the game's picture has no mark", () => {
+test("Studio's picture has its dots and portals at first, without the placed models' dots (it draws the models), the sound rings and the other boxes; the game's picture has no mark", () => {
   const studio = shownIn("studio", layers, {});
   assert.deepEqual(Object.keys(studio), layers.map((l) => l.id), "every layer is said, so none falls back to the 2D map's default");
   for (const id of [...AREA_LAYERS, "sounds"]) assert.equal(studio[id], id === "portals", id);
-  for (const l of layers) if (!AREA_LAYERS.has(l.id) && l.id !== "sounds") assert.equal(studio[l.id], l.defaultVisible, l.id);
-  assert.ok(on(studio).includes("pl:0"));
+  for (const l of layers) if (!AREA_LAYERS.has(l.id) && l.id !== "sounds") assert.equal(studio[l.id], l.defaultVisible && !l.id.startsWith("pl:"), l.id);
+  assert.ok(!on(studio).some((id) => id.startsWith("pl:")), "thousands of dots would hide the textured ground");
   assert.deepEqual(on(shownIn("game", layers, {})), []);
 });
 

@@ -144,7 +144,7 @@ export default function LegacyMap3D({ archiveId, entry, side, file, unread, tabK
         {gv.note && <p role="note" className="studio-hud max-w-xl rounded-sm px-3 py-1.5 text-xs text-text-1">{gv.note}</p>}
       </div>
       {listed.length > 0 && (
-        <div className={cx("studio-hud absolute top-3 right-3 flex max-h-[calc(100%-1.5rem)] flex-col rounded-md p-1.5", open && "w-60")} role="group" aria-label="Shown in the map">
+        <div className={cx("studio-hud absolute top-3 right-3 flex max-h-[calc(100%-8rem)] flex-col rounded-md p-1.5", open && "w-60")} role="group" aria-label="Shown in the map">
           <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-8 shrink-0 items-center gap-2 rounded-sm px-2 text-xs font-medium text-text-1 hover:bg-bg-3 aria-expanded:text-gold">
             {open ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />} Shown in the map
             {open && <span className="ml-auto font-mono text-2xs text-text-2 tabular">{listed.filter((l) => visible[l.id]).length}/{listed.length}</span>}
