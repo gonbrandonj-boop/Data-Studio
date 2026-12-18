@@ -317,6 +317,7 @@ pub fn run() {
             tables::table_read_names,
             tables::table_add_file_name,
             commands::grades::item_grades,
+            commands::grades::client_grade_bags,
             commands::grades::item_grades_set,
             maps_cmd::server_map_view,
             maps_cmd::server_map_walls,

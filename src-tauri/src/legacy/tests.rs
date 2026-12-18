@@ -251,7 +251,9 @@ fn a_missing_saf_or_sah_is_named_and_nothing_is_kept() {
 
     let other = dir.path().join("game.exe");
     std::fs::write(&other, b"MZ").unwrap();
-    assert!(refusal(open(&state, &other)).contains("Choose a client's data.sah or data.saf"));
+    assert!(
+        refusal(open(&state, &other)).contains("Choose a client's data.sah, data.saf or data.spk")
+    );
     assert!(!profile.exists());
     assert!(places::recent(&profile).is_empty());
 }

@@ -398,7 +398,7 @@ pub(crate) fn pair_of(
 /// `read` (as the client's change list keeps it); `NpcQuest.SData` as Episode 8's when its texts are beside it and
 /// they fit (read only when one of them does not: [`Form::Damaged`]), else as the old file; any other `.SData` by its
 /// name.
-pub(super) fn open_table(
+pub(crate) fn open_table(
     pack: &ClientArchive,
     entry: usize,
     bytes: &[u8],

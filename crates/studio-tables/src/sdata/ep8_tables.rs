@@ -15,7 +15,9 @@ use super::monster::{self, MonsterFile, MonsterRecord};
 use super::npc_quest::{self, NpcQuestFile};
 use super::set_item::{self, PARTS, SetItemFile, SetRecord};
 use super::skill::{self, LEVELS, MAX_SKILLS, SkillFile, SkillRecord};
-use super::{CASH, DLCL, GILD, ITEM, KILL, MONS, NPCQ, Output, SETI, SKIL, TRMD, TRWP};
+use super::{
+    CASH, DLCL, GILD, ITEM, KILL, MONS, NPCQ, Output, SETI, SIGE, SIGL, SKIL, TRMD, TRWP, WSKN,
+};
 use super::{ep8_columns, plain_tables};
 use crate::error::{FormatError, Result};
 use crate::fb::{Schema, Table};
@@ -215,24 +217,105 @@ pub(super) fn clothes() -> Spec {
     plain("DBDualLayerClothesData", &["id"], &list)
 }
 
-/// The transform models or the transform weapons, and the fields of their records.
-pub(super) fn transforms(models: bool) -> (Spec, &'static [(&'static str, Slot)]) {
+/// The fields of a table of numbers only Episode 8 has.
+type Numbers = (Spec, &'static [(&'static str, Slot)], [u8; 4], &'static str);
+
+/// Each column a whole 8-byte cell, in order: the fields of the record and where they are.
+macro_rules! cells {
+    ($($name:literal),*) => {{
+        const NAMES: &[&str] = &[$($name),*];
+        const SLOTS: &[(&str, Slot)] = &{
+            let mut slots = [("", int(0, 8)); NAMES.len()];
+            let mut i = 0;
+            while i < NAMES.len() {
+                slots[i] = (NAMES[i], int(i * 8, 8));
+                i += 1;
+            }
+            slots
+        };
+        SLOTS
+    }};
+}
+
+/// The tables of numbers only Episode 8 has, by data file: the spec, the record's fields, its table kind and the record's
+/// name in the layout.
+pub(super) fn numbers_table(data: &str) -> Option<Numbers> {
     const MODELS: &[(&str, Slot)] = &[("id", int(0, 4)), ("parts", list(4, 2, 6, 2))];
     const WEAPONS: &[(&str, Slot)] = &[
         ("type", int(0, 4)),
         ("weapon", int(4, 2)),
         ("weapon1", int(6, 2)),
     ];
-    if models {
-        let list = format!("id:4 {PARTS_FIELDS}");
-        (plain("DBTransformModelData", &["id"], &list), MODELS)
-    } else {
-        let list = "type:4 weapon:2 weapon1:2";
-        (
-            plain("DBTransformWeaponModelData", &["type"], list),
+    // Rows are matched by their first column, as the transform tables' are.
+    let whole = |data: &'static str,
+                 key: &'static [&'static str],
+                 slots: &'static [(&'static str, Slot)]| {
+        let list: Vec<String> = slots.iter().map(|(n, _)| format!("{n}:8")).collect();
+        plain(data, key, &list.join(" "))
+    };
+    Some(match data {
+        "DBTransformModelData" => (
+            plain(data_of(data)?, &["id"], &format!("id:4 {PARTS_FIELDS}")),
+            MODELS,
+            TRMD,
+            "TransformModel",
+        ),
+        "DBTransformWeaponModelData" => (
+            plain(data_of(data)?, &["type"], "type:4 weapon:2 weapon1:2"),
             WEAPONS,
-        )
-    }
+            TRWP,
+            "TransformWeaponModel",
+        ),
+        "DBSigilData" => {
+            let slots = cells!("sigil", "family", "familyname", "unique", "host");
+            (
+                whole("DBSigilData", &["sigil"], slots),
+                slots,
+                SIGL,
+                "Sigil",
+            )
+        }
+        "DBSigilEffectData" => {
+            let slots = cells!(
+                "id",
+                "owner",
+                "ownerid",
+                "count",
+                "cond",
+                "condvalue",
+                "condvalue2",
+                "kind",
+                "p1",
+                "p2",
+                "p3",
+                "p4",
+                "p5"
+            );
+            (
+                whole("DBSigilEffectData", &["id"], slots),
+                slots,
+                SIGE,
+                "SigilEffect",
+            )
+        }
+        "DBWeaponSkinData" => {
+            let slots = cells!("skin", "type", "weapon", "weapon1");
+            (
+                whole("DBWeaponSkinData", &["skin"], slots),
+                slots,
+                WSKN,
+                "WeaponSkin",
+            )
+        }
+        _ => return None,
+    })
+}
+
+/// `data` as the static name its spec keeps.
+fn data_of(data: &str) -> Option<&'static str> {
+    ["DBTransformModelData", "DBTransformWeaponModelData"]
+        .into_iter()
+        .find(|d| *d == data)
 }
 
 fn array<const N: usize>(fixed: &[u8]) -> Result<[u8; N]> {
@@ -442,12 +525,24 @@ pub(super) fn from_doc(
             let new: Vec<Record> = rows.iter().map(|r| numbers(r, 2)).collect();
             Db::open(clothes(), files)?.write(&new, notes)
         }
-        TRMD | TRWP => {
-            let (spec, slots) = transforms(doc.schema_id == TRMD);
+        TRMD | TRWP | SIGL | SIGE | WSKN => {
+            let data = match doc.schema_id {
+                TRMD => "DBTransformModelData",
+                TRWP => "DBTransformWeaponModelData",
+                SIGL => "DBSigilData",
+                SIGE => "DBSigilEffectData",
+                _ => "DBWeaponSkinData",
+            };
+            let (spec, slots, _, _) =
+                numbers_table(data).ok_or_else(|| FormatError::invalid("no table of numbers"))?;
+            let width = slots.first().map_or(4, |(_, slot)| match slot {
+                Slot::Int { width, .. } => *width,
+                Slot::List { width, .. } => *width,
+            });
             let record = |row: &Table| {
                 let mut raw = vec![0; spec.size()];
                 store(schema, row, &mut raw, slots)?;
-                Ok(numbers(&raw, 4))
+                Ok(numbers(&raw, width))
             };
             let rows = tables_of(schema, root, "records")?.iter();
             let new: Vec<Record> = rows.map(record).collect::<Result<_>>()?;

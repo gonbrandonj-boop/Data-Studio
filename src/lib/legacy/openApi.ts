@@ -86,8 +86,9 @@ export interface Extracting {
 }
 
 export const legacyApi = {
-  /** Opens the client whose data.sah or data.saf is `path` (or the one open there), and keeps it as a place. */
-  open: (path: string) => invoke<ArchiveView>("legacy_open", { path }),
+  /** Opens the client whose data.sah, data.saf or data.spk is `path` (or the one open there), and keeps it as a place.
+   *  A data.spk opens with the user's key notes `keys`, read for this open only. */
+  open: (path: string, keys?: string) => invoke<ArchiveView>("legacy_open", { path, keys: keys ?? null }),
   places: () => invoke<RecentPlace[]>("legacy_places"),
   tree: (id: number) => invoke<FolderNode[]>("legacy_tree", { id }),
   folder: (id: number, folder: number) => invoke<ClientRow[]>("legacy_folder", { id, folder }),

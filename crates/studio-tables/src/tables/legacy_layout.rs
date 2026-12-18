@@ -374,6 +374,15 @@ table TransformModelTable { records: [TransformModel]; }
 table TransformWeaponModel { type: uint; weapon: ushort; weapon1: ushort; }
 table TransformWeaponModelTable { records: [TransformWeaponModel]; }
 
+// Episode 8's DBSigilData, DBSigilEffectData and DBWeaponSkinData (no legacy file): each cell a whole 8-byte number.
+table Sigil { sigil: long; family: long; familyname: long; unique: long; host: long; }
+table SigilTable { records: [Sigil]; }
+table SigilEffect { id: long; owner: long; ownerid: long; count: long; cond: long; condvalue: long; condvalue2: long;
+  kind: long; p1: long; p2: long; p3: long; p4: long; p5: long; }
+table SigilEffectTable { records: [SigilEffect]; }
+table WeaponSkin { skin: long; type: long; weapon: long; weapon1: long; }
+table WeaponSkinTable { records: [WeaponSkin]; }
+
 // Not the client's: Npc\PriestTalk.SData, which no client reads (`sdata/priest_talk.rs`). One row per
 // entry; `section` numbers its section from 1.
 table PriestTalk { section: uint; value: ubyte; light_text: string; fury_text: string; }
@@ -571,6 +580,7 @@ fn scalar(name: &str) -> Option<BaseType> {
         "short" => BaseType::Short,
         "int" => BaseType::Int,
         "uint" => BaseType::UInt,
+        "long" => BaseType::Long,
         "float" => BaseType::Float,
         "string" => BaseType::String,
         _ => return None,

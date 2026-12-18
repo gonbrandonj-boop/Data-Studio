@@ -11,7 +11,7 @@ use super::file::{OTHER_TEXTS, nothing_lost};
 use super::item::EP64_RECORD;
 use super::npc_quest::{NpcQuestFile, Places};
 use super::skill::TAIL;
-use super::{Kind, TRMD, TRWP, ep8_columns, ep8_tables, to_doc};
+use super::{Kind, ep8_columns, ep8_tables, to_doc};
 use crate::error::{FormatError, Result};
 use crate::fb::{Value, Vector};
 use crate::tables::legacy_layout::LAYOUT;
@@ -29,6 +29,9 @@ const FILES: &[(&str, Option<&str>)] = &[
     ("DBDualLayerClothesData", None),
     ("DBTransformModelData", None),
     ("DBTransformWeaponModelData", None),
+    ("DBSigilData", None),
+    ("DBSigilEffectData", None),
+    ("DBWeaponSkinData", None),
     ("NpcQuest", Some("NpcQuestTrans")),
 ];
 
@@ -144,7 +147,7 @@ impl Ep8Format {
                 let (file, _) = NpcQuestFile::parse_ep8(files[0].legacy(), texts.legacy())?;
                 return as_doc(Kind::NpcQuest, file.write());
             }
-            models => transforms(models == "DBTransformModelData", &files, layout, layouts)?,
+            other => numbers_table(other, &files, layout, layouts)?,
         };
         doc.encode_verified(layouts)
     }
@@ -260,19 +263,15 @@ fn read(fixed: &[u8], at: usize, width: usize) -> u64 {
     super::fields::read_int(fixed, at, width)
 }
 
-/// The two tables only Episode 8 has.
-fn transforms(
-    models: bool,
+/// A table of numbers only Episode 8 has (the transform models and weapons, sigils, their effects, weapon skins).
+fn numbers_table(
+    data: &str,
     files: &[Held],
     layout: u32,
     layouts: &LayoutStore,
 ) -> Result<TableDocument> {
-    let (spec, slots) = ep8_tables::transforms(models);
-    let (id, name) = if models {
-        (TRMD, "TransformModel")
-    } else {
-        (TRWP, "TransformWeaponModel")
-    };
+    let (spec, slots, id, name) = ep8_tables::numbers_table(data)
+        .ok_or_else(|| FormatError::invalid(format!("{data} is no table of numbers")))?;
     let schema = layouts.get(layout)?;
     let record = object_of(&schema, name)?;
     let row = |r: &Record| {

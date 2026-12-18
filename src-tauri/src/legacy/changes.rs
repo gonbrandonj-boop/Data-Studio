@@ -292,7 +292,15 @@ pub(crate) fn read(work: &Path) -> CommandResult<ChangeList> {
     }
 }
 
+/// The words for a change to a `data.spk`, which is read only.
+pub(crate) const SPK_READ_ONLY: &str = "A data.spk is read only: nothing is changed or saved in it. Extract its \
+     files, or build a data.sah and data.saf from it, to change them.";
+
 pub(crate) fn write(work: &Path, list: &ChangeList) -> CommandResult<()> {
+    // Every change to a client's files is written here first, so a data.spk never gets one.
+    if super::places::record_of(work).is_some_and(|r| super::places::is_spk(&r.place.path)) {
+        return Err(refuse(SPK_READ_ONLY));
+    }
     let text = serde_json::to_string_pretty(list)?;
     write_atomically(&work.join(FILE), text.as_bytes())?;
     super::row_files::forget_list(work);

@@ -186,6 +186,8 @@ mod server_tests;
 #[cfg(test)]
 mod setup_tests;
 #[cfg(test)]
+mod spk_tests;
+#[cfg(test)]
 mod stage_real_tests;
 #[cfg(test)]
 mod tables_groups_tests;

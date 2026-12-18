@@ -157,6 +157,8 @@ pub(super) enum Source {
         bytes: u64,
         left_out: (usize, Vec<String>),
     },
+    /// A `data.spk`, read only ([`super::spk`]), and the plain bytes of its files.
+    Spk { spk: super::spk::Spk, plain: u64 },
 }
 
 impl OpenedClient {
@@ -175,6 +177,7 @@ impl OpenedClient {
         match &self.source {
             Source::Archive { saf, .. } => saf.len(),
             Source::Folder { bytes, .. } => *bytes,
+            Source::Spk { plain, .. } => *plain,
         }
     }
 
@@ -183,8 +186,13 @@ impl OpenedClient {
     pub fn unconfirmed(&self, offset: u64, size: u32) -> Option<String> {
         match &self.source {
             Source::Archive { saf, .. } => saf.unconfirmed(offset, size).ok().flatten(),
-            Source::Folder { .. } => None,
+            Source::Folder { .. } | Source::Spk { .. } => None,
         }
+    }
+
+    /// Whether this is a `data.spk`: read only, so nothing is ever staged or saved into it.
+    pub fn is_spk(&self) -> bool {
+        matches!(self.source, Source::Spk { .. })
     }
 
     /// Whether this is a folder of extracted files shown as its client: no `data.sah` or `data.saf`,
@@ -198,7 +206,7 @@ impl OpenedClient {
     pub fn left_out(&self) -> (usize, &[String]) {
         match &self.source {
             Source::Folder { left_out, .. } => (left_out.0, &left_out.1),
-            Source::Archive { .. } => (0, &[]),
+            Source::Archive { .. } | Source::Spk { .. } => (0, &[]),
         }
     }
 
@@ -206,7 +214,7 @@ impl OpenedClient {
     pub fn listed(&self, entry: usize) -> Option<(u64, Option<std::time::SystemTime>)> {
         match &self.source {
             Source::Folder { listed, .. } => listed.get(entry).copied(),
-            Source::Archive { .. } => None,
+            Source::Archive { .. } | Source::Spk { .. } => None,
         }
     }
 }
@@ -221,7 +229,7 @@ const SHARING_VIOLATION: i32 = 32;
 /// The studio never browses with write access: that would lock those readers out. Refused with [`SHARING_VIOLATION`]
 /// while another program writes the file or reads it exclusively. The system closes it when the studio ends, crash or not.
 #[cfg(windows)]
-fn hold(path: &Path) -> std::io::Result<std::fs::File> {
+pub(super) fn hold(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt as _;
     const FILE_SHARE_READ: u32 = 1;
     std::fs::OpenOptions::new()
@@ -232,7 +240,7 @@ fn hold(path: &Path) -> std::io::Result<std::fs::File> {
 
 /// shortcut: elsewhere files are not locked against writers; the studio runs on Windows, upgrade with a port.
 #[cfg(not(windows))]
-fn hold(path: &Path) -> std::io::Result<std::fs::File> {
+pub(super) fn hold(path: &Path) -> std::io::Result<std::fs::File> {
     std::fs::File::open(path)
 }
 
@@ -326,10 +334,14 @@ fn read_index(held: &std::fs::File, sah: &Path) -> Result<Vec<u8>> {
 
 /// The first `max` bytes of an old client's entry.
 pub(super) fn read(client: &OpenedClient, entry: &Entry, max: u64) -> Result<Vec<u8>> {
-    let Source::Archive { saf, .. } = &client.source else {
-        return Err(FormatError::invalid(
-            "an extracted folder's file is read from the disk",
-        ));
+    let saf = match &client.source {
+        Source::Archive { saf, .. } => saf,
+        Source::Spk { spk, .. } => return super::spk::read(spk, entry, max),
+        Source::Folder { .. } => {
+            return Err(FormatError::invalid(
+                "an extracted folder's file is read from the disk",
+            ));
+        }
     };
     let size = u32::try_from(entry.size.min(max))
         .map_err(|_| FormatError::invalid("data.saf entry above 4 GiB"))?;

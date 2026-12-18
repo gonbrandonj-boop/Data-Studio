@@ -521,6 +521,57 @@ pub const ROOTS: &[RootRules] = &[
         recipes: &[],
         notes: &[],
     },
+    RootRules {
+        schema_id: "SIGL",
+        rows: &[RowRule {
+            field: "records",
+            // How the client finds a row is not known: any row may be added or removed.
+            identity: Identity::Free,
+            referenced_by: "Episode 8's sigils (DBSigilData), by their sigil number",
+            inner: None,
+            label: None,
+            names: None,
+        }],
+        refs: &[],
+        fields: &[],
+        semantic: None,
+        recipes: &[],
+        notes: &[],
+    },
+    RootRules {
+        schema_id: "SIGE",
+        rows: &[RowRule {
+            field: "records",
+            // How the client finds a row is not known: any row may be added or removed.
+            identity: Identity::Free,
+            referenced_by: "Episode 8's sigil effects (DBSigilEffectData), by their id",
+            inner: None,
+            label: None,
+            names: None,
+        }],
+        refs: &[],
+        fields: &[],
+        semantic: None,
+        recipes: &[],
+        notes: &[],
+    },
+    RootRules {
+        schema_id: "WSKN",
+        rows: &[RowRule {
+            field: "records",
+            // How the client finds a row is not known: any row may be added or removed.
+            identity: Identity::Free,
+            referenced_by: "Episode 8's weapon skins (DBWeaponSkinData), by their skin number",
+            inner: None,
+            label: None,
+            names: None,
+        }],
+        refs: &[],
+        fields: &[],
+        semantic: None,
+        recipes: &[],
+        notes: &[],
+    },
     // Not the client's: the studio's own table for Npc\PriestTalk.SData, in the built-in layout only.
     RootRules {
         schema_id: "PRST",

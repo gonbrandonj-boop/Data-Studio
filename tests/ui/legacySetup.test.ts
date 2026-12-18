@@ -102,7 +102,7 @@ const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta
 test("a drag over the window names every kind that opens, and what a client's page does with a drop", () => {
   const drop = read("src/components/FileDrop.tsx");
   assert.doesNotMatch(drop, /Only a client's/, "a folder named Data opens too, and a client's page takes a drop");
-  assert.match(drop, /`Drop here: a client's data\.sah or data\.saf, a folder named Data, a picture, \$\{TABLE_FILES_TEXT\}`/);
+  assert.match(drop, /`Drop here: a client's data\.sah, data\.saf or data\.spk, a folder named Data, a picture, \$\{TABLE_FILES_TEXT\}`/);
   assert.match(drop, /On an old client's page, what is dropped on its Client root is added after one question, and a folder dropped on its Server root is linked\./);
 });
 

@@ -57,6 +57,9 @@ const GILD: [u8; 4] = *b"GILD";
 const NPCQ: [u8; 4] = *b"NPCQ";
 const TRMD: [u8; 4] = *b"TRMD";
 const TRWP: [u8; 4] = *b"TRWP";
+const SIGL: [u8; 4] = *b"SIGL";
+const SIGE: [u8; 4] = *b"SIGE";
+const WSKN: [u8; 4] = *b"WSKN";
 const PRST: [u8; 4] = *b"PRST";
 const MONX: [u8; 4] = *b"MONX";
 
@@ -441,5 +444,7 @@ fn body_of(
     }
 }
 
+#[cfg(test)]
+mod ep8_numbers_tests;
 #[cfg(test)]
 mod tests;

@@ -638,7 +638,10 @@ impl<'a> Db<'a> {
             .fields
             .iter()
             .find(|f| f.0 == self.spec.keys[0] && self.spec.keyed.is_none());
-        let cut = |r: &&Record| field.is_some_and(|f| r.key[0] >> (8 * f.2) != 0);
+        // An 8-byte field holds every id.
+        let cut = |r: &&Record| {
+            field.is_some_and(|f| r.key[0].checked_shr(8 * f.2 as u32).is_some_and(|v| v != 0))
+        };
         old.iter().find(cut).map_or(Ok(()), |r| {
             Err(FormatError::invalid(format!(
                 "{} has the id {}, which is too large for the table",

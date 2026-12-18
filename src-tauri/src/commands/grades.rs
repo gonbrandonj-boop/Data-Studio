@@ -31,6 +31,45 @@ pub async fn item_grades(app: AppHandle, table_id: u64) -> CommandResult<ItemGra
     .await
 }
 
+/// The client `archive_id`'s items by drop grade, from its own item table (with the changes staged for it): what a
+/// monster's drop place shows beside its grade when no database is connected.
+#[tauri::command]
+pub async fn client_grade_bags(app: AppHandle, archive_id: u64) -> CommandResult<Vec<Bag>> {
+    on_state(&app, move |state| client_bags(state, archive_id)).await
+}
+
+/// The item table files, in the order looked for: Episode 8's (whose clients keep an old Item.SData too, which the game
+/// does not read), then the older episodes'.
+const ITEM_TABLES: [&str; 2] = ["dbitemdata.sdata", "item.sdata"];
+
+fn client_bags(state: &AppState, archive_id: u64) -> CommandResult<Vec<Bag>> {
+    let archive = state.archive(archive_id)?;
+    let pack = &archive.pack;
+    let entry = ITEM_TABLES
+        .iter()
+        .find_map(|want| {
+            (0..pack.entries().len()).find(|&i| {
+                !pack.is_shadowed(i)
+                    && pack
+                        .display_name(i)
+                        .rsplit('\\')
+                        .next()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(want))
+            })
+        })
+        .ok_or_else(|| CommandError::not_found("This client holds no item table"))?;
+    let (page, store) = (
+        super::tables::code_page(state),
+        studio_formats::tables::legacy_layout::store()?,
+    );
+    let now = |at: usize| crate::legacy::route::bytes_now(state, archive_id, at);
+    let (table, _) =
+        crate::legacy::route::open_table(pack, entry, &now(entry)?, &store, page, &now)?;
+    bags_of(&studio_formats::tables::Session::open(
+        &table, &store, page,
+    )?)
+}
+
 /// Refuses a table that cannot be edited.
 fn may_edit(state: &AppState, table_id: u64) -> CommandResult<()> {
     with_doc(state, table_id, |doc| {
@@ -126,6 +165,57 @@ mod tests {
         })
         .unwrap();
         assert!(may_edit(&state, id).is_err());
+    }
+
+    /// A monster's drop place names its grade's items from the client's own item table, with the changes staged for it;
+    /// a client with no item table says so.
+    #[test]
+    fn a_clients_own_items_name_a_grade_with_no_database() {
+        let work = tempfile::tempdir().unwrap();
+        let state = state(&work.path().join("profile"));
+        let client = [("Item", vec![("Item.SData", item_sdata())])];
+        let client = open(&state, &client_of(&work.path().join("client"), &client))
+            .unwrap()
+            .id;
+        assert!(client_bags(&state, client).unwrap().is_empty());
+        let items = open_table(&state, client, entry(&state, client, "Item\\Item.SData"));
+        let id = tauri::async_runtime::block_on(items).unwrap().table_id;
+        put(&state, id, &[("1001".to_owned(), 0)], "7").unwrap();
+        crate::legacy::changes_table::stage(&state, id)
+            .unwrap()
+            .unwrap();
+        let bags = client_bags(&state, client).unwrap();
+        assert_eq!(bags.len(), 1);
+        assert_eq!((bags[0].grade, bags[0].items[0].key.as_str()), (7, "1001"));
+
+        let other = [("Item", vec![("readme.txt", b"no items".to_vec())])];
+        let other = open(&state, &client_of(&work.path().join("other"), &other))
+            .unwrap()
+            .id;
+        let why = client_bags(&state, other).unwrap_err().to_string();
+        assert!(why.contains("no item table"), "{why}");
+    }
+
+    /// A real client (`STUDIO_GRADE_CLIENT`, its data.sah, read only): the grades its items hold, with how many each.
+    #[test]
+    #[ignore = "needs a real client"]
+    fn a_real_clients_grades_name_their_items() {
+        let sah = std::path::PathBuf::from(std::env::var_os("STUDIO_GRADE_CLIENT").unwrap());
+        let work = tempfile::tempdir().unwrap();
+        let state = state(&work.path().join("profile"));
+        let client = open(&state, &sah).unwrap().id;
+        let bags = client_bags(&state, client).unwrap();
+        assert!(!bags.is_empty());
+        for grade in [7, 33, 207] {
+            let bag = bags.iter().find(|b| b.grade == grade);
+            let names: Vec<&str> = bag.map_or(Vec::new(), |b| {
+                b.items.iter().take(3).map(|i| i.name.as_str()).collect()
+            });
+            println!(
+                "grade {grade}: {} items, {names:?}",
+                bag.map_or(0, |b| b.items.len())
+            );
+        }
     }
 
     /// Set STUDIO_EP8_ITEMS to an Episode 8 Item.SData (read only): grade 1 as shStudio shows it.

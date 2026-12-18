@@ -1,8 +1,8 @@
 // An old client's names as the startup chunk needs them (split from tree.ts): the clients among
 // dropped files, a client's and its files' tab titles, and the archives a project's lists take. Pure: no React, no Tauri.
 
-/** The first old client among dropped files: its data.sah or data.saf. */
-export const clientPath = (paths: string[]): string | null => paths.find((p) => /\.(sah|saf)$/i.test(p)) ?? null;
+/** The first old client among dropped files: its data.sah, data.saf or data.spk. */
+export const clientPath = (paths: string[]): string | null => paths.find((p) => /\.(sah|saf|spk)$/i.test(p)) ?? null;
 
 /** A client's tab: its folder's name, then the file (`EP8 · data.sah`). */
 export function clientTitle(path: string): string {

@@ -112,7 +112,7 @@ pub(crate) fn sah_of(picked: &Path) -> CommandResult<PathBuf> {
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase());
     match extension.as_deref() {
-        Some("sah") => Ok(picked),
+        Some("sah" | "spk") => Ok(picked),
         Some("saf") => {
             let sah = picked.with_extension("sah");
             if sah.is_file() {
@@ -124,7 +124,7 @@ pub(crate) fn sah_of(picked: &Path) -> CommandResult<PathBuf> {
         _ => Err(CommandError::new(
             "invalid_input",
             format!(
-                "Choose a client's data.sah or data.saf; {} is neither",
+                "Choose a client's data.sah, data.saf or data.spk; {} is none of them",
                 file_name(&picked)
             ),
         )),
@@ -247,11 +247,17 @@ fn gone(place: &Place) -> Option<String> {
         path.is_dir()
     }) {
         Some(format!("{} is not there any more", path.display()))
-    } else if client && !saf.is_file() {
+    } else if client && !is_spk(path) && !saf.is_file() {
         Some(not_beside(&saf, path))
     } else {
         None
     }
+}
+
+/// Whether `path` names a `data.spk`, which has no data.saf beside it.
+pub(crate) fn is_spk(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("spk"))
 }
 
 /// The record kept in `work` ([`record`]), when its `place.json` can be read.

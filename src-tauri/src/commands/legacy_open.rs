@@ -26,11 +26,53 @@ pub(crate) fn is_key_file(path: &Path) -> bool {
             .any(|part| part == "keys")
 }
 
-/// Opens the client whose `data.sah` or `data.saf` is `path`.
+/// Opens the client whose `data.sah`, `data.saf` or `data.spk` is `path`; a `data.spk` with the user's key notes
+/// `keys`, read for this open only and never kept.
 #[tauri::command]
-pub async fn legacy_open(app: AppHandle, path: PathBuf) -> CommandResult<ArchiveView> {
-    crate::state::on_state(&app, move |state| open(state, &path)).await
+pub async fn legacy_open(
+    app: AppHandle,
+    path: PathBuf,
+    keys: Option<PathBuf>,
+) -> CommandResult<ArchiveView> {
+    crate::state::on_state(&app, move |state| open_with(state, &path, keys.as_deref())).await
 }
+
+/// The words when a data.spk is opened with no key notes: the window asks for them.
+pub(crate) const SPK_KEYS_NEEDED: &str =
+    "A data.spk opens with your key notes for it: choose them.";
+
+/// The names (and index versions) of the clients opened before, from their own data.sah, for naming a data.spk's
+/// files. One that no longer reads is passed over.
+fn known_names(profile: &Path) -> Vec<(Vec<u8>, u32)> {
+    let keys = crate::commands::prefs::sah_keys();
+    places::recent(profile)
+        .into_iter()
+        .filter(|r| {
+            r.gone.is_none() && r.place.kind == PlaceKind::Client && !places::is_spk(&r.place.path)
+        })
+        .filter_map(|r| {
+            let bytes = std::fs::read(&r.place.path).ok()?;
+            studio_formats::sah::Sah::parse_with_keys(&bytes, &keys).ok()
+        })
+        .flat_map(|index| {
+            let version = index.version;
+            index
+                .files()
+                .into_iter()
+                .map(|(name, _)| (name, version))
+                .collect::<Vec<_>>()
+        })
+        // Episode 8 tables of newer clients than any data.sah names.
+        .chain(NEWER_TABLES.iter().map(|n| (n.as_bytes().to_vec(), 1)))
+        .collect()
+}
+
+/// The paths of tables only newer Episode 8 clients have, so a data.spk names them without an older client's index.
+const NEWER_TABLES: [&str; 3] = [
+    r"data\BinarySData\DBSigilData.SData",
+    r"data\BinarySData\DBSigilEffectData.SData",
+    r"data\BinarySData\DBWeaponSkinData.SData",
+];
 
 /// The clients opened before, the latest first: Home's Recent.
 #[tauri::command]
@@ -62,7 +104,17 @@ pub fn legacy_folder(
 /// the one open at that file, answered before anything is read), and kept as a place in the local profile with the
 /// index its tab shows. A client whose folder holds the profile, and key material ([`is_key_file`]), are refused before
 /// anything is read or written.
+#[cfg(test)]
 pub(crate) fn open(state: &AppState, picked: &Path) -> CommandResult<ArchiveView> {
+    open_with(state, picked, None)
+}
+
+/// [`open`], a `data.spk` with the user's key notes `notes`.
+pub(crate) fn open_with(
+    state: &AppState,
+    picked: &Path,
+    notes: Option<&Path>,
+) -> CommandResult<ArchiveView> {
     if is_key_file(picked) {
         return Err(CommandError::new("invalid_input", KEY_FILE_REFUSED));
     }
@@ -84,9 +136,14 @@ pub(crate) fn open(state: &AppState, picked: &Path) -> CommandResult<ArchiveView
     let (id, opened, kept) = match open {
         Some((id, opened)) => (id, opened, false),
         None => {
-            let keys = crate::commands::prefs::sah_keys();
-            let pack =
-                ClientArchive::from_sah_with_keys(&sah, crate::legacy::build_pin::is_at, &keys)?;
+            let pack = if places::is_spk(&sah) {
+                let notes = notes.ok_or_else(|| CommandError::new("spk_keys", SPK_KEYS_NEEDED))?;
+                let keys = studio_formats::archive::spk::SpkKeys::from_notes(notes)?;
+                ClientArchive::from_spk(&sah, &keys, &known_names(profile))?
+            } else {
+                let keys = crate::commands::prefs::sah_keys();
+                ClientArchive::from_sah_with_keys(&sah, crate::legacy::build_pin::is_at, &keys)?
+            };
             let rows = archive::build_rows(&pack);
             let opened = OpenArchive {
                 pack,

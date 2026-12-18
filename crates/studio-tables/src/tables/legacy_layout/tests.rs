@@ -9,9 +9,10 @@ use crate::tables::TableDocument;
 
 /// Every table the studio reads from a legacy file (`sdata.rs`, `sdata/ep8_file.rs`, `tables/raw_file.rs`,
 /// `tables/legacy_lists.rs`).
-const LEGACY_TABLES: [&[u8; 4]; 20] = [
-    b"ITEM", b"MONS", b"SKIL", b"NPCQ", b"CASH", b"SETI", b"KILL", b"DLCL", b"GILD", b"TRMD",
-    b"TRWP", b"MON_", b"ITM_", b"MLT_", b"ALT_", b"PRST", b"CPRO", b"CTEX", b"EMBL", b"MONX",
+const LEGACY_TABLES: [&[u8; 4]; 23] = [
+    b"SIGL", b"SIGE", b"WSKN", b"ITEM", b"MONS", b"SKIL", b"NPCQ", b"CASH", b"SETI", b"KILL",
+    b"DLCL", b"GILD", b"TRMD", b"TRWP", b"MON_", b"ITM_", b"MLT_", b"ALT_", b"PRST", b"CPRO",
+    b"CTEX", b"EMBL", b"MONX",
 ];
 
 /// The fields of `Monster` after the client's own: Episode 8's colour, with the defaults a monster without one

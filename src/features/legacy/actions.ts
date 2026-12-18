@@ -7,19 +7,29 @@ import { clientTitle } from "./clients";
 import { PICTURE_FILES, pictureKey, picturesOf } from "./ownRules";
 import { afterView, dropRoute } from "./tree";
 
-/** Opens the client of `path` (its data.sah or data.saf), or of the file asked for; one open already comes to the front. */
+/** Opens the client of `path` (its data.sah, data.saf or data.spk), or of the file asked for; one open already comes to
+ *  the front. */
 export async function openClient(path?: string): Promise<void> {
   const picked = path ?? (await pickClient());
   if (!picked) return;
-  await openView(picked, legacyApi.open);
+  await openView(picked, openArchive);
 }
 
-const pickClient = () => api.pickFile("Open a client archive (data.sah or data.saf)", ["sah", "saf"], "Client archive");
+const pickClient = () =>
+  api.pickFile("Open a client archive (data.sah, data.saf or data.spk)", ["sah", "saf", "spk"], "Client archive");
+
+/** Opens a client archive; a data.spk first asks for the user's key notes, which are read for this open only. */
+async function openArchive(path: string): Promise<ArchiveView> {
+  if (!/\.spk$/i.test(path)) return legacyApi.open(path);
+  const keys = await api.pickFile("Choose your key notes for this data.spk", ["md", "txt"], "Key notes");
+  if (!keys) throw new Error("no key notes were chosen, so nothing was read");
+  return legacyApi.open(path, keys);
+}
 
 /** Opens a client the user picks in a tab behind the one in front; its id, or null. */
 export async function openBeside(): Promise<number | null> {
   const picked = await pickClient();
-  return picked ? openView(picked, legacyApi.open, undefined, false) : null;
+  return picked ? openView(picked, openArchive, undefined, false) : null;
 }
 
 /** Opens a picture or texture file from disk, or the one asked for, in the texture editor, to look at and save as another kind. */
