@@ -2,7 +2,7 @@
 // other half. "Client map" shows that file's own page (its 2D map, Edit view and more) on this tab's client edits, so
 // the map has one tab: its Save stages both halves (clientHalf.ts). The choice between the views is remembered.
 
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { clientKey } from "../../lib/drafts";
 import { mapsApi } from "../../lib/legacy/mapsApi";
 import { mapNumberOf } from "../legacy/mapSources";
@@ -15,6 +15,7 @@ import { TableEditor } from "../TableEditor";
 import { openClient } from "../legacy/actions";
 import { GameViewSwitch, useNoGameView } from "../gameview/GameViewSwitch";
 import { groundClient } from "./groundClient";
+import { useWorldRecord } from "./useWorldRecord";
 
 const MapPage = lazy(() => import("./MapPage"));
 const LegacyMap = lazy(() => import("../legacy/LegacyMap"));
@@ -60,6 +61,9 @@ export default function MapTab({ tableId }: { tableId: number }) {
     return () => void (live = false);
   }, [archiveId, number, opened]);
   useEffect(() => void (archiveId !== null && wld !== null && giveHalf(tableId, { archiveId, entry: wld, title: `world\\${number}.wld` })), [tableId, archiveId, wld, number]);
+  // The map's history is kept once it is known which client the map is of.
+  const known = number !== null && (client || linked !== null);
+  useWorldRecord(useMemo(() => (known ? { tableId, archiveId, entry: wld } : null), [known, tableId, archiveId, wld]));
   const modes: Mode[] = wld !== null ? ["3D", "Table", "Client map"] : ["3D", "Table"];
   const wanted = picked ?? (drawn ? first : "Table");
   const mode = modes.includes(wanted) ? wanted : "Table";

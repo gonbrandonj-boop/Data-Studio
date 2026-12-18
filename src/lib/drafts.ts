@@ -12,5 +12,8 @@ export const heldChoices = (tableIds: number[], pending: Record<string, string>)
  *  tab, kept there until its Save stages them (servermap/clientHalf.ts). */
 export const clientKey = (tableId: number): string => `map-client:${tableId}`;
 
+/** A key made by [`clientKey`]: the .wld page shown inside its server map's tab. */
+export const isClientHalf = (key: string): boolean => key.startsWith("map-client:");
+
 /** The closing tables whose client half holds edits ([`clientKey`]). */
 export const heldHalves = (tableIds: number[], pending: Record<string, string>): string[] => tableIds.map(clientKey).filter((k) => !!pending[k]);

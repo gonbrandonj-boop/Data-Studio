@@ -15,6 +15,7 @@ import { errorMessage, isCommandError } from "../../lib/api";
 import { failureTitle, mapsApi, type LegacyMap as Read, type MapSources } from "../../lib/legacy/mapsApi";
 import type { MapDraft } from "../../lib/legacy/mapEditApi";
 import { useSaver } from "../../lib/savers";
+import { isClientHalf } from "../../lib/drafts";
 import { throughView } from "../saveAll/ready";
 import { useApp } from "../../stores/app";
 import { Badge, Button, EmptyState, WithReason } from "../../components/ui/primitives";
@@ -208,7 +209,8 @@ export default function LegacyMap({ archiveId, entry, tabKey }: { archiveId: num
             {read.layout}
           </span>
         </div>
-        {view.kind === "world" && (
+        {/* Inside the server map's own tab the button would only lead back to it. */}
+        {view.kind === "world" && !isClientHalf(tabKey) && (
           <WithReason reason={noServerMap}>
             <Button icon={MapPinned} disabled={noServerMap !== null} onClick={() => number !== null && void openMapEditor(archiveId, number)} title={noServerMap ? undefined : `Opens server map ${number} with this map in its 3D view: the linked server's own first, else the client's`}>
               Open with the server map

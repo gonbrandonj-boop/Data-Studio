@@ -130,6 +130,12 @@ export function useClientPlaces({ tableId, archiveId, number, ground, handle, re
     },
     sel,
     deselect: () => setSel(null),
+    /** Selects place `s` and looks at it (a problem's row). */
+    select: (s: MapSel) => {
+      setSel(s);
+      const at = doc && lookOf(doc, s);
+      if (at) handle.current?.goTo(at.at.x, at.at.y, at.at.z, at.size);
+    },
     /** What the card of the place chosen says (ClientCard). */
     card: sel && doc ? cardOf(doc, sel, layers, lists) : null,
     /** Looks at the place chosen. */

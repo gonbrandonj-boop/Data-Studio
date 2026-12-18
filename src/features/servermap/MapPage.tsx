@@ -38,8 +38,10 @@ import { readNames, tellNames } from "../table/ownNames";
 import { useClientPlaces } from "./useClientPlaces";
 import { useBothHalves } from "./useBothHalves";
 import { gameEdits } from "../gameview/gameView";
+import { lookOf } from "./clientKinds";
 
 const ClientCard = lazy(() => import("./ClientCard"));
+const WorldTools = lazy(() => import("./WorldTools"));
 
 /** The named areas lie over everything else, so they are off at first. */
 const FIRST: Kind[] = ["monster_areas", "npcs", "portals", "respawn_areas", "ladders"];
@@ -364,6 +366,13 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
     lookAt(shape);
   };
 
+  // ---- history, versions, problems and notes (WorldTools) ----
+  const worldMap = useMemo(() => ({ tableId, archiveId, entry: cp.read?.entry ?? null }), [tableId, archiveId, cp.read?.entry]);
+  const here = () => {
+    const b = shape?.boxes[0], c = cp.sel && cp.doc && lookOf(cp.doc, cp.sel);
+    return shape?.at ? { x: shape.at[0], z: shape.at[2] } : b ? { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2 } : c ? { x: c.at.x, z: c.at.z } : null;
+  };
+
   /** What the pointer is on: a server thing (the studio's), else the game's placement. */
   const named = hover && (hover.text ?? hoverLabel(gv.hit, ga.known(gv.hit)));
   const focusMap = useCallback(() => canvas()?.focus({ preventScroll: true }), [canvas]);
@@ -390,6 +399,14 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
         {number !== null && source && <MapStage number={number} handle={handle} onMap={onMap} source={source} box={stageBox} view={stageView} onStudio={onStudio} side={size} />}
         <div className="pointer-events-none absolute top-3 right-52 left-3 flex flex-col items-start gap-2 rounded-md *:pointer-events-auto">
           {tools}
+          {number !== null && (
+            <Suspense fallback={null}>
+              <WorldTools
+                map={worldMap} handle={handle} floor={map?.floor} draft={cp.draft ?? null} here={here} showClient={cp.select} namedTypes={cp.doc?.namedBoxes.map((b) => b.type) ?? []}
+                showServer={(to, row) => (e.show(to as Kind, row), lookAt(shapeAt({ list: to as Kind, row })))}
+              />
+            </Suspense>
+          )}
           {game && number !== null && <GameViewBar look={gv.picture} onLook={gv.setPicture} onSave={gv.save} saveWhy={gv.look === "game" ? null : NOT_SHOWN} actors={ga} />}
           {gv.card && <PlacementCard hit={gv.card} onClose={gv.closeCard} at={actorChosen === CATCHING_UP ? null : ga.known(gv.card)} words={actorChosen === CATCHING_UP ? CATCHING_UP : null} />}
           {gv.note && <p role="note" className="max-w-xl rounded-md bg-bg-0/90 px-2 py-1 text-xs text-text-1">{gv.note}</p>}

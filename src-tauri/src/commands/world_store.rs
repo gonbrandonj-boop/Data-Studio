@@ -1,0 +1,449 @@
+//! An old client's map tab (its server `.svmap` and its client `.wld`): its history, saved copies, take back, bring
+//! back, problems and notes ([`studio_world`]). Everything is kept in `%LOCALAPPDATA%\Data Studio\world\<client>\map-<n>`,
+//! never in the client's or the server's files.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use studio_formats::crypto::sha256;
+use studio_formats::tables::server_map;
+use studio_formats::world::scene::WorldModel;
+use studio_formats::world::svmap;
+use studio_world::{Entry, Half, Note, Notes, Problem, Store};
+use tauri::AppHandle;
+
+use crate::commands::table_files::FileFormat;
+use crate::commands::tables::{TableState, state_of, with_doc, with_edit};
+use crate::error::{CommandError, CommandResult};
+use crate::legacy::changes::ClientChanges;
+use crate::legacy::map_edit::{Op, edited_bytes};
+use crate::legacy::places;
+use crate::legacy::route::bytes_now;
+use crate::legacy::tables::{Part, stage_files};
+use crate::server_maps::number_of;
+use crate::state::{AppState, on_state};
+
+/// A map tab: its server map's table, and its client's `.wld` when it has one.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MapRef {
+    pub(crate) table_id: u64,
+    pub(crate) archive_id: Option<u64>,
+    pub(crate) entry: Option<usize>,
+}
+
+impl MapRef {
+    fn client(self) -> Option<(u64, usize)> {
+        self.archive_id.zip(self.entry)
+    }
+}
+
+/// What a take back or a bring back did: the server table's state when its half came back, the change list when the
+/// client's did.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BroughtBack {
+    message: String,
+    table: Option<TableState>,
+    changes: Option<ClientChanges>,
+}
+
+/// One half of a version compared with the map now.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Compared {
+    half: Half,
+    changes: Vec<studio_world::Change>,
+    more: usize,
+}
+
+fn refuse(words: impl Into<String>) -> CommandError {
+    CommandError::new("invalid_input", words)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |t| t.as_millis().try_into().unwrap_or(u64::MAX))
+}
+
+/// The map's own folder: by its client (the tab's, or the one its table is in), else by its server folder.
+fn folder(state: &AppState, m: MapRef) -> CommandResult<PathBuf> {
+    let (path, own) = with_doc(state, m.table_id, |doc| {
+        let file = doc
+            .file
+            .as_ref()
+            .filter(|f| matches!(f.format, FileFormat::ServerMap));
+        Ok((file.map(|f| f.data.path.clone()), doc.archive_id))
+    })?;
+    let path = path.ok_or_else(|| refuse("This tab is not a server map"))?;
+    let number = number_of(&path)
+        .ok_or_else(|| refuse("The map's file name does not start with its number"))?;
+    let key = match m.archive_id.or((own != 0).then_some(own)) {
+        Some(id) => places::id_of(&state.archive(id)?.canonical),
+        None => {
+            let parent = path
+                .parent()
+                .map(|p| p.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            format!("server-{}", hex::encode(&sha256(parent.as_bytes())[..8]))
+        }
+    };
+    let profile = places::profile(state)?;
+    Ok(profile
+        .join(crate::edition::NAME)
+        .join("world")
+        .join(key)
+        .join(format!("map-{number}")))
+}
+
+/// The server half as its table holds it; with `saved`, `None` while it has edits that are not saved.
+fn server_now(state: &AppState, table_id: u64, saved: bool) -> CommandResult<Option<Vec<u8>>> {
+    with_doc(state, table_id, |doc| {
+        let file = doc
+            .file
+            .as_ref()
+            .filter(|f| matches!(f.format, FileFormat::ServerMap));
+        let file = file.ok_or_else(|| refuse("This tab is not a server map"))?;
+        if saved && doc.session.dirty() {
+            return Ok(None);
+        }
+        crate::server_maps::bytes_of(&doc.session, &file.data.opened).map(Some)
+    })
+}
+
+/// The client half as the change list holds it, else as the client does.
+fn client_now(state: &AppState, m: MapRef) -> CommandResult<Option<Vec<u8>>> {
+    m.client()
+        .map(|(id, entry)| bytes_now(state, id, entry))
+        .transpose()
+}
+
+fn now_of(state: &AppState, m: MapRef, half: Half, saved: bool) -> CommandResult<Option<Vec<u8>>> {
+    match half {
+        Half::Server => server_now(state, m.table_id, saved),
+        Half::Client => client_now(state, m),
+    }
+}
+
+fn store_of(state: &AppState, m: MapRef) -> CommandResult<(Store, Vec<Entry>)> {
+    let store = Store::new(folder(state, m)?);
+    let entries = store.entries().map_err(refuse)?;
+    Ok((store, entries))
+}
+
+/// Puts `bytes` in the server table as an edit to save; refused while it has edits that are not saved.
+fn put_server(state: &AppState, table_id: u64, bytes: &[u8]) -> CommandResult<(TableState, bool)> {
+    let doc = server_map::open(bytes)
+        .map_err(|e| refuse(format!("The kept copy cannot be read: {e}")))?;
+    let walls = svmap::read(bytes).map(|m| (m.size, m.walls)).ok();
+    with_edit(state, table_id, |t| {
+        if t.session.dirty() {
+            return Err(refuse(
+                "The server map has edits that are not saved: save them or undo them first",
+            ));
+        }
+        let kept = t
+            .file
+            .as_ref()
+            .and_then(|f| svmap::read(&f.data.opened).ok())
+            .map(|m| (m.size, m.walls));
+        t.session.replace(doc);
+        t.session.mark_unsaved();
+        Ok((state_of(&t.session), kept != walls))
+    })
+}
+
+/// Stages `bytes` as the client's `.wld` in its change list.
+fn put_client(state: &AppState, m: MapRef, bytes: Vec<u8>) -> CommandResult<Option<ClientChanges>> {
+    let (id, entry) = m
+        .client()
+        .ok_or_else(|| refuse("This map has no client's map open"))?;
+    let now = bytes_now(state, id, entry)?;
+    if now == bytes {
+        return Ok(None);
+    }
+    stage_files(
+        state,
+        id,
+        vec![Part {
+            entry,
+            was: sha256(&now),
+            bytes,
+        }],
+    )
+}
+
+/// Puts the copy `sha` of each half back.
+fn put_back(
+    state: &AppState,
+    m: MapRef,
+    store: &Store,
+    wanted: &[(Half, String)],
+) -> CommandResult<BroughtBack> {
+    let mut out = BroughtBack {
+        message: String::new(),
+        table: None,
+        changes: None,
+    };
+    let mut words = Vec::new();
+    for (half, sha) in wanted {
+        let bytes = store.copy(*half, sha).map_err(refuse)?;
+        match half {
+            Half::Server => {
+                let (table, walls) = put_server(state, m.table_id, &bytes)?;
+                out.table = Some(table);
+                words.push(match walls {
+                    true => "The server map is back as it was, but for its size and walls, which stay as the file has them: Save writes it.",
+                    false => "The server map is back as it was: Save writes it.",
+                });
+            }
+            Half::Client => {
+                out.changes = put_client(state, m, bytes)?;
+                words.push("The client's map is back as it was, in the change list: save the client to write it.");
+            }
+        }
+    }
+    out.message = words.join(" ");
+    Ok(out)
+}
+
+/// Every record of the map, newest first.
+#[tauri::command]
+pub async fn world_history(app: AppHandle, map: MapRef) -> CommandResult<Vec<Entry>> {
+    on_state(&app, move |state| {
+        let (_, mut entries) = store_of(state, map)?;
+        entries.reverse();
+        Ok(entries)
+    })
+    .await
+}
+
+/// Records the halves as saved now: each one that changed since its last copy. The tab calls it when it opens and after
+/// each Save; a server map with edits not saved is not recorded.
+#[tauri::command]
+pub async fn world_record(app: AppHandle, map: MapRef) -> CommandResult<Option<Entry>> {
+    on_state(&app, move |state| record(state, map)).await
+}
+
+/// [`world_record`] on the app state.
+pub(crate) fn record(state: &AppState, map: MapRef) -> CommandResult<Option<Entry>> {
+    let store = Store::new(folder(state, map)?);
+    let server = server_now(state, map.table_id, true)?;
+    let client = client_now(state, map)?;
+    store
+        .record(now_ms(), [server.as_deref(), client.as_deref()])
+        .map_err(refuse)
+}
+
+/// What changed in each half from version `id` to the map now (the server map with its edits not saved).
+#[tauri::command]
+pub async fn world_compare(app: AppHandle, map: MapRef, id: u64) -> CommandResult<Vec<Compared>> {
+    on_state(&app, move |state| {
+        let (store, entries) = store_of(state, map)?;
+        let mut out = Vec::new();
+        for half in Half::BOTH {
+            let (Some(sha), Some(now)) = (
+                Store::sha_at(&entries, id, half),
+                now_of(state, map, half, false)?,
+            ) else {
+                continue;
+            };
+            let (changes, more) = store.changed(half, &sha, &now);
+            out.push(Compared {
+                half,
+                changes,
+                more,
+            });
+        }
+        Ok(out)
+    })
+    .await
+}
+
+/// Brings back the halves `halves` as they were at version `id`.
+#[tauri::command]
+pub async fn world_bring_back(
+    app: AppHandle,
+    map: MapRef,
+    id: u64,
+    halves: Vec<Half>,
+) -> CommandResult<BroughtBack> {
+    on_state(&app, move |state| {
+        let (store, entries) = store_of(state, map)?;
+        let mut wanted = Vec::new();
+        for half in Half::BOTH.into_iter().filter(|h| halves.contains(h)) {
+            let sha = Store::sha_at(&entries, id, half)
+                .ok_or_else(|| refuse(format!("That version has no copy of {}", half.name())))?;
+            wanted.push((half, sha));
+        }
+        put_back(state, map, &store, &wanted)
+    })
+    .await
+}
+
+/// Takes back the save `id`: each half it changed goes back to its copy before it, while that half is still as the save
+/// left it.
+#[tauri::command]
+pub async fn world_take_back(app: AppHandle, map: MapRef, id: u64) -> CommandResult<BroughtBack> {
+    on_state(&app, move |state| take_back(state, map, id)).await
+}
+
+/// [`world_take_back`] on the app state.
+pub(crate) fn take_back(state: &AppState, map: MapRef, id: u64) -> CommandResult<BroughtBack> {
+    let (store, entries) = store_of(state, map)?;
+    let entry = entries
+        .iter()
+        .find(|e| e.id == id)
+        .ok_or_else(|| refuse("That save is not in the history any more"))?;
+    let mut wanted = Vec::new();
+    for half in Half::BOTH {
+        let Some(saved) = entry.half(half) else {
+            continue;
+        };
+        let before = id
+            .checked_sub(1)
+            .and_then(|was| Store::sha_at(&entries, was, half));
+        let before = before.ok_or_else(|| {
+            refuse(format!(
+                "This is the first copy of {}: there is nothing before it to go back to",
+                half.name()
+            ))
+        })?;
+        let now = now_of(state, map, half, true)?.map(|b| hex::encode(sha256(&b)));
+        if now.as_deref() != Some(saved.sha.as_str()) {
+            return Err(refuse(format!(
+                "{} changed after this save (or has edits that are not saved): nothing was taken back. Versions compares and brings back a whole copy.",
+                capital(half.name())
+            )));
+        }
+        wanted.push((half, before));
+    }
+    put_back(state, map, &store, &wanted)
+}
+
+fn capital(words: &str) -> String {
+    let mut c = words.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+/// What is wrong with the map now: the server map with its edits not saved, and the client's with the tab's edits `ops`
+/// over the file `base` names.
+#[tauri::command]
+pub async fn world_problems(
+    app: AppHandle,
+    map: MapRef,
+    base: Option<String>,
+    ops: Vec<Op>,
+) -> CommandResult<Vec<Problem>> {
+    on_state(&app, move |state| {
+        let server = with_doc(state, map.table_id, |doc| {
+            let file = doc
+                .file
+                .as_ref()
+                .filter(|f| matches!(f.format, FileFormat::ServerMap));
+            let file = file.ok_or_else(|| refuse("This tab is not a server map"))?;
+            server_map::map_of(&doc.session.doc, &file.data.opened)
+                .map_err(|e| refuse(e.to_string()))
+        })?;
+        let mut unread = None;
+        let world = match map.client() {
+            None => None,
+            Some((id, entry)) => {
+                let bytes = match ops.is_empty() {
+                    true => bytes_now(state, id, entry)?,
+                    false => edited_bytes(state, id, entry, base.as_deref(), ops)?,
+                };
+                match studio_formats::legacy::world::read("map.wld", &bytes, false) {
+                    Ok(o) => match o.value {
+                        WorldModel::World(w) => Some(w),
+                        _ => None,
+                    },
+                    Err(e) => {
+                        unread = Some(e.to_string());
+                        None
+                    }
+                }
+            }
+        };
+        let maps: Option<BTreeSet<u32>> = match map.archive_id {
+            Some(id) => Some(
+                crate::legacy::map_sources::list(state, id)?
+                    .into_iter()
+                    .map(|r| r.number)
+                    .collect(),
+            ),
+            None => None,
+        };
+        let mut found = studio_world::problems(Some(&server), world.as_ref(), maps.as_ref());
+        if let Some(why) = unread {
+            let words = format!("The client's map cannot be read, so it was not checked: {why}");
+            found.insert(
+                0,
+                Problem {
+                    half: Half::Client,
+                    list: String::new(),
+                    row: 0,
+                    rule: "unreadable",
+                    words,
+                    error: true,
+                },
+            );
+        }
+        Ok(found)
+    })
+    .await
+}
+
+fn notes_of(state: &AppState, map: MapRef) -> CommandResult<Notes> {
+    Ok(Notes::new(folder(state, map)?))
+}
+
+/// The map's notes, oldest first.
+#[tauri::command]
+pub async fn world_notes(app: AppHandle, map: MapRef) -> CommandResult<Vec<Note>> {
+    on_state(&app, move |state| {
+        notes_of(state, map)?.list().map_err(refuse)
+    })
+    .await
+}
+
+/// Pins a note at `x`, `z` of the map.
+#[tauri::command]
+pub async fn world_note_add(
+    app: AppHandle,
+    map: MapRef,
+    x: f32,
+    z: f32,
+    text: String,
+) -> CommandResult<Vec<Note>> {
+    on_state(&app, move |state| {
+        notes_of(state, map)?
+            .add(now_ms(), x, z, &text)
+            .map_err(refuse)
+    })
+    .await
+}
+
+/// Marks note `id` done or open, or takes it out.
+#[tauri::command]
+pub async fn world_note_set(
+    app: AppHandle,
+    map: MapRef,
+    id: u64,
+    done: Option<bool>,
+    remove: bool,
+) -> CommandResult<Vec<Note>> {
+    on_state(&app, move |state| {
+        notes_of(state, map)?.set(id, done, remove).map_err(refuse)
+    })
+    .await
+}
+
+#[cfg(test)]
+#[path = "world_store_tests.rs"]
+mod tests;

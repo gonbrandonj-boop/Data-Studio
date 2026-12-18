@@ -1061,6 +1061,7 @@ dependencies = [
  "studio-formats",
  "studio-script",
  "studio-view",
+ "studio-world",
  "studio-worldview",
  "sysinfo",
  "tauri",
@@ -5042,6 +5043,17 @@ version = "0.1.0"
 dependencies = [
  "studio-view",
  "windows",
+]
+
+[[package]]
+name = "studio-world"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "studio-formats",
+ "tempfile",
 ]
 
 [[package]]
