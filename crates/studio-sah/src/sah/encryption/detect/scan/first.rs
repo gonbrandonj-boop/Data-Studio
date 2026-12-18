@@ -41,7 +41,8 @@ impl Scan<'_, '_, '_, '_> {
             .collect();
         // Modes whose first block needs a decryption per start take an IV from the end in a deep search only.
         if plan.deep || !matches!(mode, ModeId::Ige | ModeId::Ocb | ModeId::Cfb8) {
-            fixed.extend(self.end_ivs(nl).into_iter().map(|(s, v)| (s, v, true)));
+            let tl = self.tag_max(mode);
+            fixed.extend(self.end_ivs(nl, tl).into_iter().map(|(s, v)| (s, v, true)));
         }
         for (src, base, at_end) in fixed {
             let quick_end = at_end && !plan.deep;

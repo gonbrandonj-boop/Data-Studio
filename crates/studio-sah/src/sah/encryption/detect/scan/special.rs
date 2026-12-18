@@ -75,10 +75,13 @@ impl Scan<'_, '_, '_, '_> {
     pub(super) fn gcm_siv(&mut self, spec: &BlockSpec, kg: &dyn Block, nl: usize) {
         let f = self.plan.file;
         let n = f.len();
+        // A tag near the end: only a nonce and the trailer may follow it.
+        let far = self.plan.space.trailer_max + self.tag_max(ModeId::GcmSiv) + nl;
         let tags: Vec<usize> = self
             .plan
             .ends
             .iter()
+            .filter(|&&x| x <= far)
             .filter_map(|&x| n.checked_sub(x))
             .collect();
         // (nonce source, nonce, the tags to try: `None` for the ends and each start's chunk tags).
@@ -87,7 +90,7 @@ impl Scan<'_, '_, '_, '_> {
             .into_iter()
             .map(|(s, v)| (s, v, None))
             .collect();
-        for (s, v) in self.end_ivs(nl) {
+        for (s, v) in self.end_ivs(nl, self.tag_max(ModeId::GcmSiv)) {
             if let IvSrc::At { at } = s {
                 nonces.push((s, v, Some(vec![at + nl])));
             }
@@ -254,7 +257,11 @@ impl Scan<'_, '_, '_, '_> {
                     .into_iter()
                     .map(|(s, v)| (s, v, false))
                     .collect();
-                fixed.extend(self.end_ivs(nl).into_iter().map(|(s, v)| (s, v, true)));
+                fixed.extend(
+                    self.end_ivs(nl, self.tag_max(mode))
+                        .into_iter()
+                        .map(|(s, v)| (s, v, true)),
+                );
                 for (src, base, at_end) in fixed {
                     for &step in &self.steps_for(mode, at_end).to_vec() {
                         let nonce = match step {

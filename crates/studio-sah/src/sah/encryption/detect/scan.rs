@@ -286,20 +286,37 @@ impl Scan<'_, '_, '_, '_> {
         v
     }
 
-    /// The IVs that lie near the file's end.
-    fn end_ivs(&self, nl: usize) -> Vec<(IvSrc, Vec<u8>)> {
+    /// The IVs of `nl` bytes that lie near the file's end, for a mode whose tags are at most `tl` bytes: only a tag
+    /// and the trailer may follow one.
+    fn end_ivs(&self, nl: usize, tl: usize) -> Vec<(IvSrc, Vec<u8>)> {
         let f = self.file();
         if !self.plan.src(NonceSource::BeforeEndTag) || nl == 0 {
             return Vec::new();
         }
+        let far = self.plan.space.trailer_max + tl + nl;
         self.plan
             .ends
             .iter()
+            .filter(|&&x| x <= far)
             .filter_map(|&x| {
                 let at = f.len().checked_sub(x)?;
                 Some((IvSrc::At { at }, f.get(at..at + nl)?.to_vec()))
             })
             .collect()
+    }
+
+    /// The longest tag of `mode` in the space (none for a mode without one).
+    fn tag_max(&self, mode: ModeId) -> usize {
+        if !mode.aead() {
+            return 0;
+        }
+        self.plan
+            .modes
+            .iter()
+            .filter(|(m, _)| *m == mode)
+            .flat_map(|(_, s)| s.tags.iter().copied())
+            .max()
+            .unwrap_or(16)
     }
 
     fn push(&mut self, what: Found, d: usize, start: Start) {
