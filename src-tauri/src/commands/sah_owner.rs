@@ -8,13 +8,14 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use sha2::{Digest as _, Sha256};
 use studio_formats::sah::encryption::doc::{RecipeDoc, Target};
 use studio_formats::sah::encryption::near_miss::NearMiss;
-use studio_formats::sah::encryption::owner::{EntryDigest, OwnerFingerprint};
+use studio_formats::sah::encryption::owner::{
+    ClientDigests, EntryDigest, OwnerFingerprint, client_digests,
+};
 use studio_formats::sah::encryption::profile::{KeyProfile, MAX_PROFILE_FILE};
 
-use studio_formats::sah::{Protection, Saf, Sah, SahKey};
+use studio_formats::sah::SahKey;
 use zeroize::Zeroizing;
 
 use crate::commands::project::blocking;
@@ -211,45 +212,10 @@ pub async fn sah_profile_write(path: PathBuf, profile: KeyProfile) -> CommandRes
     blocking(move || write_profile(&path, &profile)).await
 }
 
-/// What a client opened with one recipe holds: the SHA-256 of its plain index (none when it cannot be told), each
-/// entry's path, size and plain bytes' SHA-256 (from the data.saf beside it), and whether that is every entry.
-fn client_digests(
-    sah: &Path,
-    key: SahKey,
-) -> CommandResult<(Option<[u8; 32]>, Vec<EntryDigest>, bool)> {
+/// [`client_digests`] of the data.sah at `sah`, read here.
+fn digests_of(sah: &Path, key: SahKey) -> CommandResult<ClientDigests> {
     let stored = read_capped(sah, MAX_FILE, "The data.sah")?;
-    let keys = [key];
-    let index = Sah::parse_with_keys(&stored, &keys)
-        .map_err(|e| bad(format!("The client did not open with this recipe: {e}")))?;
-    let plain: Option<Zeroizing<Vec<u8>>> = match &index.protection {
-        None => Some(Zeroizing::new(stored.clone())),
-        Some(Protection::Layered(l)) => l.plain(&stored),
-        Some(Protection::Encrypted(e)) => e.plain(&stored),
-        Some(_) => None,
-    };
-    let index_sha = plain.map(|p| Sha256::digest(p.as_slice()).into());
-    let saf_path = sah.with_file_name("data.saf");
-    let Ok(mut saf) = Saf::open(&saf_path) else {
-        // No data.saf beside it: the index alone is confirmed.
-        return Ok((index_sha, Vec::new(), false));
-    };
-    saf.attach_with_index(&index, &stored, &keys)
-        .map_err(|e| bad(format!("Its data.saf did not open with this recipe: {e}")))?;
-    let mut entries = Vec::new();
-    for (path, f) in index.files() {
-        let bytes = Zeroizing::new(saf.read(f.offset, f.size).map_err(|e| {
-            bad(format!(
-                "{}: did not read, so the client is not confirmed: {e}",
-                String::from_utf8_lossy(&path)
-            ))
-        })?);
-        entries.push(EntryDigest {
-            path,
-            size: bytes.len() as u64,
-            sha256: Sha256::digest(bytes.as_slice()).into(),
-        });
-    }
-    Ok((index_sha, entries, true))
+    client_digests(sah, &stored, key).map_err(bad)
 }
 
 /// The label in words, or why there is none.
@@ -275,9 +241,9 @@ pub struct OwnerOpen {
 }
 
 impl OwnerOpen {
-    fn digests(&self) -> CommandResult<(Option<[u8; 32]>, Vec<EntryDigest>, bool)> {
+    fn digests(&self) -> CommandResult<ClientDigests> {
         let key = recipe_key(&self.doc, &self.roles, self.scripts, self.key_writes)?;
-        client_digests(&self.sah, key)
+        digests_of(&self.sah, key)
     }
 }
 

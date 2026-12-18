@@ -3,12 +3,55 @@
 //! entries with a plain reference client.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::doc::Verification;
 use crate::file_name::decode_ansi;
+use crate::sah::{Protection, Saf, Sah, SahKey};
+
+/// A client's plain index hash, its entries' digests, and whether those are all of them.
+pub type ClientDigests = (Option<[u8; 32]>, Vec<EntryDigest>, bool);
+
+/// What a client opened with `key` holds: the SHA-256 of its plain index (none when it cannot be told), each entry's
+/// path, size and plain bytes' SHA-256 (from the data.saf beside `sah`), and whether that is every entry (no data.saf
+/// beside it: the index alone). `stored` is the data.sah's bytes as read from `sah`.
+pub fn client_digests(sah: &Path, stored: &[u8], key: SahKey) -> Result<ClientDigests, String> {
+    use sha2::{Digest as _, Sha256};
+    use zeroize::Zeroizing;
+    let keys = [key];
+    let index = Sah::parse_with_keys(stored, &keys)
+        .map_err(|e| format!("The client did not open with this recipe: {e}"))?;
+    let plain: Option<Zeroizing<Vec<u8>>> = match &index.protection {
+        None => Some(Zeroizing::new(stored.to_vec())),
+        Some(Protection::Layered(l)) => l.plain(stored),
+        Some(Protection::Encrypted(e)) => e.plain(stored),
+        Some(_) => None,
+    };
+    let index_sha = plain.map(|p| Sha256::digest(p.as_slice()).into());
+    let Ok(mut saf) = Saf::open(&sah.with_file_name("data.saf")) else {
+        return Ok((index_sha, Vec::new(), false));
+    };
+    saf.attach_with_index(&index, stored, &keys)
+        .map_err(|e| format!("Its data.saf did not open with this recipe: {e}"))?;
+    let mut entries = Vec::new();
+    for (path, f) in index.files() {
+        let bytes = Zeroizing::new(saf.read(f.offset, f.size).map_err(|e| {
+            format!(
+                "{}: did not read, so the client is not confirmed: {e}",
+                String::from_utf8_lossy(&path)
+            )
+        })?);
+        entries.push(EntryDigest {
+            path,
+            size: bytes.len() as u64,
+            sha256: Sha256::digest(bytes.as_slice()).into(),
+        });
+    }
+    Ok((index_sha, entries, true))
+}
 
 /// What a fingerprint file names itself, and its version.
 pub const FINGERPRINT_FORMAT: &str = "sah-owner-fingerprint";

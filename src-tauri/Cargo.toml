@@ -37,7 +37,6 @@ studio-world = { version = "0.1.0", path = "../crates/studio-world" }
 # Files dragged out into Explorer (OLE); its `unsafe` stays in that crate.
 studio-drag = { version = "0.1.0", path = "../crates/studio-drag" }
 hex = "0.4.3"
-sha2 = "0.11.3"
 same-file = "1.0.6"
 fs4 = "0.13"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
