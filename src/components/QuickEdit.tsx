@@ -1,4 +1,4 @@
-// The sidebar's Quick edit (Ctrl+E): one click opens what the user pinned.
+// The sidebar's Quick edit (Ctrl+E): find any table of the client in front, or open a pin or a most edited table.
 
 import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Zap } from "lucide-react";
@@ -6,7 +6,7 @@ import { errorMessage } from "../lib/api";
 import { FORMS, useApp } from "../stores/app";
 import { cx } from "./ui/primitives";
 
-const Pins = lazy(() => import("./Pins"));
+const QuickTables = lazy(() => import("./QuickTables"));
 
 export const ROW = "flex min-h-8 w-full min-w-0 items-center gap-2 rounded-sm px-2.5 py-1 text-left text-sm text-text-1 hover:bg-bg-3 hover:text-text-0 focus:bg-bg-3 focus:text-text-0 focus:outline-none";
 
@@ -16,7 +16,7 @@ export function QuickEdit() {
   const toast = useApp((s) => s.toast);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const rows = () => [...(box.current?.querySelectorAll<HTMLButtonElement>("[role=dialog] button") ?? [])];
+  const rows = () => [...(box.current?.querySelectorAll<HTMLElement>("[role=dialog] :is(input, button)") ?? [])];
 
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
@@ -44,10 +44,11 @@ export function QuickEdit() {
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape") return setOpen(false), button.current?.focus();
     const step = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 1, ArrowLeft: -1 }[e.key];
-    if (!step) return;
+    // Left and right move the caret in the search box.
+    if (!step || (e.target instanceof HTMLInputElement && (e.key === "ArrowRight" || e.key === "ArrowLeft"))) return;
     e.preventDefault();
     const all = rows();
-    const now = document.activeElement as HTMLButtonElement;
+    const now = document.activeElement as HTMLElement;
     const beside = all[all.indexOf(now) + step];
     if (e.key === "ArrowRight" || e.key === "ArrowLeft") return beside?.focus();
     // Rows hold one button or two: the nearest row that way, then its button nearest to this one.
@@ -64,7 +65,7 @@ export function QuickEdit() {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-busy={busy}
-        title="The tables and records you pinned (Ctrl+E)"
+        title="Find any table of the client in front, and the tables and records you pinned (Ctrl+E)"
         onClick={() => setOpen(!open)}
         className={cx("flex h-9 w-full items-center gap-2.5 rounded-sm border px-2.5 text-sm", open ? "border-gold/60 bg-gold/15 text-gold" : "border-line-strong bg-bg-0 text-text-2 hover:border-text-0 hover:text-text-0")}
       >
@@ -74,9 +75,9 @@ export function QuickEdit() {
         </kbd>
       </button>
       {open && (
-        <div role="dialog" aria-label="Quick edit" onKeyDown={onKeyDown} className="absolute top-full left-0 z-50 mt-1 max-h-[calc(100vh-9.5rem)] w-[400px] overflow-y-auto rounded-md border border-line-strong bg-bg-1 p-2 shadow-lg">
+        <div role="dialog" aria-label="Quick edit" onKeyDown={onKeyDown} className="absolute top-full left-0 z-50 mt-1 max-h-[calc(100vh-9.5rem)] w-[440px] overflow-y-auto rounded-md border border-line-strong bg-bg-1 p-2 shadow-lg">
           <Suspense fallback={null}>
-            <Pins run={(what) => void run(what)} onRows={() => rows()[0]?.focus()} />
+            <QuickTables run={(what) => void run(what)} onRows={() => rows()[0]?.focus()} />
           </Suspense>
         </div>
       )}

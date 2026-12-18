@@ -23,7 +23,7 @@ import { ApplyPatches, BuildDialog, ClientCheck, ClientFolder, CompareClients, E
 import { patchDialog, type PatchDialog } from "./patch";
 import type { BuildKind } from "./build";
 import { RootButtons, RootMenu } from "./RootMenus";
-import { firstBeside, newCutOff, shownBeside, useShownRoots, type Beside } from "./shownRoots";
+import { firstBeside, newCutOff, usePageAsk, useShownBeside, useShownRoots, type Beside } from "./shownRoots";
 import { DbConnect, DbTables } from "./route";
 import { chooseTitle, connectionText, DATABASES_NOTE, linkedText, rootItems, serverDrop, serverLeaf, STATE_LABEL, type Root, type RootAction, type RootItem } from "./setup";
 
@@ -283,7 +283,7 @@ export default function LegacyHome({ archiveId }: { archiveId: number }) {
   // The Client root shows the files beside data.sah ("Client folder") in place of the tree,
   // or the client's tables ("Tables"), which a client opens on.
   const [beside, setBeside] = useState<Beside>(() => firstBeside(archiveId, client?.cutOff.length ?? 0));
-  useEffect(() => void shownBeside.set(archiveId, beside), [archiveId, beside]);
+  useEffect(() => useShownBeside.setState({ [archiveId]: beside }), [archiveId, beside]);
   const cutOff = client?.cutOff, looked = useRef(cutOff);
   useEffect(() => {
     if (newCutOff(looked.current, cutOff)) setBeside(null);
@@ -328,12 +328,20 @@ export default function LegacyHome({ archiveId }: { archiveId: number }) {
     return () => void (live = false);
   }, [archiveId]);
 
-  if (!client) return null;
   // A dialog the tree opened would be hidden with it, still open (Modal keeps no focus inside it).
   const show = (r: Root, to: Beside = null) =>
     (r !== "client" || to) && tree.current?.querySelector(FORMS)
       ? useApp.getState().toast("warn", "Finish or close the open form, then switch roots")
       : (setRoot(r), setBeside(to));
+  // A page the sidebar asked for shows as one of the buttons above would show it.
+  const page = usePageAsk((s) => (s.asked?.id === archiveId ? s.asked.to : undefined));
+  useEffect(() => {
+    if (page === undefined) return;
+    usePageAsk.setState({ asked: null });
+    show("client", page);
+  }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!client) return null;
   const run = (action: RootAction) => {
     if (action === "open") void openClient();
     else if (action === "extract") setExtracting(true);
@@ -372,7 +380,7 @@ export default function LegacyHome({ archiveId }: { archiveId: number }) {
         <Leaf active={beside === "folder"} title="The files beside data.sah: the text kinds open as text, any file up to 16 MiB in hex" onClick={() => show("client", "folder")}>
           Client folder
         </Leaf>
-        <Leaf active={beside === "tables"} title="The client's tables, by set, and Quick edit" onClick={() => show("client", "tables")}>
+        <Leaf active={beside === "tables"} title="The client's tables, by set" onClick={() => show("client", "tables")}>
           Tables
         </Leaf>
         <Leaf active={beside === "maps"} title="Every map of the client and its linked server, found by number or name" onClick={() => show("client", "maps")}>

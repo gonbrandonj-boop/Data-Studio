@@ -123,6 +123,16 @@ export function quickTables(list: ClientTables): { label: string; table: ClientT
   });
 }
 
+/** Quick edit's label of each of its tables in `list`, by entry. */
+export const quickLabels = (list: ClientTables): Map<number, string> => new Map(quickTables(list).map(({ table, label }) => [table.entry, label]));
+
+/** The tables of `list` whose path below `Data\` or Quick edit label holds `query`, in any case and with `/` or `\`;
+ *  all of them for an empty query. */
+export function matchTables(list: ClientTables, query: string, labels = quickLabels(list)): ClientTable[] {
+  const needle = query.trim().toLowerCase().replaceAll("/", "\\");
+  return needle ? list.tables.filter((t) => [shortPath(t.path), labels.get(t.entry)].some((s) => s?.toLowerCase().includes(needle))) : list.tables;
+}
+
 /** A table's path below `Data\`. */
 export function shortPath(path: string): string {
   return path.replace(/^data\\/i, "");

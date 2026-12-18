@@ -75,16 +75,16 @@ test("Page keeps scrolling back for 2 s at most, and stops at a key, a wheel or 
 });
 
 test("a client's tab left from Tables (or Client folder) opens on it again, scrolled back as its tables are read", async () => {
-  const { firstBeside, shownBeside } = await import("../../src/features/legacy/shownRoots.ts");
+  const { firstBeside, useShownBeside } = await import("../../src/features/legacy/shownRoots.ts");
   assert.equal(firstBeside(7, 0), "tables", "a client opens on its tables");
   assert.equal(firstBeside(7, 1), null, "one with a cut-off save on its files, which tell it");
   for (const left of [null, "folder", "tables"] as const) {
-    shownBeside.set(7, left);
+    useShownBeside.setState({ 7: left });
     assert.equal(firstBeside(7, 1), left, "a tab left opens on the view it showed");
   }
-  shownBeside.delete(7);
+  useShownBeside.setState({}, true);
   const home = (await import("node:fs")).readFileSync(new URL("../../src/features/legacy/LegacyHome.tsx", import.meta.url), "utf8");
-  assert.ok(home.includes("shownBeside.set(archiveId, beside)"), "and keeps it as it changes");
+  assert.ok(home.includes("useShownBeside.setState({ [archiveId]: beside })"), "and keeps it as it changes");
   // A client read again later (Refresh, a set put back) can have a cut-off save it had not: its files tell that too.
   const { newCutOff } = await import("../../src/features/legacy/shownRoots.ts");
   const cut = (...at: number[]) => at.map((atMs) => ({ name: "a", atMs }));

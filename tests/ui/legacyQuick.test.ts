@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { rootItems } from "../../src/features/legacy/setup.ts";
-import { LANGUAGES, SETS, entryFor, languageOf, missingLanguages, quickTables, savedLanguage, setTitle, shortPath, type ClientTable, type ClientTables } from "../../src/lib/legacy/quick.ts";
+import { LANGUAGES, SETS, entryFor, languageOf, matchTables, missingLanguages, quickTables, savedLanguage, setTitle, shortPath, type ClientTable, type ClientTables } from "../../src/lib/legacy/quick.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 
@@ -70,6 +70,16 @@ test("Quick edit per episode: EP8's DB files and live quests, an older client's 
   assert.deepEqual(labels(more), ["Blessing bonuses: BinarySData\\KillStatus.SData", "Guild house: Npc\\GuildHouse.SData"]);
   const older: ClientTables = { ep8: false, tables: [table("ITEM\\item.sdata", "game"), table("Monster\\Monster.MON", "other"), table("Npc\\NPC.MON", "other")] };
   assert.deepEqual(labels(older), ["Items: ITEM\\item.sdata", "Monster models: Monster\\Monster.MON", "NPC models: Npc\\NPC.MON"]);
+});
+
+test("a table is found by part of its path or its Quick edit label, in any case and with either slash", () => {
+  const list: ClientTables = { ...EP8, tables: EP8.tables.map((t, i) => ({ ...t, entry: i })) };
+  const paths = (q: string) => matchTables(list, q).map((t) => shortPath(t.path));
+  assert.deepEqual(paths(""), EP8.tables.map((t) => shortPath(t.path)), "no query: all");
+  assert.deepEqual(paths("dbitem"), ["BinarySData\\DBItemData.SData"]);
+  assert.deepEqual(paths("binarysdata/dbmon"), ["BinarySData\\DBMonsterData.SData"]);
+  assert.deepEqual(paths("  ITEMS "), ["BinarySData\\DBItemData.SData"], "by its label");
+  assert.deepEqual(paths("no such table"), []);
 });
 
 test("the tables page lists the sets, names the damaged quests read only, and opens in the language chosen", () => {

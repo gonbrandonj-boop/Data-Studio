@@ -1,12 +1,11 @@
-// An old client's tables page: Quick edit's most edited tables for its episode, then its
-// tables by set. In Episode 8, BinarySData's tables are the game's and the older .SData files are also shipped; quests
+// An old client's tables page: its tables by set (Quick edit, Ctrl+E, holds the most edited). In Episode 8, BinarySData's tables are the game's and the older .SData files are also shipped; quests
 // whose texts do not fit them are named damaged and open read only. A table opens in the language chosen here, kept between
 // runs. Part of LegacyHome's chunk.
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronRight, RefreshCw, Search, Table2, X } from "lucide-react";
 import { api, errorMessage } from "../../lib/api";
-import { LANGUAGE_KEY, LANGUAGES, SETS, entryFor, missingLanguages, quickTables, savedLanguage, setTitle, shortPath, type ClientTable, type ClientTables } from "../../lib/legacy/quick";
+import { LANGUAGE_KEY, LANGUAGES, SETS, entryFor, matchTables, missingLanguages, quickLabels, savedLanguage, setTitle, shortPath, type ClientTable, type ClientTables } from "../../lib/legacy/quick";
 import { useApp } from "../../stores/app";
 import { Badge, Button, EmptyState, TextInput } from "../../components/ui/primitives";
 import { Banner } from "../../components/ui/Banner";
@@ -18,6 +17,12 @@ function stored(): string | null {
     return null;
   }
 }
+
+/** The language tables open in, as chosen here last. */
+export const storedLanguage = (): string => savedLanguage(stored());
+
+/** Opens `table` in `language`: what clicking it here does, and Quick edit too. */
+export const openClientTable = (archiveId: number, table: ClientTable, language: string) => useApp.getState().openTable(archiveId, entryFor(table, language));
 
 /** A table the mouse rests on, or the keys reach, shows its file in the inspector; one only passed over is not read. */
 const REST_MS = 250;
@@ -34,7 +39,7 @@ const passed = () => clearTimeout(resting);
 
 function Row({ table, label, language, archiveId }: { table: ClientTable; label?: string; language: string; archiveId: number }) {
   const missing = missingLanguages(table);
-  const open = () => void useApp.getState().openTable(archiveId, entryFor(table, language));
+  const open = () => void openClientTable(archiveId, table, language);
   return (
     <li className="min-w-0">
       <button type="button" onClick={open} onMouseEnter={() => inspect(archiveId, table.entry)} onMouseLeave={passed} onFocus={() => inspect(archiveId, table.entry)} title={`Open ${shortPath(table.path)}`} className="group/row flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-left text-xs text-text-0 outline-offset-[-2px] hover:bg-bg-3/70 hover:text-gold">
@@ -55,7 +60,7 @@ function Row({ table, label, language, archiveId }: { table: ClientTable; label?
 export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
   const [list, setList] = useState<ClientTables | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [language, setLanguage] = useState(() => savedLanguage(stored()));
+  const [language, setLanguage] = useState(storedLanguage);
   const [query, setQuery] = useState("");
 
   const load = useCallback(() => {
@@ -87,12 +92,9 @@ export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
         This client holds no .SData file and no character or model list.
       </EmptyState>
     );
-  const quick = quickTables(list);
-  const labels = new Map(quick.map(({ table, label }) => [table.entry, label]));
-  const needle = query.trim().toLowerCase().replaceAll("/", "\\");
-  const matches = needle
-    ? list.tables.filter((t) => [shortPath(t.path), labels.get(t.entry)].some((s) => s?.toLowerCase().includes(needle)))
-    : list.tables;
+  const labels = quickLabels(list);
+  const needle = query.trim();
+  const matches = matchTables(list, query, labels);
   const damaged = list.tables.filter((t) => t.damaged);
   return (
     <div className="flex max-w-6xl flex-col gap-4">
@@ -105,7 +107,7 @@ export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
               if (e.key === "Escape" && query) { e.preventDefault(); setQuery(""); }
               if (e.key === "Enter" && needle && matches.length === 1) {
                 e.preventDefault();
-                void useApp.getState().openTable(archiveId, entryFor(matches[0]!, language));
+                void openClientTable(archiveId, matches[0]!, language);
               }
             }}
           />
@@ -147,16 +149,6 @@ export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
         </Banner>
       ))}
       {!matches.length && <p className="rounded-sm border border-line py-6 text-center text-sm text-text-2">No matching tables</p>}
-      {quick.length > 0 && !needle && (
-        <section>
-          <h3 className="mb-2 text-[16px] font-semibold tracking-tight text-text-0">Quick edit</h3>
-          <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,430px),1fr))] gap-2 [&>li]:overflow-hidden [&>li]:rounded-sm [&>li]:border [&>li]:border-line [&>li]:bg-bg-1">
-            {quick.map(({ label, table }) => (
-              <Row key={table.entry} table={table} label={label} language={language} archiveId={archiveId} />
-            ))}
-          </ul>
-        </section>
-      )}
       {SETS.map((set) => {
         const tables = matches.filter((t) => t.set === set);
         if (!tables.length) return null;

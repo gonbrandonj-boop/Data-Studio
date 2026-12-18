@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
+import { Fragment, lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   FileText,
@@ -30,6 +30,7 @@ import {
   Table2,
   X,
   Copy,
+  Map as MapIcon,
   type LucideIcon,
 } from "lucide-react";
 import { version } from "../../package.json";
@@ -37,6 +38,7 @@ import { useApp } from "../stores/app";
 import type { AssetType } from "../lib/api";
 import { useTheme } from "../lib/useTheme.ts";
 import { SahKeysDialog } from "../features/legacy/route";
+import { CLIENT_PAGES, frontClient, usePageAsk, useShownBeside, useShownRoots } from "../features/legacy/shownRoots";
 import { Brand } from "./Brand";
 import { FindButton } from "./FindLayer";
 import { NAV, type NavItem } from "./nav";
@@ -262,12 +264,40 @@ function UpdatesButton() {
   );
 }
 
+const PAGE_ICON = { tables: Table2, folder: FolderOpen, maps: MapIcon };
+
+/** The client in front's pages, under its name: each opens its tab on that page, as the buttons above the tab do. */
+function ClientPages({ tabKey, archiveId }: { tabKey: string; archiveId: number }) {
+  const shown = useApp((s) => s.activeTab === tabKey);
+  const root = useShownRoots((r) => r[archiveId] ?? "client");
+  const beside = useShownBeside((b) => b[archiveId]);
+  return CLIENT_PAGES.map(({ to, label }) => {
+    const Icon = PAGE_ICON[to];
+    const on = shown && root === "client" && beside === to;
+    return (
+      <button
+        type="button"
+        key={to}
+        aria-current={on ? "page" : undefined}
+        className={cx(NAV_ROW, "h-8 border-transparent pl-8 font-normal", on ? "bg-bg-3 text-text-0" : "text-text-2 hover:bg-bg-3 hover:text-text-0")}
+        onClick={() => {
+          useApp.getState().activate(tabKey);
+          usePageAsk.setState({ asked: { id: archiveId, to } });
+        }}
+      >
+        <Icon size={15} strokeWidth={1.75} className={cx("shrink-0", on && "text-gold")} /> {label}
+      </button>
+    );
+  });
+}
+
 /** The ways to open another document without leaving a working tab, and the open clients. */
 function OpenFiles() {
   const tabs = useApp((s) => s.tabs);
   const active = useApp((s) => s.activeTab);
   const activate = useApp((s) => s.activate);
   const clients = tabs.filter((t) => t.kind === "archive");
+  const front = useApp(frontClient);
   if (tabs.length === 1) return null;
   const actions = [
     { icon: Archive, label: "Client archive", open: async () => (await import("../features/legacy/actions")).openClient() },
@@ -285,18 +315,20 @@ function OpenFiles() {
       ))}
       {clients.length > 0 && <h2 className="nav-heading">Clients</h2>}
       {clients.map((t) => (
-        <button
-          type="button"
-          key={t.key}
-          title={t.file ?? t.title}
-          className={cx(NAV_ROW, "border-transparent text-text-1 hover:bg-bg-3 hover:text-text-0")}
-          aria-current={active === t.key ? "page" : undefined}
-          onClick={() => activate(t.key)}
-        >
-          <Folder size={17} strokeWidth={1.75} className="shrink-0" />
-          <span className="truncate">{t.title}</span>
-          <PendingDot tabKey={t.key} />
-        </button>
+        <Fragment key={t.key}>
+          <button
+            type="button"
+            title={t.file ?? t.title}
+            className={cx(NAV_ROW, "border-transparent text-text-1 hover:bg-bg-3 hover:text-text-0")}
+            aria-current={active === t.key ? "page" : undefined}
+            onClick={() => activate(t.key)}
+          >
+            <Folder size={17} strokeWidth={1.75} className="shrink-0" />
+            <span className="truncate">{t.title}</span>
+            <PendingDot tabKey={t.key} />
+          </button>
+          {t.archiveId === front && <ClientPages tabKey={t.key} archiveId={front} />}
+        </Fragment>
       ))}
     </>
   );
