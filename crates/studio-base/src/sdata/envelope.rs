@@ -120,9 +120,28 @@ pub fn open_db(bytes: &[u8]) -> Result<Vec<u8>> {
     let size = (padded.saturating_sub(15)..=padded)
         .rev()
         .find(|&n| crc32(&plain[..n]) == checksum)
+        // The newer Episode 8 client checks no CRC32 of these files (0x140386A50), and its own fail it: the table's
+        // counts must then end it in its padding, as a wrong key or a damaged file would not.
+        .or_else(|| table_end(&plain).filter(|&end| end <= padded && end + 16 > padded))
         .ok_or_else(|| FormatError::invalid("SData CRC32 verification failed"))?;
     plain.truncate(size);
     Ok(plain)
+}
+
+/// Where an Episode 8 table's body ends by its own counts: a 128-byte header, its columns (a u32 count, each name a
+/// byte of length and that many UTF-16 units), a row count and 8 bytes a cell.
+fn table_end(plain: &[u8]) -> Option<usize> {
+    let word =
+        |at: usize| Some(u32::from_le_bytes(plain.get(at..at + 4)?.try_into().ok()?) as usize);
+    let columns = word(128)?;
+    let mut at = 132usize;
+    for _ in 0..columns {
+        at = at.checked_add(1 + 2 * usize::from(*plain.get(at)?))?;
+    }
+    let rows = word(at)?;
+    rows.checked_mul(columns)?
+        .checked_mul(8)?
+        .checked_add(at + 4)
 }
 
 #[cfg(test)]
@@ -151,6 +170,43 @@ mod tests {
             assert!(open_db(&changed).unwrap_err().to_string().contains("CRC32"));
         }
         assert!(open_db(&seal(b"a legacy table").unwrap()).is_err());
+    }
+
+    /// The newer Episode 8 client's files have a CRC32 that is not of their body, and it checks none: a table whose counts
+    /// end it in its padding opens; one whose counts do not, or a changed byte of its counts, does not.
+    #[test]
+    fn a_table_with_another_crc_opens_by_its_own_counts() {
+        let table = |rows: u32| {
+            let mut body = vec![0u8; 128];
+            body.extend(1u32.to_le_bytes());
+            body.push(2);
+            body.extend("id".encode_utf16().flat_map(u16::to_le_bytes));
+            body.extend(rows.to_le_bytes());
+            body.extend((1..=2i64).flat_map(i64::to_le_bytes));
+            body
+        };
+        let file = |body: &[u8]| {
+            let mut padded = body.to_vec();
+            padded.resize(body.len().next_multiple_of(16), 0);
+            let mut header = SIGNATURE.to_vec();
+            header.resize(HEADER, 0);
+            header[44..48].copy_from_slice(&0xDCF9_EC5Au32.to_le_bytes());
+            header[48..52].copy_from_slice(&(padded.len() as u32).to_le_bytes());
+            encrypt(&mut padded);
+            [header, padded].concat()
+        };
+        let body = table(2);
+        assert_eq!(open_db(&file(&body)).unwrap(), body);
+        assert!(
+            open_db(&file(&table(3)[..body.len()])).is_err(),
+            "its counts go past its end"
+        );
+        let mut short = table(1);
+        short.extend([0u8; 24]);
+        assert!(
+            open_db(&file(&short)).is_err(),
+            "its counts end it a block early"
+        );
     }
 
     #[test]

@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::ep8_file::Ep8Format;
-use super::fields::{int_of, set_int, tables_mut};
+use super::fields::{bytes_of, int_of, set_int, tables_mut, tables_of};
 use crate::tables::TableDocument;
 use crate::tables::legacy_layout::{LAYOUT, store};
 use crate::tables::text::CodePage;
@@ -148,4 +148,23 @@ fn the_real_new_tables_save_back_byte_for_byte() {
                 .len()
         );
     }
+}
+
+/// The newer client's DBItemData (`STUDIO_EP8_ITEMS`, its CRC32 not of its body): it opens, each weapon skin shows its
+/// skin in `arg10`.
+#[test]
+#[ignore = "needs the newer client's DBItemData.SData"]
+fn the_newer_clients_items_open_with_their_skins() {
+    let bytes = std::fs::read(std::env::var_os("STUDIO_EP8_ITEMS").unwrap()).unwrap();
+    let store = store().unwrap();
+    let (format, _) = Ep8Format::of_name("DBItemData.SData", CodePage::default()).unwrap();
+    let doc =
+        TableDocument::decode(&format.open(&bytes, None, LAYOUT, &store).unwrap(), &store).unwrap();
+    let items = tables_of(&doc.schema, &doc.root, "items").unwrap();
+    let skin = (items.iter())
+        .find(|r| int_of(&doc.schema, r, "key").unwrap() == (213 << 8) | 1)
+        .unwrap();
+    let record = bytes_of(&doc.schema, skin, "fixed_record").unwrap();
+    assert_eq!(u32::from_le_bytes(record[114..118].try_into().unwrap()), 1);
+    assert_eq!(items.len(), 28_723);
 }

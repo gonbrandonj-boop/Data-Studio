@@ -338,3 +338,12 @@ test("an original client's numbers are called what its exe does with them", () =
   const solid = () => fieldAt("MappingEntry", () => "0", "alpha")!.options!.map(([, n]) => n);
   assert.deepEqual(solid(), ["Cut out where the texture is clear", "Solid, with a shine", "Solid, with a shine"]);
 });
+
+test("the newer Episode 8 client's sigils and weapon skins are kinds of their own, and a skin's form edits its skin", () => {
+  assert.equal(itemKind(140, true), "Sigil");
+  assert.deepEqual([201, 215, 219, 234].map((t) => itemKind(t, true)), Array(4).fill("Weapon skin"));
+  assert.equal(itemKind(201), "Item", "an older client has no such type");
+  const get = Object.assign((p: (string | number)[]) => (p[0] === "key" ? (213 << 8) | 1 : 0), { episode8: true }) as unknown as Get;
+  const skin = formOf("Item", get).find((g) => g.name === "Weapon skin");
+  assert.deepEqual(skin?.fields.map((f) => [f.label, f.at]), [["Skin", [{ list: "fixed_record", byte: 114, size: 4 }]]]);
+});

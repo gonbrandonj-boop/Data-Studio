@@ -34,7 +34,13 @@ const KINDS: [string, number[]][] = [
 ];
 /** Kinds of an Episode 8 client's types that have none above: ps0032 (Episode 8) alone counts them so (0x5794E0; wings also
  *  0x4224FD). Episode 6.4's game has no such rule for them (0x4E5630), nor has an older one. */
-const EP8_KINDS: Record<number, string> = { 122: "Wings", 126: "Consumable", 127: "Consumable", 128: "Quest item", 129: "Quest item", 130: "Consumable", 131: "Consumable" };
+const EP8_KINDS: Record<number, string> = {
+  122: "Wings", 126: "Consumable", 127: "Consumable", 128: "Quest item", 129: "Quest item", 130: "Consumable", 131: "Consumable",
+  // The newer Episode 8 client's: a sigil's number is its item's type id (DBSigilData 0x14004A950); a skin of type 200 + n
+  // is drawn on weapons of type n, 219 and 234 on shields (its DBWeaponSkinData rows, all 112 of its skin items).
+  140: "Sigil",
+  ...Object.fromEntries([...Array.from({ length: 15 }, (_, i) => 201 + i), 219, 234].map((t) => [t, "Weapon skin"])),
+};
 /** Categories 1 to 15. The official sysmsg 7011-7026 have the same kinds in older words ("Dual sword", "Reverse sword", "Knuckle"). */
 export const WEAPONS = [
   "One-handed sword", "Two-handed sword", "One-handed axe", "Two-handed axe", "Double sword", "Spear", "One-handed mace", "Two-handed hammer", "Short blade", "Short sword",
@@ -288,6 +294,11 @@ export function itemForm(get: Get): Group[] {
             ...(k.type === 42 ? [k.effect, k.record1c] : []),
           ]
         : [{ label: "Wing model", at: [rec(114, 2)], hint: "A monster id" }],
+    });
+  if (k.kind === "Weapon skin")
+    groups.push({
+      name: k.kind,
+      fields: [{ label: "Skin", at: [rec(114, 4)], hint: "Its rows of DBWeaponSkinData give the model drawn on each kind of weapon; 0 is none" }],
     });
   const shown = new Set(groups.flatMap((g) => g.fields.flatMap((f) => f.at.map((p) => JSON.stringify(p)))));
   const inside: Field[] = [

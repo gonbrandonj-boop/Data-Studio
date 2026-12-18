@@ -32,7 +32,10 @@ pub fn rules(schema_id: &[u8; 4]) -> Option<&'static RootRules> {
             semantic: Some(levels),
             ..*base
         });
-        mall.into_iter().chain(levels).collect()
+        let transforms = [b"TRMD", b"TRWP"]
+            .into_iter()
+            .filter_map(|id| rules_for(id).and_then(super::ep8_sigils::transform_form));
+        mall.into_iter().chain(levels).chain(transforms).collect()
     });
     FORMS.iter().find(|r| r.schema_id.as_bytes() == schema_id)
 }

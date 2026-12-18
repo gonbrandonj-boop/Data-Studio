@@ -9,6 +9,7 @@ pub use studio_document::tables::{
 pub mod characters;
 pub mod effect_names;
 pub mod ep8_checks;
+pub mod ep8_sigils;
 pub mod files;
 pub mod icons;
 pub mod labels;

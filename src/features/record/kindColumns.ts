@@ -6,7 +6,7 @@ import { itemKind } from "./item.ts";
 /** One order for every kind: what the item is, who may use it (what a lapis fits), what it does, its trade, its look. */
 const ORDER = (
   "type type_id item_id required_level family jobs mode record16 special record27 word24 attack attack_spread attack_range record2a cast_time defense resistance absorption element restore str dex rec int wis luc " +
-  "slots quality record1c weapon_effect record20 random_stats record1e set_id record4c record50 stack_maximum record26 record5c model description"
+  "slots quality record1c weapon_effect record20 random_stats record1e set_id record4c record50 stack_maximum record26 record5c arg10 model description"
 ).split(" ");
 const ALWAYS = "type type_id item_id record26", WHO = "required_level family jobs mode", STATS = "str dex rec int wis luc", PRICE = "record4c record50 stack_maximum";
 const FIGHT = "attack attack_spread defense resistance", RANDOM = "random_stats record1e";

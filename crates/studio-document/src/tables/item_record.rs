@@ -70,6 +70,14 @@ pub const STATS: &[Stat] = &[
         82,
         "how many; read by the server from its own table",
     ),
+    // Episode 8's DBItemData column of that name, at record bytes 114-117: each of the newer client's weapon skins holds
+    // the skin of its DBWeaponSkinData rows there (112 of 112 items).
+    Stat {
+        name: "arg10",
+        at: 114,
+        base: BaseType::UInt,
+        note: "a weapon skin's skin (types 201 to 215, 219, 234: its DBWeaponSkinData rows); a wing's model; others use it otherwise",
+    },
 ];
 
 /// The record's own columns of `object`: those of an item table that has no field of the same name.

@@ -66,6 +66,8 @@ pub enum Formula {
     ItemPair,
     /// An item key as stored.
     ItemKey,
+    /// The type id of an item of this type (a sigil's number is its item's type id, type 140).
+    TypeIdOf(u8),
     /// A mall item id `type * 1000 + type id` → item key, each half cut to a byte.
     CashItemId,
     /// An enchant material: five characters of the value's signed decimal text, two of type and three of type id, each
@@ -149,6 +151,7 @@ pub fn key_of(formula: Formula, values: &[u64]) -> Option<u64> {
         (Formula::ItemPair, &[t, id]) => (t != 0 || id != 0).then(|| (byte(t) << 8) | byte(id)),
         // Type = (u8)(id / 1000), type id = (u8)(id % 1000).
         (Formula::CashItemId, &[id]) => (id != 0).then(|| (byte(id / 1000) << 8) | byte(id % 1000)),
+        (Formula::TypeIdOf(t), &[id]) => (id != 0).then(|| (u64::from(t) << 8) | byte(id)),
         // A remake material: the dword's signed decimal text; five characters are two of type and
         // three of type id, each atoi'd and kept as a byte ("-1234" is type 255, id 234), and any other length is no
         // material.
@@ -201,6 +204,8 @@ pub fn values_of(formula: Formula, key: u64) -> Option<Vec<u64>> {
         Formula::ItemPair => Some(vec![key >> 8, key & 0xFF]),
         Formula::NpcPair => Some(vec![key >> 16, key & 0xFFFF]),
         Formula::CashItemId => Some(vec![(key >> 8) * 1000 + (key & 0xFF)]),
+        // Key 0 gives 0, as for a material, so a picker may write it; an item of another type is no sigil.
+        Formula::TypeIdOf(t) => (key == 0 || key >> 8 == u64::from(t)).then(|| vec![key & 0xFF]),
         // type * 1000 + type id has five characters for types 10 to 99 only; types 247 to 255 would need a negative
         // number, and the client has no such type.
         Formula::MaterialId => {
@@ -679,7 +684,7 @@ fn resolve(
         text: match formula {
             // The words first: a narrow cell cuts off the end of its label.
             Formula::MaterialId if odd => format!("not a consumable: {} {name}", item_code(key)),
-            Formula::ItemKey | Formula::CashItemId | Formula::MaterialId => {
+            Formula::ItemKey | Formula::CashItemId | Formula::MaterialId | Formula::TypeIdOf(_) => {
                 format!("{} {name}", item_code(key))
             }
             _ => name,
@@ -1354,6 +1359,7 @@ mod tests {
             (Formula::MonsterRow, 3),
             (Formula::PlayerSkillId, 12),
             (Formula::NpcSkillId, 4),
+            (Formula::TypeIdOf(140), (140 << 8) | 7),
         ] {
             assert_eq!(key_of(f, &values_of(f, k).unwrap()), Some(k), "{f:?}");
         }
