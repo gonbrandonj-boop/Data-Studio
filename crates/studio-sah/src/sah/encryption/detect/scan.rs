@@ -41,6 +41,12 @@ pub struct Stepped {
 impl Stepped {
     pub fn apply(self, base: &[u8]) -> Option<Vec<u8>> {
         let mut iv = base.to_vec();
+        self.apply_in(&mut iv)?;
+        Some(iv)
+    }
+
+    /// [`Self::apply`] in place.
+    pub fn apply_in(self, iv: &mut [u8]) -> Option<()> {
         let at = iv.len().checked_sub(self.width)?;
         let field = iv.get_mut(at..)?;
         let mut wide = [0u8; 16];
@@ -61,7 +67,7 @@ impl Stepped {
         } else {
             field[..w].copy_from_slice(&v.to_le_bytes()[..w]);
         }
-        Some(iv)
+        Some(())
     }
 }
 

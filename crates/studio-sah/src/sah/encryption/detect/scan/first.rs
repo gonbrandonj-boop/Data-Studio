@@ -11,6 +11,9 @@ use super::{Found, Heads, IvSrc, KeyCache, LOW64, Scan, Stepped, c16};
 /// A cached 16-byte block at a start, little-endian (none past the file's end).
 type Block16 = Option<u128>;
 
+/// An IV of up to 32 bytes, the rest zero.
+type Iv32 = [u8; 32];
+
 impl Scan<'_, '_, '_, '_> {
     /// Mode `mode` with each IV source: the first block from `decs` where the mode decrypts it, else a keystream.
     #[allow(clippy::too_many_arguments)]
@@ -351,31 +354,36 @@ impl Scan<'_, '_, '_, '_> {
             };
             // A step that makes the IV an earlier step made at this start (adding and xoring 1 often agree) has its
             // answer. (IV, answer) per start, for each step done.
-            let mut mine: Vec<Option<(Vec<u8>, Option<Start>)>> = vec![None; starts.len()];
+            let mut mine: Vec<Option<(Iv32, Option<Start>)>> = vec![None; starts.len()];
             for (k, &d) in starts.iter().enumerate() {
-                let (Some(iv), Some(data)) =
-                    (d.checked_sub(nl).and_then(|a| f.get(a..d)), f.get(d..))
-                else {
+                let (Some(iv), Some(data)) = (
+                    d.checked_sub(nl)
+                        .and_then(|a| f.get(a..d))
+                        .filter(|v| v.len() <= 32),
+                    f.get(d..),
+                ) else {
                     continue;
                 };
-                let iv = match step {
-                    Some(s) => match s.apply(iv) {
-                        Some(v) => v,
-                        None => continue,
-                    },
-                    None => iv.to_vec(),
-                };
+                // The IV on the stack: a step's is made for every start.
+                let mut buf: Iv32 = [0; 32];
+                buf[..nl].copy_from_slice(iv);
+                if let Some(s) = step
+                    && s.apply_in(&mut buf[..nl]).is_none()
+                {
+                    continue;
+                }
+                let iv = &buf[..nl];
                 let known = memo
                     .iter()
-                    .find_map(|m: &Vec<Option<(Vec<u8>, Option<Start>)>>| {
+                    .find_map(|m: &Vec<Option<(Iv32, Option<Start>)>>| {
                         m.get(k)?
                             .as_ref()
-                            .filter(|(v, _)| *v == iv)
+                            .filter(|(v, _)| *v == buf)
                             .map(|(_, r)| *r)
                     });
                 let r = match known {
                     Some(r) => r,
-                    None => first(self, k, d, &iv, data),
+                    None => first(self, k, d, iv, data),
                 };
                 if let Some(st) = r {
                     self.push(
@@ -391,7 +399,7 @@ impl Scan<'_, '_, '_, '_> {
                     );
                 }
                 if step.is_some() {
-                    mine[k] = Some((iv, r));
+                    mine[k] = Some((buf, r));
                 }
             }
             if step.is_some() {
