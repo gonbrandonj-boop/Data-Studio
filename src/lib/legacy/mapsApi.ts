@@ -16,19 +16,53 @@ export interface LegacyMap {
   sha256: string;
 }
 
+/** One terrain slot: world units per repeat, and its texture as RGBA (null: none, drawn in its slot colour). */
+export interface GroundSlot { tile: number; picture: { width: number; height: number; rgba: Uint8Array } | null }
+/** A field's slots and the textures not drawn, one line each. */
+export interface GroundTextures { slots: GroundSlot[]; missing: string[] }
+/** The parts a monster or NPC is drawn with, and the clip it stands in first. */
+export interface CreatureLook { parts: { mesh: string; reader: string; texture: string | null; alpha: number }[]; clip: string | null }
+export interface CreatureLooks { monsters: (CreatureLook | null)[]; npcs: (CreatureLook | null)[]; problems: string[] }
+
 export interface MapSources {
   server: string | null;
   clientSvmap: number | null;
   wld: number | null;
 }
 
+/** One map of the client and its linked server: its number, the client's name for it, and its files as `sources` gives
+ *  them (legacy/map_sources.rs `list`). */
+export interface MapRow extends MapSources {
+  number: number;
+  name: string | null;
+}
+
 export const mapsApi = {
+  /** Every map of the client and its linked server, by number. */
+  list: (archiveId: number) => invoke<MapRow[]>("legacy_map_list", { archiveId }),
   open: (archiveId: number, entry: number) => invoke<LegacyMap>("legacy_map_open", { archiveId, entry }),
   /** The entry of the client's world\<number>.wld, the ground of its map `number`; null without one. */
   world: (archiveId: number, number: number) => invoke<number | null>("legacy_map_world", { archiveId, number }),
   /** The files of map `number`: the linked server's map (a path), the client's own .svmap and its world\<number>.wld
    *  (entries), each null when there is none (legacy/map_sources.rs). */
   sources: (archiveId: number, number: number) => invoke<MapSources>("legacy_map_sources", { archiveId, number }),
+  /** Each terrain slot's texture of a field's .wld, no side over 256 (legacy_map_draw.rs). */
+  groundTextures: async (archiveId: number, entry: number): Promise<GroundTextures> => {
+    const buf = await invoke<ArrayBuffer>("legacy_map_ground_textures", { archiveId, entry });
+    const view = new DataView(buf), slots: GroundSlot[] = [];
+    let at = 4;
+    for (let i = 0, n = buf.byteLength >= 4 ? view.getUint32(0, true) : 0; i < n; i++) {
+      const tile = view.getFloat32(at, true), width = view.getUint32(at + 4, true), height = view.getUint32(at + 8, true), size = width * height * 4;
+      slots.push({ tile, picture: size > 0 ? { width, height, rgba: new Uint8Array(buf.slice(at + 12, at + 12 + size)) } : null });
+      at += 12 + size;
+    }
+    const words = new TextDecoder().decode(buf.slice(at));
+    return { slots, missing: words ? words.split("\n") : [] };
+  },
+  /** The entries the client reads as `paths`; null for one it does not have. */
+  files: (archiveId: number, paths: string[]) => invoke<(number | null)[]>("legacy_map_files", { archiveId, paths }),
+  /** The looks of monsters (mob ids) and NPCs (type << 16 | id) in the client's own tables. */
+  creatures: (archiveId: number, monsters: number[], npcs: number[]) => invoke<CreatureLooks>("legacy_map_creatures", { archiveId, monsters, npcs }),
   /** A field's grid, laid out as u32 side, u32 extent, f32 heights, u8 materials. */
   terrain: async (archiveId: number, entry: number): Promise<MapTerrain | null> => {
     const buf = await invoke<ArrayBuffer>("legacy_map_terrain", { archiveId, entry });

@@ -246,6 +246,7 @@ pub fn run() {
             commands::legacy_server::legacy_server_table,
             commands::legacy_svmap::legacy_map_world,
             commands::legacy_svmap::legacy_map_sources,
+            commands::legacy_svmap::legacy_map_list,
             legacy::pairs::legacy_pair_open,
             legacy::pairs::legacy_pair_view,
             legacy::pairs::legacy_pair_set,

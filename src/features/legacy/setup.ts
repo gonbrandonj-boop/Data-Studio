@@ -10,6 +10,8 @@ export type RootAction = "open" | "extract" | "rebuild" | "build" | "new" | "pat
   | "openPatch" | "applyPatches"
   // The client's tables page, reachable here when the window is too narrow for its leaf.
   | "tables"
+  // Every map of the client and its linked server.
+  | "maps"
   // Check client, read only.
   | "check"
   // The links of its tables that lead nowhere.
@@ -57,6 +59,7 @@ export function rootItems(root: Root, setup: Setup | undefined, unreadable = fal
         item("importFolder", "Import folder…"),
         item("save", "Save changes…"),
         item("tables", "Tables"),
+        item("maps", "Maps"),
         item("check", "Check client…"),
         item("links", "Check links…"),
         item("files", "Check files…"),

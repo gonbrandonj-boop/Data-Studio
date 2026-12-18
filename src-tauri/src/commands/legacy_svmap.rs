@@ -32,3 +32,16 @@ pub async fn legacy_map_sources(
     })
     .await
 }
+
+/// Every map of the old client `archive_id` and of its linked server, each with its name and files
+/// ([`crate::legacy::map_sources::list`]).
+#[tauri::command]
+pub async fn legacy_map_list(
+    app: AppHandle,
+    archive_id: u64,
+) -> CommandResult<Vec<crate::legacy::map_sources::MapRow>> {
+    crate::state::on_state(&app, move |state| {
+        crate::legacy::map_sources::list(state, archive_id)
+    })
+    .await
+}

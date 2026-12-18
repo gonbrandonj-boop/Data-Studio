@@ -19,7 +19,7 @@ import ClientTables from "./ClientTables";
 import { openClient } from "./actions";
 import { openLegacyFile, openPair } from "./openFile";
 import { PAIRS } from "./pairs";
-import { ApplyPatches, BuildDialog, ClientCheck, ClientFolder, CompareClients, ExtractDialog, LinkCheck, MakePatch, ServerTree } from "./route";
+import { ApplyPatches, BuildDialog, ClientCheck, ClientFolder, CompareClients, ExtractDialog, LegacyMaps, LinkCheck, MakePatch, ServerTree } from "./route";
 import { patchDialog, type PatchDialog } from "./patch";
 import type { BuildKind } from "./build";
 import { RootButtons, RootMenu } from "./RootMenus";
@@ -345,6 +345,7 @@ export default function LegacyHome({ archiveId }: { archiveId: number }) {
     else if (action === "add" || action === "connect") setDb(action);
     else if (action === "disconnect") void disconnect(archiveId);
     else if (action === "tables") show("client", "tables");
+    else if (action === "maps") show("client", "maps");
     else if (action === "check") setChecking("client");
     else if (action === "links" || action === "files" || action === "compare") setChecking(action);
     else if (action === "importFiles" || action === "importFolder" || action === "save") {
@@ -373,6 +374,9 @@ export default function LegacyHome({ archiveId }: { archiveId: number }) {
         </Leaf>
         <Leaf active={beside === "tables"} title="The client's tables, by set, and Quick edit" onClick={() => show("client", "tables")}>
           Tables
+        </Leaf>
+        <Leaf active={beside === "maps"} title="Every map of the client and its linked server, found by number or name" onClick={() => show("client", "maps")}>
+          Maps
         </Leaf>
       </>
     ),
@@ -436,6 +440,15 @@ export default function LegacyHome({ archiveId }: { archiveId: number }) {
               <Page title="Tables" items={[]} onRun={run} keep={`${archiveId} tables`}>
                 <FilesNotes archiveId={archiveId} client={client} onShow={() => show("client")} />
                 <ClientTables archiveId={archiveId} />
+              </Page>
+            </div>
+          )}
+          {root === "client" && beside === "maps" && (
+            <div className="absolute inset-0">
+              <Page title="Maps" items={[]} onRun={run} keep={`${archiveId} maps`}>
+                <Suspense fallback={null}>
+                  <LegacyMaps archiveId={archiveId} />
+                </Suspense>
               </Page>
             </div>
           )}

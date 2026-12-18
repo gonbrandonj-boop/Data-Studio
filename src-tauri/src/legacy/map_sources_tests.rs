@@ -2,7 +2,7 @@
 //! from the client's own `.svmap`; the client's `world\<n>.wld` is found either way.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use super::map_sources::sources;
+use super::map_sources::{list, sources};
 use super::route::tests::{client_of, entry, state};
 use super::server_tests::old_server;
 use super::setup::choose_server;
@@ -74,4 +74,87 @@ fn a_linked_server_without_the_map_leaves_the_clients() {
         found.client_svmap,
         Some(entry(&state, id, r"world\1.SVMAP"))
     );
+}
+
+/// `text` as the client's `sysmsg-uni.txt` has it: UTF-16LE after its mark.
+fn sysmsg(text: &str) -> Vec<u8> {
+    let mut out = vec![0xFF, 0xFE];
+    out.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+    out
+}
+
+/// A client with maps 0 and 1 of its own, the ground of maps 0 and 5 (5 has no `.svmap`), an earlier copy's name that
+/// is not map 1's ("01.wld"), and the names of maps 0 and 5 in its messages.
+fn listed() -> (crate::state::AppState, u64, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let world = vec![
+        ("0.svmap", map(8)),
+        ("1.SVMAP", map(8)),
+        ("0.wld", b"WLD".to_vec()),
+        ("5.WLD", b"WLD".to_vec()),
+        ("01.wld", b"WLD".to_vec()),
+    ];
+    // Map 0 is named by message 0x13cc (5068), map 5 by 0x13d0 (5072).
+    let messages = sysmsg("5068\t\"Erina\"\r\n5072 Reikeuseu\r\n");
+    let folders = [
+        ("data", vec![("sysmsg-uni.txt", messages)]),
+        ("world", world),
+    ];
+    let sah = client_of(&dir.path().join("C"), &folders);
+    let state = state(&dir.path().join("profile"));
+    let id = open(&state, &sah).unwrap().id;
+    (state, id, dir)
+}
+
+#[test]
+fn without_a_server_the_list_is_the_clients_maps_with_their_names() {
+    let (state, id, _dir) = listed();
+    let rows = list(&state, id).unwrap();
+    let numbers: Vec<u32> = rows.iter().map(|r| r.number).collect();
+    assert_eq!(numbers, [0, 1, 5]);
+    assert_eq!(rows[0].name.as_deref(), Some("Erina"));
+    assert_eq!(rows[1].name, None, "message 0x13cd is not in the file");
+    assert_eq!(rows[2].name.as_deref(), Some("Reikeuseu"));
+    // Each row's files are the ones its map opens from.
+    for row in &rows {
+        assert_eq!(row.sources, sources(&state, id, row.number).unwrap());
+    }
+    let five = &rows[2].sources;
+    assert_eq!((five.server.as_ref(), five.client_svmap), (None, None));
+    assert_eq!(five.wld, Some(entry(&state, id, r"world\5.WLD")));
+}
+
+#[test]
+fn a_linked_server_adds_its_maps_and_comes_first() {
+    let (state, id, dir) = listed();
+    let data = old_server(&dir.path().join("Server")); // holds Map\0.svmap
+    std::fs::write(data.join("Map").join("9.svmap"), map(8)).unwrap();
+    choose_server(&state, id, &data).unwrap();
+    let rows = list(&state, id).unwrap();
+    let numbers: Vec<u32> = rows.iter().map(|r| r.number).collect();
+    assert_eq!(numbers, [0, 1, 5, 9]);
+    for row in &rows {
+        assert_eq!(row.sources, sources(&state, id, row.number).unwrap());
+    }
+    assert!(rows[0].sources.server.is_some(), "the server's map 0");
+    assert_eq!(rows[1].sources.server, None, "the server has no map 1");
+    let nine = &rows[3].sources;
+    assert!(
+        nine.server
+            .as_deref()
+            .is_some_and(|s| s.ends_with("9.svmap"))
+    );
+    assert_eq!((nine.client_svmap, nine.wld), (None, None));
+}
+
+#[test]
+fn a_client_without_maps_lists_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let sah = client_of(
+        &dir.path().join("C"),
+        &[("world", vec![("a.txt", b"x".to_vec())])],
+    );
+    let state = state(&dir.path().join("profile"));
+    let id = open(&state, &sah).unwrap().id;
+    assert!(list(&state, id).unwrap().is_empty());
 }

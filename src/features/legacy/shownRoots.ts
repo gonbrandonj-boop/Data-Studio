@@ -6,8 +6,8 @@ import type { Root } from "./setup";
 
 export const useShownRoots = create<Record<number, Root>>(() => ({}));
 
-/** In place of the Client root's tree (null): Client folder or Tables. */
-export type Beside = "folder" | "tables" | null;
+/** In place of the Client root's tree (null): Client folder, Tables or Maps. */
+export type Beside = "folder" | "tables" | "maps" | null;
 /** What each client's tab shows there, kept the same way: a table opened from Tables and its tab left come back to it. */
 export const shownBeside = new Map<number, Beside>();
 /** A client opens on its tables; one with a save to look at (a cut-off one) on its files, which say so. */
