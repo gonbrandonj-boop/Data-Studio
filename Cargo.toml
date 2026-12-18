@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/studio-base", "crates/studio-crypt", "crates/studio-sah", "crates/studio-media", "crates/studio-document", "crates/studio-worldfiles", "crates/studio-patch", "crates/studio-tables", "crates/studio-art", "crates/studio-jail", "crates/studio-drag", "crates/studio-script", "crates/studio-formats", "crates/studio-view", "src-tauri"]
+members = ["crates/studio-base", "crates/studio-crypt", "crates/studio-sah", "crates/studio-media", "crates/studio-document", "crates/studio-worldfiles", "crates/studio-patch", "crates/studio-tables", "crates/studio-art", "crates/studio-jail", "crates/studio-drag", "crates/studio-script", "crates/studio-formats", "crates/studio-view", "crates/studio-worldview", "src-tauri"]
 
 [workspace.package]
 edition = "2024"
