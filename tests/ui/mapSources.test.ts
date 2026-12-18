@@ -60,6 +60,12 @@ test("the server map's page draws the client's places, and keeps their moves in 
   assert.match(read("src/features/table/useSave.ts"), /const half = !!useApp\.getState\(\)\.pending\[clientKey\(tableId\)\]/);
   assert.match(read("src/features/saveAll/documents.ts"), /pending\[clientKey\(/);
   assert.match(read("src/stores/app.ts"), /const halves = heldHalves\(ids, get\(\)\.pending\);/);
+  // Save all saves a tab behind another: its .wld is named in the store, not by the mounted tab.
+  const half = read("src/features/servermap/clientHalf.ts");
+  assert.match(half, /half = useApp\.getState\(\)\.halves\[tableId\]/);
+  assert.doesNotMatch(half, /return \(\) =>/, "unmounting the tab does not forget its .wld");
+  // A reload of the page asks as closing does.
+  assert.match(read("src/App.tsx"), /window\.addEventListener\("beforeunload", reload\)/);
   // A map's .wld opens on its map's tab when the map has a server map.
   assert.match(read("src/features/legacy/openFile.ts"), /sources\?\.wld === row\.index && \(await openMapEditor\(archiveId, number\)\)/);
 });

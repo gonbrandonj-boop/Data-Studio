@@ -41,7 +41,12 @@ test("the .wld page's 3D view draws an old client's textures, models and NPCs, T
   assert.match(read("src/features/legacy/LegacyMap3D.tsx"), /client=\{\{ archiveId, entry \}\}/);
   const draw = read("src/features/world/clientDraw.ts");
   assert.match(draw, /mapsApi\.groundTextures\(client\.archiveId, client\.entry\)/);
-  assert.match(draw, /await placeModels\(client\.archiveId, doc, groupOf, own, miss, stop\.signal,/);
-  assert.match(draw, /crowd\.load\(client\.archiveId, \[\], npcs, own, stop\.signal, draw\)/);
+  assert.match(draw, /placeModels\(client\.archiveId, latest\.current, groupOf, own, miss, stop\.signal,/);
+  assert.match(draw, /\.load\(client\.archiveId, \[\], npcs, own, stop\.signal, draw\)/);
+  // The NPCs are drawn again when their rows change, the placed models not.
+  assert.match(draw, /\[client\?\.archiveId, client\?\.entry, extra, handle, again, npcRows\]\);/);
+  assert.match(draw, /\[client\?\.archiveId, client\?\.entry, placed, groupOf, handle, again\]\);/);
+  // What a reading hands over after the drawing was freed is freed at once.
+  assert.match(read("src/features/servermap/clientScene.ts"), /own: \(x\) => \(freed \? x\.dispose\(\) : made\.add\(x\), x\)/);
   for (const command of ["legacy_map_ground_textures", "legacy_map_files", "legacy_map_creatures"]) assert.match(read("src-tauri/src/lib.rs"), new RegExp(`commands::legacy_map_draw::${command},`));
 });

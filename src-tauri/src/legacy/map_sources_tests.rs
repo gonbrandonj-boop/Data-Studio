@@ -2,7 +2,7 @@
 //! from the client's own `.svmap`; the client's `world\<n>.wld` is found either way.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use super::map_sources::{list, sources};
+use super::map_sources::{list, sources, staged_bytes};
 use super::route::tests::{client_of, entry, state};
 use super::server_tests::old_server;
 use super::setup::choose_server;
@@ -157,4 +157,18 @@ fn a_client_without_maps_lists_none() {
     let state = state(&dir.path().join("profile"));
     let id = open(&state, &sah).unwrap().id;
     assert!(list(&state, id).unwrap().is_empty());
+}
+
+#[test]
+fn a_staged_message_table_over_64_mib_is_not_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let small = dir.path().join("small.txt");
+    std::fs::write(&small, sysmsg("5068 Erina")).unwrap();
+    assert!(staged_bytes(&small).is_some());
+    let large = dir.path().join("large.txt");
+    std::fs::File::create(&large)
+        .unwrap()
+        .set_len((64 << 20) + 1)
+        .unwrap();
+    assert_eq!(staged_bytes(&large), None);
 }

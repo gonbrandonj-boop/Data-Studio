@@ -132,6 +132,8 @@ interface AppStore {
   pending: Record<string, string>;
   /** The unsaved form of an editor, by tab key: it outlives its tab's time behind another. */
   drafts: Record<string, unknown>;
+  /** The .wld each server map tab's client half edits, by table: Save reads it with the tab unmounted. */
+  halves: Record<number, { archiveId: number; entry: number; title: string }>;
   confirm: Confirm | null;
   /** Find (Ctrl+K) is open, or busy opening what was chosen in it. */
   finding: "open" | "busy" | null;
@@ -275,6 +277,7 @@ export const useApp = create<AppStore>((set, get) => ({
   assetDocs: {},
   pending: {},
   drafts: {},
+  halves: {},
   confirm: null,
   finding: null,
 
@@ -391,6 +394,8 @@ export const useApp = create<AppStore>((set, get) => ({
         delete pending[k];
         delete drafts[k];
       }
+      const files = { ...get().halves };
+      for (const id of ids) delete files[id];
       for (const t of assetTabs) {
         const id = docs[t.key];
         // A closing archive drops its documents in the backend itself.
@@ -399,7 +404,7 @@ export const useApp = create<AppStore>((set, get) => ({
         delete pending[t.key];
         delete drafts[t.key];
       }
-      set({ assetDocs: docs, pending, drafts });
+      set({ assetDocs: docs, pending, drafts, halves: files });
       const rest = { ...get().tables };
       for (const t of affected) {
         delete rest[t.tableId];

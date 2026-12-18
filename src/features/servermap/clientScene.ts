@@ -14,6 +14,15 @@ export { missingText } from "./clientModels";
 
 /** Frees what it is given with the map. */
 export type Own = <T extends { dispose: () => void }>(x: T) => T;
+/** Frees all it was given. Once freed, what a late reading hands it is freed at once. */
+export function owner(): { own: Own; free: () => void } {
+  const made = new Set<{ dispose: () => void }>();
+  let freed = false;
+  return {
+    own: (x) => (freed ? x.dispose() : made.add(x), x),
+    free: () => ((freed = true), made.forEach((x) => x.dispose()), made.clear()),
+  };
+}
 /** Counts a file that is not there or, with `why`, does not open. */
 export type Miss = (file: string, why?: unknown) => void;
 

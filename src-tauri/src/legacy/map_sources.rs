@@ -14,6 +14,7 @@ use studio_formats::tables::labels::map_name_message;
 use super::client_map::{entry_named, world_file};
 use super::server;
 use crate::error::CommandResult;
+use crate::file_io::shown;
 use crate::server_maps::{is_map, number_of};
 use crate::state::AppState;
 
@@ -55,7 +56,8 @@ pub(crate) struct MapRow {
 }
 
 /// Every map of the client open as `archive_id` and of its linked server, by number: each number a client `.svmap`, a
-/// `world\<n>.wld` or the server's `Map\<n>.svmap` has. Each row's files are the ones [`sources`] gives.
+/// `world\<n>.wld` or the server's `Map\<n>.svmap` has. Each row's files are the ones [`sources`] gives; the server's
+/// map is read from the folder's listing only, not opened.
 pub(crate) fn list(state: &AppState, archive_id: u64) -> CommandResult<Vec<MapRow>> {
     let (svmaps, wlds, names) = {
         let archive = state.archive(archive_id)?;
@@ -73,7 +75,7 @@ pub(crate) fn list(state: &AppState, archive_id: u64) -> CommandResult<Vec<MapRo
         }
         let names = entry_named(pack, SYSMSG).and_then(|at| {
             let bytes = match state.staged_replacement(archive_id, at) {
-                Some(copy) => std::fs::read(copy).ok()?,
+                Some(copy) => staged_bytes(&copy)?,
                 None => pack.read_entry(at).ok()?,
             };
             Some(messages(&bytes))
@@ -92,9 +94,10 @@ pub(crate) fn list(state: &AppState, archive_id: u64) -> CommandResult<Vec<MapRo
     Ok(numbers
         .into_iter()
         .map(|number| {
+            // Present or not, from the folder's listing: opening the map goes through the server's guard (`sources`).
             let server = best(server_named.iter().cloned(), number)
                 .and_then(|at| server.get(at))
-                .and_then(|file| server::table(state, archive_id, &file.to_string_lossy()).ok());
+                .map(|file| shown(file));
             MapRow {
                 number,
                 name: map_name_message(number.into()).and_then(|m| names.get(&m).cloned()),
@@ -106,6 +109,11 @@ pub(crate) fn list(state: &AppState, archive_id: u64) -> CommandResult<Vec<MapRo
             }
         })
         .collect())
+}
+
+/// A staged copy's bytes, at most [`crate::file_io::read`]'s 64 MiB; `None` when larger or unread.
+pub(super) fn staged_bytes(copy: &Path) -> Option<Vec<u8>> {
+    crate::file_io::read(copy).ok()
 }
 
 /// The client's message table, which holds the names of its maps ([`map_name_message`]).

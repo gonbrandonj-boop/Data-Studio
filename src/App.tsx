@@ -132,7 +132,7 @@ export function App() {
     // Closing the window with unsaved work asks first.
     const win = getCurrentWindow();
     const closing = closeWaits();
-    let unsaved = false;
+    let unsaved = false, quitting = false;
     const close = win.onCloseRequested((e) => {
       const anyway = unsaved; // a yes to "Quit anyway?": the questions after it are still asked
       unsaved = false;
@@ -165,12 +165,21 @@ export function App() {
       );
       if (!lost) return;
       e.preventDefault();
-      askConfirm({ title: "Quit and discard your work?", text: lost, yes: "Discard and quit", onYes: () => void win.destroy() });
+      askConfirm({ title: "Quit and discard your work?", text: lost, yes: "Discard and quit", onYes: () => ((quitting = true), void win.destroy()) });
     });
+    // A reload of the page (F5, Ctrl+R) with unsaved work asks too: it would drop the client halves and the edits kept.
+    const reload = (e: BeforeUnloadEvent) => {
+      const { tables, pending, toasts } = useApp.getState();
+      if (quitting || !(runningWrites().length || losses(Object.values(tables).filter((t) => t.state.dirty).length, Object.keys(pending).length + typedToasts(toasts)))) return;
+      e.preventDefault();
+      e.returnValue = ""; // the older way some webviews still ask for
+    };
+    window.addEventListener("beforeunload", reload);
     return () => {
       for (const s of subs) void s.then((un) => un());
       cancelLogFlush();
       void close.then((un) => un());
+      window.removeEventListener("beforeunload", reload);
     };
   }, [setProject, pushLogs, setLogs, jobProgress, jobFinished]);
 

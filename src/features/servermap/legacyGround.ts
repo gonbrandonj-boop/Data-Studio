@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { errorMessage, type MapTerrain } from "../../lib/api";
 import { mapsApi, type GroundTextures } from "../../lib/legacy/mapsApi";
 import { readMapValue, type WorldDoc } from "../world/mapModel";
-import { groundMaterial, groupsIn, placeModels, waterPlane } from "./clientScene";
+import { groundMaterial, groupsIn, owner, placeModels, waterPlane } from "./clientScene";
 import { patchGeometry, patchIndex } from "./ground";
 import { CELL, fieldNormals, heightAt, PATCH } from "./place";
 
@@ -62,8 +62,7 @@ export async function legacyGround(archiveId: number | null, number: number, siz
       }
   }
   stop.throwIfAborted();
-  const made = new Set<{ dispose: () => void }>(), field = ground, group = new THREE.Group(), quit = new AbortController();
-  const own = <T extends { dispose: () => void }>(x: T) => (made.add(x), x);
+  const { own, free } = owner(), field = ground, group = new THREE.Group(), quit = new AbortController();
   const groupOf = groupsIn(group);
   const map: ClientMap = {
     group,
@@ -80,8 +79,7 @@ export async function legacyGround(archiveId: number | null, number: number, siz
       quit.abort();
       group.removeFromParent();
       group.clear();
-      made.forEach((x) => x.dispose());
-      made.clear();
+      free();
     },
   };
   if (field) {

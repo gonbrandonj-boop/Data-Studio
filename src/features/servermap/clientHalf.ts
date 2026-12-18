@@ -9,22 +9,21 @@ import { inTurn, mapEditApi, markOf, NO_DRAFT, type MapDraft } from "../../lib/l
 import type { Say } from "../../lib/savers";
 import { useApp } from "../../stores/app";
 
-/** The .wld each map tab's client half edits, by table: set by the tab while it is open. */
-const halves = new Map<number, { archiveId: number; entry: number; title: string }>();
-
-/** Names the .wld of the map tab `tableId`; the answer forgets it again. */
-export function giveHalf(tableId: number, half: { archiveId: number; entry: number; title: string }): () => void {
-  halves.set(tableId, half);
-  return () => void (halves.get(tableId) === half && halves.delete(tableId));
+/** Names the .wld of the map tab `tableId` in the store, where Save finds it with the tab behind another. Closing the
+ *  table forgets it. */
+export function giveHalf(tableId: number, half: { archiveId: number; entry: number; title: string }): void {
+  const had = useApp.getState().halves[tableId];
+  if (had?.archiveId === half.archiveId && had.entry === half.entry && had.title === half.title) return;
+  useApp.setState((s) => ({ halves: { ...s.halves, [tableId]: half } }));
 }
 
 export const halfDraft = (tableId: number): MapDraft => (useApp.getState().drafts[clientKey(tableId)] as MapDraft | undefined) ?? NO_DRAFT;
 
 /** Stages the client half's edits of the map tab `tableId` in its client's change list. True: staged, or none kept. */
 export async function saveClientHalf(tableId: number, say: Say): Promise<boolean> {
-  const key = clientKey(tableId), half = halves.get(tableId);
+  const key = clientKey(tableId), half = useApp.getState().halves[tableId];
   if (!halfDraft(tableId).ops.length) return true;
-  if (!half) return say("warn", "The client's map edits of this tab cannot be saved now: show its 3D view, then save again."), false;
+  if (!half) return say("warn", "The client's map edits of this tab cannot be saved now: its client's world file is not known. Show the tab, then save again."), false;
   try {
     const saved = await inTurn(key, async () => {
       const d = halfDraft(tableId);

@@ -59,7 +59,7 @@ export default function MapTab({ tableId }: { tableId: number }) {
     if (archiveId !== null && number !== null) mapsApi.world(archiveId, number).then((at) => live && setWld(at), () => undefined);
     return () => void (live = false);
   }, [archiveId, number, opened]);
-  useEffect(() => (archiveId !== null && wld !== null ? giveHalf(tableId, { archiveId, entry: wld, title: `world\\${number}.wld` }) : undefined), [tableId, archiveId, wld, number]);
+  useEffect(() => void (archiveId !== null && wld !== null && giveHalf(tableId, { archiveId, entry: wld, title: `world\\${number}.wld` })), [tableId, archiveId, wld, number]);
   const modes: Mode[] = wld !== null ? ["3D", "Table", "Client map"] : ["3D", "Table"];
   const wanted = picked ?? (drawn ? first : "Table");
   const mode = modes.includes(wanted) ? wanted : "Table";
