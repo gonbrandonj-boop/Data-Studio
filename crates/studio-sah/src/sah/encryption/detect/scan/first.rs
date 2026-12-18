@@ -53,6 +53,10 @@ impl Scan<'_, '_, '_, '_> {
                 true => &plan.steps,
                 false => &plan.steps[..1],
             };
+            // A step that makes an IV made already (adding and xoring 1 often agree) finds the same starts: the hits
+            // of the first are copied, in their order, with this step. (IV, its hits' range in `out`.)
+            let mut made: Vec<(Vec<u8>, std::ops::Range<usize>)> = Vec::new();
+            let mut open: Option<(Vec<u8>, usize)> = None;
             for &step in steps {
                 let iv = match step {
                     Some(s) if nl >= 8 && src != IvSrc::None => match s.apply(&base) {
@@ -62,6 +66,16 @@ impl Scan<'_, '_, '_, '_> {
                     Some(_) => continue,
                     None => base.clone(),
                 };
+                if let Some((v, from)) = open.take() {
+                    made.push((v, from..self.out.len()));
+                }
+                if let Some((_, r)) = made.iter().find(|(v, _)| *v == iv) {
+                    let at = self.out.len();
+                    self.out.extend_from_within(r.clone());
+                    self.out[at..].iter_mut().for_each(|h| h.step = step);
+                    continue;
+                }
+                open = Some((iv.clone(), self.out.len()));
                 // A keystream mode's first block does not depend on the data: made once.
                 let ks: Option<[u8; probe::QUICK]> = match mode.decrypts() || mode == ModeId::Cfb8 {
                     true => None,
@@ -243,6 +257,7 @@ impl Scan<'_, '_, '_, '_> {
         }
         let acc = &plan.acc;
         let steps: &[Option<Stepped>] = if plan.deep { &plan.steps } else { &[None] };
+        let mut memo = Vec::new();
         for &step in steps {
             // The hot paths, unstepped: a block cipher of 16 bytes, the first plain block a xor of cached blocks.
             let short: Vec<Block16>;
@@ -305,13 +320,30 @@ impl Scan<'_, '_, '_, '_> {
                 }
                 continue;
             }
+            // The first block alone, without allocating, where the mode has a shortcut; CFB-8's first byte first.
+            let first = |s: &Self, k: usize, d: usize, iv: &[u8], data: &[u8]| -> Option<Start> {
+                let dec = decs.get(k).and_then(|d| d.as_deref()).and_then(c16);
+                let quick: Option<[u8; 16]> = match (fast, c16(data)) {
+                    _ if mode == ModeId::Cfb8 => Some(modes::cfb8_head(b, iv, data, acc, None)?),
+                    (Some(fa), Some(c)) => modes::first_block(mode, b, fa, iv, &c, dec.as_ref()),
+                    _ => None,
+                };
+                let plain = quick.or_else(|| {
+                    modes::prefix(mode, b, iv, None, data, probe::QUICK)?
+                        .try_into()
+                        .ok()
+                })?;
+                s.test128(u128::from_le_bytes(plain), acc, |n| more(iv, d, n))
+            };
+            // A step that makes the IV an earlier step made at this start (adding and xoring 1 often agree) has its
+            // answer. (IV, answer) per start, for each step done.
+            let mut mine: Vec<Option<(Vec<u8>, Option<Start>)>> = vec![None; starts.len()];
             for (k, &d) in starts.iter().enumerate() {
                 let (Some(iv), Some(data)) =
                     (d.checked_sub(nl).and_then(|a| f.get(a..d)), f.get(d..))
                 else {
                     continue;
                 };
-                let dec = decs.get(k).and_then(|d| d.as_deref()).and_then(c16);
                 let iv = match step {
                     Some(s) => match s.apply(iv) {
                         Some(v) => v,
@@ -319,24 +351,19 @@ impl Scan<'_, '_, '_, '_> {
                     },
                     None => iv.to_vec(),
                 };
-                // The first block alone, without allocating, where the mode has a shortcut; CFB-8's first byte first.
-                let quick: Option<[u8; 16]> = match (fast, c16(data)) {
-                    _ if mode == ModeId::Cfb8 => match modes::cfb8_head(b, &iv, data, acc, None) {
-                        Some(p) => Some(p),
-                        None => continue,
-                    },
-                    (Some(fa), Some(c)) => modes::first_block(mode, b, fa, &iv, &c, dec.as_ref()),
-                    _ => None,
+                let known = memo
+                    .iter()
+                    .find_map(|m: &Vec<Option<(Vec<u8>, Option<Start>)>>| {
+                        m.get(k)?
+                            .as_ref()
+                            .filter(|(v, _)| *v == iv)
+                            .map(|(_, r)| *r)
+                    });
+                let r = match known {
+                    Some(r) => r,
+                    None => first(self, k, d, &iv, data),
                 };
-                let Some(plain) = quick.or_else(|| {
-                    modes::prefix(mode, b, &iv, None, data, probe::QUICK)?
-                        .try_into()
-                        .ok()
-                }) else {
-                    continue;
-                };
-                if let Some(st) = self.test128(u128::from_le_bytes(plain), acc, |n| more(&iv, d, n))
-                {
+                if let Some(st) = r {
                     self.push(
                         Found {
                             mode,
@@ -349,6 +376,12 @@ impl Scan<'_, '_, '_, '_> {
                         st,
                     );
                 }
+                if step.is_some() {
+                    mine[k] = Some((iv, r));
+                }
+            }
+            if step.is_some() {
+                memo.push(mine);
             }
         }
     }
