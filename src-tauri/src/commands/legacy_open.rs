@@ -34,7 +34,7 @@ pub async fn legacy_open(app: AppHandle, path: PathBuf) -> CommandResult<Archive
 
 /// The names (and index versions) of the clients opened before, from their own data.sah, for naming a data.spk's
 /// files. One that no longer reads is passed over.
-fn known_names(profile: &Path) -> Vec<(Vec<u8>, u32)> {
+pub(crate) fn known_names(profile: &Path) -> Vec<(Vec<u8>, u32)> {
     let keys = crate::commands::prefs::sah_keys();
     places::recent(profile)
         .into_iter()

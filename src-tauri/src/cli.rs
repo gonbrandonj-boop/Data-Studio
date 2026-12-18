@@ -10,7 +10,8 @@ use crate::commands::legacy_open::{KEY_FILE_REFUSED, is_key_file};
 pub const EXIT_USAGE: i32 = 2;
 
 const EXE: &str = "data-studio";
-const USAGE: &str = "data-studio.exe [<data.sah> | <file.patch>]";
+const USAGE: &str =
+    "data-studio.exe [<data.sah> | <file.patch>] | --map-commands | --map-read <client> <map>";
 
 /// Runs what `args` (the exe's name first) ask for and gives its exit code; `None` starts the window.
 ///
@@ -63,6 +64,15 @@ fn start_isolation() {
 
 /// A file to open, or a refusal.
 fn command(args: Vec<OsString>) -> Option<i32> {
+    // A session outside the studio reads the map commands and a map's rows (map_cli.rs).
+    match map_cli::run(&args) {
+        Some(Ok(text)) => return Some(print_out(&text)),
+        Some(Err(words)) => {
+            let _ = writeln!(std::io::stderr(), "{EXE}: {words}");
+            return Some(EXIT_USAGE);
+        }
+        None => {}
+    }
     match launch_file(&args) {
         Some(Ok(_)) => return None,
         Some(Err(words)) => {
@@ -75,6 +85,12 @@ fn command(args: Vec<OsString>) -> Option<i32> {
         let _ = writeln!(std::io::stderr(), "{EXE}: no such start\nusage: {USAGE}");
         EXIT_USAGE
     })
+}
+
+/// `text` on stdout: 0, or 1 when it cannot be written (a closed pipe).
+fn print_out(text: &str) -> i32 {
+    let mut out = std::io::stdout().lock();
+    i32::from(writeln!(out, "{text}").and_then(|()| out.flush()).is_err())
 }
 
 /// A start with one argument that is no flag, as a double click on a `.sah` or `.patch` starts
@@ -109,6 +125,8 @@ fn launchable(text: &str) -> Result<PathBuf, String> {
         Err(e) => Err(format!("{text} cannot be read: {e}")),
     }
 }
+
+mod map_cli;
 
 #[cfg(test)]
 mod launch_tests;

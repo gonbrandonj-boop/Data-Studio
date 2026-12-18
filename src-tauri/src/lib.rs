@@ -366,6 +366,8 @@ pub fn run() {
             commands::world_stamps::world_linked_put,
             commands::world_stamps::world_linked_remove,
             commands::world_stamps::world_model_import,
+            commands::world_proposals::world_proposals,
+            commands::world_proposals::world_proposal_done,
             table_files::table_save_copy,
             table_format::table_format_targets,
             table_format::table_change_format,

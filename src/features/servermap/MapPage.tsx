@@ -54,6 +54,7 @@ const HearTheMap = lazy(() => import("./atmosphere/HearTheMap"));
 const TerrainPanel = lazy(() => import("./terrain/TerrainPanel"));
 const PlacePanel = lazy(() => import("./library/PlacePanel"));
 const StampsPanel = lazy(() => import("./stamps/StampsPanel"));
+const ProposalsPanel = lazy(() => import("./commands/ProposalsPanel"));
 
 /** The named areas lie over everything else, so they are off at first. */
 const FIRST: Kind[] = ["monster_areas", "npcs", "portals", "respawn_areas", "ladders"];
@@ -453,6 +454,14 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
           {number !== null && (
             <Suspense fallback={null}>
               <ProofTools map={worldMap} view={view} floor={map} handle={handle} values={rows.values} doc={cp.doc ?? null} />
+            </Suspense>
+          )}
+          {number !== null && map && !refused && (
+            <Suspense fallback={null}>
+              <ProposalsPanel
+                map={worldMap} view={view} ground={map} doc={cp.doc ?? null} file={cp.file ?? null} read={cp.read?.file.sha256 ?? ""} draft={cp.draft ?? null} walls={walls} fresh={fresh} handle={handle}
+                tools={t} say={(words) => toast("warn", words)} announce={announce}
+              />
             </Suspense>
           )}
           {cp.read && cp.file && archiveId !== null && number !== null && (

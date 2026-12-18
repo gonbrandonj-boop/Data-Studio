@@ -1,0 +1,168 @@
+{
+  "version": 1,
+  "words": "The map tab's actions as named commands. A proposal is a JSON file { \"title\", \"plan\", \"commands\": [{ \"name\", \"args\" }] } put in the map's proposals folder (data-studio.exe --map-read names it) or opened by hand; the studio draws each command's result as a pending change and applies none until it is approved. Rows are numbered from 0, as --map-read lists them; x and z are the game's units on the map.",
+  "limits": { "bytes": 262144, "title": 120, "plan": 4000, "commands": 200, "files": 32 },
+  "types": {
+    "number": "a number between min and max (whole when whole is true)",
+    "text": "a string of at most max characters",
+    "bool": "true or false",
+    "choice": "one of the values",
+    "things": "a list of at most max { \"half\": \"server\" | \"client\", \"list\": a server list or client layer, \"row\": a row number }",
+    "points": "a list of min to max [x, z] pairs",
+    "box": "{ \"x0\", \"z0\", \"x1\", \"z1\" } on the map"
+  },
+  "commands": [
+    {
+      "name": "move",
+      "words": "Moves rows of either half by whole steps, as Move (W) does with many chosen; the other half of a portal, NPC or ladder is a thing of its own to list.",
+      "args": [
+        { "name": "things", "type": "things", "max": 200, "words": "What moves" },
+        { "name": "dx", "type": "number", "min": -8192, "max": 8192, "whole": true, "words": "Steps east" },
+        { "name": "dz", "type": "number", "min": -8192, "max": 8192, "whole": true, "words": "Steps along z" }
+      ]
+    },
+    {
+      "name": "turn",
+      "words": "Turns one NPC of the server, or one placement, effect or NPC of the client, as Turn (E) does.",
+      "args": [
+        { "name": "things", "type": "things", "max": 1, "words": "What turns" },
+        { "name": "degrees", "type": "number", "min": -360, "max": 360, "words": "Degrees, clockwise seen from above" }
+      ]
+    },
+    {
+      "name": "resize",
+      "words": "Gives a server area (monster, respawn or named) or a client box (portal, sound zone, music zone, named box) new corners, as Size (R) does.",
+      "args": [
+        { "name": "things", "type": "things", "max": 1, "words": "The area or box" },
+        { "name": "box", "type": "box", "min": 0, "max": 8192, "words": "Its new corners" }
+      ]
+    },
+    {
+      "name": "add_area",
+      "words": "Adds a monster or respawn area over a box on the ground, a copy of row like (its monsters or faction), as the area tools draw one.",
+      "args": [
+        { "name": "list", "type": "choice", "values": ["monster_areas", "respawn_areas"], "words": "Which list" },
+        { "name": "box", "type": "box", "min": 0, "max": 8192, "words": "Where" },
+        { "name": "like", "type": "number", "min": 0, "max": 100000, "whole": true, "optional": true, "words": "The row it copies; a respawn area needs one" }
+      ]
+    },
+    {
+      "name": "add_place",
+      "words": "Adds a placement of the client's map: a model of one of its lists, standing on the ground, as the Place panel does.",
+      "args": [
+        { "name": "list", "type": "choice", "values": ["place0", "place1", "place2", "place3", "place4", "place5", "place6"], "words": "The placement list" },
+        { "name": "model", "type": "text", "max": 128, "words": "The model's file, one the list already places (the Place panel adds new ones)" },
+        { "name": "x", "type": "number", "min": 0, "max": 8192, "words": "Where, east" },
+        { "name": "z", "type": "number", "min": 0, "max": 8192, "words": "Where, along z" }
+      ]
+    },
+    {
+      "name": "remove",
+      "words": "Deletes rows of both halves, as Delete does: placements from anywhere; portals, NPCs and ladders only the last ones.",
+      "args": [{ "name": "things", "type": "things", "max": 200, "words": "What goes" }]
+    },
+    {
+      "name": "paste",
+      "words": "Adds copies of rows of both halves, moved by whole steps, after the last of their lists, as Copy and Paste do.",
+      "args": [
+        { "name": "things", "type": "things", "max": 200, "words": "What is copied" },
+        { "name": "dx", "type": "number", "min": -8192, "max": 8192, "whole": true, "words": "Steps east" },
+        { "name": "dz", "type": "number", "min": -8192, "max": 8192, "whole": true, "words": "Steps along z" }
+      ]
+    },
+    {
+      "name": "set",
+      "words": "Sets one value of a row. Server: field is the table's path, parts split by dots (\"points.0.angle\"). Client: field is the column of the client page.",
+      "args": [
+        { "name": "half", "type": "choice", "values": ["server", "client"], "words": "Which half" },
+        { "name": "list", "type": "text", "max": 40, "words": "The server list or client list" },
+        { "name": "row", "type": "number", "min": 0, "max": 100000, "whole": true, "words": "The row" },
+        { "name": "field", "type": "text", "max": 80, "words": "The value's path or column" },
+        { "name": "value", "type": "text", "max": 256, "words": "The new value, as typed in the grid" }
+      ]
+    },
+    {
+      "name": "terrain_stroke",
+      "words": "One brush stroke of the ground along the points, as the terrain brush does: one undo step.",
+      "args": [
+        { "name": "tool", "type": "choice", "values": ["raise", "lower", "smooth", "flatten"], "words": "The brush" },
+        { "name": "points", "type": "points", "min": 1, "max": 500, "words": "Where the brush goes" },
+        { "name": "size", "type": "number", "min": 2, "max": 128, "words": "The brush's radius" },
+        { "name": "strength", "type": "number", "min": 0.05, "max": 1, "words": "How strong" },
+        { "name": "follow", "type": "bool", "optional": true, "words": "Placements follow the ground (true when left out)" }
+      ]
+    },
+    {
+      "name": "paint_slot",
+      "words": "Paints a ground texture slot along the points, as the paint brush does.",
+      "args": [
+        { "name": "points", "type": "points", "min": 1, "max": 500, "words": "Where the brush goes" },
+        { "name": "size", "type": "number", "min": 2, "max": 128, "words": "The brush's radius" },
+        { "name": "slot", "type": "number", "min": 0, "max": 254, "whole": true, "words": "The texture slot" }
+      ]
+    },
+    {
+      "name": "road_line",
+      "words": "Lays a road or river along the points; a line of the same name is laid again.",
+      "args": [
+        { "name": "line", "type": "text", "max": 64, "words": "Its name" },
+        { "name": "points", "type": "points", "min": 2, "max": 256, "words": "Where it runs" },
+        { "name": "width", "type": "number", "min": 1, "max": 512, "words": "How wide" },
+        { "name": "depth", "type": "number", "min": -200, "max": 200, "words": "How far below the ground" },
+        { "name": "slot", "type": "number", "min": 0, "max": 254, "whole": true, "optional": true, "words": "The slot it is painted with; none when left out" },
+        { "name": "follow", "type": "bool", "optional": true, "words": "Placements follow the ground (true when left out)" }
+      ]
+    },
+    {
+      "name": "scatter",
+      "words": "Fills a box of the ground with places of one model by a rule, as the Scatter tool does.",
+      "args": [
+        { "name": "rule", "type": "text", "max": 64, "words": "The rule's name; one of the same name is run again" },
+        { "name": "list", "type": "choice", "values": ["place0", "place1", "place2", "place3", "place4", "place5", "place6"], "words": "The placement list" },
+        { "name": "model", "type": "text", "max": 128, "words": "The model's file" },
+        { "name": "box", "type": "box", "min": 0, "max": 8192, "words": "The area" },
+        { "name": "density", "type": "number", "min": 0.25, "max": 40, "words": "Places per 100 by 100 units" },
+        { "name": "spacing", "type": "number", "min": 0, "max": 40, "words": "The least distance between two" },
+        { "name": "seed", "type": "number", "min": 0, "max": 2147483647, "whole": true, "words": "The rule's seed" }
+      ]
+    },
+    {
+      "name": "wall_paint",
+      "words": "Paints the server's walls (or opens them) along the points, as the walls brush does: one undo step of the table.",
+      "args": [
+        { "name": "points", "type": "points", "min": 1, "max": 500, "words": "Where the brush goes" },
+        { "name": "radius", "type": "number", "min": 0, "max": 32, "whole": true, "words": "The brush's radius in cells" },
+        { "name": "wall", "type": "bool", "words": "true walls, false opens" }
+      ]
+    },
+    {
+      "name": "atmosphere_set",
+      "words": "Sets a value of the map's atmosphere and sound: fog start or end (row 0), a music zone's or sound zone's corner or file, a sound's file or radius.",
+      "args": [
+        { "name": "list", "type": "choice", "values": ["fog", "music", "soundZones", "sounds"], "words": "Which rows" },
+        { "name": "row", "type": "number", "min": 0, "max": 100000, "whole": true, "words": "The row" },
+        { "name": "column", "type": "choice", "values": ["start", "end", "file", "radius", "angle", "minX", "minY", "minZ", "maxX", "maxY", "maxZ"], "words": "The value" },
+        { "name": "value", "type": "number", "min": -1000000, "max": 4294967295, "words": "The new value" }
+      ]
+    },
+    {
+      "name": "stamp_drop",
+      "words": "Puts a stamp of the client down with its middle at x, z, turned by quarter turns, as the Stamps panel does (not linked).",
+      "args": [
+        { "name": "stamp", "type": "text", "max": 120, "words": "The stamp's name" },
+        { "name": "x", "type": "number", "min": 0, "max": 8192, "words": "Where, east" },
+        { "name": "z", "type": "number", "min": 0, "max": 8192, "words": "Where, along z" },
+        { "name": "turn", "type": "number", "min": 0, "max": 3, "whole": true, "optional": true, "words": "Quarter turns clockwise" }
+      ]
+    },
+    {
+      "name": "note_add",
+      "words": "Pins a note to the map, kept in the studio's own folder.",
+      "args": [
+        { "name": "x", "type": "number", "min": 0, "max": 8192, "words": "Where, east" },
+        { "name": "z", "type": "number", "min": 0, "max": 8192, "words": "Where, along z" },
+        { "name": "text", "type": "text", "max": 500, "words": "The note" }
+      ]
+    }
+  ]
+}

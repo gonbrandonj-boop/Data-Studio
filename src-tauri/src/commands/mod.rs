@@ -44,5 +44,6 @@ pub mod texture_format;
 pub mod textures;
 pub mod working;
 pub mod world_proof;
+pub mod world_proposals;
 pub mod world_stamps;
 pub mod world_store;

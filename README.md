@@ -65,6 +65,24 @@ folder holding the clients `EP4`, `EP5`, `EP6` and `EP8` (each with its `data.sa
 The 3D view of a client's maps is drawn by the studio itself with Direct3D 11 (`crates/studio-worldview`), in a
 process of its own: the studio's exe started with `--world-view`. It reads old clients only. No other program is needed.
 
+## Proposed map changes (Claude, or any other tool)
+
+Every action of a map tab (move, turn, resize, add, remove and paste rows of both halves, set a value, terrain
+strokes, paint, roads, scatter, walls, atmosphere, stamps, notes) is a named command. A tool outside the studio, such as
+a Claude session, can propose changes; the studio holds no model and no API key. Two starts of the exe only read, and
+print JSON (redirect it to a file, as the exe has no console):
+
+```
+data-studio.exe --map-commands > commands.json
+data-studio.exe --map-read <client's data.sah, or -> <server map .svmap> > map.json
+```
+
+The first lists the commands with their arguments, ranges and words. The second prints both halves' rows as saved,
+numbered as the commands name them, and the map's `proposals` folder. A proposal is a JSON file in that folder (or one
+opened by hand in the Proposals panel): `{ "title", "plan", "commands": [{ "name", "args" }] }`. The panel shows the plan,
+draws each command's result on the map as a pending change, and applies nothing until it is approved: per command or all
+at once, each as one undo step. A command the studio would refuse shows why and cannot be approved.
+
 ## Contributing
 
 Bug reports and pull requests are welcome. Please keep changes small and include a test.
