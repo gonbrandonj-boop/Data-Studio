@@ -364,7 +364,12 @@ impl Scan<'_, '_, '_, '_> {
         if !s.needs_confirm() {
             return Some(s);
         }
-        more().is_some_and(|p| probe::confirm(&p, s)).then_some(s)
+        let t = self.plan.meter.and_then(|m| m.start());
+        let ok = more().is_some_and(|p| probe::confirm(&p, s));
+        if let Some(m) = self.plan.meter {
+            m.add(|| format!("confirm {s:?}"), t);
+        }
+        ok.then_some(s)
     }
 
     fn block(&mut self, spec: &BlockSpec) {

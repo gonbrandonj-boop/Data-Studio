@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
+use crate::tables::TableDocument;
 use crate::tables::looks::tests::{V, doc, names};
 use crate::tables::models::NO_OWN_MODEL;
 
@@ -117,8 +118,20 @@ fn each_item_type_picks_the_catalog_its_route_draws() {
     // A wing draws the monster of its Wing model; a ring draws nothing: no catalog, in words.
     assert!(pick(8).unwrap_err().contains("Wing model"));
     assert_eq!(pick(9).unwrap_err(), NO_OWN_MODEL);
-    // The newer client's weapon skin is drawn by its DBWeaponSkinData row, and a sigil has no model.
-    assert!(pick(10).unwrap_err().contains("DBWeaponSkinData"));
+    // The newer client's weapon skin picks from its weapon type's catalog, its model kept in its DBWeaponSkinData row;
+    // a sigil has no model.
+    let skin = pick(10).unwrap();
+    assert_eq!(
+        (skin.group.clone(), skin.records),
+        (Group::Skin(r"Item\14.ITM".into()), Records::Mapping)
+    );
+    assert!(
+        skin.note
+            .clone()
+            .unwrap()
+            .contains("DBWeaponSkinData (skin 1, type 14)")
+    );
+    assert_eq!(file(skin), r"Item\14.ITM");
     assert!(pick(11).unwrap_err().starts_with("A sigil has no model"));
     // A row past the list says so.
     assert!(pick(12).is_err());
@@ -331,4 +344,110 @@ fn each_catalog_names_its_records_by_number() {
             None
         ]
     );
+}
+
+/// A weapon skin's row: its skin number, its weapon type, and the columns of the factions that may use it; one without
+/// a skin number has nothing to pick, and its Model field is counted for no catalog.
+#[test]
+fn a_weapon_skin_picks_by_its_skin_row() {
+    let records = [
+        fixed(201, &[(114, 7), (115, 1)]),
+        fixed(219, &[(114, 2)]),
+        fixed(234, &[(114, 2)]),
+        fixed(205, &[]),
+    ];
+    let rows = vec![
+        item(201, 5, &records[0], 0, FIGHTER),
+        item(219, 5, &records[1], 4, FIGHTER),
+        item(234, 5, &records[2], 6, FIGHTER),
+        item(205, 5, &records[3], 0, FIGHTER),
+        item(1, 5, &records[0], 0, FIGHTER),
+    ];
+    let (schema, root) = doc(vec![("items", Tables(rows))]);
+    let of = |row, t| skin_of(&schema, &root, row, t).unwrap().unwrap();
+    assert_eq!(
+        of(0, 201),
+        SkinOf {
+            skin: 263,
+            weapon: 1,
+            columns: &["weapon"]
+        }
+    );
+    assert_eq!(
+        (of(1, 219).weapon, of(1, 219).columns),
+        (19, &["weapon1"][..])
+    );
+    assert_eq!(of(2, 234).columns, &["weapon", "weapon1"][..]);
+    assert_eq!(skin_of(&schema, &root, 4, 1).unwrap(), None);
+    let pick = |row| row_pick("ITEM", &schema, &root, &list("items"), row, false).unwrap();
+    assert!(pick(3).unwrap_err().contains("no skin number"));
+    // The skins' Model fields count for no weapon's catalog.
+    let count = |group| uses("ITEM", &schema, &root, &list("items"), false, &group);
+    assert_eq!(
+        count(Group::Held(r"Item\01.ITM".into())),
+        BTreeMap::from([(5, 1)])
+    );
+
+    let skins = |rows: &[(i32, i32)]| {
+        Tables(
+            rows.iter()
+                .map(|&(skin, ty)| vec![("skin", Int(skin)), ("type", Int(ty))])
+                .collect(),
+        )
+    };
+    let (schema, root) = doc(vec![("records", skins(&[(263, 2), (263, 1), (263, 1)]))]);
+    assert_eq!(skin_row(&schema, &root, 263, 1).unwrap(), Some(1));
+    assert_eq!(skin_row(&schema, &root, 263, 19).unwrap(), None);
+}
+
+/// A skin's model goes into its row's column as one undo step; a skin with no row gets one, the other faction's model 0.
+#[test]
+fn a_skin_model_is_written_to_its_row_or_a_new_one() {
+    use crate::sdata::ep8_file::Ep8Format;
+    use crate::tables::legacy_layout::{LAYOUT, store};
+    use crate::tables::text::CodePage;
+
+    let mut bytes = vec![0u8; 128];
+    let columns = ["skin", "type", "weapon", "weapon1"];
+    bytes.extend((columns.len() as u32).to_le_bytes());
+    for c in columns {
+        bytes.push(c.len() as u8);
+        bytes.extend(c.encode_utf16().flat_map(u16::to_le_bytes));
+    }
+    let rows: [[i64; 4]; 2] = [[2, 1, 10, 11], [3, 1, 12, 13]];
+    bytes.extend((rows.len() as u32).to_le_bytes());
+    bytes.extend(rows.iter().flatten().flat_map(|v| v.to_le_bytes()));
+    let store = store().unwrap();
+    let (format, _) = Ep8Format::of_name("DBWeaponSkinData.SData", CodePage::default()).unwrap();
+    let opened = format.open(&bytes, None, LAYOUT, &store).unwrap();
+    let doc = TableDocument::decode(&opened, &store).unwrap();
+    let mut session = Session::of(doc, CodePage::default());
+    let cells = |s: &Session, row: usize| {
+        let at = &tables(&s.doc.schema, &s.doc.root, "records").unwrap()[row];
+        columns.map(|c| int(&s.doc.schema, at, c).unwrap())
+    };
+
+    assert_eq!(
+        set_skin_model(&mut session, 3, 1, "weapon1", 40).unwrap(),
+        1
+    );
+    assert_eq!(cells(&session, 1), [3, 1, 12, 40]);
+    assert_eq!(set_skin_model(&mut session, 3, 19, "weapon", 7).unwrap(), 2);
+    assert_eq!(cells(&session, 2), [3, 19, 7, 0]);
+    assert!(set_skin_model(&mut session, 3, 1, "type", 7).is_err());
+    assert!(
+        session.validate().iter().all(|i| i.severity != "error"),
+        "{:?}",
+        session.validate()
+    );
+    // Each write is one undo step.
+    session.undo().unwrap();
+    assert_eq!(
+        tables(&session.doc.schema, &session.doc.root, "records")
+            .unwrap()
+            .len(),
+        2
+    );
+    session.undo().unwrap();
+    assert_eq!(cells(&session, 1), [3, 1, 12, 13]);
 }

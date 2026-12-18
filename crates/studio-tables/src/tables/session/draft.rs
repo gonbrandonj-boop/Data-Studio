@@ -109,6 +109,20 @@ impl Session {
         })
     }
 
+    /// A new row at the end of `list` with `edits` set as the table sets typed values ([`Session::set`]), its identity
+    /// fields too (a weapon skin's skin and type): one undo step, or nothing.
+    pub fn insert_set(&mut self, list: &[Step], edits: &[FieldEdit]) -> Result<usize> {
+        let (at, insert) = self.insert_edit(list, None, None, None)?;
+        self.keep_keys(&insert)?;
+        let row = [list, &[Step::Index(at)]].concat();
+        self.insert_then(at, insert, |s| {
+            let group = edits
+                .iter()
+                .map(|e| s.edit_for(&[&row[..], &e.path].concat(), &e.text));
+            Ok(Edit::Group(group.collect::<Result<_>>()?))
+        })
+    }
+
     /// A new row (not a copy) at `index` with the values of `edits`, as [`Session::insert_with`] adds one; `like`: the key
     /// of a row whose kind it is (an item's type, an NPC's group), else the kind of the row before it.
     pub fn insert_like(

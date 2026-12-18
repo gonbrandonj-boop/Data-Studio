@@ -14,6 +14,7 @@ use super::models::{
     tables,
 };
 use super::path::Step;
+use super::session::{FieldEdit, Session};
 use super::text::show_utf8;
 use crate::error::{FormatError, Result};
 use crate::fb::{Schema, Table, Value};
@@ -72,6 +73,8 @@ pub enum Group {
     /// Monster templates of level 1000.
     Wing,
     Npc,
+    /// Weapon skin items drawn on one `Item\NN.ITM`: their model is their [`WEAPON_SKINS`] row's, not this field.
+    Skin(String),
 }
 
 /// What a row's model field picks from.
@@ -100,9 +103,20 @@ pub struct Record {
 const WING: &str = "A wing draws the monster its Wing model names (record bytes 114-117), not this \
                     field: pick the wing's look there";
 
-/// The newer Episode 8 client's weapon skin's and sigil's Model field, which the game does not read.
-const SKIN: &str = "A weapon skin draws the model its DBWeaponSkinData row gives (its Skin, record bytes 114-117) on \
-                    the weapon type it is made for, not this field: change the model there";
+/// The newer Episode 8 client's weapon skins: a row of `skin` and `type` gives the model each faction sees.
+pub const WEAPON_SKINS: &str = r"BinarySData\DBWeaponSkinData.SData";
+
+/// A weapon skin item's [`WEAPON_SKINS`] row: its skin (DBItemData's `arg10`, record bytes 114-117), the weapon type
+/// it is drawn on (item type - 200) and the columns of the factions that may use it (`weapon`: the Alliance of
+/// Light's model, `weapon1`: the Union of Fury's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SkinOf {
+    pub skin: u32,
+    pub weapon: u8,
+    pub columns: &'static [&'static str],
+}
+
+/// The newer Episode 8 client's sigil's Model field, which the game does not read.
 const SIGIL: &str = "A sigil has no model: the game sets it into an earring or a weapon skin and shows only its icon";
 
 /// The catalog row `row` of the list `list` picks its model from. `sdata`: the table is an `NpcQuest.SData`, whose NPC's
@@ -316,10 +330,11 @@ fn item_pick(
             note: None,
         });
     }
-    match item_type {
-        201..=215 | 219 | 234 => return Err(SKIN.to_owned()),
-        140 => return Err(SIGIL.to_owned()),
-        _ => {}
+    if let Some(of) = skin_of(schema, root, row, item_type)? {
+        return skin_pick(of);
+    }
+    if item_type == 140 {
+        return Err(SIGIL.to_owned());
     }
     let (look, body) = item_row_look(schema, root, row, item_type, model)?;
     let who = wearer(&body);
@@ -389,6 +404,113 @@ fn item_pick(
         ItemLook::Wing { .. } => return Err(WING.to_owned()),
         _ => return Err(NO_OWN_MODEL.to_owned()),
     })
+}
+
+/// What item row `row` of type `item_type` draws when it is a weapon skin (types 201-215, 219, 234); `None`: it is none.
+/// Its faction (`family`) picks the columns, as the game draws them: 3 to 5 the Union of Fury's, 6 both, else the
+/// Alliance of Light's.
+pub fn skin_of(
+    schema: &Schema,
+    root: &Table,
+    row: usize,
+    item_type: u8,
+) -> std::result::Result<Option<SkinOf>, String> {
+    if !matches!(item_type, 201..=215 | 219 | 234) {
+        return Ok(None);
+    }
+    let read = || -> Result<(u32, i64)> {
+        let item = tables(schema, root, "items")?
+            .get(row)
+            .ok_or_else(|| FormatError::invalid(format!("row {row} is not in the list")))?;
+        let fixed = bytes(schema, item, "fixed_record")?;
+        let skin = fixed
+            .get(114..118)
+            .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        Ok((skin, int(schema, item, "family")?))
+    };
+    let (skin, family) = read().map_err(|e| e.to_string())?;
+    let columns: &[&str] = match family {
+        3..=5 => &["weapon1"],
+        6 => &["weapon", "weapon1"],
+        _ => &["weapon"],
+    };
+    Ok(Some(SkinOf {
+        skin,
+        weapon: item_type - 200,
+        columns,
+    }))
+}
+
+/// A weapon skin's model is a record of its weapon type's `Item\NN.ITM`, kept in its [`WEAPON_SKINS`] row; one without
+/// a skin number has no row to keep it in.
+fn skin_pick(of: SkinOf) -> std::result::Result<Pick, String> {
+    let SkinOf { skin, weapon, .. } = of;
+    if skin == 0 {
+        return Err("This weapon skin has no skin number yet (its Skin, record bytes 114-117, is 0): give it one, \
+                    then its model can be chosen"
+            .to_owned());
+    }
+    let table = item_model_table(weapon)?;
+    Ok(Pick {
+        group: Group::Skin(table.clone()),
+        source: Source::File(table),
+        records: Records::Mapping,
+        model: 0,
+        note: Some(format!(
+            "The model is stored in DBWeaponSkinData (skin {skin}, type {weapon}), not in this item's record."
+        )),
+    })
+}
+
+/// The row of a [`WEAPON_SKINS`] table (`records`) for `skin` on weapon type `weapon`; the first, as there should be
+/// one only.
+pub fn skin_row(schema: &Schema, root: &Table, skin: u32, weapon: u8) -> Result<Option<usize>> {
+    for (at, row) in tables(schema, root, "records")?.iter().enumerate() {
+        if int(schema, row, "skin")? == i64::from(skin)
+            && int(schema, row, "type")? == i64::from(weapon)
+        {
+            return Ok(Some(at));
+        }
+    }
+    Ok(None)
+}
+
+/// Writes `model` as `column` (`weapon` or `weapon1`) of the [`WEAPON_SKINS`] row of `skin` on weapon type `weapon`, as
+/// one undo step of `session`; with no such row, a new one at the end holds it (the other faction's model 0: its own
+/// weapon). Returns the row.
+pub fn set_skin_model(
+    session: &mut Session,
+    skin: u32,
+    weapon: u8,
+    column: &str,
+    model: u16,
+) -> Result<usize> {
+    if !matches!(column, "weapon" | "weapon1") {
+        return Err(FormatError::invalid(format!(
+            "{column} is no model of a weapon skin"
+        )));
+    }
+    let list = [Step::Field("records".to_owned())];
+    let found = skin_row(&session.doc.schema, &session.doc.root, skin, weapon)?;
+    if let Some(row) = found {
+        let path = [
+            &list[..],
+            &[Step::Index(row), Step::Field(column.to_owned())],
+        ]
+        .concat();
+        session.set(&path, &model.to_string())?;
+        return Ok(row);
+    }
+    let cell = |name: &str, text: String| FieldEdit {
+        path: vec![Step::Field(name.to_owned())],
+        text,
+    };
+    let edits = [
+        cell("skin", skin.to_string()),
+        cell("type", weapon.to_string()),
+        cell(column, model.to_string()),
+    ];
+    session.insert_set(&list, &edits)
 }
 
 /// Whether item row `row`'s fixed record is an Episode 8 mount's (byte 95 set).
