@@ -160,10 +160,10 @@ fn a_pair_is_made_only_when_every_name_is_under_data() {
             folders: Vec::new(),
         });
     });
-    assert_eq!(
-        start(&mixed, r"data\world\3.wld").unwrap_err(),
-        r"The game view cannot show map 3 of this client: it holds the map as data\world\3.wld, under its folder data, and the view tool reads world\3.wld only."
-    );
+    // Not every name is under data\: no pair, the client as it is; the view finds data\world\3.wld itself.
+    let args = start(&mixed, r"data\world\3.wld").unwrap();
+    assert_eq!(canonical(&args.source), canonical(&mixed));
+    assert_eq!(args.stand_in, None);
     let plain = client_of(&dir.path().join("EP6"), world);
     let args = start(&plain, r"world\3.wld").unwrap();
     assert_eq!(canonical(&args.source), canonical(&plain));

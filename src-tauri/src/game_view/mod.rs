@@ -105,14 +105,6 @@ pub fn tool_path() -> CommandResult<PathBuf> {
         .map_err(|e| CommandError::new("io", format!("the studio's own path: {e}")))
 }
 
-/// Why the view tool does not find map `map` held as `name` under a folder `data` that holds not every file.
-fn under_data(map: u16, name: &str) -> String {
-    format!(
-        "The game view cannot show map {map} of this client: it holds the map as {name}, under its folder data, and the \
-         view tool reads world\\{map}.wld only."
-    )
-}
-
 /// A world file of an open archive, as the old-client map page names it to the game view: never a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -145,15 +137,12 @@ pub fn file_source(state: &AppState, file: GameFile) -> CommandResult<(PathBuf, 
     let name = pack.display_name(file.entry);
     let refused = |words: String| Err(CommandError::new("unsupported", words));
     let data = (name.get(..5)).is_some_and(|head| head.eq_ignore_ascii_case(r"data\"));
-    let read = data && (client.is_folder() || data_root::data_folder(client.index()).is_some());
-    let Some(map) = map_of(&name[if read { 5 } else { 0 }..]) else {
-        return match data.then(|| map_of(&name[5..])).flatten() {
-            Some(map) => refused(under_data(map, &name)),
-            None => refused(format!(
-                "The game reads a map only as world\\<number>.wld, numbered 0 to 65535 as the game writes it: this \
-                 file is {name}."
-            )),
-        };
+    // The studio's own view finds a name with or without `data\`, so a map under `data\` is map n either way.
+    let Some(map) = map_of(&name[if data { 5 } else { 0 }..]) else {
+        return refused(format!(
+            "The game reads a map only as world\\<number>.wld, numbered 0 to 65535 as the game writes it: this \
+             file is {name}."
+        ));
     };
     if pack.is_shadowed(file.entry) {
         return refused(format!(
@@ -167,7 +156,7 @@ pub fn file_source(state: &AppState, file: GameFile) -> CommandResult<(PathBuf, 
     }
     // The client the studio pinned when it opened it, so a link re-pointed since cannot give the tool another.
     let source = plain_path(&open.canonical);
-    let source = if read && client.is_folder() {
+    let source = if data && client.is_folder() {
         source.join(&name[..4])
     } else {
         source

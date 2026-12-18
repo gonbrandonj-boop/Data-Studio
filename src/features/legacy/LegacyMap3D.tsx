@@ -56,7 +56,7 @@ type Props = Omit<ComponentProps<typeof Map3DView>, "game" | "visible"> & {
 export default function LegacyMap3D({ archiveId, entry, side, file, unread, tabKey, editable, read, asRead, onSelect, ...view }: Props) {
   const map = file && "map" in file ? file.map : null;
   // Not remembered, so a map opens as the studio view (as MapTab).
-  const [chosen, setChosen] = useState(false);
+  const [chosen, setChosen] = useState(true); // the textured picture first; Studio is a click away
   const why = fileBlocked(file, useNoGameView(map !== null)), game = chosen && why === null && map !== null;
   const box = useRef<HTMLDivElement>(null), stage = useRef<GameStage | null>(null);
   // The tab's edit list (the moves here, Undo, the Edit view's edits), drawn by the game as Save would stage it.

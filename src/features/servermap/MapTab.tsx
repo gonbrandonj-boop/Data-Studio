@@ -50,8 +50,8 @@ export default function MapTab({ tableId }: { tableId: number }) {
   };
   const on = mode === "3D" && !refused;
   const project = useApp((s) => s.project !== null);
-  // The 3D box shows the studio's picture or the game's; not remembered, so a map opens as the studio view.
-  const [gameChosen, setGame] = useState(false);
+  // The 3D box shows the game's textured picture, or the studio's plain one; not remembered, so a map opens as the game.
+  const [gameChosen, setGame] = useState(true);
   const noGame = useNoGameView(on && project), game = gameChosen && noGame === null;
   const tools = (
     <div className="flex min-w-0 items-center gap-2">

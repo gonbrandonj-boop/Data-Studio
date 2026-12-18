@@ -42,14 +42,16 @@ test("the old-client page's 3D view has [Studio | Game] on the file's own client
 
 test("Game is greyed with the file's own reason first, then the tool's", () => {
   const notInClient = "The game view draws an old client's own maps: this file is not in an open client. Open it from its client to see the game draw it.";
-  assert.equal(fileBlocked({ why: notInClient }, "No view tool found. Settings names it."), notInClient);
-  assert.equal(fileBlocked({ map: 3 }, "No view tool found. Settings names it."), "No view tool found. Settings names it.");
+  assert.equal(fileBlocked({ why: notInClient }, "The 3D view did not start on this PC: the Output panel says why."), notInClient);
+  assert.equal(fileBlocked({ map: 3 }, "The 3D view did not start on this PC: the Output panel says why."), "The 3D view did not start on this PC: the Output panel says why.");
   assert.equal(fileBlocked({ map: 3 }, null), null);
   assert.equal(fileBlocked(null, null), null, "not known yet: the start refuses in words itself");
   assert.equal(gameViewBlocked("public"), null);
   // The words are the backend's.
   const words = read("src-tauri/src/game_view/mod.rs");
-  for (const said of ["The game reads a map only as world", "which the game does not read", "under its folder data"]) assert.ok(words.includes(said), said);
+  for (const said of ["The game reads a map only as world", "which the game does not read"]) assert.ok(words.includes(said), said);
+  // A map under data\ is drawn: the studio's own view finds it there.
+  assert.ok(!words.includes("under its folder data"));
 });
 
 test("the editor and the 3D view are never on together, and the editor's Save writes only the change list", () => {
