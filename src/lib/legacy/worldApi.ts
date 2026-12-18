@@ -20,10 +20,14 @@ export interface Compared { half: Half; changes: Change[]; more: number }
 export interface BroughtBack { message: string; table: TableState | null; changes: ClientChanges | null; applied: Half[]; partial: boolean }
 export interface Problem { half: Half; list: string; row: number; rule: string; words: string; error: boolean }
 export interface Note { id: number; at: number; x: number; z: number; text: string; done: boolean }
+/** A proposal file of the map's proposals folder: its text, or why it was not read. */
+export interface ProposalFile { name: string; text: string | null; problem: string | null }
+export interface Proposals { folder: string; files: ProposalFile[] }
 
 export const worldApi = {
   history: (map: MapRef) => invoke<Entry[]>("world_history", { map }),
-  record: (map: MapRef) => invoke<Entry | null>("world_record", { map }),
+  /** `note`: what the user is told besides, as a walked mark written anew. */
+  record: (map: MapRef) => invoke<{ entry: Entry | null; note: string | null }>("world_record", { map }),
   compare: (map: MapRef, id: number) => invoke<Compared[]>("world_compare", { map, id }),
   /** `clientHeld`: the tab holds edits of the client's map that are not saved; the command refuses that half then. */
   bringBack: (map: MapRef, id: number, halves: Half[], clientHeld: boolean) => invoke<BroughtBack>("world_bring_back", { map, id, halves, clientHeld }),
@@ -32,4 +36,8 @@ export const worldApi = {
   notes: (map: MapRef) => invoke<Note[]>("world_notes", { map }),
   noteAdd: (map: MapRef, x: number, z: number, text: string) => invoke<Note[]>("world_note_add", { map, x, z, text }),
   noteSet: (map: MapRef, id: number, done: boolean | null, remove: boolean) => invoke<Note[]>("world_note_set", { map, id, done, remove }),
+  /** The JSON files of the map's proposals folder (commands/ProposalsPanel.tsx). */
+  proposals: (map: MapRef) => invoke<Proposals>("world_proposals", { map }),
+  /** Proposal `name` decided: renamed `<name>.done`, so it is not shown again. */
+  proposalDone: (map: MapRef, name: string) => invoke<void>("world_proposal_done", { map, name }),
 };

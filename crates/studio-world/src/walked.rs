@@ -116,6 +116,23 @@ impl Walked {
         Ok(mark)
     }
 
+    /// [`Walked::saved`] over a mark that cannot be read (spoiled or too large): written anew, red from `at`, since
+    /// whether the map was walked is not known any more.
+    pub fn saved_anew(&self, at: u64, entry: &Entry) -> Result<Mark> {
+        let mut what = matters(entry);
+        if what.is_empty() {
+            what.push("the map (its walked mark could not be read)".to_owned());
+        }
+        let _one = Self::lock();
+        let mark = Mark {
+            edited: Some(at),
+            what,
+            walked: None,
+        };
+        kept::write(&self.dir.join(FILE), &mark)?;
+        Ok(mark)
+    }
+
     /// Someone walked the map at `at`.
     pub fn walked(&self, at: u64) -> Result<Mark> {
         let _one = Self::lock();

@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { NO_DRAFT } from "../../src/lib/legacy/mapEditApi.ts";
 import { readMapValue, type V3, type WorldDoc } from "../../src/features/world/mapModel.ts";
 import { clientCounts, clientRow, notStamped } from "../../src/features/servermap/stamps/clientValues.ts";
-import { brokenLink, followedBy, ownChanges, same, type CopyRows } from "../../src/features/servermap/stamps/linkedRows.ts";
+import { brokenLink, followedBy, located, ownChanges, relocated, same, serverSeen, type CopyRows, type Reader } from "../../src/features/servermap/stamps/linkedRows.ts";
 import { clientEdits, landed, landedServer, oneMonster, relative, serverParts, turnedXZ, unlanded, unpairedStamp, type Body, type ServerRow } from "../../src/features/servermap/stamps/stampRows.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -130,6 +130,42 @@ test("a new version reaches every value a copy kept, and leaves the copy's own; 
   assert.equal(plan.base.server[0]!.row, 4);
   const more = { ...next, server: [{ ...next.server[0]!, nested: { key: "points", rows: [{ x: "1" }, { x: "2" }] } }] };
   assert.match(followedBy(base(), now, more) as string, /other rows, points or monsters/);
+});
+
+// A list of NPC rows; the copy made rows 4 and 5 (and the client's NPC 3), then row 3 was taken out elsewhere.
+const npc = (id: string, x: string) => ({ list: "npcs" as const, fields: { type: "1", id, x, z: "5" }, nested: null });
+const listed = [npc("10", "0"), npc("11", "1"), npc("12", "2"), npc("13", "3"), npc("20", "50"), npc("21", "51"), npc("14", "4")];
+const twoCopy = (): CopyRows => ({ server: [{ ...listed[4]!, row: 4, seen: serverSeen(listed[4]!) }, { ...listed[5]!, row: 5, seen: serverSeen(listed[5]!) }], client: [] });
+const readerOf = (rows: typeof listed): Reader => ({
+  serverList: async () => rows.map((r) => r.fields),
+  serverRow: async (_list, row) => rows[row] ?? null,
+  clientList: () => [],
+});
+
+test("a linked copy whose rows moved up when row 3 was taken out is re-pointed, not let into other rows", async () => {
+  const after = listed.filter((_, i) => i !== 3); // row 3 taken out: 20 is row 3, 21 row 4, 14 row 5
+  const now = { server: [after[4]!, after[5]!], client: [] };
+  assert.equal(brokenLink(twoCopy(), now), null, "the bare row numbers alone pass");
+  const found = await relocated(twoCopy(), now, readerOf(after));
+  assert.ok(typeof found !== "string" && found.moved);
+  assert.deepEqual(found.base.server.map((r) => r.row), [3, 4]);
+  assert.deepEqual(found.now.server.map((r) => r!.fields.id), ["20", "21"]);
+  // The follow then sets rows 3 and 4, never row 5 (NPC 14).
+  const next = { server: [{ ...npc("20", "50"), fields: { ...npc("20", "50").fields, type: "2" } }, { ...npc("21", "51"), fields: { ...npc("21", "51").fields, type: "2" } }], client: [] };
+  const plan = followedBy(found.base, found.now, next);
+  assert.ok(typeof plan !== "string");
+  assert.deepEqual(plan.parts.map((p) => p.kind === "set" && p.row), [["npcs", 3], ["npcs", 4]]);
+  assert.equal(plan.base.server[0]!.seen?.type, "2", "what the copy knows follows the follow");
+});
+
+test("a copy's row changed in some values stays where it is; one taken out cuts the copy", async () => {
+  const edited = listed.map((r, i) => (i === 4 ? { ...r, fields: { ...r.fields, x: "60" } } : r));
+  const kept = await relocated(twoCopy(), { server: [edited[4]!, edited[5]!], client: [] }, readerOf(edited));
+  assert.ok(typeof kept !== "string" && !kept.moved);
+  const gone = listed.filter((_, i) => i !== 4 && i !== 5).concat([npc("30", "90"), npc("31", "91")]);
+  const cut = await relocated(twoCopy(), { server: [gone[4]!, gone[5]!], client: [] }, readerOf(gone));
+  assert.match(cut as string, /NPC 4 is not there any more/);
+  assert.equal(located({ "@list": "npcs", id: "1" }, 0, [{ "@list": "ladders", id: "1" }], new Set()), null, "another list's row is never taken");
 });
 
 test("the map's page loads the Stamps panel and the tools hand it their write and choice", () => {

@@ -29,3 +29,16 @@ export async function serverRow(tableId: number, list: Kind, row: number): Promi
 
 /** Several rows, in order; null for one that is not there. */
 export const serverRows = (tableId: number, rows: readonly { list: Kind; row: number }[]) => Promise.all(rows.map((r) => serverRow(tableId, r.list, r.row)));
+
+/** The rows of one read of the table's grid. */
+const PAGE = 2000;
+
+/** Every row of `list`, its values only (no points or monsters), by row: read to find a linked copy's row again. */
+export async function listRecs(tableId: number, list: Kind): Promise<(Rec | null)[]> {
+  const out: (Rec | null)[] = [];
+  for (let at = 0; ; at += PAGE) {
+    const view = await api.tableView(tableId, [list], at, PAGE, "", []);
+    recs(view).forEach((r, i) => (out[view.rows[i]!.index] = r));
+    if (view.rows.length < PAGE || at + PAGE >= view.count) return Array.from(out, (r) => r ?? null);
+  }
+}

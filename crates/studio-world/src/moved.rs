@@ -150,8 +150,8 @@ fn list_moved(before: &List, after: &List, out: &mut Vec<Moved>) {
                 None => format!("{}{}", key(row, false), key(row, true)),
                 Some(p) => key(row, p),
             };
-            // A row with no place is not matched by its place.
-            if place == Some(true) && k.is_empty() {
+            // A row with no place is not matched by its place, nor one that is all place by the rest.
+            if place.is_some() && k.is_empty() {
                 continue;
             }
             if let Some(j) = take(&mut by, &k, &used) {
@@ -275,6 +275,15 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].how, How::Gone);
         assert_eq!(items[0].row, Some(0));
+    }
+
+    #[test]
+    fn rows_that_are_all_place_are_not_paired_as_moved() {
+        // Walls: nothing but their corners, so all but the place is empty for every one.
+        let wall = |x: &str| row(&[("x0", x), ("z0", "0"), ("x1", "9"), ("z1", "9")]);
+        let (items, _) = moved(&list(vec![wall("1")]), &list(vec![wall("2")]));
+        let hows: Vec<How> = items.iter().map(|m| m.how).collect();
+        assert_eq!(hows, [How::Appeared, How::Gone]);
     }
 
     #[test]

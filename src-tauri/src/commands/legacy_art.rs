@@ -36,8 +36,11 @@ pub struct ArtUse {
     pub lists: BTreeMap<String, HashMap<String, u32>>,
 }
 
-/// The counts by client: its id and index's SHA-256.
-static USES: Mutex<Vec<(String, Arc<ArtUse>)>> = Mutex::new(Vec::new());
+/// The counts by client (its id and index's SHA-256) and the change list's revision they were read at.
+static USES: Mutex<Vec<(String, u64, Arc<ArtUse>)>> = Mutex::new(Vec::new());
+/// A lock per client held while its counts are read, so that calls at once wait for one reading. One small entry per
+/// client opened in the session.
+static FILLING: Mutex<Vec<(String, Arc<Mutex<()>>)>> = Mutex::new(Vec::new());
 
 /// Whether `path` is a map's world file (`world\<n>.wld`, with Episode 8's leading `data\` or without).
 fn is_world(path: &str) -> bool {
@@ -86,15 +89,37 @@ pub(crate) fn art_use(state: &AppState, archive_id: u64) -> CommandResult<Arc<Ar
         "{archive_id}:{}",
         hex::encode(archive.pack.client().index_sha256())
     );
+    // Read before the maps: a change staged while they are read makes the next call read them again.
+    let revision = state.change_generation();
     let uses = || USES.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((_, kept)) = uses().iter().find(|(k, _)| *k == key) {
-        return Ok(kept.clone());
+    let kept_now = || {
+        uses()
+            .iter()
+            .find(|(k, r, _)| *k == key && *r == revision)
+            .map(|(_, _, u)| u.clone())
+    };
+    if let Some(kept) = kept_now() {
+        return Ok(kept);
+    }
+    let filling = {
+        let mut all = FILLING.lock().unwrap_or_else(PoisonError::into_inner);
+        match all.iter().find(|(k, _)| *k == key) {
+            Some((_, f)) => f.clone(),
+            None => {
+                let f = Arc::new(Mutex::new(()));
+                all.push((key.clone(), f.clone()));
+                f
+            }
+        }
+    };
+    let _one = filling.lock().unwrap_or_else(PoisonError::into_inner);
+    // Another call may have read them while this one waited.
+    if let Some(kept) = kept_now() {
+        return Ok(kept);
     }
     let page = page_of(state, &archive);
     let episode8 = archive.pack.client().index().version == 1;
     let mut out = ArtUse::default();
-    // shortcut: maps changed in the client's change list after the first reading are counted as they were; the counts
-    // are read again once the client is opened again.
     for i in 0..archive.pack.entries().len() {
         let name = archive.pack.display_name(i);
         if archive.pack.is_shadowed(i) || !is_world(&name) {
@@ -109,8 +134,8 @@ pub(crate) fn art_use(state: &AppState, archive_id: u64) -> CommandResult<Arc<Ar
     }
     let out = Arc::new(out);
     let mut kept = uses();
-    kept.retain(|(k, _)| *k != key);
-    kept.push((key, out.clone()));
+    kept.retain(|(k, _, _)| *k != key);
+    kept.push((key, revision, out.clone()));
     if kept.len() > KEPT {
         kept.remove(0);
     }

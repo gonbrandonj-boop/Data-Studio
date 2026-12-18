@@ -12,10 +12,12 @@ export const LINK_RULE =
   "Every value it has not changed follows the stamp when the stamp is saved again. Rows are not added to or taken out of a copy: " +
   "a copy whose rows were taken out, or whose stamp now has other rows, points or monsters, is cut from the stamp and stays as it is.";
 
-/** The rows a copy made, each with its base values. */
+/** The rows a copy made, each with its base values and `seen`: the row as the copy last knew it (its list or layer
+ *  and file, and every value, as it was put down, followed or saved to its stamp), to find it again by. A copy kept
+ *  before `seen` was added is found by its base. */
 export interface CopyRows {
-  server: (ServerRow & { row: number })[];
-  client: (ClientRow & { row: number })[];
+  server: (ServerRow & { row: number; seen?: Rec })[];
+  client: (ClientRow & { row: number; seen?: Rec })[];
 }
 
 /** A copy's rows as they are now; null where a row is not there any more. */
@@ -35,6 +37,77 @@ const CLIENT: Record<string, string> = { place: "Model", objects: "Object", effe
 
 const diff = (what: string, base: Rec, now: Rec): OwnChange[] =>
   Object.keys(base).filter((k) => !same(base[k], now[k])).map((key) => ({ what, key, base: base[key]!, now: now[key] ?? "" }));
+
+/** A row as a copy knows it: its values, and under "@" keys what it is (list, layer, file), which must stay the same. */
+export const serverSeen = (r: ServerRow): Rec => ({ ...r.fields, "@list": r.list });
+export const clientSeen = (r: ClientRow): Rec => ({ ...r.values, "@layer": layerOf(r), "@name": r.name });
+
+/** How much of `seen` row `r` still is (0 to 1); -1 when it is another kind of row or names another file. */
+export function likeness(seen: Rec, r: Rec): number {
+  const keys = Object.keys(seen);
+  if (keys.some((k) => k.startsWith("@") && seen[k] !== r[k])) return -1;
+  const values = keys.filter((k) => !k.startsWith("@"));
+  return values.length ? values.filter((k) => same(seen[k], r[k])).length / values.length : 1;
+}
+
+/** More than this much of a row must be as the copy knew it for the copy to keep it. shortcut: a row the copy changed in
+ *  half or more of its values since it was last followed is taken for another; a stored row identity would be exact. */
+const LEAST_LIKENESS = 0.5;
+
+/** Which row of `rows` (the list as it is now) is the one the copy knew as `seen` at `at`: the likest that no other row
+ *  of the copy holds (`taken`), the nearest to `at` of equals, `at` itself first; null when none is like enough. */
+export function located(seen: Rec, at: number, rows: readonly (Rec | null)[], taken: ReadonlySet<number>): number | null {
+  let best = -1, bestAt = -1;
+  rows.forEach((r, i) => {
+    if (!r || taken.has(i)) return;
+    const l = likeness(seen, r);
+    if (l > best || (l === best && Math.abs(i - at) < Math.abs(bestAt - at))) [best, bestAt] = [l, i];
+  });
+  return best > LEAST_LIKENESS ? bestAt : null;
+}
+
+/** How the rows of a map are read to find a copy's rows again. The lists are read only for a row that is not as the
+ *  copy left it. */
+export interface Reader {
+  /** Every row of server list `list`, its values only, by row. */
+  serverList: (list: Kind) => Promise<(Rec | null)[]>;
+  serverRow: (list: Kind, row: number) => Promise<ServerRow | null>;
+  /** Every row of the client's layer `layer` (as `layerOf`). */
+  clientList: (layer: string) => (ClientRow | null)[];
+}
+
+/** The copy's rows where they are now: a row not as the copy left it (rows taken out before it moved it up, or another
+ *  row moved in) is looked for in its list and the copy re-pointed at it. Why the copy is cut when one is not found. */
+export async function relocated(base: CopyRows, now: NowRows, read: Reader): Promise<{ base: CopyRows; now: NowRows; moved: boolean } | string> {
+  const out = { server: [...base.server], client: [...base.client] }, at = { server: [...now.server], client: [...now.client] };
+  const taken = new Map<string, Set<number>>(), takenOf = (k: string) => taken.get(k) ?? taken.set(k, new Set()).get(k)!;
+  const seenS = base.server.map((b) => b.seen ?? serverSeen(b)), seenC = base.client.map((b) => b.seen ?? clientSeen(b));
+  const stayS = base.server.map((_, i) => !!now.server[i] && likeness(seenS[i]!, serverSeen(now.server[i]!)) === 1);
+  const stayC = base.client.map((_, i) => !!now.client[i] && likeness(seenC[i]!, clientSeen(now.client[i]!)) === 1);
+  base.server.forEach((b, i) => stayS[i] && takenOf(b.list).add(b.row));
+  base.client.forEach((b, i) => stayC[i] && takenOf(layerOf(b)).add(b.row));
+  let moved = false;
+  const lists = new Map<Kind, (Rec | null)[]>();
+  for (const [i, b] of base.server.entries()) {
+    if (stayS[i]) continue;
+    const list = lists.get(b.list) ?? (await read.serverList(b.list));
+    lists.set(b.list, list);
+    const row = located(seenS[i]!, b.row, list.map((r) => r && { ...r, "@list": b.list }), takenOf(b.list));
+    const found = row === null ? null : row === b.row ? now.server[i] ?? null : await read.serverRow(b.list, row);
+    if (row === null || !found) return `${NAMES[b.list]} ${b.row} is not there any more`;
+    takenOf(b.list).add(row);
+    if (row !== b.row) [out.server[i], at.server[i], moved] = [{ ...b, row }, found, true];
+  }
+  for (const [i, b] of base.client.entries()) {
+    if (stayC[i]) continue;
+    const list = read.clientList(layerOf(b));
+    const row = located(seenC[i]!, b.row, list.map((r) => r && clientSeen(r)), takenOf(layerOf(b)));
+    if (row === null || !list[row]) return `${CLIENT[b.layer]} ${b.row} of the client's map is not there any more, or names another file`;
+    takenOf(layerOf(b)).add(row);
+    if (row !== b.row) [out.client[i], at.client[i], moved] = [{ ...b, row }, list[row]!, true];
+  }
+  return { base: out, now: at, moved };
+}
 
 /** Why a copy is cut from its stamp as it is now, or null: a row is gone, or is not of its kind any more. */
 export function brokenLink(base: CopyRows, now: NowRows): string | null {
@@ -81,11 +154,12 @@ export function followedBy(base: CopyRows, now: NowRows, next: { server: ServerR
   const broken = brokenLink(base, now);
   if (broken) return broken;
   if (next.server.length !== base.server.length || next.client.length !== base.client.length) return "The stamp now has other rows than this copy";
-  const parts: RowsEdit[] = [], ops: MapOp[] = [];
+  const parts: RowsEdit[] = [], ops: MapOp[] = [], seenS: Rec[] = [], seenC: Rec[] = [];
   for (const [i, b] of base.server.entries()) {
     const n = now.server[i]!, x = next.server[i]!;
     if (x.list !== b.list || (x.nested?.rows.length ?? 0) !== (b.nested?.rows.length ?? 0)) return "The stamp now has other rows, points or monsters than this copy";
     const own = followed(b.fields, n.fields, x.fields);
+    seenS.push(serverSeen({ ...n, fields: { ...n.fields, ...own } }));
     if (Object.keys(own).length) parts.push({ kind: "set", row: [b.list as Kind, b.row], edits: fieldEdits(own) });
     x.nested?.rows.forEach((r, k) => {
       const set = followed(b.nested!.rows[k]!, n.nested!.rows[k]!, r);
@@ -96,13 +170,17 @@ export function followedBy(base: CopyRows, now: NowRows, next: { server: ServerR
     const n = now.client[i]!, x = next.client[i]!;
     if (x.layer !== b.layer || x.name !== b.name) return "The stamp now names other files than this copy";
     const list = b.layer === "place" ? `place${b.list}` : b.layer;
-    const op = setOp(list, b.row, followed(b.values, n.values, x.values));
+    const set = followed(b.values, n.values, x.values), op = setOp(list, b.row, set);
+    seenC.push(clientSeen({ ...n, values: { ...n.values, ...set } }));
     if (op) ops.push(op);
   }
   return {
     parts,
     ops,
-    base: { server: next.server.map((x, i) => ({ ...x, row: base.server[i]!.row })), client: next.client.map((x, i) => ({ ...x, row: base.client[i]!.row })) },
+    base: {
+      server: next.server.map((x, i) => ({ ...x, row: base.server[i]!.row, seen: seenS[i] })),
+      client: next.client.map((x, i) => ({ ...x, row: base.client[i]!.row, seen: seenC[i] })),
+    },
   };
 }
 

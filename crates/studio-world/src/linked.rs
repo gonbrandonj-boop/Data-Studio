@@ -85,6 +85,16 @@ impl Linked {
     }
 
     fn write(&self, copies: Vec<LinkedCopy>) -> Result<Vec<LinkedCopy>> {
+        // Never larger than `read` takes, or the list could not be read again.
+        let size = serde_json::to_vec(&copies)
+            .map_err(|e| e.to_string())?
+            .len();
+        if size as u64 > MOST_BYTES {
+            return Err(
+                "The map's linked copies are too many to keep: take some off the list first"
+                    .to_owned(),
+            );
+        }
         kept::write(&self.dir.join(FILE), &copies)?;
         Ok(copies)
     }

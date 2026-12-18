@@ -17,7 +17,10 @@ export function useWorldRecord(map: MapRef | null): void {
     was.current = { key, unsaved };
     if (!map || unsaved || (before && before.key === key && !before.unsaved)) return;
     // The proof tools read the walked mark again.
-    worldApi.record(map).then(() => window.dispatchEvent(new Event(RECORDED)), (e: unknown) => useApp.getState().toast("warn", `The map's history was not kept: ${errorMessage(e)}`));
+    worldApi.record(map).then((r) => {
+      if (r.note) useApp.getState().toast("warn", r.note);
+      window.dispatchEvent(new Event(RECORDED));
+    }, (e: unknown) => useApp.getState().toast("warn", `The map's history was not kept: ${errorMessage(e)}`));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, unsaved]);
 }

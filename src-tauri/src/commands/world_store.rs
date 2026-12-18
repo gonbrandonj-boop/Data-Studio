@@ -279,12 +279,20 @@ pub async fn world_history(app: AppHandle, map: MapRef) -> CommandResult<Vec<Ent
 /// Records the halves as saved now: each one that changed since its last copy. The tab calls it when it opens and after
 /// each Save; a server map with edits not saved is not recorded.
 #[tauri::command]
-pub async fn world_record(app: AppHandle, map: MapRef) -> CommandResult<Option<Entry>> {
+pub async fn world_record(app: AppHandle, map: MapRef) -> CommandResult<Recorded> {
     on_state(&app, move |state| record(state, map)).await
 }
 
+/// What [`world_record`] kept, and what the user is told besides: the walked mark that had to be written anew.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Recorded {
+    pub entry: Option<Entry>,
+    pub note: Option<String>,
+}
+
 /// [`world_record`] on the app state.
-pub(crate) fn record(state: &AppState, map: MapRef) -> CommandResult<Option<Entry>> {
+pub(crate) fn record(state: &AppState, map: MapRef) -> CommandResult<Recorded> {
     let store = Store::new(folder(state, map)?);
     let server = server_now(state, map.table_id, true)?;
     let client = client_now(state, map)?;
@@ -292,13 +300,23 @@ pub(crate) fn record(state: &AppState, map: MapRef) -> CommandResult<Option<Entr
     let entry = store
         .record(at, [server.as_deref(), client.as_deref()])
         .map_err(refuse)?;
-    // An edit of the walls, areas, portals or ground marks the map as not walked since (world_proof.rs).
+    // An edit of the walls, areas, portals or ground marks the map as not walked since (world_proof.rs). The entry is
+    // stored already: a mark that cannot be read is written anew, red, rather than failing the record.
+    let mut note = None;
     if let Some(e) = &entry {
-        studio_world::Walked::new(store.dir().to_path_buf())
-            .saved(at, e)
-            .map_err(refuse)?;
+        let walked = studio_world::Walked::new(store.dir().to_path_buf());
+        if let Err(why) = walked.saved(at, e) {
+            note = Some(match walked.saved_anew(at, e) {
+                Ok(_) => format!(
+                    "The map's walked mark could not be read ({why}): it is written anew, red until the map is walked"
+                ),
+                Err(again) => format!(
+                    "The save is in the map's history, but its walked mark could not be kept: {again}"
+                ),
+            });
+        }
     }
-    Ok(entry)
+    Ok(Recorded { entry, note })
 }
 
 /// What changed in each half from version `id` to the map now (the server map with its edits not saved).

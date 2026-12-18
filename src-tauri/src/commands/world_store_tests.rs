@@ -23,9 +23,12 @@ fn opened() -> (Game, MapRef) {
 #[test]
 fn a_save_is_recorded_with_its_rows_and_taken_back_as_an_edit_to_save() {
     let (g, m) = opened();
-    let first = record(&g.state, m).unwrap().unwrap();
+    let first = record(&g.state, m).unwrap().entry.unwrap();
     assert!(first.server.as_ref().unwrap().first);
-    assert!(record(&g.state, m).unwrap().is_none(), "nothing changed");
+    assert!(
+        record(&g.state, m).unwrap().entry.is_none(),
+        "nothing changed"
+    );
     let was = svmap::read(&std::fs::read(g.at(MAP_2)).unwrap())
         .unwrap()
         .portals[0]
@@ -33,11 +36,11 @@ fn a_save_is_recorded_with_its_rows_and_taken_back_as_an_edit_to_save() {
 
     g.edit(m.table_id, &["portals", "0", "map"], "4").unwrap();
     assert!(
-        record(&g.state, m).unwrap().is_none(),
+        record(&g.state, m).unwrap().entry.is_none(),
         "edits not saved are not recorded"
     );
     g.save(m.table_id).unwrap();
-    let saved = record(&g.state, m).unwrap().unwrap();
+    let saved = record(&g.state, m).unwrap().entry.unwrap();
     let changes = &saved.server.as_ref().unwrap().changes;
     assert!(
         changes
@@ -76,7 +79,7 @@ fn the_client_half_is_refused_while_the_tab_holds_edits_of_it() {
 #[test]
 fn neither_half_goes_back_when_one_of_them_cannot() {
     let (g, m) = opened();
-    let saved = record(&g.state, m).unwrap().unwrap();
+    let saved = record(&g.state, m).unwrap().entry.unwrap();
     let server = saved.server.unwrap().sha;
     let store = Store::new(folder(&g.state, m).unwrap());
     let client = store

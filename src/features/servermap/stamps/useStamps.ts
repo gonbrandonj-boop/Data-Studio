@@ -14,8 +14,8 @@ import { boundsOf, spotOf, withHalves, type Picked } from "../tools/picked";
 import { countOf, type RowsEdit } from "../tools/serverRows";
 import { clientCounts, clientRow, notStamped } from "./clientValues";
 import { joinedFrom } from "../tools/clientRows";
-import { brokenLink, copyPicks, followedBy, ownChanges, type CopyRows, type NowRows } from "./linkedRows";
-import { serverRows } from "./stampRead";
+import { brokenLink, clientSeen, copyPicks, followedBy, ownChanges, relocated, serverSeen, type CopyRows, type NowRows, type Reader } from "./linkedRows";
+import { listRecs, serverRow, serverRows } from "./stampRead";
 import { clientEdits, landed, landedServer, layerOf, relative, serverParts, unlanded, unpairedStamp, type Body, type ClientRow, type Floor, type ServerRow, type Spot } from "./stampRows";
 
 export interface StampArgs {
@@ -73,6 +73,17 @@ export function useStamps(a: StampArgs) {
     return { server, client };
   };
 
+  /** A copy's rows found where they are now (re-pointed when rows before them were taken out), or why it is cut. */
+  const locate = async (rows: CopyRows) => {
+    const l = latest.current, doc = l.doc, counts = doc ? clientCounts(doc) : {};
+    const read: Reader = {
+      serverList: (list) => listRecs(l.map.tableId, list),
+      serverRow: (list, row) => serverRow(l.map.tableId, list, row),
+      clientList: (layer) => (doc ? Array.from({ length: counts[layer] ?? 0 }, (_, i) => clientRow(doc, layer, i)) : []),
+    };
+    return relocated(rows, await nowOf(rows), read);
+  };
+
   // ---- saving ----
   /** What is chosen, with the other halves of its portals, NPCs and ladders, as a stamp's rows. */
   const bodyOfPicks = async (): Promise<Body | string> => {
@@ -126,7 +137,10 @@ export function useStamps(a: StampArgs) {
     if (!(await l.write(parts.parts, c?.next ?? null, about))) return;
     l.choose([...parts.placed.map((p) => ({ half: "server" as const, ...p })), ...(c?.placed ?? []).map((p) => ({ half: "client" as const, ...p }))]);
     if (!link) return;
-    const rows: CopyRows = { server: server.map((r, i) => ({ ...r, row: parts.placed[i]!.row })), client: client.map((r, i) => ({ ...r, row: c!.placed[i]!.row })) };
+    const rows: CopyRows = {
+      server: server.map((r, i) => ({ ...r, row: parts.placed[i]!.row, seen: serverSeen(r) })),
+      client: client.map((r, i) => ({ ...r, row: c!.placed[i]!.row, seen: clientSeen(r) })),
+    };
     try {
       setCopies(await stampsApi.linkedPut(l.map, { id: 0, stamp: link.id, version: link.version, at: [at.x, at.y, at.z], turn, rows }));
     } catch (e) {
@@ -139,21 +153,23 @@ export function useStamps(a: StampArgs) {
 
   /** The copy's own changes, or why it is cut. */
   const changesOf = async (copy: LinkedCopy) => {
-    const now = await nowOf(copy.rows);
-    return { broken: brokenLink(copy.rows, now), changes: ownChanges(copy.rows, now) };
+    const found = await locate(copy.rows);
+    if (typeof found === "string") return { broken: found, changes: [] };
+    return { broken: brokenLink(found.base, found.now), changes: ownChanges(found.base, found.now) };
   };
 
   /** What brings `copy` up to the newest version of `stamp`: its parts and edits and its new record; or why it is cut. */
   const planOf = async (copy: LinkedCopy, stamp: Stamp): Promise<Plan | null> => {
     const l = latest.current, body = newest(stamp);
     if (!body) return null;
-    const now = await nowOf(copy.rows), at: Spot = { x: copy.at[0], y: copy.at[1], z: copy.at[2] };
+    const found = await locate(copy.rows), at: Spot = { x: copy.at[0], y: copy.at[1], z: copy.at[2] };
+    if (typeof found === "string") return { cut: { ...copy, cut: found } };
     const next = {
       server: body.server.map((r, i) => landedServer(r, at, copy.turn, l.floor, sameMonster(r.nested?.rows, copy.rows.server[i]?.nested?.rows[0]?.mob_id))),
       client: body.client.map((r) => ({ ...r, values: landed(r.values, at, copy.turn, l.floor) })),
     };
-    const plan = followedBy(copy.rows, now, next);
-    return typeof plan === "string" ? { cut: { ...copy, cut: plan } } : { parts: plan.parts, ops: plan.ops, copy: { ...copy, version: stamp.version, rows: plan.base } };
+    const plan = followedBy(found.base, found.now, next);
+    return typeof plan === "string" ? { cut: { ...copy, rows: found.base, cut: plan } } : { parts: plan.parts, ops: plan.ops, copy: { ...copy, version: stamp.version, rows: plan.base } };
   };
 
   /** Every copy of `all` behind its stamp brought up to it, as one undo step of each half; one whose rows are not the
@@ -183,8 +199,11 @@ export function useStamps(a: StampArgs) {
   const toStamp = async (copy: LinkedCopy, stamp: Stamp) => {
     const l = latest.current;
     try {
-      const now = await nowOf(copy.rows), broken = brokenLink(copy.rows, now);
-      if (broken) return void l.say(`The copy is cut from its stamp: ${broken}`);
+      const found = await locate(copy.rows);
+      if (typeof found === "string") await put({ ...copy, cut: found });
+      const broken = typeof found === "string" ? found : brokenLink(found.base, found.now);
+      if (broken || typeof found === "string") return void l.say(`The copy is cut from its stamp: ${broken}`);
+      const now = found.now;
       const at: Spot = { x: copy.at[0], y: copy.at[1], z: copy.at[2] };
       const back = (r: Record<string, string>) => unlanded(r, at, copy.turn, l.floor);
       const body: Body = {
@@ -193,7 +212,10 @@ export function useStamps(a: StampArgs) {
       };
       const saved = await stampsApi.save(l.map, stamp.id, stamp.name, stamp.picture, body);
       const version = saved.find((s) => s.id === stamp.id)?.version ?? stamp.version + 1;
-      const rows: CopyRows = { server: now.server.map((r, i) => ({ ...r!, row: copy.rows.server[i]!.row })), client: now.client.map((r, i) => ({ ...r!, row: copy.rows.client[i]!.row })) };
+      const rows: CopyRows = {
+        server: now.server.map((r, i) => ({ ...r!, row: found.base.server[i]!.row, seen: serverSeen(r!) })),
+        client: now.client.map((r, i) => ({ ...r!, row: found.base.client[i]!.row, seen: clientSeen(r!) })),
+      };
       setStamps(saved);
       await put({ ...copy, version, rows });
       l.announce(`Stamp "${stamp.name}" is now like this copy: version ${version}`);
