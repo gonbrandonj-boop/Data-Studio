@@ -8,7 +8,7 @@ use studio_formats::legacy::dungeon_write::{Doc, Source};
 
 use studio_formats::sah::Sah;
 
-use super::{DungeonOp, edit_view, found, lightmap_path, save};
+use super::{Brought, DungeonOp, edit_view, found, lightmap_path, save, taken};
 use crate::commands::legacy_open::open;
 use crate::legacy::route::bytes_now;
 use crate::legacy::route::tests::{client_of, entry, state};
@@ -285,6 +285,38 @@ fn a_lightmap_that_is_missing_or_whose_name_is_taken_is_not_brought() {
         view.notes[0]
     );
     assert_eq!(view.pieces[0].lightmap, None);
+}
+
+/// At the save, while the change list is held, each brought lightmap's new name is read again: one a file of the client
+/// or of the change list has by then is named, and nothing is staged.
+#[test]
+fn a_lightmap_name_taken_before_the_save_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, id) = opened(dir.path());
+    let (at, from) = (entry(&state, id, DG), entry(&state, id, OTHER));
+    let new = |path: &str| {
+        [Brought {
+            from,
+            path: path.into(),
+        }]
+    };
+    let ours = new(r"world\a\a_L1.dds");
+    let taken_now = |b: &[Brought]| {
+        let archive = state.archive(id).unwrap();
+        let work = crate::legacy::changes::work_of(&state, &archive).unwrap();
+        taken(&state, &archive, &work, b).unwrap()
+    };
+    assert_eq!(taken_now(&ours), None);
+    // A file of the client.
+    assert_eq!(
+        taken_now(&new(r"world\b\b_L0.dds")).as_deref(),
+        Some(r"world\b\b_L0.dds")
+    );
+    // A file the change list adds: a save of a's piece of b staged a_L1.
+    let ops = [place_from(from, OTHER)];
+    let view = edit_view(&state, id, (at, Some(DG)), None, &ops).unwrap();
+    save(&state, id, (at, DG), &view.seen, &view.base, &ops).unwrap();
+    assert_eq!(taken_now(&ours).as_deref(), Some(r"world\a\a_L1.dds"));
 }
 
 #[test]

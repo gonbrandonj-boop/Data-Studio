@@ -130,8 +130,7 @@ export function groundChange(p: Place, floor: Floor): Change | null {
  *  reading than `read`: the row at that index may be another one. The same list when no cell changes. */
 export function moveInTurn(file: WorldDoc, read: string, sel: MapSel, change: Change | ((was: Place) => Change | null)) {
   return (d: MapDraft): MapDraft => {
-    if (d.ops.some((o) => o.op === "delete")) throw new Error(TAKEN_OUT);
-    if (d.base && d.base !== read) throw new Error(OTHER_READING);
+    checkDraft(d, read);
     // A box (portal, sound or music zone, named box) moves by its corners; it has no facing.
     const box = BOX_LISTS[sel.layer];
     if (box) {
@@ -254,8 +253,7 @@ export function boxPlace(doc: WorldDoc, sel: MapSel): Place | null {
  *  the same list when nothing changes. */
 export function boxShift(file: WorldDoc, read: string, row: number, by: V3, list = "portals") {
   return (d: MapDraft): MapDraft => {
-    if (d.ops.some((o) => o.op === "delete")) throw new Error(TAKEN_OUT);
-    if (d.base && d.base !== read) throw new Error(OTHER_READING);
+    checkDraft(d, read);
     const key = BOX_ROWS[list as keyof typeof BOX_ROWS], was = key && (withBoxes(file, d.ops)[key] as readonly Boxed[])[row];
     if (!was) return d;
     const cells = BOX.flatMap(([column, vec, axis]) => {
@@ -390,6 +388,38 @@ export function gripAt(at: { x: number; y: number }, place: V3, size: number, tu
 function toSegment(p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }): number {
   const dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
   return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+}
+
+/** Throws the words why the tab's edits `d` let no row of the file read as `read` change: they take a file out (the
+ *  rows are no longer the file's), or began on another reading of it. Checked before either half of a gesture is written. */
+export function checkDraft(d: MapDraft, read: string): void {
+  if (d.ops.some((o) => o.op === "delete")) throw new Error(TAKEN_OUT);
+  if (d.base && d.base !== read) throw new Error(OTHER_READING);
+}
+
+export const SIZED_MEANWHILE = "The box was changed while it was sized (a move made before the size was kept): size it again.";
+
+/** What a Size drag of `sel` is worked out on, as `doc` shows it: a box's corners and turn, or a sound's place and
+ *  radius. null: no such row. */
+export function sizeBase(doc: WorldDoc, sel: MapSel): string | null {
+  if (sel.layer === "sounds") {
+    const s = doc.sounds[sel.row];
+    return s ? JSON.stringify([s.center, s.radius]) : null;
+  }
+  const b = objectBox(doc, sel);
+  return b && JSON.stringify(b);
+}
+
+/** The tab's edit list after `op`, a size (absolute cells) worked out on row `sel` as it was (`was`, `sizeBase`), made
+ *  when its turn comes. Refused in words, the list kept, when the list then lets no row change (`checkDraft`, against
+ *  `read()` as it is then) or the row is no longer as it was: an edit queued before it (an arrow step) moved it. */
+export function sizedInTurn(file: WorldDoc, read: () => string, sel: MapSel, was: string | null, op: MapOp) {
+  return (d: MapDraft): MapDraft => {
+    const now = read();
+    checkDraft(d, now);
+    if (was === null || sizeBase(withBoxes(file, d.ops), sel) !== was) throw new Error(SIZED_MEANWHILE);
+    return { ...d, base: d.base ?? now, ops: [...d.ops, op] };
+  };
 }
 
 export const READ_ONLY = "This file is shown read only: places are moved in a world file opened from its client.";

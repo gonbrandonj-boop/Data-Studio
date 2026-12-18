@@ -4,7 +4,8 @@
 // both (picked.ts `withHalves`). They pair only while both lists have as many rows. Pure.
 
 import type { ServerMapView } from "../../../lib/api.ts";
-import type { MapOp } from "../../../lib/legacy/mapEditApi.ts";
+import type { MapDraft, MapOp } from "../../../lib/legacy/mapEditApi.ts";
+import { checkDraft } from "../../legacy/move3d.ts";
 import type { WorldDoc } from "../../world/mapModel.ts";
 import { moved, stored, type Change, type Floor } from "../shapes.ts";
 import type { Picked } from "./picked.ts";
@@ -78,3 +79,11 @@ export function objectsShifted(doc: Pick<WorldDoc, "objects">, rows: readonly nu
     return [{ op: "set" as const, list: "objects", row, column: "x", value: f(o.x + dx), also: [{ column: "y", value: f(y) }, { column: "z", value: f(o.z + dz) }] }];
   });
 }
+
+/** `d` with the ladders' client objects' edits `ops` after its own, on the file read as `read`. Refused in words (move3d
+ *  `checkDraft`) when the tab's edits take a file out or began on another reading: the object rows may then be other
+ *  rows, and the gesture is refused before its server half is written. */
+export const withObjects = (read: string, ops: readonly MapOp[]) => (d: MapDraft): MapDraft => {
+  checkDraft(d, read);
+  return { ...d, base: d.base ?? read, ops: [...d.ops, ...ops] };
+};

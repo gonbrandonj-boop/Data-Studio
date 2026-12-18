@@ -62,32 +62,73 @@ export const undoDungeon = (d: DungeonDraft): DungeonDraft => (d.ops.length > 1 
  *  the .DG's name (a tab's number is new each time it opens), after the client map draft's `map-client:` key. */
 export const dungeonDraftKey = (clientPath: string, dg: string): string => `map-client:dungeon:${clientPath.toLowerCase()}|${dg.toLowerCase()}`;
 
-const OPS = new Set(["move", "turn", "delete", "place"]);
 const text = (v: unknown): v is string | null => v === null || typeof v === "string";
+const whole = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+const turns = (v: unknown): v is number => Number.isSafeInteger(v);
+const v3 = (v: unknown): v is V3 => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === "number" && Number.isFinite(n));
 
-/** A kept draft read back; anything that is not one (another version's, or edited by hand) is none. The backend checks
- *  each edit again when it applies it. */
-export function readDungeonDraft(raw: string | null): DungeonDraft {
-  try {
-    const d = raw ? (JSON.parse(raw) as Partial<DungeonDraft>) : null;
-    const ops = d?.ops;
-    if (!d || !text(d.base) || !text(d.name) || !text(d.seen) || !Array.isArray(ops) || !ops.length) return NO_DUNGEON_DRAFT;
-    if (!ops.every((o: unknown) => typeof o === "object" && o !== null && OPS.has((o as { op?: unknown }).op as string))) return NO_DUNGEON_DRAFT;
-    return { base: d.base, name: d.name, seen: d.seen, ops };
-  } catch {
-    return NO_DUNGEON_DRAFT;
+/** Edit `o` read back with its fields checked, only the ones it has; null when it is not an edit the panel makes. */
+function opOf(o: unknown): DungeonOp | null {
+  if (typeof o !== "object" || o === null) return null;
+  const r = o as Record<string, unknown>;
+  if (r.op !== "place") {
+    if (!whole(r.node) || !whole(r.object)) return null;
+    const at = { node: r.node, object: r.object };
+    if (r.op === "move") return v3(r.by) ? { op: "move", ...at, by: [...r.by] as V3 } : null;
+    if (r.op === "turn") return turns(r.quarters) ? { op: "turn", ...at, quarters: r.quarters } : null;
+    return r.op === "delete" ? { op: "delete", ...at } : null;
   }
+  const src = r.source as Record<string, unknown> | null | undefined;
+  if (typeof src !== "object" || src === null || !whole(src.node) || !whole(src.object) || !(src.mesh === null || whole(src.mesh))) return null;
+  if (!(r.from === null || whole(r.from)) || !text(r.fromName) || !v3(r.at) || !turns(r.quarters) || typeof r.solid !== "boolean") return null;
+  return { op: "place", from: r.from, fromName: r.fromName, source: { node: src.node, object: src.object, mesh: src.mesh }, at: [...r.at] as V3, quarters: r.quarters, solid: r.solid };
 }
 
-/** `d` kept under `key`: none left (saved, or every edit undone or discarded) forgets it. A storage that refuses
- *  (full, or blocked) is answered false: the edits then live while the studio runs. */
-export function keepDungeonDraft(store: Pick<Storage, "setItem" | "removeItem">, key: string, d: DungeonDraft): boolean {
+/** A kept draft read back, every edit's fields checked. Nothing kept is none; anything else that is not a draft (another
+ *  version's, or edited by hand) is none too, its words given to `dropped` so that it is said and taken out once,
+ *  not refused on each edit. The backend checks each edit again when it applies it. */
+export function readDungeonDraft(raw: string | null, dropped?: (why: string) => void): DungeonDraft {
+  if (raw === null) return NO_DUNGEON_DRAFT;
+  const drop = (why: string) => (dropped?.(why), NO_DUNGEON_DRAFT);
+  let d: unknown;
   try {
-    if (d.ops.length) store.setItem(key, JSON.stringify(d));
-    else store.removeItem(key);
-    return true;
+    d = JSON.parse(raw);
   } catch {
-    return false;
+    return drop("they are not readable");
+  }
+  const r = (typeof d === "object" && d !== null ? d : {}) as Record<string, unknown>;
+  if (typeof r.base !== "string" || typeof r.seen !== "string" || !text(r.name) || !Array.isArray(r.ops) || !r.ops.length) return drop("they do not name the file they were made on, or hold no edit");
+  const ops = r.ops.map(opOf);
+  const bad = ops.findIndex((o) => o === null);
+  if (bad >= 0) return drop(`edit ${bad + 1} of ${ops.length} is not one the builder makes`);
+  return { base: r.base, name: r.name, seen: r.seen, ops: ops as DungeonOp[] };
+}
+
+/** The text `d` is kept as; null: nothing is kept (no edit). */
+export const dungeonDraftText = (d: DungeonDraft): string | null => (d.ops.length ? JSON.stringify(d) : null);
+
+/** How a keep went: kept; refused, as another tab or window kept its own edits there since; or not kept (the storage
+ *  refused it). */
+export type DungeonKept = "kept" | "other" | "failed";
+
+/** `d` kept under `key`, when what is kept there is still `was` (what this panel last read or kept): else another tab
+ *  or window kept its edits since, and they are not overwritten ("other"). None left (saved, every edit undone or
+ *  discarded) forgets it. A storage that refuses (full, or blocked) is answered "failed", and the older edits it holds
+ *  are taken out, so that they never come back over the newer ones the studio holds while it runs. */
+export function keepDungeonDraft(store: Pick<Storage, "getItem" | "setItem" | "removeItem">, key: string, d: DungeonDraft, was: string | null): DungeonKept {
+  try {
+    if (store.getItem(key) !== was) return "other";
+    const now = dungeonDraftText(d);
+    if (now === null) store.removeItem(key);
+    else store.setItem(key, now);
+    return "kept";
+  } catch {
+    try {
+      store.removeItem(key);
+    } catch {
+      // The storage refuses everything: the panel then holds the edits in memory only.
+    }
+    return "failed";
   }
 }
 

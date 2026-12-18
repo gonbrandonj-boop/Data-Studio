@@ -6,7 +6,7 @@
 // Discard: closing the tab or the studio loses none. The view draws the dungeon as saved: a gold box shows where the
 // chosen piece is with the edits.
 
-import { useCallback, useEffect, useMemo, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
 import { Blocks, Trash2, Undo2 } from "lucide-react";
 import { errorMessage } from "../../../lib/api";
@@ -19,12 +19,14 @@ import { Button, cx, Switch } from "../../../components/ui/primitives";
 import type { StageHandle } from "../MapStage";
 import { kindFiles } from "../library/kindFiles";
 import { KINDS } from "../library/library";
-import { deleteOp, dungeonDraftKey, GRIDS, keepDungeonDraft, moveOp, NO_DUNGEON_DRAFT, pieceLabel, piecesLike, placeOp, readDungeonDraft, selectedAfter, turnOp, undoDungeon, withDungeonOp, type DungeonDraft } from "./dungeon";
+import { deleteOp, dungeonDraftKey, dungeonDraftText, GRIDS, keepDungeonDraft, moveOp, NO_DUNGEON_DRAFT, pieceLabel, piecesLike, placeOp, readDungeonDraft, selectedAfter, turnOp, undoDungeon, withDungeonOp, type DungeonDraft } from "./dungeon";
 
 /** The most pieces listed at once; a search finds the others. */
 const SHOWN = 150;
 /** The edits by their key, while the studio runs: where the browser's storage refuses them, they live here. */
 const drafts = new Map<string, DungeonDraft>();
+/** The keys whose last keep the browser's storage refused: the edits held here are newer than anything it holds. */
+const unsynced = new Set<string>();
 
 function storage(): Storage | null {
   try {
@@ -34,11 +36,24 @@ function storage(): Storage | null {
   }
 }
 
-/** The edits kept under `key`: the browser's storage first, then this run's. */
-function keptDraft(key: string): DungeonDraft {
-  const stored = readDungeonDraft(storage()?.getItem(key) ?? null);
-  return stored.ops.length ? stored : (drafts.get(key) ?? NO_DUNGEON_DRAFT);
+/** The edits kept under `key`, and the stored text they were read from: this run's where the browser's storage is
+ *  missing or refused the last keep, else the storage's. A stored draft that is not one is taken out and said (`note`). */
+function keptDraft(key: string): { draft: DungeonDraft; raw: string | null; note: string | null } {
+  const store = storage();
+  if (!store || unsynced.has(key)) return { draft: drafts.get(key) ?? NO_DUNGEON_DRAFT, raw: null, note: null };
+  let note: string | null = null;
+  const draft = readDungeonDraft(store.getItem(key), (why) => {
+    note = `The dungeon's kept edits were dropped: ${why}.`;
+    try {
+      store.removeItem(key);
+    } catch {
+      // Left there: it is dropped again when it is next read.
+    }
+  });
+  return { draft, raw: store.getItem(key), note };
 }
+
+const OTHER_TAB = "Another tab or window changed this dungeon's edits: theirs are shown now, and this edit was not kept. Do it again on them.";
 
 export interface DungeonPanelProps {
   archiveId: number;
@@ -62,7 +77,9 @@ export default function DungeonPanel({ archiveId, layout, handle }: DungeonPanel
   const key = dungeonDraftKey(clientPath, `World\\Dungeon\\${layout}`);
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<{ entry: number; name: string } | null | undefined>(undefined);
-  const [draft, setDraftState] = useState<DungeonDraft>(() => keptDraft(key));
+  const [draft, setDraftState] = useState<DungeonDraft>(() => drafts.get(key) ?? NO_DUNGEON_DRAFT);
+  // The stored text this panel last read or kept: a keep over anything else would overwrite another tab's edits.
+  const seen = useRef<string | null>(null);
   const [view, setView] = useState<DungeonView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -78,17 +95,44 @@ export default function DungeonPanel({ archiveId, layout, handle }: DungeonPanel
   const [quarters, setQuarters] = useState(0);
   const [solid, setSolid] = useState(true);
 
+  const load = useCallback(() => {
+    const got = keptDraft(key);
+    seen.current = got.raw;
+    setDraftState(got.draft);
+    return got.note;
+  }, [key]);
+  /** `d` kept, whether it was: refused when another tab or window kept its edits since (theirs are then shown). */
   const keep = useCallback(
-    (d: DungeonDraft) => {
+    (d: DungeonDraft): boolean => {
+      const store = storage();
+      const kept = store ? keepDungeonDraft(store, key, d, unsynced.has(key) ? store.getItem(key) : seen.current) : "failed";
+      if (kept === "other") {
+        setProblem(load() ?? OTHER_TAB);
+        return false;
+      }
       if (d.ops.length) drafts.set(key, d);
       else drafts.delete(key);
-      const store = storage();
-      if (!store || !keepDungeonDraft(store, key, d)) setProblem("The edits could not be kept on this computer: they are lost when the studio closes. Save them first.");
+      if (kept === "failed") {
+        unsynced.add(key);
+        if (d.ops.length) setProblem("The edits could not be kept on this computer: they are lost when the studio closes. Save them first.");
+      } else unsynced.delete(key);
+      seen.current = store ? store.getItem(key) : dungeonDraftText(d);
       setDraftState(d);
+      return true;
     },
-    [key],
+    [key, load],
   );
-  useEffect(() => setDraftState(keptDraft(key)), [key]);
+  useEffect(() => setProblem(load()), [load]);
+  // Another window's keep of the same .DG: shown here, unless this one holds newer edits the storage refused.
+  useEffect(() => {
+    const changed = (e: StorageEvent) => {
+      if (e.key !== key || e.newValue === seen.current) return;
+      if (unsynced.has(key)) return setProblem("Another window kept other edits of this dungeon: the ones here are not kept on this computer, so Save or Discard here decides.");
+      setProblem(load() ?? "Another window changed this dungeon's edits: theirs are shown now.");
+    };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, [key, load]);
 
   // The map's .DG in the client.
   useEffect(() => {
@@ -158,7 +202,7 @@ export default function DungeonPanel({ archiveId, layout, handle }: DungeonPanel
       setBusy(true);
       const v = await dungeonApi.edit(archiveId, file.entry, next.name ?? file.name, next.base, next.ops);
       setProblem(null);
-      keep(next);
+      if (!keep(next)) return;
       setView(v);
       setChosen(selectedAfter(op, v.pieces));
     } catch (e) {

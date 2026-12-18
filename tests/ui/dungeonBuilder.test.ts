@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { deleteOp, dungeonDraftKey, keepDungeonDraft, moveOp, NO_DUNGEON_DRAFT, piecesLike, placeOp, readDungeonDraft, selectedAfter, snap, turnOp, undoDungeon, withDungeonOp } from "../../src/features/servermap/dungeon/dungeon.ts";
+import { deleteOp, dungeonDraftKey, dungeonDraftText, keepDungeonDraft, moveOp, NO_DUNGEON_DRAFT, piecesLike, placeOp, readDungeonDraft, selectedAfter, snap, turnOp, undoDungeon, withDungeonOp } from "../../src/features/servermap/dungeon/dungeon.ts";
 import type { DungeonPiece } from "../../src/lib/legacy/dungeonApi.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -79,16 +79,60 @@ test("a dungeon's edits are kept by its client and .DG, read back, and forgotten
   assert.ok(key.startsWith("map-client:"));
   const store = memory();
   const d = withDungeonOp(NO_DUNGEON_DRAFT, here, turnOp(piece(1, 0, [0, 0, 0]), 1));
-  assert.equal(keepDungeonDraft(store, key, d), true);
+  assert.equal(keepDungeonDraft(store, key, d, null), "kept");
   assert.deepEqual(readDungeonDraft(store.getItem(key)), d);
-  assert.equal(keepDungeonDraft(store, key, NO_DUNGEON_DRAFT), true);
+  assert.equal(store.getItem(key), dungeonDraftText(d));
+  assert.equal(keepDungeonDraft(store, key, NO_DUNGEON_DRAFT, dungeonDraftText(d)), "kept");
   assert.equal(store.map.size, 0);
-  const full = { ...store, setItem: () => { throw new Error("full"); } };
-  assert.equal(keepDungeonDraft(full, key, d), false);
 });
 
-test("a kept draft that is not one reads as none", () => {
-  for (const raw of [null, "", "{", "[]", '{"base":1,"name":null,"seen":null,"ops":[{"op":"move"}]}', '{"base":null,"name":null,"seen":null,"ops":[{"op":"explode"}]}', '{"base":null,"name":null,"seen":null,"ops":[]}']) {
-    assert.deepEqual(readDungeonDraft(raw), NO_DUNGEON_DRAFT, String(raw));
+test("a storage that refuses a keep takes the older kept edits out, so they never come back over the newer ones", () => {
+  const key = dungeonDraftKey("c", "a.dg"), store = memory();
+  const older = withDungeonOp(NO_DUNGEON_DRAFT, here, turnOp(piece(1, 0, [0, 0, 0]), 1));
+  assert.equal(keepDungeonDraft(store, key, older, null), "kept");
+  const newer = withDungeonOp(older, here, deleteOp(piece(1, 0, [0, 0, 0])));
+  const full = { ...store, setItem: () => { throw new Error("full"); } };
+  assert.equal(keepDungeonDraft(full, key, newer, dungeonDraftText(older)), "failed");
+  assert.equal(store.getItem(key), null, "the older edits are gone");
+  const panel = read("src/features/servermap/dungeon/DungeonPanel.tsx");
+  assert.match(panel, /if \(!store \|\| unsynced\.has\(key\)\) return \{ draft: drafts\.get\(key\) \?\? NO_DUNGEON_DRAFT/, "the run's newer edits win then");
+  assert.match(panel, /setProblem\("The edits could not be kept on this computer/);
+});
+
+test("two tabs on one .DG: a keep over the other tab's edits is refused, and theirs are shown", () => {
+  const key = dungeonDraftKey("c", "a.dg"), store = memory();
+  const mine = withDungeonOp(NO_DUNGEON_DRAFT, here, turnOp(piece(1, 0, [0, 0, 0]), 1));
+  const theirs = withDungeonOp(NO_DUNGEON_DRAFT, here, turnOp(piece(2, 0, [0, 0, 0]), 3));
+  // Both tabs read nothing kept; the other keeps first.
+  assert.equal(keepDungeonDraft(store, key, theirs, null), "kept");
+  assert.equal(keepDungeonDraft(store, key, mine, null), "other");
+  assert.deepEqual(readDungeonDraft(store.getItem(key)), theirs, "not overwritten");
+  // Once it has read theirs, its edit on them is kept.
+  assert.equal(keepDungeonDraft(store, key, withDungeonOp(theirs, here, deleteOp(piece(2, 0, [0, 0, 0]))), dungeonDraftText(theirs)), "kept");
+  const panel = read("src/features/servermap/dungeon/DungeonPanel.tsx");
+  assert.match(panel, /if \(kept === "other"\) \{\n\s+setProblem\(load\(\) \?\? OTHER_TAB\);\n\s+return false;/);
+  assert.match(panel, /window\.addEventListener\("storage", changed\);/, "another window's keep is seen");
+  assert.match(panel, /if \(!keep\(next\)\) return;/);
+});
+
+test("a kept draft that is not one reads as none, and says why once", () => {
+  assert.deepEqual(readDungeonDraft(null, () => assert.fail("nothing kept is not dropped")), NO_DUNGEON_DRAFT);
+  const ok = (ops: unknown[]) => JSON.stringify({ base: "b", name: "a.dg", seen: "s", ops });
+  const move = { op: "move", node: 1, object: 0, by: [1, 0, 2] };
+  const place = { op: "place", from: 7, fromName: "b.dg", source: { node: 1, object: 0, mesh: null }, at: [0, 0, 0], quarters: 1, solid: true };
+  const bad = [
+    "", "{", "[]", '{"base":1,"name":null,"seen":null,"ops":[{"op":"move"}]}', '{"base":"b","name":null,"seen":"s","ops":[]}',
+    ok([{ op: "explode" }]), ok([{ ...move, by: [1, 0] }]), ok([{ ...move, by: [1, 0, null] }]), ok([{ ...move, node: -1 }]), ok([{ ...move, object: "0" }]),
+    ok([{ op: "turn", node: 1, object: 0, quarters: 1.5 }]), ok([{ op: "delete", node: 1 }]),
+    ok([{ ...place, source: { node: 1, object: 0 } }]), ok([{ ...place, solid: "yes" }]), ok([{ ...place, at: [0, 0, Infinity] }]), ok([{ ...place, from: "7" }]),
+    ok([move, { ...place, quarters: null }]),
+  ];
+  for (const raw of bad) {
+    let said = "";
+    assert.deepEqual(readDungeonDraft(raw, (why) => (said = why)), NO_DUNGEON_DRAFT, raw);
+    assert.ok(said, `said: ${raw}`);
   }
+  // Every field checked, only the edit's own kept.
+  const read = readDungeonDraft(ok([{ ...move, extra: 1 }, place, { op: "turn", node: 1, object: 0, quarters: -2 }, { op: "delete", node: 0, object: 3 }]));
+  assert.deepEqual(read.ops, [move, place, { op: "turn", node: 1, object: 0, quarters: -2 }, { op: "delete", node: 0, object: 3 }]);
 });

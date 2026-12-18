@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { MapDraft, MapOp } from "../../src/lib/legacy/mapEditApi.ts";
 import type { V3, WorldDoc } from "../../src/features/world/mapModel.ts";
-import { BOX_LISTS, boxPlace, boxShift, moveInTurn, NOT_MOVED, whyNot, withBoxes } from "../../src/features/legacy/move3d.ts";
+import { BOX_LISTS, boxPlace, boxShift, moveInTurn, NOT_MOVED, OTHER_READING, sizeBase, sizedInTurn, SIZED_MEANWHILE, TAKEN_OUT, whyNot, withBoxes } from "../../src/features/legacy/move3d.ts";
+import { grabsOutline, grabsRing } from "../../src/components/mapGrab.ts";
 import { BOX_LISTS as TOOL_BOXES, cornerTo, sizeOf } from "../../src/features/servermap/tools/clientRows.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -74,6 +75,28 @@ test("the Size handles: a box's corners, a turned box's far corner, a sound's ri
   assert.ok(Math.abs(turned.max.x - 2) < 1e-9 && Math.abs(turned.max.z - 3) < 1e-9, "set in the box's own frame");
 });
 
+test("a size is kept only on the row and reading it was worked out on: a move queued before it, another reading or a file taken out refuse it", () => {
+  const d = doc(), sel = { layer: "portals", row: 0 }, was = sizeBase(d, sel);
+  const op: MapOp = { op: "set", list: "portals", row: 0, column: "maxX", value: "9" };
+  let read = "aa";
+  const size = sizedInTurn(d, () => read, sel, was, op);
+  assert.deepEqual(size(none).ops, [op]);
+  assert.equal(size(none).base, "aa");
+  // An arrow step queued before it moved the box: its absolute cells would undo the step, so it is refused.
+  const stepped = moveInTurn(d, "aa", sel, { dx: 1, dy: 0, dz: 0, turn: 0 })(none);
+  assert.throws(() => size(stepped), { message: SIZED_MEANWHILE });
+  // Another box's step does not stand in its way.
+  assert.deepEqual(size(moveInTurn(d, "aa", { layer: "boxes", row: 0 }, { dx: 1, dy: 0, dz: 0, turn: 0 })(none)).ops.length, 2);
+  // The tab's edits on another reading than the one shown when it is kept (not when it was pressed).
+  assert.throws(() => size({ ...none, base: "bb" }), { message: OTHER_READING });
+  read = "bb";
+  assert.equal(size({ ...none, base: "bb" }).ops.length, 1);
+  assert.throws(() => size({ ...none, ops: [{ op: "delete" } as unknown as MapOp] }), { message: TAKEN_OUT });
+  // A sound's ring: its radius changed before the size is kept.
+  const sound = { layer: "sounds", row: 0 }, ring = sizedInTurn(d, () => "aa", sound, sizeBase(d, sound), { op: "set", list: "sounds", row: 0, column: "radius", value: "5" });
+  assert.throws(() => ring({ ...none, ops: [{ op: "set", list: "sounds", row: 0, column: "radius", value: "4" }] }), { message: SIZED_MEANWHILE });
+});
+
 test("the Client map view is the .wld page on the server map tab's own client edits, the ones its 3D view makes", () => {
   const tab = read("src/features/servermap/MapTab.tsx");
   assert.match(tab, /<LegacyMap archiveId=\{archiveId\} entry=\{wld\} tabKey=\{clientKey\(tableId\)\} \/>/);
@@ -92,8 +115,9 @@ test("the .wld page's 3D view moves and sizes boxes, and picks the boxes switche
   assert.match(hook, /sizeOf\(shown, \{ layer, row \}\)/);
   assert.match(hook, /resizedBox\(sel\.layer, sel\.row, b, min, max\)/);
   assert.match(hook, /radiusSet\(sel\.row, grip\.ring\.radius, /);
-  // A size is kept in the tab's own list, in turn after the other edits.
-  assert.match(hook, /run\(editInTurn\(tabKey, store, \(d\) => \(\{ \.\.\.d, base: d\.base \?\? read, ops: \[\.\.\.d\.ops, op\] \}\), call\), "The size was not kept: "\)/);
+  // A size is kept in the tab's own list, in turn after the other edits, checked then on the latest file and reading.
+  assert.match(hook, /run\(editInTurn\(tabKey, store, sizedInTurn\(now\.current\.file, \(\) => now\.current\.read, sel, was, op\), call\), "The size was not kept: "\)/);
+  assert.match(hook, /sizedFrom = sizeBase\(doc, sel\)/, "worked out on the row the press saw");
   // A drag's ghost is the move worked out as the edit would be, a box's too.
   assert.match(hook, /moveInTurn\(doc, read, sel, change\)\(NO_DRAFT\)\.ops\[0\]/);
   assert.match(hook, /ghost \? withBoxes\(doc, \[ghost\]\) : doc/);
@@ -120,4 +144,17 @@ test("the .wld page's 2D Map view moves the selected place with the same hook, t
   const hook = read("src/features/legacy/useMove3D.ts");
   assert.match(hook, /const key = \(x: KeyboardEvent<Element>\): boolean => \{/);
   assert.match(hook, /move: \(change: Change\) => \(selection && movable \? send\(selection, change\) : Promise\.resolve\(false\)\)/);
+});
+
+test("a large selected box or polygon is dragged only by its edge, corners or middle handle: a press inside it otherwise pans", () => {
+  const box: [number, number][] = [[0, 0], [400, 0], [400, 300], [0, 300]];
+  assert.ok(grabsOutline(box, 200, 150), "the middle handle");
+  assert.ok(grabsOutline(box, 0, 0) && grabsOutline(box, 403, 300), "a corner");
+  assert.ok(grabsOutline(box, 120, 4) && grabsOutline(box, 395, 200), "an edge");
+  assert.ok(!grabsOutline(box, 100, 100) && !grabsOutline(box, 300, 60), "inside, away from them");
+  assert.ok(!grabsOutline(box, 500, 150) && !grabsOutline([], 0, 0));
+  assert.ok(grabsRing(50, 50, 80, 50, 50) && grabsRing(50, 50, 80, 130, 50) && !grabsRing(50, 50, 80, 90, 50));
+  const canvas = read("src/components/WorldMap2D.tsx");
+  assert.match(canvas, /return grabsOutline\(\(s\.kind === "rect" \? rotatedCorners\(s\) : s\.points\)\.map\(\(\[x, z\]\) => toScreen\(x, z\)\), sx, sy\);/);
+  assert.match(canvas, /if \(movable\) g\.fillRect\(mx - GRAB \/ 2, my - GRAB \/ 2, GRAB, GRAB\);/, "the middle handle is drawn");
 });

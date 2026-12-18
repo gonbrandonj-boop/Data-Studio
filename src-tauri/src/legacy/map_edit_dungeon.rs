@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use studio_formats::crypto::sha256;
@@ -129,6 +130,24 @@ fn found(state: &AppState, id: u64, path: &str) -> CommandResult<(Option<usize>,
         changes::added(&l.changes).any(|p| in_client(&decode_ansi(p)).eq_ignore_ascii_case(path))
     });
     Ok((entry, added))
+}
+
+/// The first of the new names of the lightmaps `brought` that a file of the client or of its change list has now: read
+/// again while the list is held, as another edit may have taken one since the builder's edits were applied.
+fn taken(
+    state: &AppState,
+    archive: &OpenArchive,
+    work: &Path,
+    brought: &[Brought],
+) -> CommandResult<Option<String>> {
+    let list = list_now(archive, work)?;
+    let added = |path: &str| {
+        changes::added(&list.changes).any(|p| in_client(&decode_ansi(p)).eq_ignore_ascii_case(path))
+    };
+    let first = brought
+        .iter()
+        .find(|b| entry_now(state, archive, &b.path).is_some() || added(&b.path));
+    Ok(first.map(|b| b.path.clone()))
 }
 
 /// The lightmaps of piece `source` of the dungeon `from` (entry `entry`) brought into `doc` (the dungeon `title`):
@@ -393,6 +412,11 @@ fn stage_with_lightmaps(
         return Err(refuse(format!(
             "{} is not the file it was read from any more: nothing was staged.",
             e.title
+        )));
+    }
+    if let Some(name) = taken(state, archive, &work, &e.brought)? {
+        return Err(refuse(format!(
+            "The lightmap's new name {name} is a file of the client or the change list now: nothing was staged. Open the builder again to bring it under the next free name."
         )));
     }
     let mut files = vec![Made {

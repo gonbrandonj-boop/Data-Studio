@@ -17,7 +17,7 @@ import type { GameStage } from "../gameview/useGameView";
 import { AREA_LAYERS, objectBox, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel";
 import { HEARD_TIMES } from "../servermap/atmosphere/atmosphere";
 import { cornerTo, radiusSet, resizedBox, sizeOf } from "../servermap/tools/clientRows";
-import { angleOn, BOX_LISTS, boxPlace, gripAt, groundChange, heightOn, hitsAt, movedList, moveInTurn, NO_FACING, NO_GROUND, nextHit, nudgeOf, onLevel, PICK, placeOf, RING, whyNot, withBoxes, type Change, type Floor, type Place, type Ray, type Screen } from "./move3d";
+import { angleOn, BOX_LISTS, boxPlace, gripAt, groundChange, heightOn, hitsAt, movedList, moveInTurn, NO_FACING, NO_GROUND, nextHit, nudgeOf, onLevel, PICK, placeOf, RING, sizeBase, sizedInTurn, whyNot, withBoxes, type Change, type Floor, type Place, type Ray, type Screen } from "./move3d";
 
 /** The handles' size, as a part of their distance from the camera. */
 const SIZE = 0.12;
@@ -246,13 +246,17 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     const { min, max } = cornerTo(b, grip.corner, to);
     return resizedBox(sel.layer, sel.row, b, min, max);
   };
-  const sizeKept = (op: MapOp) =>
-    tabKey ? run(editInTurn(tabKey, store, (d) => ({ ...d, base: d.base ?? read, ops: [...d.ops, op] }), call), "The size was not kept: ") : Promise.resolve(false);
+  // The file and its reading as they are when a size is kept, not as the press saw them.
+  const now = useRef({ file, read });
+  now.current = { file, read };
+  /** A size worked out on the row as `was` (move3d `sizeBase`), kept in turn: refused when an edit before it changed the row. */
+  const sizeKept = (sel: MapSel, was: string | null, op: MapOp) =>
+    tabKey ? run(editInTurn(tabKey, store, sizedInTurn(now.current.file, () => now.current.read, sel, was, op), call), "The size was not kept: ") : Promise.resolve(false);
   const onPointerDownCapture = (x: PointerEvent<HTMLDivElement>) => {
     grabbed.current = false;
     const box = x.currentTarget, under = x.button === 0 && x.target instanceof HTMLCanvasElement ? gripUnder(x, x.target) : null;
     if (!under?.grip || !place || !selection) return;
-    const { v, grip } = under, sel = selection, was = place, from = v.ray(x.clientX, x.clientY), down = { x: x.clientX, y: x.clientY };
+    const { v, grip } = under, sel = selection, was = place, sizedFrom = sizeBase(doc, sel), from = v.ray(x.clientX, x.clientY), down = { x: x.clientX, y: x.clientY };
     x.stopPropagation();
     x.preventDefault();
     box.focus({ preventScroll: true });
@@ -265,7 +269,7 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
       dragging.current = false;
       if (box.hasPointerCapture(x.pointerId)) box.releasePointerCapture(x.pointerId);
       // A size is the cells the drag shows; a move is worked out again on the row when its turn comes.
-      const kept = shownOp, job = !keep || !kept ? null : typeof grip !== "string" ? sizeKept(kept) : change ? send(sel, change) : null;
+      const kept = shownOp, job = !keep || !kept ? null : typeof grip !== "string" ? sizeKept(sel, sizedFrom, kept) : change ? send(sel, change) : null;
       if (!job) return setGhost(null);
       void job.finally(() => setGhost((g) => (g === kept ? null : g)));
     };

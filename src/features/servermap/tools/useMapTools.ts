@@ -33,7 +33,7 @@ import { logOf, next as nextGesture, recorded, stepped, withGesture, withoutGest
 import type { CrossBody } from "./crossMap";
 import { bodyOf } from "./crossRead";
 import { pasteAcross } from "./crossPaste";
-import { ladderAdded, ladderHalves, laddersOutOfPair, ladderUnpaired, objectFollows, objectsMoved, objectsShifted } from "./ladders";
+import { ladderAdded, ladderHalves, laddersOutOfPair, ladderUnpaired, objectFollows, objectsMoved, objectsShifted, withObjects } from "./ladders";
 import type { Change } from "../shapes";
 
 export type Mode = "select" | "move" | "turn" | "size" | "area" | "respawn" | "soundZone" | "namedBox";
@@ -263,7 +263,7 @@ export function useMapTools(a: ToolArgs) {
     const many = sels.length && c.file ? movedMany(c.file, c.read, sels, { x, y: 0, z }) : null;
     const next = many || objects.length ? (d: MapDraft) => {
       const out = many ? many(d) : d;
-      return joinedFrom(objects.length ? { ...out, base: out.base ?? c.read, ops: [...out.ops, ...objects] } : out, d.ops.length);
+      return joinedFrom(objects.length ? withObjects(c.read, objects)(out) : out, d.ops.length);
     } : null;
     const about = withLadders.length === 1 ? "1 thing moved" : `${withLadders.length} things moved`;
     void both(movedRows(l.view, serverRows(withLadders), x, z, l.map), next, about).then((ok) => ok && alone && l.say(`Each ladder moved one half only: ${alone}`));
@@ -278,8 +278,7 @@ export function useMapTools(a: ToolArgs) {
     if (why) l.say(`Ladder ${row} moves on the server's map only: ${why}`);
     if (!op) return null;
     if (!ready()) return Promise.resolve(false);
-    const next = (d: MapDraft): MapDraft => ({ ...d, base: d.base ?? c.read, ops: [...d.ops, op] });
-    return both([{ kind: "set", row: change.row, edits: change.edits }], next, `Ladder ${row} moved, with its client object`);
+    return both([{ kind: "set", row: change.row, edits: change.edits }], withObjects(c.read, [op]), `Ladder ${row} moved, with its client object`);
   };
   /** A single pick that moves by the tool row's own gestures (a client object: a ladder's half), as many do. */
   const alonePick = picks.length === 1 && picks[0]!.half === "client" && picks[0]!.layer === "objects";

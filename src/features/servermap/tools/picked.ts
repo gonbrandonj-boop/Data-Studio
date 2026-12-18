@@ -125,3 +125,9 @@ export function unpaired(picks: readonly Picked[], view: ServerMapView, doc: Wor
     return `The server's map has ${view.ladders.length} ladders and the client's ${doc.objects.length} objects: a ladder pairs by its row, so none is added until both have as many`;
   return null;
 }
+
+/** The things a press may hold to move many together: only those the user chose (`many`), never a half that moves along
+ *  with them (picked.ts `withHalves`, added when the move is made); the one chosen thing when it moves alone. */
+export function grabbable(many: readonly Picked[], picks: readonly Picked[], alone: boolean): readonly Picked[] {
+  return many.length > 1 ? many : alone ? picks : [];
+}

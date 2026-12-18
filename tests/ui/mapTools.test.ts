@@ -5,10 +5,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { ServerMapView } from "../../src/lib/api.ts";
 import { NO_DRAFT, undoStep, type MapDraft } from "../../src/lib/legacy/mapEditApi.ts";
-import { withMoves } from "../../src/features/legacy/move3d.ts";
+import { OTHER_READING, TAKEN_OUT, withMoves } from "../../src/features/legacy/move3d.ts";
+import { withObjects } from "../../src/features/servermap/tools/ladders.ts";
 import type { WorldDoc } from "../../src/features/world/mapModel.ts";
 import { layersOf } from "../../src/features/servermap/shapes.ts";
-import { boundsOf, inRect, likeThis, serverPick, toggled, unpaired, withHalves, type Picked } from "../../src/features/servermap/tools/picked.ts";
+import { boundsOf, grabbable, inRect, likeThis, serverPick, toggled, unpaired, withHalves, type Picked } from "../../src/features/servermap/tools/picked.ts";
 import { copiedRows, groundBox, movedRows, newArea, pointAdded, pointRemoved, removedRows } from "../../src/features/servermap/tools/serverRows.ts";
 import { copiedMany, joinedFrom, movedMany, radiusSet, removedMany, resizedBox } from "../../src/features/servermap/tools/clientRows.ts";
 
@@ -124,6 +125,30 @@ test("a copy of a portal or ladder takes its other half, and waits while the hal
   assert.deepEqual(halves.slice(3), [{ half: "client", layer: "portals", row: 0 }, { half: "client", layer: "objects", row: 0 }, { half: "client", layer: "npcs", row: 0 }]);
   assert.equal(unpaired(halves, view(), doc()), null);
   assert.match(String(unpaired(halves, view(), { ...doc(), portals: [] })), /1 portals and the client's 0/);
+});
+
+test("a move of many is held only by a thing the user chose, never by a half that moves along with it", () => {
+  const chosen = [serverPick("portals", 0), serverPick("npcs", 0)], halves = withHalves(chosen, view(), doc());
+  assert.ok(halves.length > chosen.length);
+  assert.deepEqual(grabbable(chosen, chosen, false), chosen);
+  assert.ok(!grabbable(chosen, halves, false).some((p) => p.half === "client"), "the client portal is not a handle");
+  // One thing chosen: no move of many, unless it moves alone (a ladder's client object).
+  assert.deepEqual(grabbable([], [serverPick("npcs", 0)], false), []);
+  assert.deepEqual(grabbable([], [{ half: "client", layer: "objects", row: 0 }], true), [{ half: "client", layer: "objects", row: 0 }]);
+  assert.match(read("src/features/servermap/tools/gestures.ts"), /grabbable\(a\.many, a\.picks, a\.alone\)/);
+});
+
+test("a ladder's client object is refused before the server's half is written when the tab's edits are on another reading", () => {
+  const op = { op: "set" as const, list: "objects", row: 0, column: "x", value: "61" };
+  assert.deepEqual(withObjects("aa", [op])(NO_DRAFT).ops, [op]);
+  assert.equal(withObjects("aa", [op])(NO_DRAFT).base, "aa");
+  assert.throws(() => withObjects("aa", [op])({ ...NO_DRAFT, base: "bb" }), { message: OTHER_READING });
+  assert.throws(() => withObjects("aa", [op])({ ...NO_DRAFT, base: "aa", ops: [{ op: "delete", list: "objects", at: 0 }] }), { message: TAKEN_OUT });
+  // Both gestures that move a ladder's object use it, and `both` tries the client's step before it writes the server's.
+  const tools = read("src/features/servermap/tools/useMapTools.ts");
+  assert.match(tools, /withObjects\(c\.read, objects\)\(out\)/);
+  assert.match(tools, /withObjects\(c\.read, \[op\]\), `Ladder/);
+  assert.match(tools, /\|\| \(next && clientTry\(next\)\);\n\s+if \(why\) return \(l\.say\(why\), false\);/);
 });
 
 test("a client box is resized in its own cells, and a sound by its radius", () => {

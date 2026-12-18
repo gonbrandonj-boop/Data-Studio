@@ -10,7 +10,7 @@ import { objectBox } from "../../world/mapModel";
 import { onLevel } from "../shapes";
 import { groundBox } from "./serverRows";
 import { cornerTo, radiusSet, resizedBox, sizeOf } from "./clientRows";
-import { inRect, rectOf, samePick, spotOf, type Picked, type Rect, type Spot } from "./picked";
+import { grabbable, inRect, rectOf, samePick, spotOf, type Picked, type Rect, type Spot } from "./picked";
 import type { Mode, ToolArgs } from "./useMapTools";
 
 /** The lists a box drawn on the ground adds a row to, by the tool: the server's areas, the client's sound zones and
@@ -18,6 +18,7 @@ import type { Mode, ToolArgs } from "./useMapTools";
 export const DRAWN = { area: "monster_areas", respawn: "respawn_areas", soundZone: "soundZones", namedBox: "areas" } as const;
 export type Drawn = (typeof DRAWN)[keyof typeof DRAWN];
 import { groundUnder } from "./groundHit";
+import { checkDraft } from "../../legacy/move3d";
 
 /** How near a thing's place the pointer has to be to hold it, in pixels. */
 const NEAR = 14;
@@ -104,7 +105,7 @@ export function useGestures(a: GestureArgs) {
     }
 
     // Many things moved together, by the one that is held.
-    const held = a.mode === "move" && (a.many.length > 1 || a.alone) ? a.picks.map((p) => spotOf(p, l.layers, l.client.doc)).find(near) : undefined;
+    const held = a.mode === "move" ? grabbable(a.many, a.picks, a.alone).map((p) => spotOf(p, l.layers, l.client.doc)).find(near) : undefined;
     if (held) {
       let step: { x: number; z: number } | null = null;
       const from = onLevel(aimed.ray, held.y);
@@ -163,7 +164,7 @@ export function useGestures(a: GestureArgs) {
     const done = () => {
       setDragged(null);
       const op = resizedBox(s.layer, s.row, b, min, max);
-      if (op) void l.client.edit((d) => ({ ...d, base: d.base ?? l.client.read, ops: [...d.ops, op] }), "The box was not resized: ");
+      if (op) void l.client.edit((d) => (checkDraft(d, l.client.read), { ...d, base: d.base ?? l.client.read, ops: [...d.ops, op] }), "The box was not resized: ");
     };
     follow(x, move, done, () => setDragged(null));
   };
@@ -181,7 +182,7 @@ export function useGestures(a: GestureArgs) {
     const done = () => {
       setDragged(null);
       const op = radiusSet(s.row, ring.radius, radius);
-      if (op) void l.client.edit((d) => ({ ...d, base: d.base ?? l.client.read, ops: [...d.ops, op] }), "The sound's radius was not set: ");
+      if (op) void l.client.edit((d) => (checkDraft(d, l.client.read), { ...d, base: d.base ?? l.client.read, ops: [...d.ops, op] }), "The sound's radius was not set: ");
     };
     follow(x, move, done, () => setDragged(null));
   };

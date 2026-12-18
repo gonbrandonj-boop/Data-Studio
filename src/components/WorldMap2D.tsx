@@ -1,12 +1,14 @@
 // A top-down 2D map of a world: a background image (heights or surface ids) and overlay layers (points, boxes,
 // polygons, circles) in client x/z, with pan, zoom, keyboard control, a coordinate readout and click selection. With
-// `onMove`, a press on the selected shape drags it instead of the view: its outline follows, and the step goes to
-// `onMove` once the button is let go (a lost pointer drops it).
+// `onMove`, a press on the selected shape drags it instead of the view (a box, polygon or ring only by its edge, its
+// corners or the handle at its middle: mapGrab.ts): its outline follows, and the step goes to `onMove` once the button is
+// let go (a lost pointer drops it).
 //
 // Orientation follows the client's minimap: client +x to the right, client +z up (WorldMapImagePoint,
 // Image y = (size - z) / size).
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { GRAB, grabsOutline, grabsRing, middleOf } from "./mapGrab";
 
 export type MapShape =
   | { kind: "point"; x: number; z: number; label?: string }
@@ -137,6 +139,7 @@ export const WorldMap2D = memo(function WorldMap2D({
   const [size, setSize] = useState({ w: 0, h: 0 });
   const drag = useRef<{ x: number; y: number; cx: number; cz: number; moved: boolean; shape?: boolean } | null>(null);
   const [dragging, setDragging] = useState(false);
+  const movable = !!onMove;
   // The selected shape's step while it is dragged.
   const [shift, setShift] = useState<{ dx: number; dz: number } | null>(null);
 
@@ -355,6 +358,7 @@ export const WorldMap2D = memo(function WorldMap2D({
             g.beginPath();
             g.arc(px, py, Math.max(s.r / view.scale, 4), 0, Math.PI * 2);
             g.stroke();
+            if (movable) g.fillRect(px - GRAB / 2, py - GRAB / 2, GRAB, GRAB);
             [lx, ly] = [px, py];
           } else {
             const pts = (s.kind === "rect" ? rotatedCorners(s) : s.points).map(([x, z]) => toScreen(x, z));
@@ -365,6 +369,9 @@ export const WorldMap2D = memo(function WorldMap2D({
             g.fill();
             g.globalAlpha = 1;
             g.stroke();
+            // The handle it is dragged by, besides its edge and corners.
+            const [mx, my] = middleOf(pts);
+            if (movable) g.fillRect(mx - GRAB / 2, my - GRAB / 2, GRAB, GRAB);
             [lx, ly] = pts[pts.length - 1] ?? [0, 0];
           }
           if (s.label) {
@@ -379,7 +386,7 @@ export const WorldMap2D = memo(function WorldMap2D({
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [view, size, layers, selected, shift, bounds, imageBounds, bitmap, grid, toScreen, toWorld]);
+  }, [view, size, layers, selected, shift, bounds, imageBounds, bitmap, grid, toScreen, toWorld, movable]);
 
   /** The shape under a screen point: points first (top layer first), then areas, smallest first. */
   const hit = useCallback(
@@ -426,16 +433,16 @@ export const WorldMap2D = memo(function WorldMap2D({
     [layers, view, toScreen, toWorld],
   );
 
-  /** Whether the screen point is on the selected shape (a press there drags it). */
+  /** Whether a press at the screen point holds the selected shape (a press there drags it): a point near it; a box,
+   *  polygon or ring only by its edge, corners or middle handle, so a large one does not stand in the way. */
   const onSelected = (sx: number, sy: number): boolean => {
     const layer = selected && layers.find((l) => l.id === selected.layer && l.visible), s = layer && selected && layer.shapes[selected.index];
     if (!view || !layer || !s) return false;
     if (s.kind === "point" || s.kind === "circle") {
-      const [px, py] = toScreen(s.x, s.z);
-      return Math.hypot(px - sx, py - sy) <= Math.max(6, (layer.pointSize ?? 3) / 2 + 3, s.kind === "circle" ? s.r / view.scale : 0);
+      const [px, py] = toScreen(s.x, s.z), near = Math.max(6, (layer.pointSize ?? 3) / 2 + 3);
+      return s.kind === "point" ? Math.hypot(px - sx, py - sy) <= near : grabsRing(px, py, Math.max(s.r / view.scale, 4), sx, sy);
     }
-    const [wx, wz] = toWorld(sx, sy);
-    return inside(s.kind === "rect" ? rotatedCorners(s) : s.points, wx, wz);
+    return grabsOutline((s.kind === "rect" ? rotatedCorners(s) : s.points).map(([x, z]) => toScreen(x, z)), sx, sy);
   };
 
   const pending = useRef<{ x: number; y: number } | null>(null);
@@ -466,7 +473,7 @@ export const WorldMap2D = memo(function WorldMap2D({
       ref={host}
       tabIndex={0}
       role="application"
-      aria-label={`${label}: drag to pan${onMove ? ", drag the selected place to move it" : ""}, wheel or + and - to zoom, arrow keys to move, 0 to fit, Escape to clear the selection`}
+      aria-label={`${label}: drag to pan${onMove ? ", drag the selected place, or a box by its edge or middle, to move it" : ""}, wheel or + and - to zoom, arrow keys to move, 0 to fit, Escape to clear the selection`}
       className={`relative h-full min-h-0 w-full overflow-hidden select-none focus-visible:outline-1 focus-visible:outline-gold ${dragging ? "cursor-grabbing" : "cursor-crosshair"}`}
       onWheel={(e) => {
         const r = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
