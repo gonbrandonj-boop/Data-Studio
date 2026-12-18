@@ -17,9 +17,9 @@ test("items, skills, NPC skills and monsters get a creation form; NPCs keep thei
 
 test("a new item's kind is chosen first, as the item grid's Kind tabs name them", () => {
   const ids = (newer: boolean) => itemKinds(newer).map((k) => k.id);
-  const all = ["weapons", "armor", "accessories", "cloaks", "lapis", "mounts", "pets", "wings", "costumes", "consumables", "materials"];
+  const all = ["weapons", "armor", "accessories", "cloaks", "lapis", "mounts", "pets", "wings", "costumes", "sigils", "skins", "consumables", "materials"];
   assert.deepEqual(ids(true), [...all, "other"]);
-  assert.deepEqual(ids(false), [...all.filter((k) => !["pets", "wings", "costumes"].includes(k)), "other"], "pets, wings and costumes: Episode 6 and later");
+  assert.deepEqual(ids(false), [...all.filter((k) => !["pets", "wings", "costumes", "sigils", "skins"].includes(k)), "other"], "pets, wings, costumes, sigils and skins: Episode 6 and later");
 });
 
 test("a kind offers the item types that count as it, named and counted", () => {

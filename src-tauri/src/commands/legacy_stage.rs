@@ -452,7 +452,7 @@ pub(crate) fn resolve(
             }),
     );
     let (kind, look, bodies) = match wanted {
-        looks::Wanted::Weapon { .. } => ("held", None, Vec::new()),
+        looks::Wanted::Weapon { .. } | looks::Wanted::Skin { .. } => ("held", None, Vec::new()),
         looks::Wanted::Look { look, body, bodies } => (
             kind_of(look),
             bodies.as_ref().map(|_| (*look, *body)),

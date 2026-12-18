@@ -13,8 +13,8 @@ export const typeName = typeWords;
 /** A kind a new item is chosen by: the item grid's Kind tabs (quick.ts), and the item types that count as it. */
 export type ItemKind = { id: string; name: string; types: number[] };
 
-/** Kinds Episode 4's and 5's 81-byte items do not have (episode_item.rs): pets, wings and costumes. */
-const NEWER = ["pets", "wings", "costumes"];
+/** Kinds Episode 4's and 5's 81-byte items do not have (episode_item.rs): pets, wings, costumes, and the newer Episode 8 sigils and weapon skins. */
+const NEWER = ["pets", "wings", "costumes", "sigils", "skins"];
 const TYPES = Array.from({ length: 255 }, (_, i) => i + 1);
 const typesOf = (categories: number[]) => TYPES.filter((t) => categories.includes(itemCategory(t)));
 

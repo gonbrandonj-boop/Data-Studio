@@ -27,6 +27,9 @@ export const KINDS: [string, string, [string, number[]][]][] = [
   ["pets", "Pets", [["Pets", [120, 123]]]],
   ["wings", "Wings", [["Wings", [121, 221]]]],
   ["costumes", "Costumes", [["Costumes", [150, 151]]]],
+  // The newer Episode 8 client's (item.ts EP8_KINDS): a skin of type 200 + n is drawn on weapons of type n.
+  ["sigils", "Sigils", [["Sigils", [140]]]],
+  ["skins", "Weapon skins", [...WEAPONS.map((name, i): [string, number[]] => [name, [201 + i]]), ["Shields", [219, 234]]]],
   ["consumables", "Consumables", [["Consumables", [25, 100]]]],
   // Types 27 and 99: what the game calls quest items. Saved views keep the id.
   ["materials", "Quest items", [["Quest items", [27]]]],

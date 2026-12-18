@@ -28,12 +28,16 @@ const BY_KIND: Record<string, string> = {
   Costume: `required_level family jobs ${STATS} ${RANDOM} ${COSMETIC}`,
   Consumable: `required_level family jobs special restore record27 word24 attack_range record2a cast_time ${PRICE} description`,
   "Quest item": "quality stack_maximum description",
+  // What the newer Episode 8 client's 14 sigils and 112 weapon skins hold.
+  Sigil: `slots ${PRICE}`,
+  "Weapon skin": `${WHO} slots arg10 ${PRICE}`,
 };
 
 /** The columns that matter for items of these types, in order. Null: one of the types is of no kind with columns of its
  *  own, so every column matters. */
 export function kindColumns(types: readonly number[]): string[] | null {
-  const kinds = [...new Set(types.map((t) => BY_KIND[itemKind(t)]))];
+  // The types Episode 8 alone counts as kinds are of no list of another client's (quick.ts KINDS).
+  const kinds = [...new Set(types.map((t) => BY_KIND[itemKind(t, true)]))];
   if (kinds.length === 0 || kinds.includes(undefined)) return null;
   const shown = new Set(`${ALWAYS} ${kinds.join(" ")}`.split(" "));
   return ORDER.filter((k) => shown.has(k));

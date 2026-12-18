@@ -1022,3 +1022,66 @@ fn a_picked_body_draws_its_own_lists() {
         r"Character\Elf\3DC\upper1.3DC"
     );
 }
+
+/// A weapon skin draws the model its DBWeaponSkinData row gives its faction on the weapon type it is made for; without
+/// a row, or with model 0, the game draws the weapon's own and the skin nothing.
+#[test]
+fn a_weapon_skin_draws_its_rows_model_for_its_faction() {
+    let skins = Arc::new(table(
+        *b"WSKN",
+        "WeaponSkinTable",
+        "records",
+        "WeaponSkin",
+        &[
+            vec![("skin", 7), ("type", 14), ("weapon", 152), ("weapon1", 165)],
+            vec![("skin", 8), ("type", 14), ("weapon", 0), ("weapon1", 0)],
+        ],
+        &[],
+    ));
+    let record = |skin: u32| {
+        let mut fixed = vec![0u8; 134];
+        fixed[114..118].copy_from_slice(&skin.to_le_bytes());
+        fixed
+    };
+    let list = [Step::Field("items".to_owned())];
+    let rows = [
+        (214, 1, 0, 5, 3),
+        (214, 2, 0, 2, 3),
+        (214, 3, 0, 6, 3),
+        (214, 4, 0, 2, 3),
+        (214, 5, 0, 2, 3),
+    ];
+    let doc = items(&rows, |i| record([7, 7, 7, 8, 9][i]));
+    let mut asked = Vec::new();
+    let mut tables = |path: &str| -> std::result::Result<Option<Arc<TableDocument>>, String> {
+        asked.push(path.to_owned());
+        Ok((path == WEAPON_SKINS).then(|| skins.clone()))
+    };
+    let mut draw = |row| {
+        let want = wanted("ITEM", "Item.SData", &doc.schema, &doc.root, &list, row).unwrap();
+        drawn(&want, &mut tables).unwrap_err()
+    };
+    // The record it finds is read from the weapon table, which this client lacks: the error names it.
+    assert!(draw(0).contains(r"Item\14.ITM"), "Fury: 165");
+    assert_eq!(
+        wanted("ITEM", "Item.SData", &doc.schema, &doc.root, &list, 2).unwrap(),
+        Wanted::Skin {
+            table: r"Item\14.ITM".to_owned(),
+            skin: Skin {
+                skin: 7,
+                weapon: 14,
+                fury: false,
+                both: true
+            }
+        }
+    );
+    assert!(draw(3).contains("model for weapon type 14 is 0"));
+    assert!(draw(4).contains("no row of skin 9 for weapon type 14"));
+    let sigil = items(&[(140, 2, 0, 0, 0)], |_| vec![0; 134]);
+    assert_eq!(
+        wanted("ITEM", "Item.SData", &sigil.schema, &sigil.root, &list, 0),
+        Err(SIGIL_DRAWS_NONE.to_owned())
+    );
+    assert_eq!(skin_weapon(219), Some(19));
+    assert_eq!(skin_weapon(221), None, "wings");
+}

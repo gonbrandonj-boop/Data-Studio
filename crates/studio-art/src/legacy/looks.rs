@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Reader, reader_of};
 use crate::fb::{Schema, Table};
-use crate::sdata::fields::{bytes_of, int_of, tables_of};
+use crate::sdata::fields::{bytes_of, int_of, signed_of, tables_of};
 use crate::tables::TableDocument;
 use crate::tables::characters::{CharFile, char_row_look, record_note};
 use crate::tables::looks::{
@@ -35,6 +35,8 @@ pub const NPC_MODELS: &str = r"Npc\Npc.MON";
 /// Episode 8's monster templates, which its client reads instead of `Monster.SData` (EP8 00442130, v68 00570D50; the
 /// `Monster.SData` beside it is an older revision), in its `BinarySData` folder.
 pub const EP8_MONSTERS: &str = r"BinarySData\DBMonsterData.SData";
+/// The newer Episode 8 client's weapon skins: by skin and weapon type, the model each faction sees (0x140059640).
+pub const WEAPON_SKINS: &str = r"BinarySData\DBWeaponSkinData.SData";
 /// The costumes the client reads: `data\Item\DualLayerClothes.SData`; without it, none.
 pub const COSTUMES: &str = r"Item\DualLayerClothes.SData";
 /// Episode 8's costumes, which its client reads instead (EP8 00443710).
@@ -83,6 +85,8 @@ pub struct Drawn {
 pub enum Wanted {
     /// Record `record` of the weapon or shield table `table` (`Item\NN.ITM`).
     Weapon { table: String, record: u32 },
+    /// A weapon skin: the record of `table` its [`WEAPON_SKINS`] row gives.
+    Skin { table: String, skin: Skin },
     /// What any other row draws, on `body` when it is worn. `bodies`: an item's the page may draw it on instead, those
     /// that may wear it ([`wearers`]), `body` first.
     Look {
@@ -92,6 +96,29 @@ pub enum Wanted {
     },
     /// A row of the client's own `.MON`, `.ITM` or `.ALT`: the files it names itself and what the stage calls it.
     Own { drawn: Drawn, kind: &'static str },
+}
+
+/// A weapon skin item: its skin (DBItemData's `arg10`, record bytes 114-117), the weapon type it is drawn on and
+/// whether the Union of Fury's model is drawn (its faction 3 to 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Skin {
+    pub skin: u32,
+    pub weapon: u8,
+    pub fury: bool,
+    /// Faction 6, for both: drawn as the Alliance of Light sees it.
+    pub both: bool,
+}
+
+/// The newer Episode 8 client's sigils: no model, set into an earring or a weapon skin (DBSigilData's host).
+pub const SIGIL: u8 = 140;
+pub const SIGIL_DRAWS_NONE: &str = "A sigil has no model: the game sets it into an earring or a weapon skin and shows only its icon";
+
+/// The weapon type a skin of `item_type` is drawn on: 200 + n is weapon type n, 219 and 234 the shields.
+pub fn skin_weapon(item_type: u8) -> Option<u8> {
+    match item_type {
+        201..=215 | 219 | 234 => Some(item_type - 200),
+        _ => None,
+    }
 }
 
 /// A table file of the client by its path, read as the game reads it; `None` when the client has no such file.
@@ -132,6 +159,31 @@ pub fn wanted(
         };
     }
     let (item_type, model) = item_row_model(schema_id, schema, root, list, row)?;
+    if item_type == SIGIL {
+        return Err(SIGIL_DRAWS_NONE.to_owned());
+    }
+    if let Some(weapon) = skin_weapon(item_type) {
+        let read = || -> crate::Result<(Vec<u8>, u64)> {
+            let item = &tables_of(schema, root, "items")?[row];
+            Ok((
+                bytes_of(schema, item, "fixed_record")?,
+                int_of(schema, item, "family")?,
+            ))
+        };
+        let (fixed, family) = read().map_err(|e| e.to_string())?;
+        let skin = fixed
+            .get(114..118)
+            .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        return Ok(Wanted::Skin {
+            table: item_model_table(weapon)?,
+            skin: Skin {
+                skin,
+                weapon,
+                fury: (3..=5).contains(&family),
+                both: family == 6,
+            },
+        });
+    }
     // `ResolveCharacterAttachment` holds a weapon or shield; any other type is worn
     // or carried by its equipment slot.
     if let Ok(table) = item_model_table(item_type) {
@@ -321,6 +373,7 @@ pub(super) fn body_clips(
 pub fn drawn(wanted: &Wanted, tables: &mut Tables<'_>) -> std::result::Result<Drawn, String> {
     let (look, body) = match wanted {
         Wanted::Weapon { table, record } => return weapon(table, *record, tables),
+        Wanted::Skin { table, skin } => return skinned(table, *skin, tables),
         Wanted::Look { look, body, .. } => (look, body),
         Wanted::Own { drawn, .. } => return Ok(drawn.clone()),
     };
@@ -381,6 +434,56 @@ fn part(files: PartFiles) -> std::result::Result<Part, String> {
         texture: files.texture,
         alpha: files.alpha,
     })
+}
+
+/// The model of `skin`'s row of [`WEAPON_SKINS`], record of `table`. A row the game drops, a skin with no row or a model
+/// of 0 draws the equipped weapon's own: the skin alone draws nothing.
+fn skinned(table: &str, skin: Skin, tables: &mut Tables<'_>) -> std::result::Result<Drawn, String> {
+    let Skin {
+        skin: id,
+        weapon: kind,
+        fury,
+        both,
+    } = skin;
+    let doc = tables(WEAPON_SKINS)?.ok_or_else(|| {
+        format!("{WEAPON_SKINS} is not in this client: the game draws no weapon skin")
+    })?;
+    let read = || -> crate::Result<Option<i64>> {
+        for row in tables_of(&doc.schema, &doc.root, "records")? {
+            let cell = |name| signed_of(&doc.schema, row, name);
+            if cell("skin")? == i64::from(id) && cell("type")? == i64::from(kind) {
+                return Ok(Some(cell(if fury { "weapon1" } else { "weapon" })?));
+            }
+        }
+        Ok(None)
+    };
+    let model = read().map_err(|e| e.to_string())?;
+    let own = "the game draws the equipped weapon's own model, and the skin none";
+    let model = match model {
+        None => {
+            return Err(format!(
+                "{WEAPON_SKINS} has no row of skin {id} for weapon type {kind}: {own}"
+            ));
+        }
+        Some(0) => {
+            return Err(format!(
+                "skin {id}'s model for weapon type {kind} is 0: {own}"
+            ));
+        }
+        Some(m) => u32::try_from(m)
+            .ok()
+            .filter(|m| *m <= 0xFFFF)
+            .ok_or_else(|| {
+                format!("skin {id}'s model {m} is not 0 to 65535: the game drops its row")
+            })?,
+    };
+    let mut drawn = weapon(table, model, tables)?;
+    if both {
+        drawn
+            .notes
+            .push("Both factions may use it: drawn as the Alliance of Light sees it".to_owned());
+    }
+    Ok(drawn)
 }
 
 /// Record `record` of `Item\NN.ITM`, its `.3DO` and the
