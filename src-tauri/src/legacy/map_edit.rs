@@ -71,6 +71,23 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         held: Option<String>,
     },
+    /// A new row after the last of list `list` (portals or NPCs): row `like`'s values (an NPC without its patrol
+    /// points), else a row of zeros (a portal for levels 0 to 999). No other row moves.
+    AppendRow {
+        list: String,
+        like: Option<usize>,
+        /// The SHA-256 of row `like`, as [`Op::Set`]'s.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        held: Option<String>,
+    },
+    /// Row `row` of list `list` taken out: only the last portal or NPC is, so no other row moves.
+    RemoveRow {
+        list: String,
+        row: usize,
+        /// The SHA-256 of row `row`, as [`Op::Set`]'s.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        held: Option<String>,
+    },
     /// The heights of the `.raw` or `.bmp` at `path`, whose SHA-256 the first reading fills: its bytes as they were
     /// then are kept by it ([`brought`]), so the file may change or go afterwards.
     Heights {
@@ -86,7 +103,9 @@ impl Op {
             Op::Set { held, .. }
             | Op::Rename { held, .. }
             | Op::Add { held, .. }
-            | Op::Delete { held, .. } => Some(held),
+            | Op::Delete { held, .. }
+            | Op::AppendRow { held, .. }
+            | Op::RemoveRow { held, .. } => Some(held),
             Op::Heights { .. } => None,
         }
     }
@@ -179,6 +198,12 @@ struct Edited {
 /// The largest heights file read: a field's side is at most 1025 (an even extent up to
 /// 2048), so its `.raw` is about 2 MB and an 8-bit `.bmp` about 1 MB; 16 MB leaves room for a picture of more bits.
 const MOST: u64 = 16 << 20;
+
+#[path = "map_edit_rows.rs"]
+mod rows;
+#[cfg(test)]
+#[path = "map_edit_rows_tests.rs"]
+mod rows_tests;
 
 pub(super) fn bad(e: studio_formats::error::FormatError) -> CommandError {
     refuse(e.to_string())
@@ -345,6 +370,8 @@ fn apply(
                 ww::delete_file(world(form)?, bytes, list, *at).map_err(bad)?,
             ));
         }
+        Op::AppendRow { list, like, .. } => rows::append(world(form)?, bytes, list, *like)?,
+        Op::RemoveRow { list, row, .. } => rows::remove(world(form)?, bytes, list, *row)?,
         Op::Heights { path, sha256 } => {
             let episode8 = world(form)?;
             let (side, now) = heights(episode8, bytes).map_err(bad)?;

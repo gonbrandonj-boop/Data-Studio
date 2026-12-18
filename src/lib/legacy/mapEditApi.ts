@@ -13,6 +13,10 @@ export type MapOp =
   | { op: "rename"; names: string; at: number; name: string; held?: string }
   | { op: "add"; list: string; name: string; like: number | null; held?: string }
   | { op: "delete"; list: string; at: number; held?: string }
+  /** A new portal or NPC after the last: row `like`'s values (an NPC without its patrol points), else zeros. */
+  | { op: "appendRow"; list: string; like: number | null; held?: string }
+  /** The last portal or NPC taken out; any other row is refused, so no row moves. */
+  | { op: "removeRow"; list: string; row: number; held?: string }
   | { op: "heights"; path: string; sha256: string | null };
 
 /** An edit not applied to the file as it is now, as its row no longer holds what it held; the words say which and
@@ -129,10 +133,17 @@ export function opWords(op: MapOp, labels: MapLabels = labelsOf(null)): string {
       return `${labels.list(op.list)}: "${op.name}" added${op.like === null ? "" : ` where row ${op.like} is`}`;
     case "delete":
       return `File ${op.at} of ${labels.list(op.list)}: taken out`;
+    case "appendRow":
+      return `${labels.list(op.list)}: a new row added after the last${op.like === null ? "" : `, like row ${op.like}`}`;
+    case "removeRow":
+      return `Row ${op.row} of ${labels.list(op.list)}: taken out`;
     case "heights":
       return `Heights from ${op.path}`;
   }
 }
+
+/** The lists that take a new row after the last and lose their last: the server finds each row by its place. */
+export const ROW_LISTS = ["portals", "npcs"] as const;
 
 /** Whether a call was refused because the file changed since the edits began (`conflict`). */
 export const isConflict = (e: unknown) => typeof e === "object" && e !== null && (e as { code?: unknown }).code === "conflict";

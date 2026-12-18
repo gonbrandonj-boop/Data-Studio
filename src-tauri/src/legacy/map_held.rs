@@ -31,7 +31,8 @@ fn words(op: &Op, place: &str, label: &dyn Fn(&str) -> String) -> String {
         }
         Op::Rename { name, .. } => format!("{place}: renamed \"{name}\""),
         Op::Add { name, .. } => format!("{place}: \"{name}\" added where it is"),
-        Op::Delete { .. } => format!("{place}: taken out"),
+        Op::Delete { .. } | Op::RemoveRow { .. } => format!("{place}: taken out"),
+        Op::AppendRow { .. } => format!("{place}: a new row like it added after the last"),
         Op::Heights { .. } => place.to_owned(),
     }
 }
@@ -61,6 +62,12 @@ fn row_sha(bytes: &[u8], start: usize, columns: &[ww::Column]) -> String {
 fn held(form: Form, bytes: &[u8], op: &Op) -> Option<(String, CommandResult<String>)> {
     let (list, at, row) = match op {
         Op::Set { list, row, .. }
+        | Op::RemoveRow { list, row, .. }
+        | Op::AppendRow {
+            list,
+            like: Some(row),
+            ..
+        }
         | Op::Add {
             list,
             like: Some(row),
@@ -70,7 +77,9 @@ fn held(form: Form, bytes: &[u8], op: &Op) -> Option<(String, CommandResult<Stri
             names: list, at, ..
         }
         | Op::Delete { list, at, .. } => (list, *at, false),
-        Op::Add { like: None, .. } | Op::Heights { .. } => return None,
+        Op::Add { like: None, .. } | Op::AppendRow { like: None, .. } | Op::Heights { .. } => {
+            return None;
+        }
     };
     let noun = match op {
         Op::Delete { .. } => "File",

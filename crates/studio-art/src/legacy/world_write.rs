@@ -21,12 +21,14 @@ use crate::world::scene::{PlacementOutcome, placement_basis, validate_asset_name
 mod heights;
 mod layout;
 mod rows;
+/// NPC append, whole-row append and remove-last. Its middle remove is not offered yet.
+pub mod rows_npc;
 
 pub use super::zone_write::MAXIMUM_TEXT as ZONE_TEXT;
 pub use heights::{bmp_of, from_bmp, from_raw, heights, raw_of, set_heights};
 use layout::walk;
 pub use layout::{Column, Heights, Kind, List, Map, NameList};
-pub use rows::PortalOwn;
+pub use rows::{PortalOwn, append_portal, remove_last_portal};
 
 /// Which file, and for a `.wld` the environment rule it is read by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

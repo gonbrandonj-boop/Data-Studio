@@ -184,6 +184,38 @@ fn world(o: &mut Outcome, path: &str, bytes: &[u8], episode8: bool) {
     delete_file(episode8, &mut copy, "place0", index).unwrap();
     assert_eq!(copy, bytes, "{path}");
     o.added += 1;
+    portal_rows(path, bytes, episode8, &m);
+}
+
+/// A portal appended after the last, read by the client's reader, then taken out: the file is as it was. The
+/// shipped last portal taken out: only its row goes and the count drops by one.
+fn portal_rows(path: &str, bytes: &[u8], episode8: bool, m: &Map) {
+    let v = |x| Vec3 { x, y: 0.0, z: x };
+    let new = crate::world::scene::Portal {
+        minimum: v(1.0),
+        maximum: v(2.0),
+        radius: 1.0,
+        destination_map: 1,
+        faction: 0,
+        destination: v(3.0),
+    };
+    let mut copy = bytes.to_vec();
+    let n = append_portal(episode8, &mut copy, &new, PortalOwn::default()).unwrap();
+    assert_eq!(read_wld(&copy, episode8).unwrap().portals[n], new, "{path}");
+    remove_last_portal(episode8, &mut copy).unwrap();
+    assert_eq!(copy, bytes, "{path}");
+    let l = m.list("portals").unwrap();
+    if let Some(&at) = l.rows.last() {
+        let row = remove_last_portal(episode8, &mut copy).unwrap();
+        assert_eq!(row, bytes[at..at + 556], "{path}");
+        let count = (l.rows.len() as u32 - 1).to_le_bytes();
+        let c = l.count_at;
+        assert_eq!(
+            [&bytes[..c], &count, &bytes[c + 4..at], &bytes[at + 556..]].concat(),
+            copy,
+            "{path}"
+        );
+    }
 }
 
 fn zones(o: &mut Outcome, path: &str, bytes: &[u8]) {

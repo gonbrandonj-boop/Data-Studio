@@ -1,21 +1,24 @@
 // An old client's .wld or TacticsZone.zon edited: each list's values, a world's
 // files (added from the client's own folder, renamed in their slot, taken out with their places), its heights out and
-// in as .raw or .bmp, saved to the client's change list (Undo there takes it back) or as a new file. The tab keeps its
+// in as .raw or .bmp, portal and NPC rows added after the last or the last taken out (with an offer to add the server
+// map's row too), saved to the client's change list (Undo there takes it back) or as a new file. The tab keeps its
 // edits as a list; Undo here drops the last. Loaded on first use, from LegacyMap's Edit view. Every call runs
 // in turn, after the ones asked before it, and the tab keeps each answer, so an edit asked as the view closes is kept.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { CircleAlert, FilePlus2, Mountain, Pencil, Save, Trash2, Undo2 } from "lucide-react";
+import { CircleAlert, FilePlus2, MapPinned, Mountain, Pencil, Plus, Save, Trash2, Undo2 } from "lucide-react";
 import { api, errorMessage } from "../../lib/api";
 import { formatCount } from "../../lib/format";
 import { keepChanges } from "../../lib/legacy/editApi";
-import { NO_DRAFT, editInTurn, entryNamed, folderOf, foldersUnder, inTurn, isConflict, keptAfter, labelsOf, mapEditApi, markOf, onBase, type MapDraft, type MapEdit, type MapOp, type MapRefused } from "../../lib/legacy/mapEditApi";
+import { NO_DRAFT, ROW_LISTS, editInTurn, entryNamed, folderOf, foldersUnder, inTurn, isConflict, keptAfter, labelsOf, mapEditApi, markOf, onBase, type MapDraft, type MapEdit, type MapOp, type MapRefused } from "../../lib/legacy/mapEditApi";
+import { mapsApi } from "../../lib/legacy/mapsApi";
 import { legacyApi, type ClientRow } from "../../lib/legacy/openApi";
 import { useSaver, type Say } from "../../lib/savers";
 import { useApp } from "../../stores/app";
 import { Button, EmptyState, cx } from "../../components/ui/primitives";
 import { openClientFile } from "./openFile";
+import { mapNumberOf, mapOpens, openMapEditor } from "./openMap";
 
 const ROW = 24;
 const UNKNOWN = "The client's source does not say what this value is: it is shown as a number.";
@@ -42,6 +45,8 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
   const [cell, setCell] = useState<Cell | null>(null);
   const [picked, setPicked] = useState<{ row: number | null; name: number | null }>({ row: null, name: null });
   const [adding, setAdding] = useState<{ rows: ClientRow[]; filter: string } | null>(null);
+  // A portal or NPC row just added whose map has a server map: the offer to add the server's row too.
+  const [offer, setOffer] = useState<{ list: string; row: number; number: number } | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const live = useRef(true);
   // The value being typed: taken once, so an Enter and the blur after it add one edit.
@@ -133,6 +138,21 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
   const virtual = useVirtualizer({ count: rows.length, getScrollElement: () => scroll.current, estimateSize: () => ROW, overscan: 20 });
   const ops = view?.ops ?? [];
   const add = (op: MapOp, about?: string) => void ask((d) => ({ ...d, ops: [...d.ops, op] }), about);
+
+  // A new row after the last (like the chosen row); once added, the server map's row is offered when there is one.
+  const addRow = (list: string, count: number) => {
+    const number = view ? mapNumberOf(view.title) : null;
+    void ask((d) => ({ ...d, ops: [...d.ops, { op: "appendRow", list, like: picked.row }] }), "The new row was not added. ").then(async () => {
+      if (number === null || shownView.current?.lists.find((l) => l.key === list)?.count !== count + 1) return;
+      const sources = await mapsApi.sources(archiveId, number).catch(() => null);
+      if (live.current && mapOpens(sources)) setOffer({ list, row: count, number });
+    });
+  };
+  const openServer = (number: number) =>
+    void openMapEditor(archiveId, number).then(
+      (ok) => ok || toast("info", `There is no server map ${number}.`),
+      (e: unknown) => toast("error", errorMessage(e)),
+    );
 
   const commit = () => {
     const cell = typing.current;
@@ -317,6 +337,22 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
           {listed}
         </div>
       )}
+      {offer && (
+        <div className="flex items-center gap-1.5 border-b border-line bg-bg-1 px-3 py-1 text-2xs text-text-1" role="status">
+          <MapPinned size={12} className="shrink-0" />
+          <span className="flex-1" data-selectable>
+            {offer.list === "npcs"
+              ? `NPC row ${offer.row} was added. Server map ${offer.number} lists this map's NPCs too: add the NPC there as well, so the server has it.`
+              : `Portal row ${offer.row} was added. The server finds a portal by its row: add portal ${offer.row} to server map ${offer.number} as well.`}
+          </span>
+          <Button tone="ghost" icon={MapPinned} onClick={() => openServer(offer.number)} title="Opens the server map, with this map in its 3D view">
+            Open server map {offer.number}
+          </Button>
+          <Button tone="ghost" onClick={() => setOffer(null)}>
+            Not now
+          </Button>
+        </div>
+      )}
       {view.notes.map((n) => (
         <div key={n} className="flex items-center gap-1.5 border-b border-line bg-warn/5 px-3 py-1 text-2xs text-text-1" data-selectable>
           <CircleAlert size={12} className="shrink-0 text-warn" /> {n}
@@ -332,6 +368,7 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
               onClick={() => {
                 setPicked({ row: null, name: null });
                 setAdding(null);
+                setOffer(null);
                 void ask((d) => ({ ...d, list: l.key }));
               }}
             >
@@ -391,6 +428,17 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
           </section>
         )}
         <section className="flex min-w-0 flex-1 flex-col" aria-label={current?.label ?? "Rows"}>
+          {current && (ROW_LISTS as readonly string[]).includes(current.key) && (
+            <div className="flex items-center gap-1 border-b border-line px-2 py-1">
+              <span className="flex-1 truncate text-2xs text-text-3">New rows go after the last, and only the last is taken out, so no row moves.</span>
+              <Button tone="ghost" icon={Plus} disabled={busy} onClick={() => addRow(current.key, current.count)} title={picked.row === null ? "Adds a row of zeros after the last: type its values after" : `Adds a row like row ${picked.row} after the last`}>
+                Add row
+              </Button>
+              <Button tone="ghost" icon={Trash2} disabled={busy || current.count === 0} onClick={() => add({ op: "removeRow", list: current.key, row: current.count - 1 }, "The last row was not taken out. ")} title={current.count ? `Takes out row ${current.count - 1}` : "There is no row to take out"}>
+                Take out the last
+              </Button>
+            </div>
+          )}
           {current && (
             <div className="flex border-b border-line bg-bg-1 text-2xs text-text-2">
               <span className="w-12 shrink-0 px-1 text-right">#</span>
