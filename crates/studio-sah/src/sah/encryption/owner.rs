@@ -30,9 +30,11 @@ pub fn client_digests(sah: &Path, stored: &[u8], keys: &[SahKey]) -> Result<Clie
         Some(_) => None,
     };
     let index_sha = plain.map(|p| Sha256::digest(p.as_slice()).into());
-    let Ok(mut saf) = Saf::open(&sah.with_file_name("data.saf")) else {
+    let saf_path = sah.with_file_name("data.saf");
+    if !saf_path.exists() {
         return Ok((index_sha, Vec::new(), false));
-    };
+    }
+    let mut saf = Saf::open(&saf_path).map_err(|e| format!("Its data.saf did not open: {e}"))?;
     saf.attach_with_index(&index, stored, keys)
         .map_err(|e| format!("Its data.saf did not open with this recipe: {e}"))?;
     let mut entries = Vec::new();
@@ -163,6 +165,10 @@ impl OwnerFingerprint {
             .is_some_and(|s| !is_sha256_hex(s))
         {
             return Err("an owner fingerprint's indexSha256 is 64 hex digits".into());
+        }
+        // Nothing to compare would label any client confirmed.
+        if self.index_sha256.is_none() && self.entries.is_empty() {
+            return Err("an owner fingerprint holds the index's hash or an entry's".into());
         }
         if self.entries.len() > MAX_FINGERPRINT_ENTRIES {
             return Err(format!(
@@ -352,11 +358,10 @@ mod tests {
             some.label(index, &entries),
             Some(Verification::OwnerConfirmed)
         );
+        // One that holds nothing labels nothing.
         let bare = OwnerFingerprint::of(None, &[], false);
-        assert_eq!(
-            bare.label(index, &entries),
-            Some(Verification::OwnerConfirmed)
-        );
+        assert_eq!(bare.label(index, &entries), None);
+        assert!(bare.check().is_err());
         let no_index = OwnerFingerprint::of(None, &entries, true);
         assert_eq!(
             no_index.label(index, &entries),

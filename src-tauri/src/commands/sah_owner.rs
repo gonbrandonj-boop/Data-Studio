@@ -33,11 +33,12 @@ fn bad(why: impl Into<String>) -> CommandError {
 }
 
 /// `path`'s bytes, up to `max`; a relative path, a missing file or a bigger one is refused.
-fn read_capped(path: &Path, max: u64, what: &str) -> CommandResult<Vec<u8>> {
+/// Wiped when dropped, on every path: it may be a key file.
+fn read_capped(path: &Path, max: u64, what: &str) -> CommandResult<Zeroizing<Vec<u8>>> {
     if !path.is_absolute() {
         return Err(bad(format!("{what} is named by its full path")));
     }
-    let mut raw = Vec::new();
+    let mut raw = Zeroizing::new(Vec::new());
     std::fs::File::open(path)
         .and_then(|f| f.take(max + 1).read_to_end(&mut raw))
         .map_err(|e| bad(format!("{what} did not read: {e}")))?;
@@ -106,7 +107,7 @@ pub async fn sah_recipe_check(text: String) -> CommandResult<RecipeChecked> {
 #[tauri::command]
 pub async fn sah_recipe_text(path: PathBuf) -> CommandResult<String> {
     blocking(move || {
-        String::from_utf8(read_capped(&path, MAX_TEXT, "The recipe file")?)
+        String::from_utf8(read_capped(&path, MAX_TEXT, "The recipe file")?.to_vec())
             .map_err(|_| bad("The recipe file is not UTF-8 text"))
     })
     .await
@@ -196,10 +197,31 @@ pub async fn sah_profile_read(path: PathBuf) -> CommandResult<KeyProfile> {
     .await
 }
 
-fn write_profile(path: &Path, profile: &KeyProfile) -> CommandResult<()> {
+/// Whether `path` may be written as a `what` file: a full path ending `.json`, and any file already there one that
+/// `reads_as` takes (so no other file, a data.sah or a key file, is ever replaced).
+fn json_target(path: &Path, what: &str, reads_as: impl Fn(&[u8]) -> bool) -> CommandResult<()> {
     if !path.is_absolute() {
-        return Err(bad("A profile file is named by its full path"));
+        return Err(bad(format!("A {what} file is named by its full path")));
     }
+    let json = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    if !json {
+        return Err(bad(format!("A {what} file ends in .json")));
+    }
+    if path.exists() {
+        let held = read_capped(path, MAX_PROFILE_FILE, &format!("The {what} file"))?;
+        if !reads_as(&held) {
+            return Err(bad(format!(
+                "That file is no {what} file, so it is not written over"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn write_profile(path: &Path, profile: &KeyProfile) -> CommandResult<()> {
+    json_target(path, "profile", |b| KeyProfile::from_json(b).is_ok())?;
     let json = profile.to_json().map_err(bad)?;
     crate::commands::working::write_atomic(path, json.as_bytes())
         .map_err(|e| CommandError::new("io", format!("The profile was not written: {}", e.message)))
@@ -253,8 +275,11 @@ fn confirm(
     profile: Option<&Path>,
     confirmed_at: &str,
 ) -> CommandResult<String> {
-    if !out.is_absolute() {
-        return Err(bad("A fingerprint file is named by its full path"));
+    json_target(out, "fingerprint", |b| {
+        OwnerFingerprint::from_json(b).is_ok()
+    })?;
+    if profile == Some(out) || out == open.sah {
+        return Err(bad("The fingerprint is written to a file of its own"));
     }
     if confirmed_at.len() > 40 || confirmed_at.chars().any(char::is_control) {
         return Err(bad("The date is at most 40 characters"));
@@ -402,6 +427,12 @@ mod tests {
         let back =
             KeyProfile::from_json(&read_capped(&path, MAX_PROFILE_FILE, "p").unwrap()).unwrap();
         assert_eq!(back, p);
+        // Only a .json file, and never another kind of file already there.
+        assert!(write_profile(&dir.path().join("p.txt"), &p).is_err());
+        let other = dir.path().join("data.json");
+        std::fs::write(&other, b"not a profile").unwrap();
+        assert!(write_profile(&other, &p).is_err());
+        assert_eq!(std::fs::read(&other).unwrap(), b"not a profile");
         assert!(write_profile(Path::new("p.json"), &p).is_err());
         let mut keyish = p.clone();
         keyish.notes = "00112233445566778899aabbccddeeff00112233".into();

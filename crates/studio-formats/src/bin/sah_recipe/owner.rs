@@ -207,6 +207,10 @@ pub(super) fn export(args: &[String]) -> Result<(), String> {
         clean(&found.role),
         found.label.words()
     );
+    // A literal the search recovered (a repeating xor's pattern) is keystream: said before it is written.
+    for note in found.recipe.notes() {
+        eprintln!("note: {}", clean(&note));
+    }
     write_or_print(&found.recipe.to_json()?, values[0].first())
 }
 
@@ -301,7 +305,10 @@ pub(super) fn confirm(raw: &[String]) -> Result<(), String> {
         };
         kept.check()?;
         let text = kept.to_json()?;
-        std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        // Written beside it, then renamed over it: the profile is never left cut short.
+        let part = path.with_extension("json.partial");
+        std::fs::write(&part, text).map_err(|e| format!("{}: {e}", part.display()))?;
+        std::fs::rename(&part, path).map_err(|e| format!("{}: {e}", path.display()))?;
         println!("kept in the profile: {}", path.display());
     }
     println!(

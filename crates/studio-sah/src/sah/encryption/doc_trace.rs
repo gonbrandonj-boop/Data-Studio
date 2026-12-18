@@ -56,7 +56,12 @@ impl RecipeDoc {
         let run = Run::new(ctx, &self.params)
             .naming(self.role_names())
             .sealing();
-        let shows_key = |b: &[u8]| run.taint.shows_any(b);
+        // Keys under 8 bytes are not tracked by the taint, and a key-exposing or scripted recipe can put a key's bytes
+        // anywhere: then every step is taken to show one (no heads, no byte hints).
+        let guarded = self.exposes_keys()
+            || !self.script_roles().is_empty()
+            || ctx.roles.iter().any(|(_, b)| b.len() < 8);
+        let shows_key = |b: &[u8]| guarded || run.taint.shows_any(b);
         let mut data = Zeroizing::new(file.to_vec());
         for (i, layer) in self.layers.iter().enumerate() {
             match layers::open(std::slice::from_ref(layer), data.clone(), &run, "") {
