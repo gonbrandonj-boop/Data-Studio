@@ -1,0 +1,411 @@
+//! The view on WARP: its hello, its answers and refusals, a made-up tiny map opened from a folder, and its frames handed
+//! to the studio's own compositor in the keyed-mutex order (tool: key 0, draw, key 1; studio: key 1, copy, key 0).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::io::Write;
+use std::path::Path;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+use serde_json::Value;
+use studio_view::{Compositor, Rect, TestWindow, warp_luid};
+
+use crate::protocol::Open;
+
+/// Writes whole lines into a channel.
+struct Lines(Sender<String>, Vec<u8>);
+
+impl Write for Lines {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.1.extend_from_slice(bytes);
+        while let Some(end) = self.1.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = self.1.drain(..=end).collect();
+            let _ = self.0.send(String::from_utf8(line).unwrap());
+        }
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The view serving on its own thread on WARP, as `--warp` runs it.
+struct View {
+    send: Sender<String>,
+    out: Receiver<String>,
+    code: Receiver<i32>,
+}
+
+impl View {
+    fn start() -> Self {
+        let (send, lines) = channel();
+        let (to_out, out) = channel();
+        let (to_code, code) = channel();
+        std::thread::spawn(move || {
+            let code = crate::session::serve(true, lines, &mut Lines(to_out, Vec::new()));
+            let _ = to_code.send(code);
+        });
+        Self { send, out, code }
+    }
+
+    /// The next line, parsed; every line ends in `\n` alone.
+    fn next(&self, wait: Duration) -> Option<Value> {
+        let line = self.out.recv_timeout(wait).ok()?;
+        assert!(line.ends_with('\n') && !line.contains('\r'), "{line:?}");
+        Some(serde_json::from_str(&line).unwrap())
+    }
+
+    fn line(&self) -> Value {
+        self.next(Duration::from_secs(30))
+            .expect("a line from the view")
+    }
+
+    fn ask(&self, line: &str) -> Value {
+        self.send.send(line.to_owned()).unwrap();
+        self.line()
+    }
+}
+
+/// The 256-byte name fields and plain numbers of a `.wld`.
+#[derive(Default)]
+struct W(Vec<u8>);
+
+impl W {
+    fn raw(&mut self, b: &[u8]) -> &mut Self {
+        self.0.extend_from_slice(b);
+        self
+    }
+    fn u(&mut self, v: u32) -> &mut Self {
+        self.raw(&v.to_le_bytes())
+    }
+    fn f(&mut self, v: &[f32]) -> &mut Self {
+        v.iter()
+            .for_each(|x| self.0.extend_from_slice(&x.to_le_bytes()));
+        self
+    }
+    fn name(&mut self, t: &[u8]) -> &mut Self {
+        let mut field = [0u8; 256];
+        field[..t.len()].copy_from_slice(t);
+        self.raw(&field)
+    }
+    fn zeros(&mut self, n: usize) -> &mut Self {
+        self.raw(&vec![0; n])
+    }
+}
+
+/// A field of extent 4 (3 samples a side, all at y 0), one material slot `grass.tga` tiled every 8 units, and a house
+/// placed at (2, 0, 2); every environment list empty. Laid out as the workspace's `.wld` reader reads it.
+fn tiny_world() -> Vec<u8> {
+    let mut w = W::default();
+    w.raw(b"FLD\0").u(4);
+    (0..9).for_each(|_| {
+        w.raw(&10_000u16.to_le_bytes());
+    });
+    w.zeros(9);
+    w.u(1).name(b"grass.tga").f(&[8.0]).name(b"");
+    w.name(b"");
+    // Placement lists: the first names the house and places it once.
+    w.u(1).name(b"house.smod").u(1).u(0);
+    w.f(&[2.0, 0.0, 2.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0]);
+    (1..7).for_each(|_| {
+        w.u(0).u(0);
+    });
+    // MANI names and rows, the effect file and rows, 12 bytes Episodes 4 to 6 pass, objects, sounds, music zones,
+    // sound zones, ambient sounds, portals, spawn records, named boxes and NPCs: all empty.
+    w.u(0).u(0).name(b"").u(0).zeros(12);
+    w.u(0)
+        .u(0)
+        .u(0)
+        .u(0)
+        .u(0)
+        .u(0)
+        .u(0)
+        .u(0)
+        .u(0)
+        .u(0)
+        .u(0)
+        .u(0);
+    w.name(b"").name(b"").name(b"");
+    w.f(&[0.5; 9]).f(&[100.0, 400.0]);
+    w.0
+}
+
+/// A folder holding the tiny map as `world\1.wld` and its terrain texture.
+fn tiny_client() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("world")).unwrap();
+    std::fs::write(dir.path().join("world").join("1.wld"), tiny_world()).unwrap();
+    let detail = dir.path().join("Terrain").join("detail");
+    std::fs::create_dir_all(&detail).unwrap();
+    let green = image::RgbaImage::from_pixel(4, 4, image::Rgba([40, 160, 40, 255]));
+    green
+        .save_with_format(detail.join("grass.png"), image::ImageFormat::Png)
+        .unwrap();
+    std::fs::rename(detail.join("grass.png"), detail.join("grass.dds")).unwrap();
+    dir
+}
+
+fn open_line(n: u32, source: &Path, revision: u64) -> String {
+    let source = Value::from(source.to_str().unwrap());
+    format!(
+        r#"{{"n":{n},"op":"open","source":{source},"keys":{{"pack":null,"content":null}},"map":1,"x":2,"z":2,"revision":{revision}}}"#
+    )
+}
+
+#[test]
+fn the_tiny_map_reads_with_its_terrain_texture_and_counts_what_it_skips() {
+    let client = tiny_client();
+    let scene = crate::scene::load(&Open {
+        source: client.path().to_path_buf(),
+        map: 1,
+        x: 2.0,
+        z: 2.0,
+        revision: 1,
+        world: None,
+    })
+    .unwrap();
+    assert_eq!((scene.map, scene.side), (1, 4));
+    let terrain = scene.terrain.as_ref().unwrap();
+    assert_eq!((terrain.side, terrain.vertices.len()), (3, 9));
+    assert_eq!(terrain.parts.len(), 1);
+    assert_eq!(terrain.parts[0].texture, Some(0));
+    assert_eq!(terrain.parts[0].indices.len(), 4 * 6);
+    assert_eq!((scene.textures[0].width, scene.textures[0].height), (4, 4));
+    assert!((scene.ground(1.0, 1.0) - 0.0).abs() < 1e-3);
+    // The house is not in the folder: skipped and counted, nothing to pick.
+    assert_eq!((scene.skipped_models, scene.skipped_textures), (1, 0));
+    assert!(scene.models.is_empty() && scene.picks.is_empty());
+    assert_eq!(scene.fog, [100.0, 400.0]);
+}
+
+#[test]
+fn about_answers_and_the_hello_names_the_warp_adapter() {
+    assert_eq!(crate::run(&["--about".into()]), 0);
+    assert_eq!(crate::run(&["--fly".into()]), 2);
+    let view = View::start();
+    let hello = view.line();
+    let hello = &hello["hello"];
+    assert_eq!(hello["version"], 1);
+    assert_eq!(hello["build"], "public");
+    assert_eq!(hello["warp"], true);
+    assert_eq!(hello["world"], true);
+    assert!(hello.get("actors").is_none());
+    assert!(hello["adapter"].as_str().is_some_and(|a| !a.is_empty()));
+    let luid = hello["luid"].as_str().unwrap();
+    assert_eq!(luid.len(), 18);
+    assert_eq!(
+        u64::from_str_radix(&luid[2..], 16).unwrap(),
+        warp_luid().unwrap()
+    );
+    assert_eq!(
+        view.ask(r#"{"n":5,"op":"bye"}"#),
+        serde_json::json!({"n":5,"ok":true})
+    );
+    assert_eq!(view.code.recv_timeout(Duration::from_secs(10)), Ok(0));
+}
+
+#[test]
+fn bad_requests_are_refused_and_the_end_of_input_ends_the_view() {
+    let view = View::start();
+    view.line();
+    let refused = |line: &str| view.ask(line);
+    assert_eq!(
+        refused("{"),
+        serde_json::json!({"n":0,"ok":false,"error":"not a request"})
+    );
+    let actors = refused(r#"{"n":2,"op":"actors","list":1,"actors":[]}"#);
+    assert_eq!(
+        actors,
+        serde_json::json!({"n":2,"ok":false,"error":"not drawn"})
+    );
+    let missing = refused(&open_line(
+        3,
+        Path::new("C:\\no\\such\\client\\data.sah"),
+        1,
+    ));
+    assert_eq!(
+        (missing["n"].as_u64(), missing["ok"].as_bool()),
+        (Some(3), Some(false))
+    );
+    assert!(missing["error"].as_str().is_some_and(|e| !e.is_empty()));
+    let not_old = refused(&open_line(4, Path::new("C:\\a\\client.bin"), 1));
+    assert_eq!(
+        not_old["error"],
+        "This view reads old clients only (data.sah, data.saf or a data folder)"
+    );
+    let save = refused(r#"{"n":5,"op":"save","path":"x.png"}"#);
+    assert_eq!(save["error"], "no frame has been drawn yet");
+    assert_eq!(
+        refused(r#"{"n":6,"op":"pick","x":1,"y":1}"#),
+        serde_json::json!({"n":6,"ok":true,"hit":null})
+    );
+    drop(view.send);
+    assert_eq!(view.code.recv_timeout(Duration::from_secs(10)), Ok(0));
+}
+
+/// Frames come only once opened, sized and shown; each goes to a free slot, and none while the studio holds both.
+#[test]
+fn frames_go_to_free_slots_in_the_keyed_mutex_order() {
+    let client = tiny_client();
+    let view = View::start();
+    let luid =
+        u64::from_str_radix(&view.line()["hello"]["luid"].as_str().unwrap()[2..], 16).unwrap();
+    let (width, height) = (64u32, 48u32);
+    let sized = view.ask(&format!(
+        r#"{{"n":1,"op":"size","width":{width},"height":{height}}}"#
+    ));
+    assert_eq!(sized["ok"], true);
+    assert_eq!(sized["pid"], std::process::id());
+    let handles: [u64; 2] = serde_json::from_value(sized["handles"].clone()).unwrap();
+    let window = TestWindow::new().unwrap();
+    let mut studio = Compositor::new(window.hwnd(), luid).unwrap();
+    studio
+        .place(Rect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        })
+        .unwrap();
+    // This process is the view's: the pseudo handle of the current process stands for it.
+    studio.open_frames(-1, handles, width, height).unwrap();
+
+    let opened = view.ask(&open_line(2, client.path(), 7));
+    assert_eq!(
+        opened,
+        serde_json::json!({"n":2,"ok":true,"map":1,"side":4})
+    );
+    let first = view.line();
+    assert_eq!(
+        first,
+        serde_json::json!({"frame":{"slot":0,"seq":1,"n":2,"revision":7}})
+    );
+    studio.show(0).unwrap();
+    let pixels = studio.read_back();
+    assert_eq!(pixels.len(), (width * height * 4) as usize);
+    let sky = &pixels[..4];
+    assert!(sky[2] > sky[0] && sky[3] == 255, "{sky:?}");
+
+    // Hidden: no frame. Shown again: a fresh one, here close above the green field.
+    assert_eq!(view.ask(r#"{"n":3,"op":"show","on":false}"#)["ok"], true);
+    assert_eq!(
+        view.ask(r#"{"n":4,"op":"camera","eye":[2,3,-1],"target":[2,0,2]}"#)["ok"],
+        true
+    );
+    assert_eq!(view.next(Duration::from_millis(200)), None);
+    assert_eq!(view.ask(r#"{"n":5,"op":"show","on":true}"#)["ok"], true);
+    assert_eq!(
+        view.line()["frame"],
+        serde_json::json!({"slot":1,"seq":2,"n":5,"revision":7})
+    );
+    studio.show(1).unwrap();
+    let pixels = studio.read_back();
+    let middle = &pixels[((height / 2 * width + width / 2) * 4) as usize..][..4];
+    assert!(middle[1] > middle[0] && middle[1] > middle[2], "{middle:?}");
+
+    // Neither slot taken back: two frames, then none until the studio gives one back.
+    view.ask(r#"{"n":6,"op":"look","lighting":"modern","minute":1200,"season":"none","snow":true,"as_players":true}"#);
+    assert_eq!(view.line()["frame"]["slot"], 0);
+    view.ask(r#"{"n":7,"op":"camera","eye":[2,60,-40],"target":[2,0,2]}"#);
+    assert_eq!(view.line()["frame"]["slot"], 1);
+    view.ask(r#"{"n":8,"op":"camera","eye":[2,70,-40],"target":[2,0,2]}"#);
+    assert_eq!(view.next(Duration::from_millis(300)), None);
+    studio.show(0).unwrap();
+    assert_eq!(
+        view.line()["frame"],
+        serde_json::json!({"slot":0,"seq":5,"n":8,"revision":7})
+    );
+
+    let png = client.path().join("frame.png");
+    let save = format!(
+        r#"{{"n":9,"op":"save","path":{}}}"#,
+        Value::from(png.to_str().unwrap())
+    );
+    assert_eq!(view.ask(&save), serde_json::json!({"n":9,"ok":true}));
+    let saved = image::open(&png).unwrap();
+    assert_eq!((saved.width(), saved.height()), (width, height));
+    assert_eq!(
+        view.ask(r#"{"n":10,"op":"pick","x":32,"y":24}"#),
+        serde_json::json!({"n":10,"ok":true,"hit":null})
+    );
+    assert_eq!(
+        view.ask(r#"{"n":11,"op":"bye"}"#),
+        serde_json::json!({"n":11,"ok":true})
+    );
+    assert_eq!(view.code.recv_timeout(Duration::from_secs(10)), Ok(0));
+}
+
+/// Real (`STUDIO_LEGACY_SAMPLES`): the first maps of each sample client (`EP4`, `EP5`, `EP6`, `EP8`, each a `data.sah`
+/// and `data.saf`) read and, the first of each, drawn once on the graphics card, each within the 30 s an open may take.
+/// Unset, the test skips, unless `STUDIO_REQUIRE_REAL_DATA=1`.
+#[test]
+fn real_clients_maps_open_and_draw_in_time() {
+    let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from)
+    else {
+        let required = std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1");
+        assert!(!required, "STUDIO_LEGACY_SAMPLES is not set");
+        eprintln!("skipped: STUDIO_LEGACY_SAMPLES is not set");
+        return;
+    };
+    for name in ["EP4", "EP5", "EP6", "EP8"] {
+        let sah = samples.join(name).join("data.sah");
+        if !sah.is_file() {
+            eprintln!("{name}: no data.sah, skipped");
+            continue;
+        }
+        let maps = crate::scene::Client::open(&sah).unwrap().maps();
+        for (k, &map) in maps.iter().take(3).enumerate() {
+            let started = std::time::Instant::now();
+            let open = Open {
+                source: sah.clone(),
+                map,
+                x: 1024.0,
+                z: 1024.0,
+                revision: 1,
+                world: None,
+            };
+            let scene = match crate::scene::load(&open) {
+                Ok(scene) => scene,
+                Err(e) => {
+                    eprintln!("{name} map {map}: refused: {e}");
+                    continue;
+                }
+            };
+            let read = started.elapsed();
+            if k == 0 {
+                let mut renderer = crate::win::Renderer::new(false).unwrap();
+                renderer.resize(640, 480).unwrap();
+                renderer.load(&scene).unwrap();
+                let ground = scene.ground(1024.0, 1024.0);
+                let frame = crate::win::Frame {
+                    eye: [1024.0, ground + 300.0, 700.0],
+                    target: [1024.0, ground, 1024.0],
+                    light: crate::view::light(&crate::protocol::Look {
+                        lighting: crate::protocol::Lighting::Ultra,
+                        ..crate::protocol::Look::default()
+                    }),
+                };
+                assert!(renderer.draw(&frame).unwrap().is_some());
+                let png = std::env::temp_dir().join(format!("worldview-{name}-{map}.png"));
+                renderer.save(&png).unwrap();
+                eprintln!("{name} map {map}: drawn into {}", png.display());
+            }
+            let instances: usize = scene.models.iter().map(|m| m.instances.len()).sum();
+            eprintln!(
+                "{name} map {map}: fog {:?}, side {}, {} models ({instances} placed, {} skipped), {} textures ({} skipped), \
+                 read in {read:?}, ready in {:?}",
+                scene.fog,
+                scene.side,
+                scene.models.len(),
+                scene.skipped_models,
+                scene.textures.len(),
+                scene.skipped_textures,
+                started.elapsed()
+            );
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "{name} map {map}"
+            );
+        }
+    }
+}

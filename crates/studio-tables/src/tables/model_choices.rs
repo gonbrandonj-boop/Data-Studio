@@ -100,6 +100,11 @@ pub struct Record {
 const WING: &str = "A wing draws the monster its Wing model names (record bytes 114-117), not this \
                     field: pick the wing's look there";
 
+/// The newer Episode 8 client's weapon skin's and sigil's Model field, which the game does not read.
+const SKIN: &str = "A weapon skin draws the model its DBWeaponSkinData row gives (its Skin, record bytes 114-117) on \
+                    the weapon type it is made for, not this field: change the model there";
+const SIGIL: &str = "A sigil has no model: the game sets it into an earring or a weapon skin and shows only its icon";
+
 /// The catalog row `row` of the list `list` picks its model from. `sdata`: the table is an `NpcQuest.SData`, whose NPC's
 /// Portrait model is its body too. `None`: the list has no model field the picker serves (an NPC quest table NPC's
 /// Portrait model is a picture). `Err`: why the game reads no catalog for this row's number.
@@ -310,6 +315,11 @@ fn item_pick(
             model,
             note: None,
         });
+    }
+    match item_type {
+        201..=215 | 219 | 234 => return Err(SKIN.to_owned()),
+        140 => return Err(SIGIL.to_owned()),
+        _ => {}
     }
     let (look, body) = item_row_look(schema, root, row, item_type, model)?;
     let who = wearer(&body);

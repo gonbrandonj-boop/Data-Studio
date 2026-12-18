@@ -54,8 +54,10 @@ fn each_item_type_picks_the_catalog_its_route_draws() {
         fixed(42, &[(122, 4)]),
         fixed(121, &[(114, 9)]),
         fixed(22, &[]),
+        fixed(214, &[(114, 1)]),
+        fixed(140, &[]),
     ];
-    let types = [1, 19, 17, 150, 24, 120, 42, 42, 121, 22];
+    let types = [1, 19, 17, 150, 24, 120, 42, 42, 121, 22, 214, 140];
     let rows = types
         .iter()
         .zip(&records)
@@ -115,8 +117,11 @@ fn each_item_type_picks_the_catalog_its_route_draws() {
     // A wing draws the monster of its Wing model; a ring draws nothing: no catalog, in words.
     assert!(pick(8).unwrap_err().contains("Wing model"));
     assert_eq!(pick(9).unwrap_err(), NO_OWN_MODEL);
+    // The newer client's weapon skin is drawn by its DBWeaponSkinData row, and a sigil has no model.
+    assert!(pick(10).unwrap_err().contains("DBWeaponSkinData"));
+    assert!(pick(11).unwrap_err().starts_with("A sigil has no model"));
     // A row past the list says so.
-    assert!(pick(10).is_err());
+    assert!(pick(12).is_err());
 }
 
 #[test]
