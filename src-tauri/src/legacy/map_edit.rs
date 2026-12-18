@@ -75,6 +75,17 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         held: Option<String>,
     },
+    /// A sound zone (`soundZones`) or a named box (`areas`) after the last, over the box `minimum` to `maximum`
+    /// (`world_write::add_sound_zone`, `add_named_box`): `names` are the zone's 1 to 4 sounds, or the box's one name; a
+    /// named box is of type `kind` (0, a hover label, when left out).
+    AddBox {
+        list: String,
+        minimum: [f32; 3],
+        maximum: [f32; 3],
+        names: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<u32>,
+    },
     /// A new row after the last of list `list` (portals or NPCs): row `like`'s values (an NPC without its patrol
     /// points), else a row of zeros (a portal for levels 0 to 999). No other row moves.
     AppendRow {
@@ -119,9 +130,12 @@ impl Op {
             | Op::Delete { held, .. }
             | Op::AppendRow { held, .. }
             | Op::RemoveRow { held, .. } => Some(held),
-            Op::Heights { .. } | Op::Ground(_) | Op::Paint(_) | Op::Line(_) | Op::Scatter(_) => {
-                None
-            }
+            Op::AddBox { .. }
+            | Op::Heights { .. }
+            | Op::Ground(_)
+            | Op::Paint(_)
+            | Op::Line(_)
+            | Op::Scatter(_) => None,
         }
     }
 }
@@ -403,6 +417,22 @@ fn apply(
                 ww::delete_file(world(form)?, bytes, list, *at).map_err(bad)?,
             ));
         }
+        Op::AddBox {
+            list,
+            minimum,
+            maximum,
+            names,
+            kind,
+        } => rows::add_box(
+            world(form)?,
+            bytes,
+            list,
+            *minimum,
+            *maximum,
+            names,
+            *kind,
+            page,
+        )?,
         Op::AppendRow { list, like, .. } => rows::append(world(form)?, bytes, list, *like)?,
         Op::RemoveRow { list, row, .. } => rows::remove(world(form)?, bytes, list, *row)?,
         Op::Heights { path, sha256 } => {

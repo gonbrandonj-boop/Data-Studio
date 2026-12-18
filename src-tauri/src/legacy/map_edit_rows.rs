@@ -4,6 +4,7 @@
 
 use studio_formats::legacy::world::read_wld;
 use studio_formats::legacy::world_write::{self as ww, Form, PortalOwn, rows_npc};
+use studio_formats::tables::text::{CodePage, parse_codepage};
 use studio_formats::world::codec::Vec3;
 use studio_formats::world::scene::Portal;
 
@@ -68,7 +69,8 @@ pub(super) fn append(
     Ok(())
 }
 
-/// Row `row` of `list` taken out: a placement anywhere; a portal, NPC or object only when it is the last.
+/// Row `row` of `list` taken out: a placement or a sound zone anywhere; a portal, NPC, object or named box only when it
+/// is the last.
 pub(super) fn remove(
     episode8: bool,
     bytes: &mut Vec<u8>,
@@ -80,6 +82,9 @@ pub(super) fn remove(
     let placement = list.starts_with("place") && rows.files;
     if placement {
         return ww::remove_place(episode8, bytes, list, row).map_err(bad);
+    }
+    if ww::BOX_LISTS.contains(&list) {
+        return ww::remove_box(episode8, bytes, list, row).map_err(bad);
     }
     if !matches!(list, "portals" | "npcs" | "objects") {
         return Err(only_rows(rows.label));
@@ -97,6 +102,41 @@ pub(super) fn remove(
         "objects" => ww::remove_place(episode8, bytes, list, row).map_err(bad)?,
         _ => drop(rows_npc::remove_last_npc(episode8, bytes).map_err(bad)?),
     };
+    Ok(())
+}
+
+/// A sound zone (`names`: its sounds) or a named box (`names`: its one name, of type `kind`, else 0) after the last of
+/// `list`, over `minimum` to `maximum`; each name in the client's code page.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn add_box(
+    episode8: bool,
+    bytes: &mut Vec<u8>,
+    list: &str,
+    minimum: [f32; 3],
+    maximum: [f32; 3],
+    names: &[String],
+    kind: Option<u32>,
+    page: CodePage,
+) -> CommandResult<()> {
+    let names = (names.iter())
+        .map(|n| parse_codepage(n, page).map_err(bad))
+        .collect::<CommandResult<Vec<Vec<u8>>>>()?;
+    match (list, names.as_slice()) {
+        ("soundZones", _) => {
+            let sounds: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
+            ww::add_sound_zone(episode8, bytes, minimum, maximum, &sounds).map_err(bad)?;
+        }
+        ("areas", [name]) => {
+            ww::add_named_box(episode8, bytes, minimum, maximum, name, kind.unwrap_or(0))
+                .map_err(bad)?;
+        }
+        ("areas", _) => return Err(refuse("A named box takes one name")),
+        _ => {
+            return Err(refuse(format!(
+                "{list} takes no new box here: only sound zones and named boxes do"
+            )));
+        }
+    }
     Ok(())
 }
 

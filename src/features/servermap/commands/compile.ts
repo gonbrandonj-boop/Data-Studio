@@ -20,6 +20,7 @@ import { dab, joined, paintDab, paintOp, strokeOp, type Box as GroundBox, type F
 import { randomOf, scatter } from "../terrain/scatter.ts";
 import { brushLine, cellAt, strokeOf, type Cell } from "../walls/cells.ts";
 import { fogWhy, setOp } from "../atmosphere/atmosphere.ts";
+import { boxAdded } from "../library/added.ts";
 import { anchorOf, clientEdits, landed, landedServer, serverParts, unpairedStamp } from "../stamps/stampRows.ts";
 import { clientCounts } from "../stamps/clientValues.ts";
 import type { Box, Command, Thing } from "./registry.ts";
@@ -184,6 +185,17 @@ function addPlace(c: Ctx, list: string, model: string, x: number, z: number): Co
   if (!names.includes(model)) return refused(`Placement list ${k} places no "${model}" yet: put the first one down with the Place panel`, marks);
   const place = [x, ground(c, x, z), z, 0, 0, 1, 0, 1, 0].map(Math.fround);
   return rows(c, [], withOps(c.read, [{ op: "add", list, name: model, like: null, place }]), marks, `${model} placed at ${x}, ${z}`);
+}
+
+/** A sound zone (`names`: its sounds) or a named box (`names`: its one name) of the client's over `box`, from the ground
+ *  at its middle, as the tool row draws one. */
+function addBox(c: Ctx, list: "soundZones" | "areas", box: Box, names: string[], kind: number | undefined): Compiled {
+  const marks: Marks = { lines: [boxLine(box)], rings: [] };
+  if (!c.doc) return refused("The client's map of this server map is not open", marks);
+  if (box.x1 > c.view.size || box.z1 > c.view.size) return refused(`The box must lie on the map: 0 to ${c.view.size}`, marks);
+  const op = boxAdded(list, box, ground(c, (box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2), names, kind);
+  if (typeof op === "string") return refused(op, marks);
+  return rows(c, [], withOps(c.read, [op]), marks, list === "areas" ? `A new named box "${names[0]}" added` : `A new sound zone of ${names.join(", ")} added`);
 }
 
 const PLACED = ["x", "y", "z", "forwardX", "forwardY", "forwardZ", "upX", "upY", "upZ"], BOXED = ["minX", "minY", "minZ", "maxX", "maxY", "maxZ"];
@@ -352,6 +364,8 @@ export function compile(c: Ctx, cmd: Command): Compiled {
     case "remove": return remove(c, things());
     case "add_area": return addArea(c, s("list") as "monster_areas" | "respawn_areas", a.box as Box, a.like as number | undefined);
     case "add_place": return addPlace(c, s("list"), s("model"), n("x"), n("z"));
+    case "add_sound_zone": return addBox(c, "soundZones", a.box as Box, ["sound", "sound2", "sound3", "sound4"].flatMap((k) => (typeof a[k] === "string" ? [a[k] as string] : [])), undefined);
+    case "add_named_box": return addBox(c, "areas", a.box as Box, [s("name")], a.type as number | undefined);
     case "set": return setValue(c, s("half"), s("list"), n("row"), s("field"), s("value"));
     case "terrain_stroke": return stroke(c, s("tool") as "raise", pts(), n("size"), n("strength"), (a.follow as boolean | undefined) ?? true);
     case "paint_slot": return paint(c, pts(), n("size"), n("slot"));
@@ -366,4 +380,4 @@ export function compile(c: Ctx, cmd: Command): Compiled {
 }
 
 /** The commands the studio runs: every name of the catalogue must be here (the tests check it). */
-export const RUNS: readonly string[] = ["move", "paste", "turn", "resize", "remove", "add_area", "add_place", "set", "terrain_stroke", "paint_slot", "road_line", "scatter", "wall_paint", "atmosphere_set", "stamp_drop", "note_add"];
+export const RUNS: readonly string[] = ["move", "paste", "turn", "resize", "remove", "add_area", "add_place", "add_sound_zone", "add_named_box", "set", "terrain_stroke", "paint_slot", "road_line", "scatter", "wall_paint", "atmosphere_set", "stamp_drop", "note_add"];

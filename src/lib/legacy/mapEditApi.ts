@@ -17,8 +17,11 @@ export type MapOp =
   | { op: "delete"; list: string; at: number; held?: string }
   /** A new portal or NPC after the last: row `like`'s values (an NPC without its patrol points), else zeros. */
   | { op: "appendRow"; list: string; like: number | null; held?: string }
-  /** The last portal, NPC or object taken out; a placement from anywhere (the rows after it move up). */
+  /** The last portal, NPC, object or named box taken out; a placement or sound zone from anywhere (the rows after it move up). */
   | { op: "removeRow"; list: string; row: number; held?: string }
+  /** A sound zone (`soundZones`, `names` its 1 to 4 sounds) or a named box (`areas`, `names` its one name, of type `kind`,
+   *  else 0) after the last, over the box `minimum` to `maximum` (x, y, z). */
+  | { op: "addBox"; list: string; minimum: number[]; maximum: number[]; names: string[]; kind?: number }
   | { op: "heights"; path: string; sha256: string | null }
   /** The ground shaped, painted, a road laid or a rule run (groundApi.ts). */
   | GroundOp;
@@ -154,6 +157,8 @@ export function opWords(op: MapOp, labels: MapLabels = labelsOf(null)): string {
       return `${labels.list(op.list)}: a new row added after the last${op.like === null ? "" : `, like row ${op.like}`}`;
     case "removeRow":
       return `Row ${op.row} of ${labels.list(op.list)}: taken out`;
+    case "addBox":
+      return `${labels.list(op.list)}: a new box of ${op.names.map((n) => `"${n}"`).join(", ")} added after the last`;
     case "heights":
       return `Heights from ${op.path}`;
     default:

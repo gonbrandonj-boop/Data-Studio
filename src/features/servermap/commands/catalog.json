@@ -47,6 +47,26 @@
       ]
     },
     {
+      "name": "add_sound_zone",
+      "words": "Adds a sound zone of the client's map over a box on the ground, after the last, as New sound zone draws one: from 50 below the ground at its middle to 200 above. A sound the map has no name for yet is added after its last sound name.",
+      "args": [
+        { "name": "box", "type": "box", "min": 0, "max": 8192, "words": "Where" },
+        { "name": "sound", "type": "text", "max": 255, "words": "A sound file it plays, below the client's Sound folder" },
+        { "name": "sound2", "type": "text", "max": 255, "optional": true, "words": "A second sound" },
+        { "name": "sound3", "type": "text", "max": 255, "optional": true, "words": "A third sound" },
+        { "name": "sound4", "type": "text", "max": 255, "optional": true, "words": "A fourth sound: a zone plays at most 4" }
+      ]
+    },
+    {
+      "name": "add_named_box",
+      "words": "Adds a named box of the client's map over a box on the ground, after the last, as New named box draws one: from 50 below the ground at its middle to 200 above. Only the last named box can be deleted again, as label files name a box by its place.",
+      "args": [
+        { "name": "box", "type": "box", "min": 0, "max": 8192, "words": "Where" },
+        { "name": "name", "type": "text", "max": 255, "words": "Its name, at most 255 bytes in the client's code page" },
+        { "name": "type", "type": "number", "min": 0, "max": 4294967295, "whole": true, "optional": true, "words": "Its type: 0 (a hover label) when left out" }
+      ]
+    },
+    {
       "name": "add_place",
       "words": "Adds a placement of the client's map: a model of one of its lists, standing on the ground, as the Place panel does.",
       "args": [
@@ -58,7 +78,7 @@
     },
     {
       "name": "remove",
-      "words": "Deletes rows of both halves, as Delete does: placements from anywhere; portals, NPCs and ladders only the last ones.",
+      "words": "Deletes rows of both halves, as Delete does: placements and sound zones from anywhere; portals, NPCs, ladders and named boxes only the last ones.",
       "args": [{ "name": "things", "type": "things", "max": 200, "words": "What goes" }]
     },
     {

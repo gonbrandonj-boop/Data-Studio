@@ -48,7 +48,7 @@ export function atmosphereOf<D extends Rows>(doc: D, ops: readonly MapOp[]): D {
   let out: Rows = doc;
   for (const op of ops) {
     if (op.op === "set") out = withSet(out, op);
-    else if (op.op === "add") out = withSound(out, op);
+    else if (op.op === "add" || op.op === "addBox" || op.op === "removeRow") out = withSound(out, op);
     else if (op.op === "rename" && op.names === "sky") out = { ...out, skyClouds: renamed(out.skyClouds, op.at, op.name) };
     else if (op.op === "rename" && op.names === "music") out = { ...out, musicAssets: renamed(out.musicAssets, op.at, op.name) };
     else if (op.op === "rename" && op.names === "sounds") out = { ...out, soundAssets: renamed(out.soundAssets, op.at, op.name) };

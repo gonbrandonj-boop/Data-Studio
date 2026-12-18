@@ -213,3 +213,55 @@ fn a_placement_goes_from_anywhere_but_an_object_only_when_last() {
     let nan = vec![put("place0", "house.smod", f32::NAN)];
     assert!(edited_bytes(&state, id, at, Some(&base), nan).is_err());
 }
+
+fn add_box(list: &str, names: &[&str], kind: Option<u32>) -> Op {
+    Op::AddBox {
+        list: list.into(),
+        minimum: [1.0, -50.0, 2.0],
+        maximum: [9.0, 200.0, 8.0],
+        names: names.iter().map(|n| (*n).to_owned()).collect(),
+        kind,
+    }
+}
+
+#[test]
+fn a_sound_zone_and_a_named_box_drawn_on_the_ground_are_edits_of_the_tab_and_go_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, id, at) = opened(dir.path());
+    let base = edit_view(&state, id, at, None, Vec::new(), None)
+        .unwrap()
+        .base;
+    let before = edited_bytes(&state, id, at, Some(&base), Vec::new()).unwrap();
+    let was = read_wld(&before, false).unwrap();
+    let (zone, area) = (was.sound_zones.len(), was.named_boxes.len());
+    let ops = vec![
+        add_box("soundZones", &["bird.wav", "wind.wav"], None),
+        add_box("areas", &["Harbour"], Some(2)),
+    ];
+    let bytes = edited_bytes(&state, id, at, Some(&base), ops.clone()).unwrap();
+    let w = read_wld(&bytes, false).unwrap();
+    assert_eq!(w.sound_zones[zone].sounds.len(), 2);
+    assert_eq!(
+        w.sound_assets.len(),
+        was.sound_assets.len() + 2 - usize::from(was.sound_assets.iter().any(|n| n == b"bird.wav"))
+    );
+    assert_eq!(
+        (
+            w.named_boxes[area].name.as_slice(),
+            w.named_boxes[area].kind
+        ),
+        (&b"Harbour"[..], 2)
+    );
+    // Taken out again: the zone from anywhere, the box only as the last; the new sound name stays in its slot.
+    let mut back = ops.clone();
+    back.extend([remove("areas", area), remove("soundZones", zone)]);
+    let gone = edited_bytes(&state, id, at, Some(&base), back).unwrap();
+    assert_eq!(gone.len(), bytes.len() - 548 - 36);
+    let mut first = ops;
+    first.extend([add_box("areas", &["Quay"], None), remove("areas", area)]);
+    assert!(edited_bytes(&state, id, at, Some(&base), first).is_err());
+    let bad = vec![add_box("areas", &["a", "b"], None)];
+    assert!(edited_bytes(&state, id, at, Some(&base), bad).is_err());
+    let none = vec![add_box("portals", &["a"], None)];
+    assert!(edited_bytes(&state, id, at, Some(&base), none).is_err());
+}
