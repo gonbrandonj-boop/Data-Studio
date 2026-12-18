@@ -271,6 +271,25 @@ impl SahKey {
         self.recipe.as_ref().map(|b| &b.doc)
     }
 
+    /// Why its recipe does not open `file` (named `name`), or that it does ([`doc::RecipeDoc::near_miss`]), with the
+    /// key files bound to it, which never leave it; `index` is the client's data.sah as stored, for a data.saf recipe.
+    /// None for a key without a recipe.
+    pub fn near_miss(
+        &self,
+        file: &[u8],
+        name: &str,
+        index: Option<&[u8]>,
+    ) -> Option<near_miss::NearMiss> {
+        let bound = self.recipe.as_ref()?;
+        let ctx = doc::Context {
+            name,
+            path: name,
+            index,
+            ..bound.context()
+        };
+        Some(bound.doc.near_miss(file, &ctx))
+    }
+
     /// This key with the recipe its owner stated, after [`Recipe::check`].
     pub fn with_layout(self, layout: Recipe) -> Result<Self> {
         layout.check().map_err(|why| {
