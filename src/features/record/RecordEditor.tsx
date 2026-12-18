@@ -116,7 +116,8 @@ export default function RecordEditor(p: RecordEditorProps) {
   const [typed, setTyped] = useState(NO_TYPED);
   const [seen, setSeen] = useState<{ edits: FieldEdit[]; row: RowView | null; problems: ReadonlyMap<string, string> } | null>(null);
   const [query, setQuery] = useState("");
-  const [leave, setLeave] = useState<{ go: () => void } | null>(null);
+  // `closing`: the question is for closing the editor; `asked` tells each new press from the last, so the bar shows it.
+  const [leave, setLeave] = useState<{ go: () => void; closing: boolean; asked: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null); // why Apply wrote nothing, until the next change
   const [picking, setPicking] = useState<Picking | null>(null);
@@ -366,12 +367,12 @@ export default function RecordEditor(p: RecordEditorProps) {
   if (leave && !asking) setLeave(null); // nothing left to ask about: a later change must not bring the question back
   const stay = () => (setLeave(null), box.current?.focus());
   const clear = () => (setDraft(NONE), setTyped(NO_TYPED), setSeen(null), setLeave(null), (held.current = null));
-  const request = (go: () => void) => {
+  const request = (go: () => void, closing = false) => {
     if (inFlight.current || picks.current > 0) return;
-    if (changes > 0) setLeave({ go });
+    if (changes > 0) setLeave((was) => ({ go, closing, asked: (was?.asked ?? 0) + 1 }));
     else go();
   };
-  const close = () => request(p.onClose);
+  const close = () => request(p.onClose, true);
   const show = (to: number | null) => to !== null && !loading && request(() => setIndex(to));
   const apply = async (then: () => void) => {
     if (inFlight.current || picks.current > 0 || loading || !rec) return;
@@ -584,13 +585,13 @@ export default function RecordEditor(p: RecordEditorProps) {
 
           <footer className="flex min-h-13 shrink-0 items-center gap-2 border-t border-line bg-bg-1 px-5 py-2">
             <p role="status" className={`line-clamp-4 min-w-0 flex-1 text-sm break-words ${general ? "text-err" : asking ? "text-warn" : changes ? "text-gold-strong" : "text-text-2"}`} title={summary || undefined}>
-              {general ?? (changes === 0 ? "No changes" : `${changes} ${changes === 1 ? "change" : "changes"} not applied yet`)}
+              {general ?? (changes === 0 ? "No changes" : `${changes} ${changes === 1 ? "change" : "changes"} not applied yet${asking?.closing ? ": close anyway?" : ""}`)}
             </p>
             {asking ? (
-              <Fragment key="ask">
+              <Fragment key={`ask${asking.asked}`}>
                 <Button tone="ghost" autoFocus onClick={stay}>Stay here</Button>
-                <Button tone="danger" disabled={busy} onClick={() => picks.current === 0 && (clear(), asking.go())}>Discard them</Button>
-                <Button tone="primary" disabled={busy} onClick={() => void apply(asking.go)}>Apply and go on</Button>
+                <Button tone="danger" disabled={busy} onClick={() => picks.current === 0 && (clear(), asking.go())}>{asking.closing ? "Discard and close" : "Discard them"}</Button>
+                <Button tone="primary" disabled={busy} onClick={() => void apply(asking.go)}>{asking.closing ? "Apply and close" : "Apply and go on"}</Button>
               </Fragment>
             ) : (
               <Fragment key="do">
