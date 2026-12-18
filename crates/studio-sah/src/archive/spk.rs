@@ -1,6 +1,5 @@
 //! A client's `data.spk` (version 3), read only as the client it packs, so it opens in the same view as a `data.sah`
-//! does ([`super::client`]). Its keys come only from the user's own key notes ([`SpkKeys::from_notes`]): none is in
-//! the studio, and none is ever shown or logged.
+//! does ([`super::client`]), with the keys the client holds ([`SpkKeys::built_in`]).
 //!
 //! Header, 128 bytes, little endian: 0 magic; 4 version << 16; 8 index offset; 16 index packed size; 24 index plain
 //! size; 32 records; 36 piece size; 40 the index's nonce and 52 its tag; 68 the first 16 bytes of HMAC-SHA256(header
@@ -44,7 +43,7 @@ const SPLIT: u32 = 3;
 const NO_DATA: u32 = 0x8000;
 const ZSTD: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 
-/// The four keys of a `data.spk`, from the user's key notes. They are never shown, logged or kept on the disk.
+/// The four keys of a `data.spk`.
 pub struct SpkKeys {
     header: Zeroizing<[u8; 16]>,
     index: Zeroizing<[u8; 16]>,
@@ -53,44 +52,15 @@ pub struct SpkKeys {
 }
 
 impl SpkKeys {
-    /// The keys named in a key notes file: one line each, naming its role (`header`, `index`, `content`, `path`) and
-    /// holding it in hex (16 bytes; the path key 32). Other text on the line is passed over. No key is ever put in a
-    /// message.
-    pub fn from_notes(path: &Path) -> Result<Self> {
-        let raw = Zeroizing::new(std::fs::read(path).map_err(|e| FormatError::io(path, e))?);
-        if raw.len() > 64 << 10 {
-            return Err(FormatError::Key(
-                "the key notes for data.spk hold at most 64 KiB of text".into(),
-            ));
+    /// The keys every `data.spk` of version 3 is made with ([`super::spk_keys`]).
+    pub fn built_in() -> Self {
+        use super::spk_keys as k;
+        Self {
+            header: Zeroizing::new(k::HEADER),
+            index: Zeroizing::new(k::INDEX),
+            content: Zeroizing::new(k::CONTENT),
+            path: Zeroizing::new(k::PATH),
         }
-        Self::from_text(&String::from_utf8_lossy(&raw))
-    }
-
-    fn from_text(text: &str) -> Result<Self> {
-        let find = |role: &str, len: usize| -> Result<Zeroizing<Vec<u8>>> {
-            text.lines()
-                .filter(|l| l.to_ascii_lowercase().contains(role))
-                .find_map(|l| hex_run(l, len))
-                .ok_or_else(|| {
-                    FormatError::Key(format!(
-                        "the key notes name no {role} key of {len} bytes in hex for data.spk"
-                    ))
-                })
-        };
-        let fixed = |v: Zeroizing<Vec<u8>>| -> Zeroizing<[u8; 16]> {
-            let mut k = Zeroizing::new([0u8; 16]);
-            k.copy_from_slice(&v);
-            k
-        };
-        let path_key = find("path", 32)?;
-        let mut path = Zeroizing::new([0u8; 32]);
-        path.copy_from_slice(&path_key);
-        Ok(Self {
-            header: fixed(find("header", 16)?),
-            index: fixed(find("index", 16)?),
-            content: fixed(find("content", 16)?),
-            path,
-        })
     }
 
     /// The hash a `data.spk` files a name under (`name` as an index names it, `\` between its parts).
@@ -111,18 +81,6 @@ impl SpkKeys {
         let digest = mac16(&self.path[..], &path);
         u64::from_le_bytes(arr(&digest, 0))
     }
-}
-
-/// The last run of hex digits on `line` that is exactly `len` bytes (spaces inside it allowed, a `0x` before it
-/// passed over).
-fn hex_run(line: &str, len: usize) -> Option<Zeroizing<Vec<u8>>> {
-    let squeezed: Zeroizing<String> = Zeroizing::new(line.chars().filter(|c| *c != ' ').collect());
-    squeezed
-        .split(|c: char| !c.is_ascii_hexdigit() && c != 'x')
-        .flat_map(|t| t.split("0x"))
-        .filter(|t| t.len() == len * 2 && t.bytes().all(|b| b.is_ascii_hexdigit()))
-        .filter_map(|t| hex::decode(t).ok().map(Zeroizing::new))
-        .last()
 }
 
 /// One file of the index.
@@ -197,7 +155,7 @@ impl Spk {
         }
         if mac16(&keys.header[..], &head[..68])[..] != head[68..84] {
             return Err(FormatError::Key(
-                "The key notes' header key is not this data.spk's: nothing was read".into(),
+                "This data.spk is made with other keys than the client's: nothing was read".into(),
             ));
         }
         let (index_at, packed, plain) = (u64_at(&head, 8), u64_at(&head, 16), u64_at(&head, 24));
@@ -218,7 +176,7 @@ impl Spk {
         let (nonce, tag) = (arr(&head, 40), arr(&head, 52));
         if !gcm_open(&keys.index, &nonce, &mut index, &tag) {
             return Err(FormatError::Key(
-                "The key notes' index key does not open this data.spk's index".into(),
+                "This data.spk's index does not open with the client's keys".into(),
             ));
         }
         let index = unzstd(&index, plain)
@@ -523,34 +481,9 @@ pub(super) fn read(spk: &Spk, entry: &Entry, max: u64) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
 
-    const NOTES: &str = "| Role | Address | Bytes | Key |\n|---|---|---|---|\n\
-        | Header authentication | `0x1234` | 16 | `00112233445566778899aabbccddeeff` |\n\
-        | File content AES-GCM | `0x5678` | 16 | `0x 0f0e0d0c0b0a09080706050403020100` |\n\
-        | Index AES-GCM | `0x9abc` | 16 | `ffeeddccbbaa99887766554433221100` |\n\
-        | Path hashing | `0xdef0` | 32 | `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f` |\n";
-
-    #[test]
-    fn key_notes_give_each_role_and_never_the_address() {
-        let keys = SpkKeys::from_text(NOTES).unwrap();
-        assert_eq!(keys.header[0], 0x00);
-        assert_eq!(keys.header[15], 0xff);
-        assert_eq!(keys.content[0], 0x0f);
-        assert_eq!(keys.index[0], 0xff);
-        assert_eq!(keys.path[31], 0x1f);
-        let missing = SpkKeys::from_text(&NOTES.replace("Path", "Name"))
-            .err()
-            .unwrap()
-            .to_string();
-        assert!(missing.contains("path key"), "{missing}");
-        assert!(
-            !missing.contains("0001"),
-            "a message names no key: {missing}"
-        );
-    }
-
     #[test]
     fn a_name_hashes_in_lower_case_with_slashes_and_no_data_folder() {
-        let keys = SpkKeys::from_text(NOTES).unwrap();
+        let keys = SpkKeys::built_in();
         assert_eq!(
             keys.hash(br"Data\Item\Item.SData"),
             keys.hash(b"item/item.sdata")
@@ -584,13 +517,13 @@ mod tests {
         assert_eq!(spk.piece(0).unwrap(), b"a piece of a split file");
     }
 
-    /// A real `data.spk` (`STUDIO_SPK`) with its key notes (`STUDIO_SPK_KEYS`), named from the `data.sah` files listed
+    /// A real `data.spk` (`STUDIO_SPK`), named from the `data.sah` files listed
     /// in `STUDIO_SPK_NAMES` (`;` between them): every file with bytes reads, at its recorded size.
     #[test]
-    #[ignore = "needs a real data.spk and its key notes"]
+    #[ignore = "needs a real data.spk"]
     fn every_file_of_a_real_spk_reads() {
         let var = |n: &str| std::env::var_os(n).unwrap_or_else(|| panic!("{n} is not set"));
-        let keys = SpkKeys::from_notes(Path::new(&var("STUDIO_SPK_KEYS"))).unwrap();
+        let keys = SpkKeys::built_in();
         let mut known = Vec::new();
         for sah in var("STUDIO_SPK_NAMES").to_string_lossy().split(';') {
             let index = Sah::parse(&std::fs::read(sah).unwrap()).unwrap();

@@ -12,24 +12,16 @@ import { afterView, dropRoute } from "./tree";
 export async function openClient(path?: string): Promise<void> {
   const picked = path ?? (await pickClient());
   if (!picked) return;
-  await openView(picked, openArchive);
+  await openView(picked, legacyApi.open);
 }
 
 const pickClient = () =>
   api.pickFile("Open a client archive (data.sah, data.saf or data.spk)", ["sah", "saf", "spk"], "Client archive");
 
-/** Opens a client archive; a data.spk first asks for the user's key notes, which are read for this open only. */
-async function openArchive(path: string): Promise<ArchiveView> {
-  if (!/\.spk$/i.test(path)) return legacyApi.open(path);
-  const keys = await api.pickFile("Choose your key notes for this data.spk", ["md", "txt"], "Key notes");
-  if (!keys) throw new Error("no key notes were chosen, so nothing was read");
-  return legacyApi.open(path, keys);
-}
-
 /** Opens a client the user picks in a tab behind the one in front; its id, or null. */
 export async function openBeside(): Promise<number | null> {
   const picked = await pickClient();
-  return picked ? openView(picked, openArchive, undefined, false) : null;
+  return picked ? openView(picked, legacyApi.open, undefined, false) : null;
 }
 
 /** Opens a picture or texture file from disk, or the one asked for, in the texture editor, to look at and save as another kind. */

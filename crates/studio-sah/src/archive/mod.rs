@@ -10,5 +10,6 @@ pub mod folder_repair;
 pub mod folder_write;
 mod pack;
 pub mod spk;
+mod spk_keys;
 
 pub use pack::{ClientArchive, Entry};
