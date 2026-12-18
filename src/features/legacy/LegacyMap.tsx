@@ -9,15 +9,15 @@
 
 import { flushSync } from "react-dom";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { CircleAlert, Lock, Map as MapIcon } from "lucide-react";
+import { CircleAlert, Lock, Map as MapIcon, MapPinned } from "lucide-react";
 import "../media.css";
 import { errorMessage, isCommandError } from "../../lib/api";
-import { failureTitle, mapsApi, type LegacyMap as Read } from "../../lib/legacy/mapsApi";
+import { failureTitle, mapsApi, type LegacyMap as Read, type MapSources } from "../../lib/legacy/mapsApi";
 import type { MapDraft } from "../../lib/legacy/mapEditApi";
 import { useSaver } from "../../lib/savers";
 import { throughView } from "../saveAll/ready";
 import { useApp } from "../../stores/app";
-import { Badge, EmptyState } from "../../components/ui/primitives";
+import { Badge, Button, EmptyState, WithReason } from "../../components/ui/primitives";
 import { Map2DView } from "../world/map2d";
 import { EnvTimeline, ManiPanel, WaterPanel, WorldEnvironment } from "../world/mapEnvironment";
 import { buildLayers, describe, readMapValue, terrainData, type Background, type MapSel, type TerrainData, type TerrainState, type WorldDoc } from "../world/mapModel";
@@ -25,6 +25,7 @@ import { ViewTabs } from "../world/ui";
 import { useGameFile } from "../gameview/GameViewSwitch";
 import type { Unread } from "./LegacyMap3D";
 import { withMoves } from "./move3d";
+import { mapNumberOf, mapOpens, openMapEditor } from "./openMap";
 
 const LegacyMap3D = lazy(() => import("./LegacyMap3D"));
 /** A dungeon's size as the game takes it, which has no field of its own. */
@@ -87,6 +88,21 @@ export default function LegacyMap({ archiveId, entry, tabKey }: { archiveId: num
       cancelled = true;
     };
   }, [archiveId, entry, info]);
+
+  // Map n's server map, to open this map with it (server first, then the client's own .svmap).
+  const number = read && read.view.kind === "world" ? mapNumberOf(read.title) : null;
+  const [sources, setSources] = useState<MapSources | null>(null);
+  useEffect(() => {
+    if (number === null) return;
+    let live = true;
+    mapsApi.sources(archiveId, number).then((s) => live && setSources(s), () => live && setSources(null));
+    return () => void (live = false);
+  }, [archiveId, number]);
+  const withServer = mapOpens(sources);
+  const noServerMap =
+    number === null ? "This file's name does not start with a map's number"
+    : withServer ? null
+    : `There is no server map ${number}: neither the server's Data folder linked to this client nor the client holds ${number}.svmap`;
 
   const view = read?.view ?? null;
   const file = useMemo(() => (view ? readMapValue(view.kind, view.value) : null), [view]);
@@ -192,6 +208,13 @@ export default function LegacyMap({ archiveId, entry, tabKey }: { archiveId: num
             {read.layout}
           </span>
         </div>
+        {view.kind === "world" && (
+          <WithReason reason={noServerMap}>
+            <Button icon={MapPinned} disabled={noServerMap !== null} onClick={() => number !== null && void openMapEditor(archiveId, number)} title={noServerMap ? undefined : `Opens server map ${number} with this map in its 3D view: the linked server's own first, else the client's`}>
+              Open with the server map
+            </Button>
+          </WithReason>
+        )}
         {!edits && (
           <Badge tone="warn" title="Read as the client reads it; only a client's .wld and TacticsZone.zon are edited">
             <Lock size={10} className="mr-1" /> Read-only

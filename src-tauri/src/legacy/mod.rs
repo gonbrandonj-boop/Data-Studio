@@ -47,6 +47,9 @@ mod map_edit_more_tests;
 #[cfg(test)]
 pub(crate) mod map_edit_tests;
 mod map_held;
+pub(crate) mod map_sources;
+#[cfg(test)]
+mod map_sources_tests;
 // an old server's monsters in shStudio's file: its script, the client's list and the database beside it.
 pub(crate) mod monster_ex;
 pub(crate) mod original;

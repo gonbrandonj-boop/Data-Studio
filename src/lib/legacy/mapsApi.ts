@@ -16,10 +16,19 @@ export interface LegacyMap {
   sha256: string;
 }
 
+export interface MapSources {
+  server: string | null;
+  clientSvmap: number | null;
+  wld: number | null;
+}
+
 export const mapsApi = {
   open: (archiveId: number, entry: number) => invoke<LegacyMap>("legacy_map_open", { archiveId, entry }),
   /** The entry of the client's world\<number>.wld, the ground of its map `number`; null without one. */
   world: (archiveId: number, number: number) => invoke<number | null>("legacy_map_world", { archiveId, number }),
+  /** The files of map `number`: the linked server's map (a path), the client's own .svmap and its world\<number>.wld
+   *  (entries), each null when there is none (legacy/map_sources.rs). */
+  sources: (archiveId: number, number: number) => invoke<MapSources>("legacy_map_sources", { archiveId, number }),
   /** A field's grid, laid out as u32 side, u32 extent, f32 heights, u8 materials. */
   terrain: async (archiveId: number, entry: number): Promise<MapTerrain | null> => {
     const buf = await invoke<ArrayBuffer>("legacy_map_terrain", { archiveId, entry });

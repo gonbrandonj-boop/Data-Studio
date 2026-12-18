@@ -1,13 +1,15 @@
 // A server map in 3D, in the place of its grid: every kind of row as shapes on the client's own map, a click selects one, and
-// the panel beside it edits it through the table editor.
+// the panel beside it edits it through the table editor. The client's world\<n>.wld is the map's other half: its places
+// are drawn too, and a click selects either; a client place is moved as on the .wld page (useClientPlaces).
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import * as THREE from "three";
+import { Undo2 } from "lucide-react";
 import { api, errorMessage, type ServerMapView } from "../../lib/api";
 import { formatCount } from "../../lib/format";
 import { useKept } from "../../lib/useKept";
 import { useApp } from "../../stores/app";
-import { cx } from "../../components/ui/primitives";
+import { Button, cx } from "../../components/ui/primitives";
 import { Loading } from "../AssetTab";
 import { useAnnounce } from "../table/Announcer";
 import { WAIT } from "../table/useChange";
@@ -31,6 +33,8 @@ import { ACTOR_LIST, CATCHING_UP } from "../gameview/actorPick";
 import { MapSwitch } from "../gameview/MapSwitch";
 import type { ActorRows } from "../gameview/actors";
 import { readNames, tellNames } from "../table/ownNames";
+import { showWorldTab } from "../legacy/openMap";
+import { useClientPlaces } from "./useClientPlaces";
 
 /** The named areas lie over everything else, so they are off at first. */
 const FIRST: Kind[] = ["monster_areas", "npcs", "portals", "respawn_areas", "ladders"];
@@ -97,6 +101,14 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
   useEffect(() => {
     if (refused) onRefused(refused);
   }, [refused, onRefused]);
+  const cp = useClientPlaces({ archiveId, number, ground, handle, ready: !!map && !refused });
+  const { deselect } = cp;
+  // A server row selected (here, in the panel or the grid) lets the client's place go.
+  useEffect(() => {
+    if (e.row !== null) deselect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [e.row]);
+  const stageView = useMemo(() => ({ ...gv, drawn: (...at: Parameters<typeof gv.drawn>) => (gv.drawn(...at), cp.mv.follow(at[0])) }), [gv, cp.mv.follow]);
 
   // ---- what is drawn ----
   const layers = useMemo(() => (view ? layersOf(view, new Set(kinds)) : []), [view, kinds]);
@@ -223,8 +235,14 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
   }, [actorChosen]);
 
   const down = useRef({ x: 0, y: 0 });
-  const onClick = async (x: MouseEvent) => {
+  const onClick = async (x: MouseEvent<HTMLDivElement>) => {
     if (x.buttons || drag.dragged.current || g.pressed() || !still(down.current, x)) return;
+    // A client place under the pointer is selected before the server's shapes; the server's row is then let go.
+    if (x.detail <= 1 && cp.pick(x, down.current)) {
+      last.current = null;
+      if (await settled()) e.show(list, null);
+      return;
+    }
     // The placement clicked, in the card (read only).
     if (gv.look === "game" && x.detail <= 1 && x.target instanceof HTMLCanvasElement) gv.choose(x);
     const aimed = aim(x), from = handle.current?.camera.matrixWorld.clone();
@@ -255,6 +273,7 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
   };
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
   const onMove = (x: PointerEvent<HTMLDivElement>) => {
+    cp.mv.hover(x);
     cancelAnimationFrame(frame.current);
     const box = x.currentTarget.getBoundingClientRect(), at = { clientX: x.clientX, clientY: x.clientY, target: x.target };
     if (x.buttons || !(x.target instanceof HTMLCanvasElement)) return leave();
@@ -266,7 +285,10 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
       setHover(hit || holds || gv.look === "game" ? { x: at.clientX - box.left, y: at.clientY - box.top, right: at.clientX > box.left + box.width / 2, holds, text: said } : null);
     });
   };
-  const onKey = (x: KeyboardEvent) => {
+  const onKey = (x: KeyboardEvent<HTMLDivElement>) => {
+    // A client place selected takes the keys as on the .wld page: arrows, Page Up and Down, [ and ], Ctrl+Z.
+    if (cp.sel) cp.mv.pointer.onKeyDown(x);
+    if (x.defaultPrevented) return;
     if (!(x.target instanceof HTMLCanvasElement) || g.onKey(x)) return;
     drag.onKey(x);
     if (x.code !== "KeyF" || x.ctrlKey || x.altKey || x.metaKey || x.shiftKey) return;
@@ -288,7 +310,8 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
     <div className="flex min-h-0 flex-1">
       <div
         ref={box}
-        className={cx("relative flex min-w-0 flex-1 flex-col", drag.moving || hover?.holds ? "cursor-move" : named && "cursor-pointer")}
+        className={cx("relative flex min-w-0 flex-1 flex-col", drag.moving || hover?.holds || cp.mv.pointer.moving ? "cursor-move" : named && "cursor-pointer")}
+        onPointerDownCapture={cp.mv.pointer.onPointerDownCapture}
         onPointerDown={(x) => ((down.current = { x: x.clientX, y: x.clientY }), leave(), g.dragging() || drag.onDown(x))}
         onPointerMove={onMove}
         onPointerLeave={leave}
@@ -296,14 +319,39 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
         onClick={(x) => void onClick(x)}
         onKeyDown={onKey}
       >
-        {number !== null && source && <MapStage number={number} handle={handle} onMap={onMap} source={source} box={stageBox} view={gv} onStudio={onStudio} side={size} />}
+        {number !== null && source && <MapStage number={number} handle={handle} onMap={onMap} source={source} box={stageBox} view={stageView} onStudio={onStudio} side={size} />}
         <div className="pointer-events-none absolute top-3 right-52 left-3 flex flex-col items-start gap-2 rounded-md *:pointer-events-auto">
           {tools}
           {game && number !== null && <GameViewBar look={gv.picture} onLook={gv.setPicture} onSave={gv.save} saveWhy={gv.look === "game" ? null : NOT_SHOWN} actors={ga} />}
           {gv.card && <PlacementCard hit={gv.card} onClose={gv.closeCard} at={actorChosen === CATCHING_UP ? null : ga.known(gv.card)} words={actorChosen === CATCHING_UP ? CATCHING_UP : null} />}
           {gv.note && <p role="note" className="max-w-xl rounded-md bg-bg-0/90 px-2 py-1 text-xs text-text-1">{gv.note}</p>}
+          {cp.problem && <p role="note" className="max-w-xl rounded-md bg-bg-0/90 px-2 py-1 text-xs text-warn">{cp.problem}</p>}
+          {cp.read && (cp.sel || cp.mv.edits > 0) && (
+            <div className="flex max-w-xl flex-col gap-1 rounded-md border border-line bg-bg-0/90 px-2 py-1.5 text-xs text-text-1" role="group" aria-label="The client's place">
+              {cp.described && (
+                <p className="truncate" title={cp.described.subtitle} data-selectable>
+                  <span className="font-medium text-text-0">{cp.described.title}</span> <span className="text-text-2">{cp.described.subtitle}</span>
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button icon={Undo2} disabled={!cp.mv.edits || cp.mv.busy} onClick={cp.mv.undo} title="Takes the last edit of the client's map back (Ctrl+Z)">
+                  Undo
+                </Button>
+                <span className="text-2xs text-text-2" role="status">
+                  {cp.mv.edits ? `${formatCount(cp.mv.edits)} edit${cp.mv.edits === 1 ? "" : "s"} of the client's map, not saved` : "No edits of the client's map"}
+                </span>
+                {cp.mv.edits > 0 && (
+                  <Button tone="ghost" onClick={() => cp.read && archiveId !== null && showWorldTab(archiveId, cp.read.entry, cp.read.file.title)} title="Its tab keeps these edits: Save is in its Edit view, and Save all saves them too">
+                    Save in its tab
+                  </Button>
+                )}
+              </div>
+              {cp.mv.why && <p className="text-2xs text-text-2" role="note">{cp.mv.why}</p>}
+            </div>
+          )}
         </div>
         <div className="absolute top-3 right-3 flex flex-col rounded-md border border-line bg-bg-0/90 p-1" role="group" aria-label="Shown in the map">
+          {cp.read && <MapSwitch on={cp.on} name="Client's places" more={formatCount(cp.count)} title={cp.on ? "Hide the places of the client's map" : "Show the places of the client's map"} turn={cp.turn} />}
           {layers.map((l) => (
             <MapSwitch key={l.list} on={l.on} name={TITLES[l.list][1]} colour={COLOURS[l.list]} more={formatCount(l.count)} title={l.on ? "Hide them" : "Show them"} turn={() => setKinds((now) => (l.on ? now.filter((k) => k !== l.list) : [...now, l.list]))} />
           ))}

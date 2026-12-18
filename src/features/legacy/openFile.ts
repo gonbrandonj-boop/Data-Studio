@@ -10,6 +10,7 @@ import { noViewer } from "./tree";
 import { editorHint, openEntryEditor } from "../assets";
 import { keyNow } from "./follow";
 import { assetTitle } from "./clients";
+import { mapNumberOf, openMapEditor } from "./openMap";
 
 /** The tab of the file `at` (named `name`) of the client open as `archiveId`, as text or in hex, opened or brought to
  *  the front. */
@@ -22,11 +23,19 @@ export function openLegacyFile(archiveId: number, at: TextAt, name: string, hex:
 /** Opens a file of the client as its tree does: text as text, others in their editor; one no viewer opens says so. */
 export function openClientFile(archiveId: number, row: Pick<EntryRow, "index" | "name" | "formatId">): void {
   if (isTextName(row.name)) return openLegacyFile(archiveId, { entry: row.index }, row.name, false);
-  // A server map opens in the Server maps editor, and its save is staged in the tree's list.
-  if (/\.svmap$/i.test(row.name)) return void useApp.getState().openTable(archiveId, row.index);
+  // A server map opens in the Server maps editor, and its save is staged in the tree's list. With a server Data folder
+  // linked to the client, that folder's map of the same number opens instead (openMap).
+  if (/\.svmap$/i.test(row.name)) return void openClientMap(archiveId, row.index, row.name);
   const none = noViewer(row.name, editorHint(row.formatId, row.name));
   if (none) useApp.getState().toast("info", none);
   else openEntryEditor(archiveId, row.index, row.formatId, row.name);
+}
+
+/** A client's .svmap: map n's editor (the linked server's map n first), or this entry when its name has no number. */
+function openClientMap(archiveId: number, entry: number, name: string): void {
+  const number = mapNumberOf(name);
+  if (number === null) void useApp.getState().openTable(archiveId, entry);
+  else void openMapEditor(archiveId, number, entry);
 }
 
 /** The tab of pair `kind` of the client open as `archiveId` (its table and the linked server's copy),

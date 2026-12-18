@@ -25,7 +25,9 @@ test("a client's server map, saved, says it is in that client's change list", ()
 test("a .svmap of the Client folder opens in the Server maps editor, and in 3D with no project", () => {
   assert.match(read("src/features/legacy/ClientTree.tsx"), /openClientFile\(archiveId, item\.row\);/);
   const opener = read("src/features/legacy/openFile.ts");
-  assert.match(opener, /if \(\/\\\.svmap\$\/i\.test\(row\.name\)\) return void useApp\.getState\(\)\.openTable\(archiveId, row\.index\);/);
+  assert.match(opener, /if \(\/\\\.svmap\$\/i\.test\(row\.name\)\) return void openClientMap\(archiveId, row\.index, row\.name\);/);
+  // Map n's editor: the linked server's map n first, else this entry (openMap, mapSources.test.ts).
+  assert.match(opener, /else void openMapEditor\(archiveId, number, entry\);/);
   assert.ok(opener.indexOf(".svmap$/i") < opener.indexOf("noViewer(row.name"), "before the No viewer words");
   assert.match(read("src/features/servermap/MapTab.tsx"), /const mode = picked \?\? \(drawn \? first : "Table"\);/);
 });

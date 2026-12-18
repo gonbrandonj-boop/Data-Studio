@@ -26,7 +26,7 @@ pub fn is_map(path: &Path) -> bool {
 }
 
 /// The number of the map a file is: the one its name starts with.
-fn number_of(path: &Path) -> Option<u32> {
+pub(crate) fn number_of(path: &Path) -> Option<u32> {
     let name = name_of(path);
     let end = name.find(|c: char| !c.is_ascii_digit())?;
     // "2nd.svmap" is not map 2.

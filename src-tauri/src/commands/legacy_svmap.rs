@@ -18,3 +18,17 @@ pub async fn legacy_map_world(
     })
     .await
 }
+
+/// The files of map `number` of the old client `archive_id`: the linked server's map first, then the client's own
+/// `.svmap`, and its `world\<number>.wld` ([`crate::legacy::map_sources::sources`]).
+#[tauri::command]
+pub async fn legacy_map_sources(
+    app: AppHandle,
+    archive_id: u64,
+    number: u32,
+) -> CommandResult<crate::legacy::map_sources::MapSources> {
+    crate::state::on_state(&app, move |state| {
+        crate::legacy::map_sources::sources(state, archive_id, number)
+    })
+    .await
+}
