@@ -39,7 +39,8 @@ function loader(archiveId: number, ctx: AudioContext, missing: (name: string) =>
     let got = kept.get(key);
     if (!got) {
       got = read(name, music).catch(() => null);
-      void got.then((b) => b === null && missing(name));
+      // A refusal after the page closed the context is not a missing file.
+      void got.then((b) => b === null && ctx.state !== "closed" && missing(name));
       kept.set(key, got);
     }
     return got;

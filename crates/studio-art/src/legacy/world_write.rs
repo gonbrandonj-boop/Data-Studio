@@ -18,6 +18,8 @@ use crate::error::{FormatError, Result};
 use crate::world::codec::{Object, Vec3};
 use crate::world::scene::{PlacementOutcome, placement_basis, validate_asset_name};
 
+/// Effects, music zones and sounds added after the last.
+mod added;
 /// A `.wld`'s sky and fog, and a `.env` timeline's records.
 mod atmosphere;
 /// A field's ground: boxes of heights and slots, places lifted with it, places added many at once.
@@ -29,6 +31,7 @@ mod rows;
 pub mod rows_npc;
 
 pub use super::zone_write::MAXIMUM_TEXT as ZONE_TEXT;
+pub use added::{ADDED_LISTS, add_row};
 pub use heights::{bmp_of, from_bmp, from_raw, heights, raw_of, set_heights};
 use layout::walk;
 pub use layout::{Column, Heights, Kind, List, Map, NameList};
@@ -562,6 +565,8 @@ pub fn remove_place(episode8: bool, bytes: &mut Vec<u8>, list: &str, row: usize)
     Ok(())
 }
 
+#[cfg(test)]
+mod added_tests;
 #[cfg(test)]
 mod place_tests;
 #[cfg(test)]

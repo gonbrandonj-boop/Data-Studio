@@ -5,7 +5,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import * as THREE from "three";
-import { CloudFog, Undo2 } from "lucide-react";
+import { CloudFog, Redo2, Undo2 } from "lucide-react";
 import { api, errorMessage, type ServerMapView } from "../../lib/api";
 import { formatCount } from "../../lib/format";
 import { useKept } from "../../lib/useKept";
@@ -48,9 +48,12 @@ const ClientCard = lazy(() => import("./ClientCard"));
 const WorldTools = lazy(() => import("./WorldTools"));
 const ToolRow = lazy(() => import("./tools/ToolRow"));
 const WallsTools = lazy(() => import("./walls/WallsTools"));
+const ProofTools = lazy(() => import("./proof/ProofTools"));
 const AtmospherePanel = lazy(() => import("./atmosphere/AtmospherePanel"));
 const HearTheMap = lazy(() => import("./atmosphere/HearTheMap"));
 const TerrainPanel = lazy(() => import("./terrain/TerrainPanel"));
+const PlacePanel = lazy(() => import("./library/PlacePanel"));
+const StampsPanel = lazy(() => import("./stamps/StampsPanel"));
 
 /** The named areas lie over everything else, so they are off at first. */
 const FIRST: Kind[] = ["monster_areas", "npcs", "portals", "respawn_areas", "ladders"];
@@ -94,7 +97,7 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
     // Without them the areas have no monsters in them; the view above reports a table that cannot be read.
     api.serverMapWalls(tableId).then((bits) => live && setWalls(new Uint8Array(bits)), () => undefined);
     return () => void (live = false);
-  }, [tableId]);
+  }, [tableId, e.revision]); // a stroke is a step of the table: Undo, Redo and Revert change them
 
   const number = view?.number ?? null, size = view?.size ?? 0;
   // The ground is read again when the client or its change list changes.
@@ -439,6 +442,19 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
               <WallsTools tableId={tableId} view={view} map={map} walls={walls} setWalls={setWalls} handle={handle} box={box} values={rows.values} valuesProblem={rows.problem} />
             </Suspense>
           )}
+          {number !== null && map && !refused && (
+            <Suspense fallback={null}>
+              <StampsPanel
+                map={worldMap} view={view} layers={layers} ground={map} doc={cp.doc ?? null} read={cp.read?.file.sha256 ?? ""} handle={handle} canvas={canvas} aim={aim}
+                tools={t} say={(words) => toast("warn", words)} announce={announce}
+              />
+            </Suspense>
+          )}
+          {number !== null && (
+            <Suspense fallback={null}>
+              <ProofTools map={worldMap} view={view} floor={map} handle={handle} values={rows.values} doc={cp.doc ?? null} />
+            </Suspense>
+          )}
           {cp.read && cp.file && archiveId !== null && number !== null && (
             <>
               <Button icon={CloudFog} onClick={air.toggle} title="The map's fog and sky, its music zones and ambient sounds, and its time of day">
@@ -456,6 +472,14 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
               <TerrainPanel
                 map={map} handle={handle} canvas={canvas} archiveId={archiveId} entry={cp.read.entry} read={cp.read.file.sha256} draft={cp.draft ?? null} edit={cp.mv.edit} deselect={cp.deselect}
                 doc={cp.file} lists={cp.read.file.view.placementLists} undo={cp.mv.undo} edits={cp.mv.edits}
+              />
+            </Suspense>
+          )}
+          {cp.read && cp.file && archiveId !== null && map && !refused && (
+            <Suspense fallback={null}>
+              <PlacePanel
+                archiveId={archiveId} entry={cp.read.entry} handle={handle} canvas={canvas} floor={map.floor} doc={cp.doc} read={cp.read.file.sha256} edit={cp.mv.edit}
+                select={(s) => (cp.choose(s), e.show(list, null))} say={(words) => toast("warn", words)}
               />
             </Suspense>
           )}
@@ -477,9 +501,10 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
                 </Suspense>
               )}
               <div className="flex flex-wrap items-center gap-2">
-                <Button icon={Undo2} disabled={!cp.mv.edits || cp.mv.busy} onClick={cp.mv.undo} title="Takes the last edit of the client's map back (Ctrl+Z)">
+                <Button icon={Undo2} disabled={!cp.mv.edits || cp.mv.busy} onClick={() => void t.step("Undo").then((both) => both || cp.mv.undo())} title="Takes the last edit of the client's map back, with the server's half of a gesture of both (Ctrl+Z)">
                   Undo
                 </Button>
+                {t.canRedo() && <Button icon={Redo2} disabled={cp.mv.busy} onClick={() => void t.step("Redo")} title="Makes the gesture of both halves taken back again (Ctrl+Y)">Redo</Button>}
                 <span className="text-2xs text-text-2" role="status">
                   {cp.mv.edits ? `${formatCount(cp.mv.edits)} edit${cp.mv.edits === 1 ? "" : "s"} of the client's map, not saved: Save keeps them with the server map` : "No edits of the client's map"}
                 </span>

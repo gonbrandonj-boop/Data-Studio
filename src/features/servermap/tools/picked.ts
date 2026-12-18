@@ -42,6 +42,18 @@ export function clientSpot(doc: WorldDoc, s: MapSel): Spot | null {
 export const spotOf = (p: Picked, layers: readonly Layer[], doc: WorldDoc | null): Spot | null =>
   p.half === "server" ? serverSpot(layers, p.list, p.row) : doc ? clientSpot(doc, p) : null;
 
+/** What a pick holds now, as text: its row's values (a client row's, else its place). A row number that names another row
+ *  after a delete or an undo elsewhere gives another text, so a pick kept for later is checked with it before use. */
+export function keyOf(p: Picked, view: ServerMapView, doc: WorldDoc | null): string {
+  if (p.half === "server") {
+    const rows = { monster_areas: view.areas, npcs: view.npcs, portals: view.portals, respawn_areas: view.respawns, ladders: view.ladders, named_areas: view.named }[p.list];
+    return JSON.stringify(rows[p.row] ?? null);
+  }
+  if (!doc) return "";
+  const list = p.layer.startsWith("pl:") ? doc.placements[Number(p.layer.slice(3))]?.rows : (doc as unknown as Record<string, unknown>)[p.layer];
+  return JSON.stringify([Array.isArray(list) ? (list[p.row] ?? null) : null, clientSpot(doc, p)]);
+}
+
 /** A rectangle on the screen, in pixels. */
 export interface Rect { x0: number; y0: number; x1: number; y1: number }
 export const rectOf = (a: { x: number; y: number }, b: { x: number; y: number }): Rect => ({ x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) });

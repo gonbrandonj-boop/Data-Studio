@@ -76,3 +76,50 @@ fn players_walls_come_from_the_linked_servers_folder_only() {
     // No linked server: none, and no error.
     assert_eq!(player_walls(&g.state, id).unwrap(), None);
 }
+
+#[test]
+fn a_stroke_is_one_undo_step_of_the_table_and_undone_it_leaves_the_map_clean() {
+    let g = Game::new();
+    let id = g.open(MAP_2).table_id;
+    let step = |redo: bool| {
+        let mut tables = g.state.tables();
+        let s = &mut tables.get_mut(&id).unwrap().session;
+        if redo { s.redo() } else { s.undo() }.unwrap()
+    };
+    paint(&g.state, id, &[0, 9], &[]).unwrap();
+    g.edit(id, &["portals", "0", "map"], "4").unwrap();
+    assert!(step(false), "the row's edit");
+    assert!(step(false), "the stroke");
+    assert_eq!(walls_now(&g.state, id).unwrap().1, vec![0; 8]);
+    assert!(!g.dirty(id), "every edit undone: nothing to save");
+    assert!(step(true));
+    assert_eq!(walls_now(&g.state, id).unwrap().1[..2], [1, 2]);
+    assert!(g.dirty(id));
+    // Revert takes the stroke back as well.
+    let seen = g.state.tables()[&id].session.revision();
+    g.state
+        .tables()
+        .get_mut(&id)
+        .unwrap()
+        .session
+        .revert_all(seen)
+        .unwrap();
+    assert_eq!(walls_now(&g.state, id).unwrap().1, vec![0; 8]);
+    assert!(!g.dirty(id));
+}
+
+#[test]
+fn an_edit_made_on_a_view_read_before_the_tables_last_change_is_refused() {
+    let g = Game::new();
+    let id = g.open(MAP_2).table_id;
+    let seen = g.state.tables()[&id].session.revision();
+    let shown = |seen| {
+        crate::commands::tables::with_doc(&g.state, id, |doc| {
+            crate::commands::tables::shown_at(doc, seen)
+        })
+    };
+    assert!(shown(Some(seen)).is_ok());
+    g.edit(id, &["portals", "0", "map"], "4").unwrap();
+    assert_eq!(shown(Some(seen)).unwrap_err().code, "conflict");
+    assert!(shown(None).is_ok());
+}

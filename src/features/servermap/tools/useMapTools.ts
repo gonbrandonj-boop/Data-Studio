@@ -7,8 +7,10 @@
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from "react";
 import * as THREE from "three";
-import { errorMessage, type ServerMapView, type TableState } from "../../../lib/api";
-import { NO_DRAFT, type MapDraft } from "../../../lib/legacy/mapEditApi";
+import { api, errorMessage, type ServerMapView, type TableState } from "../../../lib/api";
+import { NO_DRAFT, type MapDraft, type MapOp } from "../../../lib/legacy/mapEditApi";
+import { useApp } from "../../../stores/app";
+import { stepLinks } from "../../table/stepLinks";
 import { still } from "../../gameview/gameView";
 import type { LayerDef, MapSel, WorldDoc } from "../../world/mapModel";
 import { hitsAt } from "../../legacy/move3d";
@@ -17,13 +19,14 @@ import type { StageHandle } from "../MapStage";
 import { hitsOf, under, type Kind, type Layer } from "../shapes";
 import { arrowStep } from "../steps";
 import type { Aimed } from "../useDrag";
-import { boundsOf, clientPick, likeThis, serverPick, spotOf, toggled, unpaired, withHalves, type Picked, type Rect, type Spot } from "./picked";
+import { boundsOf, clientPick, keyOf, likeThis, serverPick, spotOf, toggled, unpaired, withHalves, type Picked, type Rect, type Spot } from "./picked";
 import { copiedRows, countOf, movedRows, newArea, pointAdded, pointRemoved, removedRows, type Row, type RowsEdit } from "./serverRows";
 import { copiedMany, movedMany, removedMany, type By } from "./clientRows";
 import { editRows } from "./rowsApi";
 import { drawPicks } from "./drawPicks";
 import { useGestures } from "./gestures";
 import { groundUnder } from "./groundHit";
+import { logOf, next as nextGesture, recorded, stepped, withGesture, withoutGesture } from "./gestureLog";
 
 export type Mode = "select" | "move" | "turn" | "size" | "area" | "respawn";
 
@@ -35,7 +38,8 @@ export interface ClientSide {
   draft: MapDraft | null;
   layers: LayerDef[];
   visible: Record<string, boolean>;
-  edit: (next: (d: MapDraft) => MapDraft, about: string) => Promise<unknown>;
+  /** Whether the edit was made; a refusal is said with `about`. */
+  edit: (next: (d: MapDraft) => MapDraft, about: string) => Promise<boolean>;
   deselect: () => void;
 }
 
@@ -63,8 +67,11 @@ export interface ToolArgs {
   announce: (words: string) => void;
 }
 
-/** What was copied last, in any map's page: the rows, and where their middle stood. */
-let clip: { tableId: number; picks: Picked[]; at: Spot } | null = null;
+/** What was copied last, in any map's page: the rows, where their middle stood, and what each held (`keyOf`), so that a
+ *  row number that names another row by the paste is not copied. */
+let clip: { tableId: number; picks: Picked[]; at: Spot; keys: string[] } | null = null;
+/** The table's revision as the editor knows it. */
+const revisionOf = (tableId: number) => useApp.getState().tables[tableId]?.state.revision;
 
 const NAMES: Record<Kind, string> = { monster_areas: "monster area", npcs: "NPC", portals: "portal", respawn_areas: "respawn area", ladders: "ladder", named_areas: "named area" };
 
@@ -77,6 +84,15 @@ export function useMapTools(a: ToolArgs) {
   const [mode, setModeNow] = useState<Mode>("move");
   const [many, setMany] = useState<Picked[]>([]);
   const pointer = useRef<{ clientX: number; clientY: number; target: EventTarget | null } | null>(null);
+  // The many chosen are rows by their number: an edit of either half not made here (an undo, the panel, the grid) can
+  // give the number to another row, so they are let go. A gesture here sets `stamp` to what it leaves before it is shown.
+  const revision = useApp((s) => s.tables[a.tableId]?.state.revision), ops = a.client.draft?.ops.length ?? 0;
+  const stamp = useRef({ revision, ops });
+  useEffect(() => {
+    if (stamp.current.revision === revision && stamp.current.ops === ops) return;
+    stamp.current = { revision, ops };
+    setMany([]);
+  }, [revision, ops]);
 
   // The things chosen: those of a gesture of many, else the one selected on either half.
   const primary = useMemo<Picked[]>(() => (a.server ? [serverPick(a.server.list, a.server.row)] : a.client.sel ? [clientPick(a.client.sel)] : []), [a.server, a.client.sel]);
@@ -131,11 +147,18 @@ export function useMapTools(a: ToolArgs) {
     if (!l.fresh) return (l.say("The map is being read again: do it once more in a moment."), false);
     return true;
   };
-  const writeServer = async (parts: RowsEdit[]) => {
+  /** The table's revision after `parts`, null when there were none; false when they were refused (and said). */
+  const writeServer = async (parts: RowsEdit[]): Promise<number | null | false> => {
     const l = latest.current;
-    if (parts.length === 0) return true;
+    if (parts.length === 0) return null;
+    let after: number | null = null;
     try {
-      return await l.run(async () => (await editRows(l.tableId, parts)).state);
+      const ok = await l.run(async () => {
+        const { state } = await editRows(l.tableId, parts, revisionOf(l.tableId));
+        stamp.current.revision = after = state.revision;
+        return state;
+      });
+      return ok && after;
     } catch (e) {
       l.say(errorMessage(e));
       return false;
@@ -150,13 +173,66 @@ export function useMapTools(a: ToolArgs) {
       return errorMessage(e);
     }
   };
-  const both = async (parts: RowsEdit[], next: ((d: MapDraft) => MapDraft) | null, about: string) => {
-    const why = next && clientTry(next);
-    if (why) return void latest.current.say(why);
-    if (!(await writeServer(parts))) return;
-    if (next) await latest.current.client.edit(next, `${about}: `);
-    latest.current.announce(about);
+  /** Both halves of a gesture, or neither: the client's first, which is taken back exactly when the server refuses its
+   *  half; then one step of the gesture log (gestureLog.ts). true: both halves were written. */
+  const both = async (parts: RowsEdit[], next: ((d: MapDraft) => MapDraft) | null, about: string): Promise<boolean> => {
+    const l = latest.current, why = next && clientTry(next);
+    if (why) return (l.say(why), false);
+    let half: { from: number; ops: MapOp[] } | null = null;
+    const mine = next && ((d: MapDraft) => {
+      const out = next(d);
+      half = { from: d.ops.length, ops: out.ops.slice(d.ops.length) };
+      stamp.current.ops = out.ops.length;
+      return out;
+    });
+    if (mine && !(await l.client.edit(mine, `${about}: the client's half was refused, and nothing changed: `))) return false;
+    const client = half as { from: number; ops: MapOp[] } | null;
+    const written = await writeServer(parts);
+    if (written === false) {
+      if (client?.ops.length) {
+        const back = await l.client.edit((d) => withoutGesture(d, client), "The client's half could not be taken back: ");
+        l.say(back ? "The server's half was refused, so the client's half was taken back: nothing changed" : "The server's half was refused and the client's half stays: Undo takes it back");
+      }
+      return false;
+    }
+    if (written !== null && client?.ops.length) recorded(logOf(l.tableId), { revision: written, ...client, about });
+    l.announce(about);
+    return true;
   };
+
+  /** The gesture of both halves the next Undo or Redo takes whole; null when the next step is not one. */
+  const canStep = (verb: "Undo" | "Redo") => {
+    const l = latest.current;
+    return nextGesture(logOf(l.tableId), verb, revisionOf(l.tableId), l.client.draft ?? NO_DRAFT);
+  };
+  /** One Undo or Redo of the last gesture's both halves; false when the next step is not one (each half steps alone). */
+  const stepBoth = async (verb: "Undo" | "Redo"): Promise<boolean> => {
+    const l = latest.current, log = logOf(l.tableId), g = canStep(verb);
+    if (!g) return false;
+    const there = (d: MapDraft) => (verb === "Undo" ? withoutGesture(d, g) : withGesture(d, g));
+    // The client's half first: it is put back exactly when the table's step fails.
+    if (!(await l.client.edit(there, `${verb} of "${g.about}" was not done: `))) return true;
+    let after: number | null = null;
+    const ok = await l.run(async () => {
+      const state = await (verb === "Undo" ? api.tableUndo : api.tableRedo)(l.tableId);
+      after = state.revision;
+      return state;
+    });
+    if (!ok || after === null) {
+      const back = await l.client.edit((d) => (verb === "Undo" ? withGesture(d, g) : withoutGesture(d, g)), "The client's half could not be put back: ");
+      l.say(back ? `${verb} of "${g.about}" was refused by the table: neither half changed` : `${verb} of "${g.about}" stepped the client's half only`);
+      return true;
+    }
+    stepped(log, verb, g, after);
+    l.announce(`${verb === "Undo" ? "Undone" : "Redone"}, both halves: ${g.about}`);
+    return true;
+  };
+  useEffect(() => {
+    const id = a.tableId;
+    stepLinks.set(id, (verb) => (canStep(verb) ? () => stepBoth(verb) : null));
+    return () => void stepLinks.delete(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [a.tableId]);
 
   /** Every pick moved by (dx, dz) whole steps: one undo step of each half. */
   const moveAll = (dx: number, dz: number, all = picks) => {
@@ -173,7 +249,8 @@ export function useMapTools(a: ToolArgs) {
     const l = latest.current, at = middle(picks);
     if (!l.view || !at || picks.length === 0) return void l.say("Select something to copy first.");
     const all = l.client.doc ? withHalves(picks, l.view, l.client.doc) : picks;
-    clip = { tableId: l.tableId, picks: all, at };
+    const view = l.view, doc = l.client.doc;
+    clip = { tableId: l.tableId, picks: all, at, keys: all.map((p) => keyOf(p, view, doc)) };
     l.announce(`${all.length} thing${all.length === 1 ? "" : "s"} copied, with their other halves`);
   };
   const pasteBy = (by: By, from: { picks: Picked[] }) => {
@@ -194,12 +271,14 @@ export function useMapTools(a: ToolArgs) {
       counts.set(r.list, n + 1);
       return serverPick(r.list, n);
     });
-    void both(parts, next, `${from.picks.length} thing${from.picks.length === 1 ? "" : "s"} added`).then(() => setMany(chosen.length > 1 ? chosen : []));
+    void both(parts, next, `${from.picks.length} thing${from.picks.length === 1 ? "" : "s"} added`).then((ok) => ok && setMany(chosen.length > 1 ? chosen : []));
   };
   const paste = () => {
     const l = latest.current;
     if (!clip) return void l.say("Nothing is copied yet: select something and press Ctrl+C.");
     if (clip.tableId !== l.tableId) return void l.say("What was copied is of another map: paste it there, or copy it again here.");
+    const { view, client } = l, kept = clip;
+    if (!view || kept.picks.some((p, i) => keyOf(p, view, client.doc) !== kept.keys[i])) return void l.say("What was copied was changed, moved or taken out since: copy it again.");
     const p = pointer.current, aimed = p && l.aim(p), ground = aimed && l.map && groundUnder(aimed, l.map);
     if (!ground) return void l.say("Point at the ground where the copy is to go, then paste.");
     pasteBy({ x: Math.round(ground.x - clip.at.x), y: 0, z: Math.round(ground.z - clip.at.z) }, clip);
@@ -223,10 +302,12 @@ export function useMapTools(a: ToolArgs) {
     } catch (e) {
       return void l.say(errorMessage(e));
     }
-    setMany([]);
-    l.show(l.server?.list ?? "monster_areas", null);
-    c.deselect();
-    void both(parts, next, `${all.length} thing${all.length === 1 ? "" : "s"} deleted`);
+    void both(parts, next, `${all.length} thing${all.length === 1 ? "" : "s"} deleted`).then((ok) => {
+      if (!ok) return;
+      setMany([]);
+      l.show(l.server?.list ?? "monster_areas", null);
+      c.deselect();
+    });
   };
   const selectLike = () => {
     const l = latest.current, first = picks[0];
@@ -241,14 +322,14 @@ export function useMapTools(a: ToolArgs) {
     if (npc === null || !l.view || !ready()) return;
     const part = pointAdded(l.view, npc, l.view.size);
     if (typeof part === "string") return void l.say(part);
-    void writeServer([part]).then((ok) => ok && l.announce(`A point added to NPC ${npc}'s way`));
+    void writeServer([part]).then((ok) => ok !== false && l.announce(`A point added to NPC ${npc}'s way`));
   };
   const removePoint = (point: number) => {
     const l = latest.current;
     if (npc === null || !l.view || !ready()) return;
     const part = pointRemoved(l.view, npc, point);
     if (typeof part === "string") return void l.say(part);
-    void writeServer([part]).then((ok) => ok && l.announce(`Point ${point} of NPC ${npc}'s way taken out`));
+    void writeServer([part]).then((ok) => ok !== false && l.announce(`Point ${point} of NPC ${npc}'s way taken out`));
   };
 
   // ---- a new area drawn on the ground ----
@@ -260,7 +341,7 @@ export function useMapTools(a: ToolArgs) {
     if (typeof part === "string") return void l.say(part);
     const row = countOf(l.view, list);
     void writeServer([part]).then((ok) => {
-      if (!ok) return;
+      if (ok === false) return;
       setModeNow("move");
       l.show(list, row);
       l.announce(`A new ${NAMES[list]} added`);
@@ -286,6 +367,9 @@ export function useMapTools(a: ToolArgs) {
     if (!(x.target instanceof HTMLCanvasElement) && x.target !== x.currentTarget) return false;
     const ctrl = x.ctrlKey || x.metaKey, plain = !ctrl && !x.altKey && !x.shiftKey;
     const take = (run: () => void) => (x.preventDefault(), run(), true);
+    // Ctrl+Z and Ctrl+Y take a gesture of both halves whole; other steps go to the halves' own Undo.
+    const verb = !ctrl || x.altKey ? null : x.code === "KeyZ" && !x.shiftKey ? "Undo" : x.code === "KeyY" || x.code === "KeyZ" ? "Redo" : null;
+    if (verb && canStep(verb)) return take(() => void stepBoth(verb));
     if (plain && x.code === "KeyQ") return take(() => setMode("select"));
     if (plain && x.code === "KeyW") return take(() => setMode("move"));
     if (plain && x.code === "KeyE") return take(() => setMode("turn"));
@@ -325,9 +409,16 @@ export function useMapTools(a: ToolArgs) {
     /** The box being drawn on the screen, relative to the page. */
     rect: g.rect as Rect | null,
     copy, paste, duplicate, remove, selectLike, addPoint, removePoint,
+    /** One Undo or Redo of a gesture of both halves; false when the next step is not one. */
+    step: stepBoth, canRedo: () => canStep("Redo") !== null,
     /** The selected NPC's way, for its points. */
     points: npc !== null ? (a.view?.npcs[npc]?.path.length ?? 0) : 0,
     canPaste: () => clip !== null && clip.tableId === a.tableId,
     clear: () => setMany([]),
+    /** Chooses these things, as a gesture of many does (a stamp's copy). */
+    choose: setMany,
+    /** Whether a gesture may write now, said when not; and the write of both halves as one step each (stamps). */
+    ready,
+    write: both,
   };
 }

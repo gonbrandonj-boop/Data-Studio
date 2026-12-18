@@ -1,9 +1,8 @@
 // The walls of a server map on its 3D page: drawn on the ground with the players' walls of a linked server, painted
-// with a brush (one stroke one undo step, kept with the table until its Save), "Can they get there?" between two
+// with a brush (one stroke one undo step of the table, kept with it until its Save), "Can they get there?" between two
 // clicked cells, the pockets of ground the map's main ground does not join, and the row values drawn on the map.
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
-import { Redo2, Undo2 } from "lucide-react";
 import { errorMessage, type MapBox, type ServerMapView } from "../../../lib/api";
 import { formatCount } from "../../../lib/format";
 import { useKept } from "../../../lib/useKept";
@@ -12,7 +11,7 @@ import { Button, cx } from "../../../components/ui/primitives";
 import { MapSwitch } from "../../gameview/MapSwitch";
 import type { StageHandle } from "../MapStage";
 import { onLevel, type Floor } from "../shapes";
-import { applied, brushLine, cellAt, MOST_RADIUS, strokeOf, undoOf, type Cell, type Stroke } from "./cells.ts";
+import { applied, brushLine, cellAt, MOST_RADIUS, strokeOf, type Cell } from "./cells.ts";
 import { drawCircles, drawLabels, drawReach, drawWalls, type WallSheet } from "./overlay.ts";
 import { chaseOf, levelSpan, portalWords } from "./values.ts";
 import { wallsApi, type Pockets, type Reach, type RowValues } from "./wallsApi.ts";
@@ -72,11 +71,13 @@ export default function WallsTools({ tableId, view, map, walls, setWalls, handle
   const [players, setPlayers] = useState<Uint8Array | null>(null);
   const [mode, setMode] = useState<Mode>("look");
   const [radius, setRadius] = useState(2);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusyNow] = useState(false);
+  // A stroke's call is on its way: a ref, so that a second stroke cannot start before the button's render.
+  const working = useRef(false);
+  const setBusy = (on: boolean) => ((working.current = on), setBusyNow(on));
   const [reach, setReach] = useState<{ from: Cell; to: Cell | null; answer: Reach | null } | null>(null);
   const [pockets, setPockets] = useState<Pockets | null>(null);
-  const undo = useRef<Stroke[]>([]), redo = useRef<Stroke[]>([]);
-  const [, setSteps] = useState(0); // the undo and redo stacks are refs: this draws their buttons again
+  const [strokes, setStrokes] = useState(0); // painted here; the table's Undo, Redo and Revert take them
   const sheet = useRef<WallSheet | null>(null);
   const bits = useRef(walls);
   bits.current = walls;
@@ -143,19 +144,8 @@ export default function WallsTools({ tableId, view, map, walls, setWalls, handle
     const state = await wallsApi.paint(tableId, cells.wall, cells.open);
     useApp.getState().setTableState(tableId, state);
   };
-  const keep = (stroke: Stroke, forward: boolean) => {
-    const now = bits.current;
-    if (!now) return;
-    let next = now;
-    if (forward) next = applied(now, stroke.cells, stroke.wall);
-    else {
-      const back = undoOf(stroke);
-      next = applied(applied(now, back.wall, true), back.open, false);
-    }
-    setWalls(next);
-  };
-  const stepRef = useRef({ mode, radius, busy, map, shown });
-  stepRef.current = { mode, radius, busy, map, shown };
+  const stepRef = useRef({ mode, radius, map, shown, setBusy });
+  stepRef.current = { mode, radius, map, shown, setBusy };
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -169,13 +159,13 @@ export default function WallsTools({ tableId, view, map, walls, setWalls, handle
       if (!mine(e)) return;
       e.stopPropagation();
       e.preventDefault();
-      const cell = at(e), { mode, radius, busy } = stepRef.current;
+      const cell = at(e), { mode, radius } = stepRef.current;
       if (!cell) return;
       if (mode === "reach") {
         setReach((r) => (r && !r.to ? { ...r, to: cell } : { from: cell, to: null, answer: null }));
         return;
       }
-      if (busy) return;
+      if (working.current) return;
       const wall = mode === "wall", cells = new Set(brushLine(size, cell, cell, radius));
       held = { cells, last: cell, wall };
       sheet.current?.mark([...cells], wall);
@@ -199,19 +189,24 @@ export default function WallsTools({ tableId, view, map, walls, setWalls, handle
       const now = bits.current, stroke = now && strokeOf(now, held.cells, held.wall);
       held = null;
       if (!stroke) return;
+      const setBusy = stepRef.current.setBusy;
       setBusy(true);
       send(stroke.wall ? { wall: stroke.cells, open: [] } : { wall: [], open: stroke.cells }).then(
         () => {
-          undo.current.push(stroke);
-          redo.current = [];
-          keep(stroke, true);
-          setSteps((n) => n + 1);
+          if (now) setWalls(applied(now, stroke.cells, stroke.wall));
+          setStrokes((n) => n + 1);
         },
         (x: unknown) => {
           toast("warn", `The walls were not painted: ${errorMessage(x)}`);
           if (now) setWalls(now.slice()); // the sheet is drawn again as the map holds it
         },
       ).finally(() => setBusy(false));
+    };
+    // A stroke the pointer or the window lost writes nothing; the sheet is drawn again as the map holds it.
+    const lost = () => {
+      if (!held) return;
+      held = null;
+      if (bits.current) setWalls(bits.current.slice());
     };
     // A click that painted or picked a cell selects nothing.
     const click = (e: MouseEvent) => mine(e) && e.stopPropagation();
@@ -220,7 +215,11 @@ export default function WallsTools({ tableId, view, map, walls, setWalls, handle
     el.addEventListener("pointermove", move, options);
     el.addEventListener("pointerup", up, options);
     el.addEventListener("click", click, options);
+    el.addEventListener("pointercancel", lost, options);
+    window.addEventListener("blur", lost);
     return () => {
+      el.removeEventListener("pointercancel", lost, options);
+      window.removeEventListener("blur", lost);
       el.removeEventListener("pointerdown", down, options);
       el.removeEventListener("pointermove", move, options);
       el.removeEventListener("pointerup", up, options);
@@ -239,21 +238,6 @@ export default function WallsTools({ tableId, view, map, walls, setWalls, handle
     return () => void (live = false);
   }, [reach, tableId, toast]);
 
-  const step = (forward: boolean) => {
-    const from = forward ? redo.current : undo.current, stroke = from[from.length - 1];
-    if (!stroke || busy) return;
-    const back = undoOf(stroke);
-    setBusy(true);
-    send(forward ? (stroke.wall ? { wall: stroke.cells, open: [] } : { wall: [], open: stroke.cells }) : back).then(
-      () => {
-        from.pop();
-        (forward ? undo : redo).current.push(stroke);
-        keep(stroke, forward);
-        setSteps((n) => n + 1);
-      },
-      (x: unknown) => toast("warn", errorMessage(x)),
-    ).finally(() => setBusy(false));
-  };
   const findPockets = () => {
     setBusy(true);
     wallsApi.pockets(tableId).then(setPockets, (x: unknown) => toast("warn", errorMessage(x))).finally(() => setBusy(false));
@@ -265,8 +249,8 @@ export default function WallsTools({ tableId, view, map, walls, setWalls, handle
   const answer = reach?.answer;
   const modes: [Mode, string, string][] = [
     ["look", "Look", "Clicks select as usual"],
-    ["wall", "Wall", "Drag to make walls: one stroke is one undo step"],
-    ["open", "Open", "Drag to clear walls: one stroke is one undo step"],
+    ["wall", "Wall", "Drag to make walls: one stroke is one undo step of the table"],
+    ["open", "Open", "Drag to clear walls: one stroke is one undo step of the table"],
     ["reach", "Can they get there?", "Click two cells: a line of sight, a monster's chase and a walk"],
   ];
 
@@ -294,10 +278,8 @@ export default function WallsTools({ tableId, view, map, walls, setWalls, handle
             <span className="w-6 tabular">{radius}</span>
           </label>
         )}
-        <Button icon={Undo2} disabled={busy || !undo.current.length} onClick={() => step(false)} title="Takes the last stroke back">Undo</Button>
-        <Button icon={Redo2} disabled={busy || !redo.current.length} onClick={() => step(true)} title="Paints the stroke taken back again">Redo</Button>
       </div>
-      {undo.current.length > 0 && <p className="text-2xs text-text-2" role="status">{formatCount(undo.current.length)} stroke{undo.current.length === 1 ? "" : "s"} painted: Save writes the walls with the map</p>}
+      {strokes > 0 && <p className="text-2xs text-text-2" role="status">{formatCount(strokes)} stroke{strokes === 1 ? "" : "s"} painted here: the table's Undo takes each back, and Save writes the walls with the map</p>}
       {mode === "reach" && (
         <p className="text-2xs" role="status">
           {!reach ? "Click where one stands." : !reach.to ? `From ${reach.from[0]}, ${reach.from[1]}: click where to.` : !answer ? "Working it out" : (

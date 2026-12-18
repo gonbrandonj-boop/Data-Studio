@@ -63,18 +63,18 @@ pub struct Compared {
     more: usize,
 }
 
-fn refuse(words: impl Into<String>) -> CommandError {
+pub(crate) fn refuse(words: impl Into<String>) -> CommandError {
     CommandError::new("invalid_input", words)
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |t| t.as_millis().try_into().unwrap_or(u64::MAX))
 }
 
 /// The map's own folder: by its client (the tab's, or the one its table is in), else by its server folder.
-fn folder(state: &AppState, m: MapRef) -> CommandResult<PathBuf> {
+pub(crate) fn folder(state: &AppState, m: MapRef) -> CommandResult<PathBuf> {
     let (path, own) = with_doc(state, m.table_id, |doc| {
         let file = doc
             .file
@@ -114,7 +114,7 @@ fn server_now(state: &AppState, table_id: u64, saved: bool) -> CommandResult<Opt
         if saved && doc.session.dirty() {
             return Ok(None);
         }
-        crate::server_maps::bytes_of(&doc.session, file.map_base()).map(Some)
+        crate::server_maps::bytes_of(&doc.session, file.map_base(&doc.session)).map(Some)
     })
 }
 
@@ -125,14 +125,19 @@ fn client_now(state: &AppState, m: MapRef) -> CommandResult<Option<Vec<u8>>> {
         .transpose()
 }
 
-fn now_of(state: &AppState, m: MapRef, half: Half, saved: bool) -> CommandResult<Option<Vec<u8>>> {
+pub(crate) fn now_of(
+    state: &AppState,
+    m: MapRef,
+    half: Half,
+    saved: bool,
+) -> CommandResult<Option<Vec<u8>>> {
     match half {
         Half::Server => server_now(state, m.table_id, saved),
         Half::Client => client_now(state, m),
     }
 }
 
-fn store_of(state: &AppState, m: MapRef) -> CommandResult<(Store, Vec<Entry>)> {
+pub(crate) fn store_of(state: &AppState, m: MapRef) -> CommandResult<(Store, Vec<Entry>)> {
     let store = Store::new(folder(state, m)?);
     let entries = store.entries().map_err(refuse)?;
     Ok((store, entries))
@@ -173,7 +178,7 @@ fn put_server(
         let kept = t
             .file
             .as_ref()
-            .and_then(|f| svmap::read(f.map_base()).ok())
+            .and_then(|f| svmap::read(f.map_base(&t.session)).ok())
             .map(|m| (m.size, m.walls));
         t.session.replace(ready.doc);
         t.session.mark_unsaved();
@@ -283,9 +288,17 @@ pub(crate) fn record(state: &AppState, map: MapRef) -> CommandResult<Option<Entr
     let store = Store::new(folder(state, map)?);
     let server = server_now(state, map.table_id, true)?;
     let client = client_now(state, map)?;
-    store
-        .record(now_ms(), [server.as_deref(), client.as_deref()])
-        .map_err(refuse)
+    let at = now_ms();
+    let entry = store
+        .record(at, [server.as_deref(), client.as_deref()])
+        .map_err(refuse)?;
+    // An edit of the walls, areas, portals or ground marks the map as not walked since (world_proof.rs).
+    if let Some(e) = &entry {
+        studio_world::Walked::new(store.dir().to_path_buf())
+            .saved(at, e)
+            .map_err(refuse)?;
+    }
+    Ok(entry)
 }
 
 /// What changed in each half from version `id` to the map now (the server map with its edits not saved).
@@ -409,7 +422,8 @@ pub async fn world_problems(
                 .as_ref()
                 .filter(|f| matches!(f.format, FileFormat::ServerMap));
             let file = file.ok_or_else(|| refuse("This tab is not a server map"))?;
-            server_map::map_of(&doc.session.doc, file.map_base()).map_err(|e| refuse(e.to_string()))
+            server_map::map_of(&doc.session.doc, file.map_base(&doc.session))
+                .map_err(|e| refuse(e.to_string()))
         })?;
         let mut unread = None;
         let world = match map.client() {

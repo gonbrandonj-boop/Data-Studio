@@ -174,13 +174,17 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     [stage],
   );
 
-  const run = (job: Promise<unknown>, about: string) => {
+  /** Whether `job` was done; a refusal is said with `about` before it. */
+  const run = (job: Promise<unknown>, about: string): Promise<boolean> => {
     setBusy((n) => n + 1);
-    return job.catch((e: unknown) => void toast("error", `${about}${errorMessage(e)}`, "message")).finally(() => setBusy((n) => n - 1));
+    return job.then(
+      () => true,
+      (e: unknown) => (toast("error", `${about}${errorMessage(e)}`, "message"), false),
+    ).finally(() => setBusy((n) => n - 1));
   };
   /** One edit of the selected row: `change` made to its place as the tab's edits leave it, in turn after the others. */
   const send = (sel: MapSel, change: Change | ((was: Place) => Change | null)) =>
-    tabKey ? run(editInTurn(tabKey, store, moveInTurn(file, read, sel, change), call), "The move was not kept: ") : Promise.resolve();
+    tabKey ? run(editInTurn(tabKey, store, moveInTurn(file, read, sel, change), call), "The move was not kept: ") : Promise.resolve(false);
   const undo = () => tabKey && draft.ops.length > 0 && void run(editInTurn(tabKey, store, undoStep, call), "The last edit was not taken back: ");
 
   // The press on a handle, which OrbitControls must not see; a click after it is not a pick. `dragging`: until it ends.
@@ -287,7 +291,7 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     hover,
     undo,
     /** Any edit of the tab's list, in turn after the others (the other half of a pair, halves.ts). */
-    edit: (next: (d: MapDraft) => MapDraft, about: string) => (tabKey ? run(editInTurn(tabKey, store, next, call), about) : Promise.resolve()),
+    edit: (next: (d: MapDraft) => MapDraft, about: string) => (tabKey ? run(editInTurn(tabKey, store, next, call), about) : Promise.resolve(false)),
     edits: draft.ops.length,
     busy: busy > 0,
     why,

@@ -18,7 +18,7 @@ export interface WallSheet extends Drawn { mark: (cells: readonly number[], wall
 /** The most labels drawn: one per area and portal of a large map. */
 const MOST_LABELS = 800;
 
-function drawn(): Drawn {
+export function drawn(): Drawn {
   const group = new THREE.Group();
   return {
     group,
@@ -38,12 +38,11 @@ function drawn(): Drawn {
 }
 
 /** The ground's height at a game point, or `fallback`. */
-const heightOf = (map: Floor, x: number, z: number, fallback: number) => map.floor(x, z, Infinity) ?? fallback;
+export const heightOf = (map: Floor, x: number, z: number, fallback: number) => map.floor(x, z, Infinity) ?? fallback;
 
-/** The walls of a map `size` wide over its ground; `players` the players' walls (empty: none). */
-export function drawWalls(size: number, monsters: Uint8Array, players: Uint8Array | null, map: Floor): WallSheet {
-  const pixels = overlayPixels(size, monsters, players), known = players && players.length ? players : null;
-  const out = drawn(), texture = new THREE.DataTexture(pixels, size, size, THREE.RGBAFormat);
+/** A sheet over the ground of a map `size` wide, coloured by `pixels`: `cells` x `cells` RGBA texels, row z = 0 first. */
+export function drawSheet(size: number, cells: number, pixels: Uint8Array, map: Floor): Drawn & { texture: THREE.DataTexture } {
+  const out = drawn(), texture = new THREE.DataTexture(pixels, cells, cells, THREE.RGBAFormat);
   texture.magFilter = texture.minFilter = THREE.NearestFilter;
   texture.generateMipmaps = false;
   texture.needsUpdate = true;
@@ -70,6 +69,13 @@ export function drawWalls(size: number, monsters: Uint8Array, players: Uint8Arra
   sheet.renderOrder = ORDER;
   sheet.frustumCulled = false;
   out.group.add(sheet);
+  return { ...out, texture };
+}
+
+/** The walls of a map `size` wide over its ground; `players` the players' walls (empty: none). */
+export function drawWalls(size: number, monsters: Uint8Array, players: Uint8Array | null, map: Floor): WallSheet {
+  const pixels = overlayPixels(size, monsters, players), known = players && players.length ? players : null;
+  const { texture, ...out } = drawSheet(size, size, pixels, map);
   const mark = (cells: readonly number[], wall: boolean) => {
     for (const c of cells) {
       if (c < 0 || c >= size * size) continue;

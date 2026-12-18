@@ -36,7 +36,7 @@ export interface TerrainSettings {
 }
 const FIRST: TerrainSettings = { size: 8, strength: 0.5, slot: 0, follow: true, width: 6, depth: 0, lineSlot: null, list: "place2", model: "", density: 4, spacing: 4 };
 
-/** The painted areas of the rules, by map and rule: kept while the studio runs, so a rule can be run again. */
+/** The painted areas of the rules, by map (and the file as read) and rule: kept while the studio runs, so a rule can be run again. */
 const areas = new Map<string, Uint8Array>();
 
 export interface TerrainProps {
@@ -64,16 +64,17 @@ function groundHit(camera: THREE.Camera, canvas: HTMLCanvasElement, at: { client
     const y = floor(o.x + d.x * t, -(o.z + d.z * t));
     return y === null ? null : o.y + d.y * t - y;
   };
+  // Steps grow with the distance and the height above the ground (a few hundred floor reads at most), then halved back.
   let was = 0;
-  for (let t = 0; t < 40000; t += 2) {
+  for (let t = 0; t < 40000; ) {
     const h = above(t);
-    if (h === null) continue;
-    if (h <= 0) {
+    if (h !== null && h <= 0) {
       let [lo, hi] = [was, t];
-      for (let i = 0; i < 12; i++) [lo, hi] = (above((lo + hi) / 2) ?? 1) > 0 ? [(lo + hi) / 2, hi] : [lo, (lo + hi) / 2];
+      for (let i = 0; i < 20; i++) [lo, hi] = (above((lo + hi) / 2) ?? 1) > 0 ? [(lo + hi) / 2, hi] : [lo, (lo + hi) / 2];
       return { x: o.x + d.x * hi, z: -(o.z + d.z * hi), y: o.y + d.y * hi };
     }
-    was = t;
+    if (h !== null) was = t;
+    t += Math.max(2, t / 50, (h ?? 0) * 0.4);
   }
   return null;
 }
@@ -82,7 +83,7 @@ function groundHit(camera: THREE.Camera, canvas: HTMLCanvasElement, at: { client
 type Stroke =
   | { kind: "sculpt"; before: Float32Array; box: Box | null; level: number; last: [number, number]; ramp: [number, number, number] | null }
   | { kind: "paint"; before: Uint8Array; box: Box | null; last: [number, number] }
-  | { kind: "area"; area: Uint8Array; erase: boolean; last: [number, number] }
+  | { kind: "area"; area: Uint8Array; before: Uint8Array; erase: boolean; last: [number, number] }
   | { kind: "point"; line: LineOp; at: number }
   | { kind: "spot"; rule: RuleOp; at: number };
 
@@ -100,7 +101,8 @@ export function useTerrain(p: TerrainProps) {
   const toast = useApp((x) => x.toast);
   const ops = useMemo(() => p.draft?.ops ?? [], [p.draft]);
   const { lines, rules } = useMemo(() => latestLayers(ops), [ops]);
-  const areaKey = (rule: string) => `${p.archiveId}:${p.entry}:${rule}`;
+  // The file as read is in the key too: an archive id taken again by another client never shows this map's areas.
+  const areaKey = (rule: string) => `${p.archiveId}:${p.entry}:${p.read}:${rule}`;
 
   // ---- the ground drawn with the tab's ground edits ----
   const ground = ops.filter(isGround);
@@ -193,6 +195,7 @@ export function useTerrain(p: TerrainProps) {
       return camera ? groundHit(camera, canvas, e, floor) : null;
     };
     const stop = (e: Event) => (e.stopPropagation(), e.preventDefault());
+    let held = -1; // the pointer the stroke holds
     const near = <T,>(items: T[], at: (i: T) => [number, number], x: number, z: number) => {
       const k = items.findIndex((i) => Math.hypot(at(i)[0] - x, at(i)[1] - z) <= Math.max(NEAR, now.current.s.size / 4));
       return k < 0 ? null : k;
@@ -209,7 +212,7 @@ export function useTerrain(p: TerrainProps) {
       const hit = hitOf(e), c = now.current;
       if (!hit || !c.tool) return;
       stop(e);
-      canvas.setPointerCapture(e.pointerId);
+      canvas.setPointerCapture((held = e.pointerId));
       const brush = { size: c.s.size, strength: c.s.strength };
       if (c.tool === "road") {
         const line = c.lines.find((l) => l.line === c.chosenLine), k = line && !c.drawing.length ? near(line.points, (q) => q, hit.x, hit.z) : null;
@@ -225,7 +228,7 @@ export function useTerrain(p: TerrainProps) {
         }
         const key = areaKey(c.chosenRule ?? ""), area = areas.get(key) ?? new Uint8Array(t.side * t.side);
         areas.set(key, area);
-        stroke.current = { kind: "area", area, erase: e.shiftKey, last: [hit.x, hit.z] };
+        stroke.current = { kind: "area", area, before: area.slice(), erase: e.shiftKey, last: [hit.x, hit.z] };
         paintDab({ ...field, materials: area }, hit.x, hit.z, brush.size, e.shiftKey ? 0 : 1);
         return setAreaShown((n) => n + 1);
       }
@@ -267,14 +270,21 @@ export function useTerrain(p: TerrainProps) {
         setAreaShown((n) => n + 1);
       }
     };
-    const up = (e: PointerEvent) => {
+    /** Ends the stroke: kept, or (`keep` false: cancelled, lost or Escape) undone with nothing written. */
+    const end = (e: PointerEvent | null, keep: boolean) => {
       const st = stroke.current, c = now.current;
       if (!st) return;
-      stop(e);
+      if (e) stop(e);
       stroke.current = null;
-      if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+      if (canvas.hasPointerCapture(held)) canvas.releasePointerCapture(held);
+      if (!keep) {
+        if (st.kind === "sculpt") (t.heights.set(st.before), st.box && redraw(st.box));
+        else if (st.kind === "paint") (t.materials.set(st.before), st.box && redraw(st.box));
+        else if (st.kind === "area") st.area.set(st.before);
+        return setAreaShown((n) => n + 1);
+      }
       if (st.kind === "sculpt") {
-        const hit = hitOf(e);
+        const hit = e && hitOf(e);
         if (st.ramp && hit) st.box = ramp(field, st.ramp, [hit.x, hit.y, hit.z], { size: c.s.size, strength: c.s.strength });
         redraw(st.box);
         c.commit(st.box && strokeOp(field, st.before, st.box, c.s.follow), "The stroke was not kept: ");
@@ -282,12 +292,19 @@ export function useTerrain(p: TerrainProps) {
       else if (st.kind === "point") c.layLine(st.line.line, st.line.points, st.line);
       else if (st.kind === "spot") c.commit(st.rule, "The place was not moved: ");
     };
+    const up = (e: PointerEvent) => end(e, true);
+    const cancel = (e: PointerEvent) => end(e, false);
+    const escape = (e: KeyboardEvent) => e.key === "Escape" && stroke.current && (e.preventDefault(), end(null, false));
+    const blur = () => end(null, false);
     const swallow = (e: MouseEvent) => e.button === 0 && stop(e);
     const leave = () => setHover(null);
     host.addEventListener("pointerdown", down, true);
     host.addEventListener("pointermove", move, true);
     host.addEventListener("pointerup", up, true);
-    host.addEventListener("pointercancel", up, true);
+    host.addEventListener("pointercancel", cancel, true);
+    host.addEventListener("lostpointercapture", cancel, true);
+    window.addEventListener("keydown", escape, true);
+    window.addEventListener("blur", blur);
     host.addEventListener("click", swallow, true);
     host.addEventListener("dblclick", swallow, true);
     host.addEventListener("pointerleave", leave);
@@ -295,7 +312,10 @@ export function useTerrain(p: TerrainProps) {
       host.removeEventListener("pointerdown", down, true);
       host.removeEventListener("pointermove", move, true);
       host.removeEventListener("pointerup", up, true);
-      host.removeEventListener("pointercancel", up, true);
+      host.removeEventListener("pointercancel", cancel, true);
+      host.removeEventListener("lostpointercapture", cancel, true);
+      window.removeEventListener("keydown", escape, true);
+      window.removeEventListener("blur", blur);
       // A stroke cut off by a new tool is drawn again from the edits.
       if (stroke.current) (stroke.current = null, setAsked((n) => n + 1));
       host.removeEventListener("click", swallow, true);

@@ -236,7 +236,8 @@ test("the page and the 3D view: the page's own selection, the tab's own edit lis
   // A file the studio cannot read: the game's picture alone, never handles.
   assert.match(map, /unread=\{unread\} editable=\{false\} /);
   // The views draw the tab's edits only on the reading they were made on.
-  assert.match(map, /draft\?\.base && draft\.base !== read\?\.sha256\) \? file : withMoves\(file, draft\?\.ops \?\? \[\]\)/);
+  // The library's sounds and music zones are drawn first (library/added.ts `withSound`).
+  assert.match(map, /draft\?\.base && draft\.base !== read\?\.sha256\) \? file : withMoves\(\(draft\?\.ops \?\? \[\]\)\.reduce\(withSound, file\), draft\?\.ops \?\? \[\]\)/);
   const page = read("src/features/legacy/LegacyMap3D.tsx");
   assert.match(page, /useMove3D\(/);
   const hook = read("src/features/legacy/useMove3D.ts");

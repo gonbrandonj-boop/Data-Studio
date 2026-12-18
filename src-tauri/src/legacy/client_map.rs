@@ -86,7 +86,6 @@ pub(crate) fn open(
             // Never saved as a file ([`refuse_file`]): no project's client folder to keep it out of.
             project: None,
             names: Some(names.clone()),
-            painted: None,
         };
         let mut tables = state.tables();
         // Another open of this map may have finished meanwhile: one document a map, so two never stage over each other.
@@ -159,7 +158,7 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<Sta
             )));
         }
         let file = (doc.file.as_ref()).ok_or_else(|| refuse(NOT_A_FILE.to_owned()))?;
-        let bytes = server_maps::bytes_of(&doc.session, file.map_base())?;
+        let bytes = server_maps::bytes_of(&doc.session, file.map_base(&doc.session))?;
         let (new, _) = check::before_save(&file.data.opened, &bytes)?;
         let mut warnings = doc.session.validate();
         warnings.retain(|i| i.severity != "error");

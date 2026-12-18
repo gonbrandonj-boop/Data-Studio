@@ -31,6 +31,7 @@ import { fieldHeight, type Floor } from "./move3d";
 import { useMove3D } from "./useMove3D";
 
 const TerrainPanel = lazy(() => import("../servermap/terrain/TerrainPanel"));
+const PlacePanel = lazy(() => import("../servermap/library/PlacePanel"));
 
 /** What the studio says of its own reading of a file it cannot draw (LegacyMap's words). */
 export interface Unread {
@@ -149,6 +150,14 @@ export default function LegacyMap3D({ archiveId, entry, side, file, unread, tabK
             <TerrainPanel
               terrain={terrain} handle={stage} canvas={() => box.current?.querySelector("canvas")} archiveId={archiveId} entry={entry} read={read} draft={draft} edit={mv.edit} deselect={() => onSelect(null)}
               doc={asRead} lists={[]} undo={mv.undo} edits={mv.edits}
+            />
+          </Suspense>
+        )}
+        {editable && tabKey && (
+          <Suspense fallback={null}>
+            <PlacePanel
+              archiveId={archiveId} entry={entry} handle={stage} canvas={() => box.current?.querySelector("canvas")} floor={floor ?? null} doc={view.doc} read={read} edit={mv.edit}
+              select={onSelect} say={(words) => useApp.getState().toast("warn", words)}
             />
           </Suspense>
         )}

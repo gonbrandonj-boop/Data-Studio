@@ -14,6 +14,19 @@ import { useSetups } from "../../lib/legacy/setupApi";
 import { useApp } from "../../stores/app";
 import { findMaps } from "./findMaps";
 import { openMapEditor, showWorldTab } from "./openMap";
+import { isRed, proofApi, type WalkedRow } from "../servermap/proof/proofApi";
+import { whenText } from "../servermap/worldWords";
+
+/** A map's "walked since edit" mark (proof/ProofTools.tsx): red after an edit of its walls, areas, portals or ground. */
+function walkedBadge(row: WalkedRow | undefined) {
+  if (!row) return null;
+  if (row.problem) return <Badge tone="warn" title={row.problem}>Walked mark unread</Badge>;
+  const m = row.mark;
+  if (!m || m.edited === null) return null;
+  return isRed(m)
+    ? <Badge tone="err" title={`${m.what.join(", ")} changed on ${whenText(m.edited)}; nobody said they walked it since`}>Not walked</Badge>
+    : <Badge tone="ok" title={`Walked after its last edit${m.walked !== null ? `, on ${whenText(m.walked)}` : ""}`}>Walked</Badge>;
+}
 
 function serverHalf(m: MapRow): { text: string; tone: "gold" | "neutral" | "warn"; title: string } {
   if (m.server) return { text: "Server map", tone: "gold", title: m.server };
@@ -36,6 +49,8 @@ export default function LegacyMaps({ archiveId }: { archiveId: number }) {
   const [maps, setMaps] = useState<MapRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useHeld(`legacy-maps:${archiveId}`, "");
+  const [walked, setWalked] = useState<Map<number, WalkedRow>>(new Map());
+  const [walkedProblem, setWalkedProblem] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -45,6 +60,14 @@ export default function LegacyMaps({ archiveId }: { archiveId: number }) {
     );
     return () => void (live = false);
   }, [archiveId, archive, server]);
+  useEffect(() => {
+    let live = true;
+    proofApi.walkedList(archiveId).then(
+      (rows) => live && (setWalked(new Map(rows.map((r) => [r.number, r]))), setWalkedProblem(null)),
+      (e: unknown) => live && setWalkedProblem(errorMessage(e)),
+    );
+    return () => void (live = false);
+  }, [archiveId, archive]);
 
   if (error !== null) return <Banner tone="err" title="The maps could not be listed">{error}</Banner>;
   if (!maps) return <p className="py-1 text-sm text-text-2">Listing…</p>;
@@ -58,6 +81,7 @@ export default function LegacyMaps({ archiveId }: { archiveId: number }) {
         <Search size={13} className="absolute top-1/2 left-2 -translate-y-1/2 text-text-3" />
         <TextInput className="w-full pl-7" placeholder="Find by number or name" value={text} onChange={(e) => setText(e.target.value)} aria-label="Find a map by number or name" />
       </div>
+      {walkedProblem && <p role="note" className="text-xs text-warn">Which maps were walked since their last edit cannot be read: {walkedProblem}</p>}
       {shown.length === 0 && <p className="py-1 text-sm text-text-2">{maps.length ? "No map has this number or name." : "This client has no maps."}</p>}
       <ul className="divide-y divide-line">
         {shown.map((m) => {
@@ -70,6 +94,7 @@ export default function LegacyMaps({ archiveId }: { archiveId: number }) {
                 {m.wld != null ? ".wld" : "No .wld"}
               </Badge>
               <Badge tone={half.tone} title={half.title}>{half.text}</Badge>
+              {walkedBadge(walked.get(m.number))}
               <Button aria-label={`Open map ${m.number}`} onClick={() => void open(archiveId, m).catch((e: unknown) => useApp.getState().toast("error", errorMessage(e)))}>
                 Open
               </Button>

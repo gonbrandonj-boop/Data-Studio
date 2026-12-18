@@ -1,5 +1,5 @@
-//! The walls of an open server map: painted cell by cell (each stroke one call, kept with the table until its Save
-//! writes it through the `.svmap` writer), the players' walls of a linked server, and where one can see and walk
+//! The walls of an open server map: painted cell by cell (each stroke one call and one undo step of the table, kept
+//! with the table until its Save writes it through the `.svmap` writer), the players' walls of a linked server, and where one can see and walk
 //! ([`studio_formats::world::walk`]).
 
 use std::io::Read;
@@ -33,7 +33,7 @@ fn walls_now(state: &AppState, id: u64) -> CommandResult<(u32, Vec<u8>)> {
             .as_ref()
             .filter(|f| matches!(f.format, FileFormat::ServerMap));
         let file = file.ok_or_else(|| refuse("this table is not a server map"))?;
-        let map = svmap::read(file.map_base())?;
+        let map = svmap::read(file.map_base(&doc.session))?;
         Ok((map.size, map.walls))
     })
 }
@@ -57,10 +57,10 @@ pub fn paint(state: &AppState, id: u64, wall: &[u32], open: &[u32]) -> CommandRe
         }
         let file = doc
             .file
-            .as_mut()
+            .as_ref()
             .filter(|f| matches!(f.format, FileFormat::ServerMap));
         let file = file.ok_or_else(|| refuse("this table is not a server map"))?;
-        let mut map = svmap::read(file.map_base())?;
+        let mut map = svmap::read(file.map_base(&doc.session))?;
         let changed = walk::paint(&mut map.walls, map.size, wall, true)?
             + walk::paint(&mut map.walls, map.size, open, false)?;
         if changed > 0 {
@@ -72,8 +72,8 @@ pub fn paint(state: &AppState, id: u64, wall: &[u32], open: &[u32]) -> CommandRe
                     "the painted walls do not read back as they were written; nothing changed",
                 ));
             }
-            file.painted = Some(Arc::from(bytes));
-            doc.session.mark_unsaved();
+            // One undo step of the table, so that Undo, Redo and Revert take the stroke with its rows.
+            doc.session.rebase(Arc::from(bytes))?;
         }
         Ok(state_of(&doc.session))
     })

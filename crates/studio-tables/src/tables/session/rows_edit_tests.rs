@@ -145,3 +145,33 @@ fn a_guards_point_is_added_and_taken_out_in_its_own_list() {
     s.edit_rows(&[gone]).unwrap();
     assert_eq!(write(&s.doc, &bytes).unwrap(), bytes);
 }
+
+#[test]
+fn a_refused_gesture_keeps_the_redo_step_and_leaves_the_table_clean() {
+    let (mut s, bytes) = opened();
+    s.set(&path("ladders/0/x"), "6").unwrap();
+    assert!(s.undo().unwrap());
+    assert!(!s.dirty());
+    let refused = [
+        set("ladders/0", "x", "7"),
+        RowsEdit::Add {
+            list: path("portals"),
+            duplicate: Some(0),
+            edits: vec![],
+        },
+        RowsEdit::Remove {
+            list: path("portals"),
+            rows: vec![0],
+        },
+    ];
+    assert!(s.edit_rows(&refused).is_err());
+    assert_eq!(write(&s.doc, &bytes).unwrap(), bytes);
+    assert!(
+        s.can_redo(),
+        "the step undone before is still there to redo"
+    );
+    assert!(!s.dirty());
+    // A gesture that changes nothing keeps it too.
+    s.edit_rows(&[]).unwrap();
+    assert!(s.can_redo());
+}

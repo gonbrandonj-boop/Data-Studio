@@ -7,6 +7,7 @@ import { takeLine } from "./compared";
 import { growReason, removeReason } from "./menu";
 import { askAboutGap } from "./npcAsk";
 import { nextGroup } from "./undoGroup";
+import { stepLinks } from "./stepLinks";
 import { leftLists } from "./useCellEdit";
 import { forgetCells, lastPath } from "./usePlace";
 
@@ -73,8 +74,13 @@ export function useTableActions(a: {
       () => same,
     ).then((ok) => ok && told && announce(done));
   };
-  const undo = () => stepHistory(api.tableUndo, "Undone");
-  const redo = () => stepHistory(api.tableRedo, "Redone");
+  /** A step another half takes with the table's (stepLinks.ts), taken whole; false when the next step is the table's own. */
+  const linked = (verb: "Undo" | "Redo") => {
+    const take = stepLinks.get(tableId)?.(verb);
+    return take ? (void take(), true) : false;
+  };
+  const undo = () => linked("Undo") || stepHistory(api.tableUndo, "Undone");
+  const redo = () => linked("Redo") || stepHistory(api.tableRedo, "Redone");
   /** Takes back one change of the list of unsaved changes read at `seen`, or all of them: a new undo step, which can add or
    *  remove rows above the list shown as Undo can. */
   const revert = (seen: number, change: TableChange | null) =>

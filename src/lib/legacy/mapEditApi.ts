@@ -147,7 +147,7 @@ export function opWords(op: MapOp, labels: MapLabels = labelsOf(null)): string {
     case "rename":
       return `Name ${op.at} of ${labels.list(op.names)}: renamed "${op.name}"`;
     case "add":
-      return `${labels.list(op.list)}: "${op.name}" added${op.like === null ? "" : ` where row ${op.like} is`}`;
+      return `${labels.list(op.list)}: "${op.name}" added${op.like === null || op.place ? "" : ` where row ${op.like} is`}`;
     case "delete":
       return `File ${op.at} of ${labels.list(op.list)}: taken out`;
     case "appendRow":

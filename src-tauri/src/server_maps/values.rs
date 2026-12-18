@@ -4,7 +4,6 @@
 //! from the table the studio has open or reads, never from a copy of its own.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use serde::Serialize;
 use studio_formats::sdata::fields::{int_of, tables_of};
@@ -112,19 +111,19 @@ fn client_values(
 
 /// The server's values of each monster in `wanted` from the first open `monsterEx.SData`; `None` without one.
 fn server_values(state: &AppState, wanted: &mut BTreeMap<i32, Monster>) -> Option<String> {
+    // Read under the lock: a copy of the whole table per read costs more than the few rows read.
     let tables = state.tables();
     let (title, doc) = tables
         .values()
         .find(|d| d.session.doc.schema_id == EX)
-        .map(|d| (d.title.clone(), Arc::new(d.session.doc.clone())))?;
-    drop(tables);
+        .map(|d| (&d.title, &d.session.doc))?;
     let rows = tables_of(&doc.schema, &doc.root, ex::LIST).ok()?;
     for row in rows {
-        let Some(monster) = number(&doc, row, "mobid").and_then(|id| wanted.get_mut(&(id as i32)))
+        let Some(monster) = number(doc, row, "mobid").and_then(|id| wanted.get_mut(&(id as i32)))
         else {
             continue;
         };
-        let value = |column: &str| number(&doc, row, column);
+        let value = |column: &str| number(doc, row, column);
         monster.level = value("level").or(monster.level);
         monster.hp = value("hp").or(monster.hp);
         monster.exp = value("exp");
@@ -150,7 +149,7 @@ pub fn values(state: &AppState, id: u64, archive_id: Option<u64>) -> CommandResu
             .filter(|f| matches!(f.format, FileFormat::ServerMap));
         let file = file
             .ok_or_else(|| CommandError::new("invalid_input", "this table is not a server map"))?;
-        Ok(map_of(&doc.session.doc, file.map_base())?)
+        Ok(map_of(&doc.session.doc, file.map_base(&doc.session))?)
     })?;
     let ids: BTreeSet<i32> = map
         .areas

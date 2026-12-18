@@ -1913,6 +1913,17 @@ impl Session {
         self.commit(edit)
     }
 
+    /// The file the table's save starts from made `file`, in the table's own format, as one undo step: a server map's
+    /// walls painted, which Undo, Redo and Revert then take as they take its rows.
+    pub fn rebase(&mut self, file: Arc<[u8]>) -> Result<()> {
+        self.require_editable()?;
+        let old = self.base.clone();
+        self.commit(Edit::Base {
+            old,
+            new: Some(Base { file, format: None }),
+        })
+    }
+
     /// The table at place `index` of `list`.
     pub fn row(&self, list: &[Step], index: usize) -> Option<&Table> {
         let path = [list, &[Step::Index(index)]].concat();

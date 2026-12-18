@@ -26,6 +26,7 @@ import { ViewTabs } from "../world/ui";
 import { useGameFile } from "../gameview/GameViewSwitch";
 import type { Unread } from "./LegacyMap3D";
 import { withMoves } from "./move3d";
+import { withSound } from "../servermap/library/added";
 import { mapNumberOf, mapOpens, openMapEditor } from "./openMap";
 
 const LegacyMap3D = lazy(() => import("./LegacyMap3D"));
@@ -109,7 +110,7 @@ export default function LegacyMap({ archiveId, entry, tabKey }: { archiveId: num
   const file = useMemo(() => (view ? readMapValue(view.kind, view.value) : null), [view]);
   const draft = useApp((s) => s.drafts[tabKey] as MapDraft | undefined);
   const doc = useMemo(
-    () => (!file || file.kind !== "world" || (draft?.base && draft.base !== read?.sha256) ? file : withMoves(file, draft?.ops ?? [])),
+    () => (!file || file.kind !== "world" || (draft?.base && draft.base !== read?.sha256) ? file : withMoves((draft?.ops ?? []).reduce(withSound, file), draft?.ops ?? [])),
     [file, draft, read],
   );
   const lists = useMemo(() => view?.placementLists ?? [], [view]);

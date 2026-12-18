@@ -4,5 +4,6 @@ import { invoke } from "@tauri-apps/api/core";
 import type { EditResult } from "../../../lib/api";
 import type { RowsEdit } from "./serverRows";
 
-/** `value`: the row the last added row got. */
-export const editRows = (tableId: number, parts: RowsEdit[]) => invoke<EditResult>("table_edit_rows", { tableId, parts });
+/** `value`: the row the last added row got. `seen`: the table's revision the rows were numbered at; refused when it
+ *  changed since. */
+export const editRows = (tableId: number, parts: RowsEdit[], seen: number | undefined) => invoke<EditResult>("table_edit_rows", { tableId, parts, seen: seen ?? null });

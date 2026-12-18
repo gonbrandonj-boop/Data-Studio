@@ -6,6 +6,7 @@ import { errorMessage } from "../../lib/api";
 import { clientKey } from "../../lib/drafts";
 import { worldApi, type MapRef } from "../../lib/legacy/worldApi";
 import { useApp } from "../../stores/app";
+import { RECORDED } from "./proof/proofApi";
 
 export function useWorldRecord(map: MapRef | null): void {
   const unsaved = useApp((s) => (map ? !!s.tables[map.tableId]?.state.dirty || !!s.pending[clientKey(map.tableId)] : false));
@@ -15,7 +16,8 @@ export function useWorldRecord(map: MapRef | null): void {
     const before = was.current;
     was.current = { key, unsaved };
     if (!map || unsaved || (before && before.key === key && !before.unsaved)) return;
-    worldApi.record(map).catch((e: unknown) => useApp.getState().toast("warn", `The map's history was not kept: ${errorMessage(e)}`));
+    // The proof tools read the walked mark again.
+    worldApi.record(map).then(() => window.dispatchEvent(new Event(RECORDED)), (e: unknown) => useApp.getState().toast("warn", `The map's history was not kept: ${errorMessage(e)}`));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, unsaved]);
 }

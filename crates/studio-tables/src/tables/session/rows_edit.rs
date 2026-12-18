@@ -31,6 +31,10 @@ impl Session {
     /// Makes every part of `parts`, in order, as one undo step, or none of them. The rows that `Add` parts got, in order.
     pub fn edit_rows(&mut self, parts: &[RowsEdit]) -> Result<Vec<usize>> {
         self.require_editable()?;
+        // A gesture that is refused, or changes nothing, leaves the redo steps, the saved state and the NPCs last moved
+        // as they were: each part's edit drops or changes them, so they are kept aside and put back.
+        let redo = std::mem::take(&mut self.redo);
+        let (saved, moved) = (self.saved.clone(), self.moved.clone());
         let (mut added, mut steps) = (Vec::new(), 0);
         for part in parts {
             let before = self.revision;
@@ -51,9 +55,13 @@ impl Session {
                 Ok(()) => {}
                 Err(why) => {
                     self.take_back(steps);
+                    (self.redo, self.saved, self.moved) = (redo, saved, moved);
                     return Err(why);
                 }
             }
+        }
+        if steps == 0 {
+            self.redo = redo;
         }
         if steps > 1 {
             let joined = self.undo.split_off(self.undo.len().saturating_sub(steps));

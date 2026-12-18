@@ -3,6 +3,7 @@
 
 import type { MapOp } from "../../../lib/legacy/mapEditApi";
 import type { V3, WorldDoc } from "../../world/mapModel";
+import { withSound } from "../library/added.ts";
 
 /** No music: a music zone's file index (`MusicZone.asset`). */
 export const NO_MUSIC = 0xffffffff;
@@ -47,6 +48,7 @@ export function atmosphereOf<D extends Rows>(doc: D, ops: readonly MapOp[]): D {
   let out: Rows = doc;
   for (const op of ops) {
     if (op.op === "set") out = withSet(out, op);
+    else if (op.op === "add") out = withSound(out, op);
     else if (op.op === "rename" && op.names === "sky") out = { ...out, skyClouds: renamed(out.skyClouds, op.at, op.name) };
     else if (op.op === "rename" && op.names === "music") out = { ...out, musicAssets: renamed(out.musicAssets, op.at, op.name) };
     else if (op.op === "rename" && op.names === "sounds") out = { ...out, soundAssets: renamed(out.soundAssets, op.at, op.name) };

@@ -55,7 +55,8 @@ pub enum Op {
         held: Option<String>,
     },
     /// A place of file `name` in list `list`, where row `like` of the list is (else at 0, facing +z, up +y); `place`
-    /// (position, forward, up) puts it there instead.
+    /// (position, forward, up) puts it there instead. For `effects`, `music` and `sounds` a row after the last
+    /// (`world_write::add_row`): `name` is the sequence's number or the music's or sound's name.
     Add {
         list: String,
         name: String,
@@ -367,6 +368,13 @@ fn apply(
         } => {
             let episode8 = world(form)?;
             let mut place = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0];
+            // An effect, music zone or sound after the last (the library's), copying row `like`'s other values.
+            if ww::ADDED_LISTS.contains(&list.as_str()) {
+                let name = parse_codepage(name, page).map_err(bad)?;
+                ww::add_row(episode8, bytes, list, &name, at.unwrap_or(place), *like)
+                    .map_err(bad)?;
+                return Ok(None);
+            }
             if let Some(at) = at {
                 if at.iter().any(|v| !v.is_finite()) {
                     return Err(refuse("A place is given as numbers only"));
@@ -559,10 +567,11 @@ fn missing_models(state: &AppState, id: u64, e: &Edited, ops: &[Op]) -> Vec<Stri
             else {
                 continue;
             };
-            let (list, name) = (
-                map.name_list(names).ok()?,
-                parse_codepage(name, e.page).ok()?,
-            );
+            // An effect added names a sequence, not a file.
+            let Ok(list) = map.name_list(names) else {
+                continue;
+            };
+            let name = parse_codepage(name, e.page).ok()?;
             let Some(folder) = list.folder else { continue };
             let path = super::check_world::model_path(folder, &name);
             // A name a later edit changed again, or took out, is not in the map.

@@ -8,6 +8,7 @@
 
 import type { MapDraft, MapOp } from "../../lib/legacy/mapEditApi";
 import { objectBox, objectPoint, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel.ts";
+import { withEffect } from "../servermap/library/added.ts";
 
 /** A row's place as the 3D view moves it: no facing for an ambient sound or an NPC. */
 export interface Place {
@@ -193,6 +194,7 @@ function withRow(doc: WorldDoc, op: Extract<MapOp, { op: "add" | "appendRow" | "
     const zero = { x: 0, y: 0, z: 0 }, like = op.like === null ? null : doc.portals[op.like];
     return { ...doc, portals: [...doc.portals, like ?? { minimum: zero, maximum: zero, radius: 0, destinationMap: 0, faction: 0, levels: [0, 999], destination: zero }] };
   }
+  if (op.list === "effects") return withEffect(doc, op);
   const like = op.like === null ? null : at >= 0 ? doc.placements[at]?.rows[op.like]?.placement : doc.objects[op.like]?.placement;
   const placement = op.place?.length === 9 ? placeIn(op.place) : (like ?? ORIGIN);
   if (op.list === "objects") return { ...doc, objects: [...doc.objects, { model: op.name, placement }] };

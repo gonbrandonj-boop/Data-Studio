@@ -4,16 +4,28 @@
 //! This is the old-client arm of the private studio's world crate, made simple: each Save keeps a copy of each half
 //! that changed and says, row by row, what changed. Nothing here needs Tauri.
 
+mod kept;
+mod linked;
+pub mod model_import;
+mod moved;
 mod notes;
 mod problems;
 mod rows;
+mod spots;
+mod stamps;
 mod store;
+mod walked;
 mod walls;
 
+pub use linked::{Linked, LinkedCopy};
+pub use moved::{How, Moved, moved, place_of};
 pub use notes::{Note, Notes};
 pub use problems::{Problem, problems};
 pub use rows::{Change, List, changes, client_rows, server_rows};
+pub use spots::{Spot, Spots};
+pub use stamps::{Stamp, Stamps, Version};
 pub use store::{Entry, Half, HalfSave, Store};
+pub use walked::{Mark, Walked, marks_under, matters};
 pub use walls::{Walls, wall_problems};
 
 /// Every error here is plain words for the window.

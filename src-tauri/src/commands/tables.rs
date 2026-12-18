@@ -32,9 +32,16 @@ use crate::server_maps::check;
 use crate::state::{AppState, TableDoc};
 use crate::undo_group::{self, Way};
 
-/// The public edition opens no map of the world, so the rows a page showed never moved under an edit.
-pub(crate) fn shown_at(_: &TableDoc, _: Option<u64>) -> CommandResult<()> {
-    Ok(())
+/// Refuses an edit made on a view of the table read at revision `seen` when the table changed since: its row numbers may
+/// name other rows now. `None`: the caller names rows that cannot have moved.
+pub(crate) fn shown_at(doc: &TableDoc, seen: Option<u64>) -> CommandResult<()> {
+    match seen {
+        Some(seen) if seen != doc.session.revision() => Err(CommandError::new(
+            "conflict",
+            "the table changed after this view of it was read: nothing was changed, do it once more",
+        )),
+        _ => Ok(()),
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1581,7 +1588,8 @@ pub(crate) fn validate(state: &AppState, id: u64) -> CommandResult<Vec<Issue>> {
     let (mut issues, map) = with_doc(state, id, |doc| {
         let file = doc.file.as_ref();
         let file = file.filter(|f| matches!(f.format, FileFormat::ServerMap));
-        let map = file.map(|f| map_of(&doc.session.doc, f.map_base()).map(|m| (f.clone(), m)));
+        let map = file
+            .map(|f| map_of(&doc.session.doc, f.map_base(&doc.session)).map(|m| (f.clone(), m)));
         Ok((doc.session.validate(), map.transpose()?))
     })?;
     if let Some((file, now)) = map {

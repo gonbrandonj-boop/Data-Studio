@@ -1,0 +1,40 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { next, recorded, stepped, withGesture, withoutGesture, type Log } from "../../src/features/servermap/tools/gestureLog.ts";
+import { keyOf, serverPick } from "../../src/features/servermap/tools/picked.ts";
+import type { MapDraft, MapOp } from "../../src/lib/legacy/mapEditApi.ts";
+import type { ServerMapView } from "../../src/lib/api.ts";
+
+const op = (row: number): MapOp => ({ op: "removeRow", list: "npcs", row });
+const draft = (ops: MapOp[], joined?: number[]): MapDraft => ({ base: "read", seen: null, ops, list: null, ...(joined ? { joined } : {}) });
+
+test("one undo takes both halves of the last gesture, and one redo makes them again", () => {
+  const log: Log = { done: [], undone: [] }, before = draft([op(9)]);
+  const g = { revision: 5, from: 1, ops: [op(3), op(2)], about: "2 things deleted" };
+  const after = withGesture(before, g);
+  assert.deepEqual(after.joined, [2], "the gesture's client edits are one step");
+  recorded(log, g);
+  assert.equal(next(log, "Undo", 5, after), g);
+  assert.equal(next(log, "Undo", 6, after), null, "another edit of the table since: no link");
+  assert.equal(next(log, "Undo", 5, withGesture(after, { from: 3, ops: [op(1)] })), null, "another client edit since: no link");
+  const undone = withoutGesture(after, g);
+  assert.deepEqual(undone, before);
+  stepped(log, "Undo", g, 6);
+  assert.equal(next(log, "Undo", 6, undone), null);
+  assert.equal(next(log, "Redo", 6, undone)?.about, g.about);
+  assert.deepEqual(withGesture(undone, g), after);
+});
+
+test("a gesture's client edits are taken back only when they are the last ones", () => {
+  assert.throws(() => withoutGesture(draft([op(1), op(4)]), { from: 1, ops: [op(3)] }));
+  assert.throws(() => withGesture(draft([op(1), op(4)]), { from: 1, ops: [op(3)] }));
+});
+
+test("a server row's key changes when its number names another row after a delete", () => {
+  const mark = (x: number) => ({ text: "", x, y: 0, z: x });
+  const view = { areas: [], npcs: [], portals: [mark(1), mark(2), mark(3)], respawns: [], ladders: [], named: [] } as unknown as ServerMapView;
+  const key = keyOf(serverPick("portals", 1), view, null);
+  const after = { ...view, portals: [mark(1), mark(3)] } as unknown as ServerMapView;
+  assert.notEqual(keyOf(serverPick("portals", 1), after, null), key);
+  assert.equal(keyOf(serverPick("portals", 1), { ...view }, null), key);
+});

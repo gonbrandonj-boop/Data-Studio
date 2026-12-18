@@ -50,7 +50,6 @@ pub fn read(state: &AppState, data: DiskFile) -> CommandResult<(Session, TableFi
         layouts: Arc::default(),
         project: state.project().ok().map(Arc::new),
         names: names.map(|data| Arc::new(OwnNames::server(data))),
-        painted: None,
     };
     Ok((Session::of(doc, code_page(state)), file))
 }

@@ -134,6 +134,8 @@ export function useClientPlaces({ tableId, archiveId, number, ground, handle, re
     },
     sel,
     deselect: () => setSel(null),
+    /** Selects place `s` where it is (a place just added), without looking at it. */
+    choose: (s: MapSel) => setSel(s),
     /** Selects place `s` and looks at it (a problem's row). */
     select: (s: MapSel) => {
       setSel(s);
