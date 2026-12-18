@@ -83,7 +83,7 @@ export default function WorldTools(p: WorldToolsProps) {
   const back = (r: BroughtBack) => {
     if (r.table) useApp.getState().setTableState(tableId, r.table);
     if (r.changes) keepChanges(r.changes);
-    toast("ok", r.message);
+    toast(r.partial ? "warn" : "ok", r.message);
   };
   const go = (problem: Problem) => {
     if (problem.half === "server") return p.showServer(problem.list, problem.row);

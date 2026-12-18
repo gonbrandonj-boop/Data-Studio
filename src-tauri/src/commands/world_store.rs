@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use studio_formats::crypto::sha256;
-use studio_formats::tables::server_map;
+use studio_formats::tables::{TableDocument, server_map};
 use studio_formats::world::scene::WorldModel;
 use studio_formats::world::svmap;
 use studio_world::{Entry, Half, Note, Notes, Problem, Store};
@@ -48,6 +48,10 @@ pub struct BroughtBack {
     message: String,
     table: Option<TableState>,
     changes: Option<ClientChanges>,
+    /// The halves that went back.
+    applied: Vec<Half>,
+    /// A half asked for did not go back: `message` says which and why.
+    partial: bool,
 }
 
 /// One half of a version compared with the map now.
@@ -134,77 +138,123 @@ fn store_of(state: &AppState, m: MapRef) -> CommandResult<(Store, Vec<Entry>)> {
     Ok((store, entries))
 }
 
-/// Puts `bytes` in the server table as an edit to save; refused while it has edits that are not saved.
-fn put_server(state: &AppState, table_id: u64, bytes: &[u8]) -> CommandResult<(TableState, bool)> {
+/// The server half, read and checked, ready to go back: its document and its size and walls.
+struct ServerReady {
+    doc: TableDocument,
+    walls: Option<(u32, Vec<u8>)>,
+}
+
+/// Reads the copy `bytes` of the server half; refused while the table has edits that are not saved.
+fn ready_server(state: &AppState, table_id: u64, bytes: &[u8]) -> CommandResult<ServerReady> {
     let doc = server_map::open(bytes)
         .map_err(|e| refuse(format!("The kept copy cannot be read: {e}")))?;
     let walls = svmap::read(bytes).map(|m| (m.size, m.walls)).ok();
+    if with_doc(state, table_id, |doc| Ok(doc.session.dirty()))? {
+        return Err(refuse(SERVER_HELD));
+    }
+    Ok(ServerReady { doc, walls })
+}
+
+const SERVER_HELD: &str =
+    "The server map has edits that are not saved: save them or undo them first";
+const CLIENT_HELD: &str =
+    "The client's map has edits that are not saved here: save or undo them first";
+
+/// Puts the server half in its table as an edit to save; refused while it has edits that are not saved.
+fn put_server(
+    state: &AppState,
+    table_id: u64,
+    ready: ServerReady,
+) -> CommandResult<(TableState, bool)> {
     with_edit(state, table_id, |t| {
         if t.session.dirty() {
-            return Err(refuse(
-                "The server map has edits that are not saved: save them or undo them first",
-            ));
+            return Err(refuse(SERVER_HELD));
         }
         let kept = t
             .file
             .as_ref()
             .and_then(|f| svmap::read(&f.data.opened).ok())
             .map(|m| (m.size, m.walls));
-        t.session.replace(doc);
+        t.session.replace(ready.doc);
         t.session.mark_unsaved();
-        Ok((state_of(&t.session), kept != walls))
+        Ok((state_of(&t.session), kept != ready.walls))
     })
 }
 
-/// Stages `bytes` as the client's `.wld` in its change list.
-fn put_client(state: &AppState, m: MapRef, bytes: Vec<u8>) -> CommandResult<Option<ClientChanges>> {
+/// The copy `bytes` of the client's `.wld`, ready to stage over the change list's file as it is now; `None` when they
+/// are the same. Refused while the tab holds edits of it that are not saved (`client_held`), which staging would lose.
+fn ready_client(
+    state: &AppState,
+    m: MapRef,
+    client_held: bool,
+    bytes: Vec<u8>,
+) -> CommandResult<Option<(u64, Part)>> {
+    if client_held {
+        return Err(refuse(CLIENT_HELD));
+    }
     let (id, entry) = m
         .client()
         .ok_or_else(|| refuse("This map has no client's map open"))?;
     let now = bytes_now(state, id, entry)?;
-    if now == bytes {
-        return Ok(None);
-    }
-    stage_files(
-        state,
-        id,
-        vec![Part {
-            entry,
-            was: sha256(&now),
-            bytes,
-        }],
-    )
+    Ok((now != bytes).then(|| {
+        let was = sha256(&now);
+        (id, Part { entry, was, bytes })
+    }))
 }
 
-/// Puts the copy `sha` of each half back.
+/// Puts the copy `sha` of each half back. Every copy is read and checked before either half goes back; the client's
+/// goes first, and when the server's then fails the answer says so and keeps the change list the client's made.
 fn put_back(
     state: &AppState,
     m: MapRef,
     store: &Store,
     wanted: &[(Half, String)],
+    client_held: bool,
 ) -> CommandResult<BroughtBack> {
+    let (mut server, mut client) = (None, None);
+    for (half, sha) in wanted {
+        let bytes = store.copy(*half, sha).map_err(refuse)?;
+        match half {
+            Half::Server => server = Some(ready_server(state, m.table_id, &bytes)?),
+            Half::Client => client = Some(ready_client(state, m, client_held, bytes)?),
+        }
+    }
     let mut out = BroughtBack {
         message: String::new(),
         table: None,
         changes: None,
+        applied: Vec::new(),
+        partial: false,
     };
     let mut words = Vec::new();
-    for (half, sha) in wanted {
-        let bytes = store.copy(*half, sha).map_err(refuse)?;
-        match half {
-            Half::Server => {
-                let (table, walls) = put_server(state, m.table_id, &bytes)?;
-                out.table = Some(table);
-                words.push(match walls {
-                    true => "The server map is back as it was, but for its size and walls, which stay as the file has them: Save writes it.",
-                    false => "The server map is back as it was: Save writes it.",
-                });
-            }
-            Half::Client => {
-                out.changes = put_client(state, m, bytes)?;
-                words.push("The client's map is back as it was, in the change list: save the client to write it.");
-            }
+    if let Some(part) = client {
+        if let Some((id, part)) = part {
+            out.changes = stage_files(state, id, vec![part])?;
         }
+        out.applied.push(Half::Client);
+        words.push(
+            "The client's map is back as it was, in the change list: save the client to write it.",
+        );
+    }
+    if let Some(ready) = server {
+        let (table, walls) = match put_server(state, m.table_id, ready) {
+            Ok(done) => done,
+            Err(e) if !out.applied.is_empty() => {
+                out.partial = true;
+                out.message = format!(
+                    "The client's map is back as it was, in the change list, but the server map was not brought back: {}",
+                    e.message
+                );
+                return Ok(out);
+            }
+            Err(e) => return Err(e),
+        };
+        out.table = Some(table);
+        out.applied.insert(0, Half::Server);
+        words.insert(0, match walls {
+            true => "The server map is back as it was, but for its size and walls, which stay as the file has them: Save writes it.",
+            false => "The server map is back as it was: Save writes it.",
+        });
     }
     out.message = words.join(" ");
     Ok(out)
@@ -263,13 +313,15 @@ pub async fn world_compare(app: AppHandle, map: MapRef, id: u64) -> CommandResul
     .await
 }
 
-/// Brings back the halves `halves` as they were at version `id`.
+/// Brings back the halves `halves` as they were at version `id`. `client_held`: the tab holds edits of the client's map
+/// that are not saved, so that half is refused.
 #[tauri::command]
 pub async fn world_bring_back(
     app: AppHandle,
     map: MapRef,
     id: u64,
     halves: Vec<Half>,
+    client_held: bool,
 ) -> CommandResult<BroughtBack> {
     on_state(&app, move |state| {
         let (store, entries) = store_of(state, map)?;
@@ -279,20 +331,30 @@ pub async fn world_bring_back(
                 .ok_or_else(|| refuse(format!("That version has no copy of {}", half.name())))?;
             wanted.push((half, sha));
         }
-        put_back(state, map, &store, &wanted)
+        put_back(state, map, &store, &wanted, client_held)
     })
     .await
 }
 
 /// Takes back the save `id`: each half it changed goes back to its copy before it, while that half is still as the save
-/// left it.
+/// left it. `client_held`: the tab holds edits of the client's map that are not saved, so that half is refused.
 #[tauri::command]
-pub async fn world_take_back(app: AppHandle, map: MapRef, id: u64) -> CommandResult<BroughtBack> {
-    on_state(&app, move |state| take_back(state, map, id)).await
+pub async fn world_take_back(
+    app: AppHandle,
+    map: MapRef,
+    id: u64,
+    client_held: bool,
+) -> CommandResult<BroughtBack> {
+    on_state(&app, move |state| take_back(state, map, id, client_held)).await
 }
 
 /// [`world_take_back`] on the app state.
-pub(crate) fn take_back(state: &AppState, map: MapRef, id: u64) -> CommandResult<BroughtBack> {
+pub(crate) fn take_back(
+    state: &AppState,
+    map: MapRef,
+    id: u64,
+    client_held: bool,
+) -> CommandResult<BroughtBack> {
     let (store, entries) = store_of(state, map)?;
     let entry = entries
         .iter()
@@ -321,7 +383,7 @@ pub(crate) fn take_back(state: &AppState, map: MapRef, id: u64) -> CommandResult
         }
         wanted.push((half, before));
     }
-    put_back(state, map, &store, &wanted)
+    put_back(state, map, &store, &wanted, client_held)
 }
 
 fn capital(words: &str) -> String {

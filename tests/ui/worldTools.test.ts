@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { changeLines, clientLayer, halfLines, halvesOf, problemCount, takeBackWhy } from "../../src/features/servermap/worldWords.ts";
+import { changeLines, clientLayer, HALF_SAVED, halfLines, halvesOf, problemCount, takeBackWhy } from "../../src/features/servermap/worldWords.ts";
 import { clientKey, isClientHalf } from "../../src/lib/drafts.ts";
 import type { Entry, Problem } from "../../src/lib/legacy/worldApi.ts";
 
@@ -18,6 +18,18 @@ test("a record names the halves it kept and what changed in each", () => {
   assert.match(halfLines(first.server!)[0]!, /first copy/);
   assert.deepEqual(halfLines(save.client!), ["NPCs row 3: x 1 to 2", "and 2 more changes"]);
   assert.deepEqual(changeLines([], 0), ["The same as now."]);
+});
+
+test("History says the client's map is kept when it goes in the change list", () => {
+  assert.match(HALF_SAVED.client, /in the change list/);
+  const history = read("src/features/servermap/HistoryDialog.tsx");
+  assert.match(history, /HALF_SAVED\[h\]/);
+  assert.match(history, /not when\s+the client's file is written/);
+});
+
+test("Take back and Bring back tell the command whether the tab holds client edits", () => {
+  assert.match(read("src/features/servermap/HistoryDialog.tsx"), /worldApi\.takeBack\(map, e\.id, clientHeld\)/);
+  assert.match(read("src/features/servermap/VersionsDialog.tsx"), /worldApi\.bringBack\(map, chosen, .+, clientHeld\)/);
 });
 
 test("the first copy of a map cannot be taken back; a later save can", () => {

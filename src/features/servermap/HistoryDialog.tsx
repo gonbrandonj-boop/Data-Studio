@@ -7,7 +7,7 @@ import { errorMessage } from "../../lib/api";
 import { worldApi, type BroughtBack, type Entry, type MapRef } from "../../lib/legacy/worldApi";
 import { Badge, Button, WithReason } from "../../components/ui/primitives";
 import { Modal } from "../../components/Modal";
-import { HALF_NAMES, halfLines, halvesOf, takeBackWhy, whenText } from "./worldWords";
+import { HALF_NAMES, HALF_SAVED, halfLines, halvesOf, takeBackWhy, whenText } from "./worldWords";
 
 /** `clientHeld`: the tab has edits of the client's map that are not saved, which a take back of that half would lose. */
 export default function HistoryDialog({ map, clientHeld, onBack, onClose }: { map: MapRef; clientHeld: boolean; onBack: (r: BroughtBack) => void; onClose: () => void }) {
@@ -25,7 +25,7 @@ export default function HistoryDialog({ map, clientHeld, onBack, onClose }: { ma
     setBusy(true);
     setProblem(null);
     try {
-      onBack(await worldApi.takeBack(map, e.id));
+      onBack(await worldApi.takeBack(map, e.id, clientHeld));
       onClose();
     } catch (x) {
       setProblem(errorMessage(x));
@@ -38,8 +38,9 @@ export default function HistoryDialog({ map, clientHeld, onBack, onClose }: { ma
     <Modal title="History" width={760} onClose={onClose} footer={<Button tone="ghost" onClick={onClose}>Close</Button>}>
       <div className="flex flex-col gap-3">
         <p className="text-sm text-text-1">
-          Each Save of this map, newest first. Take back puts the halves a save changed back as they were before it: the
-          server map as an edit to save, the client's map in the change list.
+          Each Save of this map, newest first. The client's map is kept when its Save puts it in the change list, not when
+          the client's file is written. Take back puts the halves a save changed back as they were before it: the server
+          map as an edit to save, the client's map in the change list.
         </p>
         {problem && <p role="alert" className="text-sm break-words text-err">{problem}</p>}
         {!entries && !problem && <p role="status" className="text-sm text-text-1">Reading…</p>}
@@ -51,7 +52,7 @@ export default function HistoryDialog({ map, clientHeld, onBack, onClose }: { ma
                 <div className="flex items-center gap-2">
                   <span className="font-medium text-text-0">{whenText(e.at)}</span>
                   {halvesOf(e).map((h) => (
-                    <Badge key={h} tone="info">{HALF_NAMES[h]}</Badge>
+                    <Badge key={h} tone="info">{HALF_SAVED[h]}</Badge>
                   ))}
                   <span className="flex-1" />
                   <WithReason reason={why(e)}>

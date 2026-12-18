@@ -93,7 +93,9 @@ impl Notes {
         if notes.len() >= MOST {
             return Err(format!("This map has {MOST} notes: take some out first"));
         }
-        let id = notes.iter().map(|n| n.id).max().unwrap_or(0) + 1;
+        let id = (notes.iter().map(|n| n.id).max().unwrap_or(0))
+            .checked_add(1)
+            .ok_or("The map's notes cannot take another")?;
         notes.push(Note {
             id,
             at,

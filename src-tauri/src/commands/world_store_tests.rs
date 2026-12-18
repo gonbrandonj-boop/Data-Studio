@@ -47,18 +47,54 @@ fn a_save_is_recorded_with_its_rows_and_taken_back_as_an_edit_to_save() {
     );
 
     assert!(
-        take_back(&g.state, m, first.id).is_err(),
+        take_back(&g.state, m, first.id, false).is_err(),
         "nothing before the first copy"
     );
-    let back = take_back(&g.state, m, saved.id).unwrap();
+    let back = take_back(&g.state, m, saved.id, false).unwrap();
     assert!(back.table.unwrap().dirty, "Save writes it");
     let now = server_now(&g.state, m.table_id, false).unwrap().unwrap();
     assert_eq!(svmap::read(&now).unwrap().portals[0].map, was);
     assert!(
-        take_back(&g.state, m, saved.id).is_err(),
+        take_back(&g.state, m, saved.id, false).is_err(),
         "the table has edits not saved now"
     );
 
     let kept = g.at("profile").join(crate::edition::NAME).join("world");
     assert!(kept.exists(), "kept in the profile, never beside the map");
+}
+
+#[test]
+fn the_client_half_is_refused_while_the_tab_holds_edits_of_it() {
+    let (g, m) = opened();
+    let store = Store::new(folder(&g.state, m).unwrap());
+    let e = store.record(1, [None, Some(b"wld")]).unwrap().unwrap();
+    let sha = e.client.unwrap().sha;
+    let err = put_back(&g.state, m, &store, &[(Half::Client, sha)], true).unwrap_err();
+    assert_eq!(err.message, CLIENT_HELD);
+}
+
+#[test]
+fn neither_half_goes_back_when_one_of_them_cannot() {
+    let (g, m) = opened();
+    let saved = record(&g.state, m).unwrap().unwrap();
+    let server = saved.server.unwrap().sha;
+    let store = Store::new(folder(&g.state, m).unwrap());
+    let client = store
+        .record(2, [None, Some(b"wld")])
+        .unwrap()
+        .unwrap()
+        .client
+        .unwrap()
+        .sha;
+    let wanted = [(Half::Server, server.clone()), (Half::Client, client)];
+    assert!(
+        put_back(&g.state, m, &store, &wanted, false).is_err(),
+        "the tab has no client's map"
+    );
+    let dirty = with_doc(&g.state, m.table_id, |d| Ok(d.session.dirty())).unwrap();
+    assert!(!dirty, "the server half was not put back either");
+
+    let back = put_back(&g.state, m, &store, &[(Half::Server, server)], false).unwrap();
+    assert_eq!(back.applied, [Half::Server]);
+    assert!(!back.partial);
 }

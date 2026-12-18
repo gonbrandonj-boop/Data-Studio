@@ -3,6 +3,8 @@
 import type { Change, Entry, Half, HalfSave, Problem } from "../../lib/legacy/worldApi.ts";
 
 export const HALF_NAMES: Record<Half, string> = { server: "Server map", client: "Client's map" };
+/** What a record of a half means: the client's map is kept when it goes in the change list, not when its file is written. */
+export const HALF_SAVED: Record<Half, string> = { server: "Server map saved", client: "Client's map saved (in the change list)" };
 
 /** When a record or a note was made, in this PC's own time. */
 export const whenText = (ms: number): string => new Date(ms).toLocaleString();

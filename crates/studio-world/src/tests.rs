@@ -192,3 +192,70 @@ fn problems_name_missing_maps_halves_that_disagree_and_doubled_rows() {
         "the client has no NPC 1/7"
     );
 }
+
+#[test]
+fn a_hand_edited_last_id_is_refused_not_wrapped() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("history.json"),
+        format!(
+            r#"[{{"id":{},"at":0,"server":null,"client":null}}]"#,
+            u64::MAX
+        ),
+    )
+    .unwrap();
+    let store = Store::new(dir.path().to_path_buf());
+    assert!(store.record(1, [Some(b"a"), None]).is_err());
+
+    std::fs::write(
+        dir.path().join("notes.json"),
+        format!(
+            r#"[{{"id":{},"at":0,"x":0,"z":0,"text":"t","done":false}}]"#,
+            u64::MAX
+        ),
+    )
+    .unwrap();
+    assert!(
+        Notes::new(dir.path().to_path_buf())
+            .add(1, 1.0, 1.0, "b")
+            .is_err()
+    );
+}
+
+#[test]
+fn a_damaged_copy_is_written_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().to_path_buf());
+    let a = store.record(1, [Some(b"aaaa"), None]).unwrap().unwrap();
+    store.record(2, [Some(b"bbbb"), None]).unwrap().unwrap();
+    let sha = a.server.unwrap().sha;
+    let path = dir.path().join("copies").join(format!("{sha}.svmap"));
+    std::fs::write(&path, b"aa").unwrap();
+    assert!(store.copy(Half::Server, &sha).is_err(), "damaged");
+    store.record(3, [Some(b"aaaa"), None]).unwrap().unwrap();
+    assert_eq!(store.copy(Half::Server, &sha).unwrap(), b"aaaa");
+}
+
+#[test]
+fn records_made_at_once_each_get_their_own_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = std::sync::Arc::new(Store::new(dir.path().to_path_buf()));
+    let threads: Vec<_> = (0u8..8)
+        .map(|n| {
+            let store = store.clone();
+            std::thread::spawn(move || store.record(u64::from(n), [Some(&[n; 4]), None]).unwrap())
+        })
+        .collect();
+    for t in threads {
+        assert!(t.join().unwrap().is_some());
+    }
+    let entries = store.entries().unwrap();
+    assert_eq!(
+        entries.iter().map(|e| e.id).collect::<Vec<_>>(),
+        (1..=8).collect::<Vec<_>>()
+    );
+    for e in &entries {
+        let sha = &e.server.as_ref().unwrap().sha;
+        assert!(store.copy(Half::Server, sha).is_ok());
+    }
+}

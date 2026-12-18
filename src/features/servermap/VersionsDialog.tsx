@@ -41,7 +41,7 @@ export default function VersionsDialog({ map, clientHeld, onBack, onClose }: { m
     setBusy(true);
     setProblem(null);
     try {
-      onBack(await worldApi.bringBack(map, chosen, shown.map((c) => c.half)));
+      onBack(await worldApi.bringBack(map, chosen, shown.map((c) => c.half), clientHeld));
       onClose();
     } catch (x) {
       setProblem(errorMessage(x));

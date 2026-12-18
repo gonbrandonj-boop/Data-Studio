@@ -193,36 +193,30 @@ impl Store {
     /// Records the halves `now` holds: each one that differs from its last copy is kept, with what changed. `None` when
     /// neither changed.
     pub fn record(&self, at: u64, now: [Option<&[u8]>; 2]) -> Result<Option<Entry>> {
+        // The copies are read and compared outside the lock; a record made meanwhile is caught below and compared again.
+        let before = self.entries()?;
+        let mut halves = self.halves(&before, now);
         let _one = Self::lock();
         let mut entries = self.read_entries()?;
-        let id = entries.last().map_or(1, |e| e.id + 1);
+        if entries.last().map(|e| e.id) != before.last().map(|e| e.id) {
+            halves = self.halves(&entries, now);
+        }
+        let id = match entries.last() {
+            Some(e) => e.id.checked_add(1).ok_or("The map's history is full")?,
+            None => 1,
+        };
         let mut entry = Entry {
             id,
             at,
             server: None,
             client: None,
         };
-        for (half, bytes) in Half::BOTH.into_iter().zip(now) {
-            let Some(bytes) = bytes else { continue };
-            let sha = hex::encode(sha256(bytes));
-            let last = Self::sha_at(&entries, u64::MAX, half);
-            if last.as_deref() == Some(sha.as_str()) {
-                continue;
-            }
-            let (changes, more) = match &last {
-                Some(was) => self.changed(half, was, bytes),
-                None => (Vec::new(), 0),
-            };
-            let path = self.copy_path(half, &sha)?;
-            if !path.exists() {
+        for (half, bytes, save) in halves {
+            let path = self.copy_path(half, &save.sha)?;
+            if !Self::kept(&path, bytes.len()) {
                 write(&path, bytes)?;
             }
-            *entry.half_mut(half) = Some(HalfSave {
-                sha,
-                first: last.is_none(),
-                changes,
-                more,
-            });
+            *entry.half_mut(half) = Some(save);
         }
         if entry.server.is_none() && entry.client.is_none() {
             return Ok(None);
@@ -236,6 +230,46 @@ impl Store {
             self.sweep(&entries);
         }
         Ok(Some(entry))
+    }
+
+    /// Each half of `now` that differs from its last copy in `entries`, with what changed.
+    fn halves<'a>(
+        &self,
+        entries: &[Entry],
+        now: [Option<&'a [u8]>; 2],
+    ) -> Vec<(Half, &'a [u8], HalfSave)> {
+        let mut out = Vec::new();
+        for (half, bytes) in Half::BOTH.into_iter().zip(now) {
+            let Some(bytes) = bytes else { continue };
+            let sha = hex::encode(sha256(bytes));
+            let last = Self::sha_at(entries, u64::MAX, half);
+            if last.as_deref() == Some(sha.as_str()) {
+                continue;
+            }
+            let (changes, more) = match &last {
+                Some(was) => self.changed(half, was, bytes),
+                None => (Vec::new(), 0),
+            };
+            let first = last.is_none();
+            out.push((
+                half,
+                bytes,
+                HalfSave {
+                    sha,
+                    first,
+                    changes,
+                    more,
+                },
+            ));
+        }
+        out
+    }
+
+    /// Whether the copy at `path` is there at the right size; one of another size is damaged and is written again.
+    /// shortcut: a damaged copy of the right size is not caught here (reading it would cost a full read under the
+    /// lock); [`Store::copy`] still refuses it by its sha.
+    fn kept(path: &Path, len: usize) -> bool {
+        std::fs::metadata(path).is_ok_and(|m| m.len() == len as u64)
     }
 
     /// What changed from the copy `was` of `half` to `now`.
