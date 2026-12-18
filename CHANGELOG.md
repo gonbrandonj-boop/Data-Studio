@@ -4,6 +4,162 @@ What each release shows in the program: the `- ` lines before the first `### ` a
 updates"; each `### ` starts a section of the full changelog, the "What's new" tab. A long line may go on in indented
 lines, and may start with a `**short name**`.
 
+## 0.1.2
+
+- The 3D map view is part of the studio now: no separate view tool to set up, and it draws monsters, NPCs, portals,
+  water and effects
+- A map editor for old maps: a Maps page, and one tab per map for the server's .svmap and the client's .wld, with one Save
+- Edit maps with handles, terrain brushes, walls, fog, sky, light and sound, the client's own art, stamps and GLB or OBJ
+  models, and build dungeons from their pieces
+- Every map keeps its history: take back a save, bring back an older version, see its problems and pin notes
+- data.spk opens to read, and names nearly all of its files by itself
+- Episode 8's newer tables open: sigils, sigil effects, weapon skins and transform models. Sigils and weapon skins are
+  item kinds of their own, with their icons
+- Save the whole database, or only what changed in it, as a script or as a SQLite file
+- An old client's tables show in green and red what your server's database has the same and what not
+- Episode 8 monsters: stats, EXP, money and drops from the client's own file, edited in the monster's window, and the
+  server's monster script made from them
+- A number with a name is one box, and the item list shows each kind of item with its own columns
+- Old clients were checked against the official games: fixes for maps, lists and files the game could not read, and
+  names that only official files prove
+- monsterEx.SData keeps numbers up to 65,535 again, and encrypted clients with a small index save safely
+
+### The 3D map view
+
+- **Built in:** the studio draws an old client's maps itself, with Direct3D 11. The separate view tool, its setting and
+  its folder are gone.
+- **Game and Studio pictures:** Game, the map as players see it, comes first; Studio shows the ground with each slot's
+  texture, buildings, shapes, trees, grass, objects, dungeons and water. What is missing is listed.
+- **Monsters and NPCs** are drawn with their own models from the client's tables. One without a model is a small box.
+- **Portals, water and effects:** a portal's swirl is the client's own effect, water moves, and each effect of the map
+  plays. Time, season and snow each change the picture, and grass thins out with distance.
+- **Maps under data\:** a client that holds its maps as data\world\<n>.wld is drawn too.
+- **A map opened** the moment after the view stopped starts a new one, instead of saying that the view tool stopped.
+
+### The map editor
+
+- **Maps page:** every map of the client and its linked server, one row each with its name, its .wld and its .svmap.
+  Search by number or name, and open a map's editor.
+- **One tab, both halves:** a map's tab holds the server's .svmap and the client's .wld. The linked server's map opens
+  first; without server data the client's own does. One Save writes both, and Save all reaches a map tab not shown.
+- **Studio, Game and Client map views,** with a switch and a count for portals, placements, effects, sounds and NPCs,
+  and a card for the chosen place. A portal or NPC moved on one side offers to move its pair on the other.
+- **Tools:** select, move, turn and size with handles; Ctrl+click and box selection; copy, paste, duplicate and delete
+  on both halves. Ctrl moves on whole steps and turns by 15 degrees; End puts a place on the ground.
+- **New rows:** portals and NPCs, monster and respawn areas, guard points, ladders (with their server row), sound zones of
+  1 to 4 sounds, and named boxes.
+- **Terrain:** raise, lower, smooth, flatten and ramp brushes, slot painting, roads and rivers as layers, and scatter by
+  rule that keeps what you placed by hand. Places follow the ground.
+- **Walls:** the walk map and players' walls drawn and painted; whether a place can be reached, what can be seen, and
+  pockets that are cut off.
+- **Atmosphere and sound:** fog, sky, the hours and their light; zone music and sounds, heard in place as you fly.
+- **Place panel:** the client's art by kind, with search and pictures, dragged onto the ground; effects, music zones and
+  sounds can be added.
+- **Stamps:** keep a group of both halves as a stamp, and place linked copies that keep their own changes.
+- **Models:** import a GLB, or an OBJ with its .mtl and picture, checked against the old game's limits.
+- **Paste into another map:** what is copied on one map pastes into another at the pointer, each row checked first.
+- **Dungeon builder:** move, turn, copy and delete a dungeon's pieces on a grid, or bring them from another dungeon,
+  with undo. Every .DG it writes is read back first.
+- **Proof:** heat maps, a load overlay, what changed between versions, camera spots, and a map is marked unwalked after
+  an edit until it is walked.
+- **History:** every Save keeps a copy of each half that changed. Take back the last save, bring back halves of an older
+  copy, list the map's problems with a click to the row, and pin notes. Unsaved client edits are never overwritten.
+- **Proposals:** every map action is a named command. Another tool, such as Claude, can write a proposal; it is checked,
+  drawn on the map as pending, and applied only when you approve it, one undo step each.
+- **One Undo** takes back an edit of both halves, and an edit of both halves goes in whole or not at all.
+
+### Clients and tables
+
+- **data.spk** opens from Open archive, to read only. Its keys are built in, and it names all but 59 of its files by
+  itself; names from clients you opened before come first.
+- **Episode 8's newer tables:** DBSigilData, DBSigilEffectData and DBWeaponSkinData open and save back byte for byte,
+  with notes, keys and the game's own checks. The transform tables keep the last row of an id, as the game reads them.
+- **Sigils and weapon skins** are kinds of items with their own tabs, shown where a table holds them, and their icons. A
+  weapon skin draws its model; a sigil says why the game draws none.
+- **DBItemData** shows a weapon skin's skin, and a table whose checksum does not match its body opens when its own counts
+  end it, as the newer client checks none.
+- **A client opens on its Tables page,** and the Inspector shows the file of a table you point at. Notes, files left out
+  and unsaved file changes are told there too.
+- **A number with a name is one box,** "0 - None": type a number or part of its name, or open the list. Any number can be
+  typed, and words you typed are never dropped or guessed.
+- **The item list opens "By kind":** weapons, armor, lapis and the others show only their own columns, named for what
+  they mean there. "All" shows every column.
+- **The names of an item's extra values** say what they do: hammers, town teleport scrolls, random boxes, lapisia
+  success, a quest item's drop chance.
+- **A monster's drop grades** list their items from the client's own item table when no database is connected.
+- **The server's numbers** inside an old client's Monster.SData and Skill.SData are columns and fields: a monster's HP,
+  AI, attack skills and quest item; a skill's damage, damage over time, heal, defence and HP limit.
+- **Episode 8 tables open faster:** the list of a client's tables in about half the time, its quests in under half.
+
+### Your server's database
+
+- **Save the whole database,** or only what changed in it, for SQL Server, PostgreSQL and SQLite: one file, or one per
+  table; a script to run, or a SQLite file. "Only what changed" goes by a file saved before or by another connection.
+- **A script of changes** is one transaction, names its database and refuses the server's own. The save can be
+  cancelled, and names what it could not carry.
+- **SQLite files** opened to look at stay read only. One whose last write was cut off is repaired as it opens; one whose
+  journal names another file is refused, as SQLite could delete that file.
+- **Green and red:** with a database open, every value of an old client's items, item mall, monsters and skills that the
+  database has the same is green; one that differs is red and shows the database's value. "Use it" takes it over.
+- **A monster's window** always shows its stats, EXP, money, drops, attacks and resistances, from the database or a
+  monsterEx.SData. A monster is matched by its name and values, or not at all, and you are told why.
+- **Episode 8 monsters:** with nothing connected, the window shows and edits every value of the client's own
+  DBMonsterData.SData, saved with the client, with undo.
+- **The server's monster script** (monster.sql) is made from DBMonsterData.SData for Mobs and MobItems. It changes both
+  tables whole or not at all, and only in the database it names.
+
+### Names
+
+- **Names on old clients** are proven from official files: the clients of Episodes 4, 5, 6 and 8, the 2011 server and
+  the official texts. What none of them proves says "unconfirmed".
+- **Skills:** effects 63, 97 and 126 and target 1 had wrong names. Effects 87, 94, 95, 201 and 1062 and target 10 are
+  named, and the kind of damage, and of damage over time, is chosen by name.
+- **Items:** a special number is named by the kind of item, as 212, 214 and 220 mean another thing on a lapis than on a
+  pet or a mount. Trade 1 is "account bound" and trade 2 "character bound".
+- **Monsters:** AI has names where they are proven; AI 6 to 9 act as 0 on old clients.
+- **Old clients' hints:** cooldowns 7 to 9, drop rates (places 1 to 6 count in 100, 7 to 9 in 1,000,000), the Etain coin
+  merchants, Episode 8's quest kinds 7 to 9 and item groups, lapis that fit wings, and a pet's critical damage.
+
+### Old clients against the official games
+
+- **Maps, Episodes 4 to 6:** the spawn value "Word 1" was a count, and changing it broke the map. It is no value now,
+  and a map broken that way opens to be looked at, with a note.
+- **A map whose model is missing** is not loaded by the game: such a model gives a warning, and Check client names the
+  map. Check client also names zone texts over 256 bytes and, on Episode 8, a fifth sound in a zone.
+- **Portals** show the faction, levels and map the game reads, and "Radius" is the portal's turn.
+- **TacticsZone.zon:** a zone text over 256 bytes is refused.
+- **Lists of goods and quests** longer than the game's 100 places are refused at the save.
+- **Episode 8:** renaming a character texture renames its colour mask (name_M.dds) with it. With ANIMATIONS=1 in
+  CONFIG.INI the bodies' clips come from ANI6, as in the game.
+- **Episode 8 item mall and kill blessings** name what the game does not show, and a new product gets a free goods id.
+- **Episode 8 files** whose paths give the game the same number are named by Check client, a build and the import.
+- **A plain NpcQuest.SData** imported into a client gets its encryption, as the game reads it.
+
+### Fixes
+
+- monsterEx.SData: exp, money, SP, MP and attack 3 hold numbers up to 65,535 again. 0.1.1 lowered everything above
+  32,767. Only "Everything, exactly shStudio's file" writes them below 0, as shStudio does, and it warns.
+- An encrypted data.sah with a small index could open by its first piece only, and a save that changed its length broke
+  the file; a larger one was refused. Its end is now found and proven before anything is opened.
+- A monster script could keep part of its work when another part failed, or run in the wrong database when its USE
+  failed. It now takes everything back unless every part ran.
+- A saved view that hides columns showed a column again for good when the list was sorted by it.
+- While a list inside a record is being changed, its text waits with "Wait for the last change to finish".
+- A table larger than 32 MiB, or with bytes after its last row, says that the studio, not the game, does not open it.
+- A map that places one model thousands of times no longer freezes the page.
+
+### Good to know
+
+- data.spk opens to read only; changes to it are refused.
+- The map editor and the dungeon builder are new: keep a copy of your client and server files before you use them.
+- Moving things works in the server map's 3D view, not in the Client map view.
+- A moved dungeon piece leaves its old collision behind, and a piece brought from another dungeon has no lightmap.
+  Unsaved dungeon edits are lost when you close the map's tab.
+- Only the last named box can be taken out, and a ladder cannot be moved on its own.
+- An OBJ whose parts use different pictures is refused, and paste into another map does not check its textures.
+- The water height, the grass's fade distance and the look of snow are close to the game, not read from it.
+- The Episode 8 monster script was tried on SQL Server only, and writes drop rates as the file has them.
+
 ## 0.1.1
 
 - A new look: new logo, clearer screens in dark and light, and a start page with your recent projects and clients
