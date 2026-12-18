@@ -61,7 +61,10 @@ export function modelsOf(doc: Pick<WorldDoc, "placements" | "objects" | "field" 
   const add = (file: string, group: string, matrix: number[] | null) => {
     if (!matrix || !file) return;
     const key = file.toLowerCase(), groups = out.get(key) ?? new Map<string, number[]>();
-    groups.set(group, [...(groups.get(group) ?? []), ...matrix]);
+    const into = groups.get(group);
+    // Pushed, not copied: a map can place one file tens of thousands of times.
+    if (into) for (const v of matrix) into.push(v);
+    else groups.set(group, [...matrix]);
     out.set(key, groups);
   };
   doc.placements.forEach((list, k) => {
