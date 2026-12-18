@@ -110,3 +110,10 @@ test("a drop of several clients opens each once, one per folder", () => {
   assert.deepEqual(clientPaths([p("C:/a/item.txt")]), []);
 });
 
+test("a data.spk's header names it, says it is read only, and shows no version of its own", () => {
+  const tree = readFileSync(new URL("../../src/features/legacy/ClientTree.tsx", import.meta.url), "utf8");
+  assert.match(tree, /\{spk \? "data\.spk" : "data\.sah"\}/);
+  assert.match(tree, /\{!spk && <span[^>]*>Version/);
+  assert.match(tree, /<Badge title=\{SPK_HELD\}>Read only<\/Badge>/);
+  assert.match(tree, /\{spk \? SPK_HELD : HELD\}/);
+});

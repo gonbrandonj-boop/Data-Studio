@@ -294,7 +294,7 @@ pub(crate) fn read(work: &Path) -> CommandResult<ChangeList> {
 
 /// The words for a change to a `data.spk`, which is read only.
 pub(crate) const SPK_READ_ONLY: &str = "A data.spk is read only: nothing is changed or saved in it. Extract its \
-     files, or build a data.sah and data.saf from it, to change them.";
+     files to change them, or to build a data.sah and data.saf from them.";
 
 pub(crate) fn write(work: &Path, list: &ChangeList) -> CommandResult<()> {
     // Every change to a client's files is written here first, so a data.spk never gets one.

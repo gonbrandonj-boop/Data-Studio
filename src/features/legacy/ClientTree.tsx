@@ -43,6 +43,10 @@ const DISK_COLUMNS = "grid-cols-[minmax(0,1fr)_80px] @min-[530px]/files:grid-col
 export const HELD =
   "Close the Shaiya Data File Tools before you open a client here, and do not use them on it until you close it here. While it is open here, other programs can read data.sah and data.saf but not change, move or delete them: the 2011 Data File Tool cannot open the client at all; a v2.2 extraction ends in an error, because v2.2 cannot rewrite data.sah; and v2.2 keeps a refused change in its memory and writes it with its next task once this tab is closed. If an old tool says data.sah or data.saf is in use, close that tool without doing anything else in it, close this tab, then open the client in the tool again.";
 
+/** What opening a data.spk means: the studio reads it and never writes it. */
+export const SPK_HELD =
+  "A data.spk is read only here: nothing is changed or saved in it. While it is open here, other programs can read it but not change, move or delete it. Extract its files to change them, or to build a data.sah and data.saf from them.";
+
 /** A folder's own folders and files, in words. */
 const counts = (n: FolderNode) => `${formatCount(n.folders)} folder${n.folders === 1 ? "" : "s"}, ${formatCount(n.files)} file${n.files === 1 ? "" : "s"}`;
 
@@ -65,19 +69,25 @@ function tip(nodes: FolderNode[], totals: number[], item: Item, offsets = true):
 function Header({ archive }: { archive: ArchiveView }) {
   const c = archive.client!;
   if (c.folder) return <FolderHeader archive={archive} />;
+  const spk = /\.spk$/i.test(archive.path);
   return (
     <div className="studio-heading shrink-0 border-b border-line px-4 py-3">
       <div className="flex items-center gap-3">
         <Archive className="shrink-0 text-text-2" size={19} strokeWidth={1.65} />
-        <h2 title={archive.path} className="shrink-0 text-[19px] font-semibold tracking-tight">data.sah</h2>
-        <span className="shrink-0 font-mono text-2xs text-text-2">Version {c.version}{c.keyed ? ` · keyed ${c.keyed}` : ""}</span>
+        <h2 title={archive.path} className="shrink-0 text-[19px] font-semibold tracking-tight">{spk ? "data.spk" : "data.sah"}</h2>
+        {/* A data.spk has no version of its own: the one the studio gives it only routes its tables. */}
+        {!spk && <span className="shrink-0 font-mono text-2xs text-text-2">Version {c.version}{c.keyed ? ` · keyed ${c.keyed}` : ""}</span>}
         <span className="min-w-0 flex-1 truncate text-right font-mono text-2xs text-text-2" data-selectable title={archive.path}>{archive.path}</span>
-        <Badge title="Imports, replacements, renames, deletes and new folders wait in the change list under the tree, kept in the studio's own folder for this client. Only Save writes into the client: data.saf grows at its end, data.sah is written anew, and the one from before is kept beside it.">
-          Edits wait for Save
-        </Badge>
+        {spk ? (
+          <Badge title={SPK_HELD}>Read only</Badge>
+        ) : (
+          <Badge title="Imports, replacements, renames, deletes and new folders wait in the change list under the tree, kept in the studio's own folder for this client. Only Save writes into the client: data.saf grows at its end, data.sah is written anew, and the one from before is kept beside it.">
+            Edits wait for Save
+          </Badge>
+        )}
       </div>
       {/* The hold on data.sah and data.saf, in the words the user needs before using an old tool beside it. */}
-      <p className="mt-1.5 flex gap-2 text-2xs text-text-2"><Info size={13} className="mt-px shrink-0" aria-hidden />{HELD}</p>
+      <p className="mt-1.5 flex gap-2 text-2xs text-text-2"><Info size={13} className="mt-px shrink-0" aria-hidden />{spk ? SPK_HELD : HELD}</p>
     </div>
   );
 }
