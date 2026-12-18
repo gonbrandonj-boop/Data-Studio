@@ -1,6 +1,6 @@
 //! SEED, RFC 4269 (no maintained RustCrypto crate exists). Hand-written from sections 2.1–2.4 with the two original
-//! S-boxes of appendix A.1 (the G function is computed from them with the masks of section 2.2 rather than from the
-//! four extended SS tables). Proven by the appendix B vectors and by random vectors from Python `cryptography`.
+//! S-boxes of appendix A.1 (the four extended SS tables of the G function are made from them with the masks of section
+//! 2.2, at compile time). Proven by the appendix B vectors and by random vectors from Python `cryptography`.
 
 use zeroize::Zeroizing;
 
@@ -53,23 +53,36 @@ const KC: [u32; 16] = [
     0x3779B99E, 0x6EF3733C, 0xDDE6E678, 0xBBCDCCF1, 0x779B99E3, 0xEF3733C6, 0xDE6E678D, 0xBCDCCF1B,
 ];
 
+/// Section 2.2's masks: Zk = xor over j of Sj(Xj) & M[(j + k) % 4], with S0 for even j and S1 for odd.
+const M: [u8; 4] = [0xFC, 0xF3, 0xCF, 0x3F];
+
+/// What input byte Xj adds to G's output, for each j: the section 2.2 sum split by byte (the extended SS tables).
+const SS: [[u32; 256]; 4] = {
+    let mut t = [[0u32; 256]; 4];
+    let mut j = 0;
+    while j < 4 {
+        let mut v = 0;
+        while v < 256 {
+            let s = if j % 2 == 0 { S0[v] } else { S1[v] };
+            let mut k = 0;
+            while k < 4 {
+                t[j][v] |= ((s & M[(j + k) % 4]) as u32) << (8 * k);
+                k += 1;
+            }
+            v += 1;
+        }
+        j += 1;
+    }
+    t
+};
+
 /// Section 2.2: X = X3 || X2 || X1 || X0, Z = Z3 || Z2 || Z1 || Z0.
 fn g(x: u32) -> u32 {
     let [x3, x2, x1, x0] = x.to_be_bytes();
-    let s = [
-        S0[usize::from(x0)],
-        S1[usize::from(x1)],
-        S0[usize::from(x2)],
-        S1[usize::from(x3)],
-    ];
-    let m = [0xFCu8, 0xF3, 0xCF, 0x3F];
-    // Zk = xor over j of s[j] & m[(j + k) % 4].
-    let z = |k: usize| {
-        s.iter()
-            .enumerate()
-            .fold(0u8, |acc, (j, &sj)| acc ^ (sj & m[(j + k) % 4]))
-    };
-    u32::from_be_bytes([z(3), z(2), z(1), z(0)])
+    SS[0][usize::from(x0)]
+        ^ SS[1][usize::from(x1)]
+        ^ SS[2][usize::from(x2)]
+        ^ SS[3][usize::from(x3)]
 }
 
 /// Section 2.1: the round function on R = (r0, r1) with subkey (k0, k1).

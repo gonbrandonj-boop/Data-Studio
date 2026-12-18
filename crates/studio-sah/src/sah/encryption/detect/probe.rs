@@ -46,6 +46,8 @@ pub struct Accept {
     mask: u8,
     /// Bit `w` set: plain bytes starting with the little-endian `u16` `w` may pass.
     first2: Box<[u64; 1024]>,
+    /// Bit `b` set: some plain bytes starting with byte `b` may pass.
+    first1: [u64; 4],
 }
 
 const SAH24: u128 = 0x48_41_53;
@@ -70,15 +72,19 @@ impl Accept {
             }
         });
         let mut first2 = Box::new([0u64; 1024]);
+        let mut first1 = [0u64; 4];
         for w in 0..=u16::MAX {
             if Self::may2(mask, w) {
                 first2[usize::from(w >> 6)] |= 1 << (w & 63);
+                let b0 = w as u8;
+                first1[usize::from(b0 >> 6)] |= 1 << (b0 & 63);
             }
         }
         Self {
             allowed: allowed.to_vec(),
             mask,
             first2,
+            first1,
         }
     }
 
@@ -98,6 +104,11 @@ impl Accept {
                     2 => (w >> 3) & 31 <= 29 && (w >> 8) & 31 <= 29,
                     _ => false,
                 })
+    }
+
+    /// Whether plain bytes starting with byte `b` may pass.
+    pub fn first1_ok(&self, b: u8) -> bool {
+        self.first1[usize::from(b >> 6)] >> (b & 63) & 1 == 1
     }
 
     /// Whether plain bytes starting with the little-endian `w` may pass.
@@ -146,6 +157,24 @@ const fn rev8(b: u8) -> u8 {
 const FIXED_SAH: u32 =
     rev8(0x30 + b'S') as u32 | (rev8(0x30 + b'A') as u32) << 8 | (rev8(0x30 + b'H') as u32) << 16;
 
+/// Three 3-bit code lengths (the first the lowest bits): their Kraft sum in 128ths, and (from bit 16) how many are not 0.
+const KRAFT3: [u32; 512] = {
+    let mut t = [0u32; 512];
+    let mut x = 0;
+    while x < 512 {
+        let mut i = 0;
+        while i < 3 {
+            let l = (x >> (3 * i)) & 7;
+            if l > 0 {
+                t[x] += (1 << (7 - l)) | 1 << 16;
+            }
+            i += 1;
+        }
+        x += 1;
+    }
+    t
+};
+
 /// [`deflate_start`] on at least 14 bytes held as a little-endian `u128` (the stream's first bit its lowest).
 #[inline]
 fn deflate_bits(v: u128) -> bool {
@@ -160,75 +189,85 @@ fn deflate_bits(v: u128) -> bool {
             if hlit > 29 || hdist > 29 {
                 return false;
             }
-            let (mut kraft, mut any) = (0u32, 0);
-            for i in 0..hclen as usize + 4 {
-                let l = (v >> (17 + 3 * i)) as u32 & 7;
-                if l > 0 {
-                    kraft += 1 << (7 - l);
-                    any += 1;
-                }
-            }
+            // The code lengths it has, those past them cleared (a length of 0 adds nothing), three at a time.
+            let field = (v >> 17) as u64 & ((1 << (3 * (hclen + 4))) - 1);
+            let sum: u32 = (0..7)
+                .map(|i| KRAFT3[(field >> (9 * i)) as usize & 511])
+                .sum();
+            let (kraft, any) = (sum & 0xFFFF, sum >> 16);
             kraft == 128 || (any == 1 && kraft == 64)
         }
         _ => false,
     }
 }
 
-/// Whether plain byte `b` may start one of the `allowed` transforms' plain bytes.
-pub fn first_byte_ok(b: u8, allowed: &[Transform]) -> bool {
-    allowed.iter().any(|t| match t {
-        Transform::None => b == b'S',
-        Transform::Zstd => b == ZSTD[0],
-        Transform::Lz4Frame => b == LZ4[0],
-        Transform::Gzip => b == 0x1F,
-        Transform::Zlib => b & 0x0F == 8,
-        Transform::Deflate => b & 6 != 6,
-    })
-}
-
-/// How many plain bytes [`head_ok`] reads.
+/// How many plain bytes [`head_ok`] needs at least.
 pub const HEAD: usize = 5;
 
-/// Whether the first [`HEAD`] plain bytes `p` may start one of the `allowed` transforms' plain bytes: a byte-at-a-time
-/// mode makes these first and stops when none may.
+/// Whether the first plain bytes `p` (at least [`HEAD`], at most 16 read) may start one of the `allowed` transforms'
+/// plain bytes: a byte-at-a-time mode makes these first and stops when none may.
 pub fn head_ok(p: &[u8], allowed: &[Transform]) -> bool {
-    let Some(p) = p.get(..HEAD) else {
+    if p.len() < HEAD {
         return true;
-    };
+    }
+    let p = &p[..p.len().min(QUICK)];
+    let mut w = [0u8; QUICK];
+    w[..p.len()].copy_from_slice(p);
+    let (v, bits) = (u128::from_le_bytes(w), 8 * p.len() as u32);
     allowed.iter().any(|t| match t {
-        Transform::None => &p[..3] == b"SAH" && p[3] <= 2 && p[4] == 0,
+        Transform::None => {
+            &p[..3] == b"SAH" && p[3] <= 2 && p.iter().skip(4).take(3).all(|&b| b == 0)
+        }
         Transform::Zstd => p[..4] == ZSTD,
         Transform::Lz4Frame => p[..4] == LZ4,
         Transform::Gzip => p[..3] == [0x1F, 0x8B, 0x08] && p[3] & 0xE0 == 0,
-        Transform::Zlib => zlib_header(p) && deflate_head(&p[2..]),
-        Transform::Deflate => deflate_head(p),
+        Transform::Zlib => zlib_header(p) && deflate_known(v >> 16, bits - 16),
+        Transform::Deflate => deflate_known(v, bits),
     })
 }
 
-/// [`deflate_start`] on what `p` holds of a stream's start: false only when those bytes already rule it out.
-fn deflate_head(p: &[u8]) -> bool {
-    let mut b = Bits { p, at: 0 };
-    let Some(head) = b.take(3) else {
+/// [`deflate_bits`] on a stream's first `bits` bits, the rest unknown: false only when those bits already rule it out
+/// (a dynamic block's code-length code over full counts as soon as it is).
+fn deflate_known(v: u128, bits: u32) -> bool {
+    if bits < 3 {
         return true;
-    };
-    match head >> 1 {
-        0 => match p.get(1..5) {
-            Some(x) => {
-                let (l, n) = (
-                    u16::from_le_bytes([x[0], x[1]]),
-                    u16::from_le_bytes([x[2], x[3]]),
-                );
-                l == !n && l >= 7
+    }
+    match (v >> 1) & 3 {
+        0 => {
+            let (l, n) = ((v >> 8) as u16, (v >> 24) as u16);
+            if bits >= 40 && !(l == !n && l >= 7) {
+                return false;
             }
-            None => true,
-        },
-        1 => b"SAH"
-            .iter()
-            .all(|&c| b.code(8).is_none_or(|v| v == 0x30 + u32::from(c))),
-        2 => match (b.take(5), b.take(5)) {
-            (Some(hlit), Some(hdist)) => hlit <= 29 && hdist <= 29,
-            _ => true,
-        },
+            // `SAH` from byte 5, as far as known.
+            let known = (bits.saturating_sub(40) / 8).min(3);
+            let mask = (1u128 << (8 * known)) - 1;
+            (v >> 40) & mask == SAH24 & mask
+        }
+        1 => {
+            let known = (bits - 3).min(24);
+            let mask = (1u32 << known) - 1;
+            ((v >> 3) as u32 ^ FIXED_SAH) & mask == 0
+        }
+        2 => {
+            let (hlit, hdist, hclen) = ((v >> 3) & 31, (v >> 8) & 31, (v >> 13) & 15);
+            if (bits >= 8 && hlit > 29) || (bits >= 13 && hdist > 29) {
+                return false;
+            }
+            if bits < 17 {
+                return true;
+            }
+            let all = hclen as u32 + 4;
+            let known = ((bits - 17) / 3).min(all);
+            let field = (v >> 17) as u64 & ((1 << (3 * known)) - 1);
+            let sum: u32 = (0..7)
+                .map(|i| KRAFT3[(field >> (9 * i)) as usize & 511])
+                .sum();
+            let (kraft, any) = (sum & 0xFFFF, sum >> 16);
+            match known == all {
+                true => kraft == 128 || (any == 1 && kraft == 64),
+                false => kraft <= 128,
+            }
+        }
         _ => false,
     }
 }
@@ -247,11 +286,13 @@ fn zlib_header(p: &[u8]) -> bool {
 }
 
 /// Bits of a deflate stream, least significant first.
+#[cfg(test)]
 struct Bits<'a> {
     p: &'a [u8],
     at: usize,
 }
 
+#[cfg(test)]
 impl Bits<'_> {
     fn take(&mut self, n: usize) -> Option<u32> {
         let mut v = 0u32;
@@ -322,29 +363,53 @@ fn deflate_start(p: &[u8]) -> bool {
 /// Whether the compressed stream `p` begins (its first [`CONFIRM`] bytes or fewer) inflates to bytes that start an
 /// index. Streams too short to tell pass.
 pub fn confirm(p: &[u8], start: Start) -> bool {
-    let p = &p[..p.len().min(CONFIRM)];
+    inflate_head(&p[..p.len().min(CONFIRM)], start).is_some_and(|(_, ok)| ok)
+}
+
+/// How many plain bytes [`confirm_early`] reads: they settle nearly every stream that does not start an index.
+pub const STAGE: usize = 64;
+
+/// [`confirm`]'s answer from the stream's first bytes `p` alone, when they settle it: the stream fails in them, or
+/// they inflate to enough bytes to tell. `None`: more bytes may tell.
+pub fn confirm_early(p: &[u8], start: Start) -> Option<bool> {
+    match inflate_head(p, start) {
+        Some((true, ok)) => Some(ok),
+        _ => None,
+    }
+}
+
+thread_local! {
+    /// One decompressor per thread, reset for each stream: made afresh, it was most of a confirmation's time.
+    static INFLATER: std::cell::RefCell<Box<DecompressorOxide>> = std::cell::RefCell::default();
+}
+
+/// Inflates the start of the stream `p` (more may follow): whether what it read settles [`confirm`] (it failed, or
+/// made 7 or more bytes), and [`confirm`]'s answer on these bytes. `None` when a gzip header does not end in `p`.
+fn inflate_head(p: &[u8], start: Start) -> Option<(bool, bool)> {
     let (body, flags) = match start {
         Start::Zlib => (p, inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER),
         Start::Deflate => (p, 0),
-        Start::Gzip => match gzip_body(p) {
-            Some(b) => (b, 0),
-            None => return false,
-        },
-        _ => return true,
+        Start::Gzip => (gzip_body(p)?, 0),
+        _ => return Some((true, true)),
     };
-    let mut r = Box::<DecompressorOxide>::default();
-    let mut out = [0u8; 16];
     let flags = flags
         | inflate_flags::TINFL_FLAG_HAS_MORE_INPUT
         | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF
         | inflate_flags::TINFL_FLAG_IGNORE_ADLER32;
-    let (_, _, n) = decompress(&mut r, body, &mut out, 0, flags);
-    match n {
+    let mut out = [0u8; 16];
+    let (status, n) = INFLATER.with(|r| {
+        let mut r = r.borrow_mut();
+        r.init();
+        let (status, _, n) = decompress(&mut r, body, &mut out, 0, flags);
+        (status, n)
+    });
+    let ok = match n {
         0 => false,
         n if n >= 7 => sah(&out),
         // Too few bytes came out to tell: what came out must agree.
         n => b"SAH\0\0\0\0"[..n.min(3)] == out[..n.min(3)],
-    }
+    };
+    Some(((status as i32) < 0 || n >= 7, ok))
 }
 
 /// A gzip member's deflate data: past its header and the optional fields its flags name.
@@ -408,6 +473,11 @@ mod tests {
             assert_eq!(quick(&bytes, &ALL), Some(want));
             assert!(head_ok(&bytes, &ALL), "{want:?}");
             assert!(confirm(&bytes, want), "{want:?}");
+            assert_ne!(
+                confirm_early(&bytes[..bytes.len().min(STAGE)], want),
+                Some(false),
+                "{want:?}"
+            );
         }
         let mut fixed = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
         fixed.write_all(b"SAH\0\0\0\0\0\0\0\0").unwrap();
@@ -479,6 +549,11 @@ mod tests {
             for (set, accept) in &sets {
                 let want = reference(&p, set);
                 passed += usize::from(want.is_some());
+                if want.is_some() {
+                    for n in HEAD..=QUICK {
+                        assert!(head_ok(&p[..n], set), "{n} {p:02x?} {set:?}");
+                    }
+                }
                 let got = accept.test(u128::from_le_bytes(p));
                 assert_eq!(got, want, "{p:02x?} {set:?}");
             }
@@ -512,6 +587,10 @@ mod tests {
                 passed += 1;
                 if s.needs_confirm() && confirm(&block, s) {
                     confirmed += 1;
+                }
+                // An early answer is the whole one.
+                if let Some(early) = confirm_early(&block[..STAGE], s) {
+                    assert_eq!(early, confirm(&block, s));
                 }
             }
         }

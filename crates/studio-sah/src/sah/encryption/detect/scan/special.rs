@@ -24,7 +24,7 @@ impl Scan<'_, '_, '_, '_> {
                 else {
                     continue;
                 };
-                let more = || modes::prefix(mode, b.as_ref(), v, None, data, probe::CONFIRM);
+                let more = |n: usize| modes::prefix(mode, b.as_ref(), v, None, data, n);
                 if let Some(s) = self.test(&plain, &allowed, more) {
                     self.push(
                         Found {
@@ -65,7 +65,7 @@ impl Scan<'_, '_, '_, '_> {
                 tag_at: Some(at),
             };
             let more =
-                |d: usize| modes::prefix(mode, b.as_ref(), v, None, f.get(d..)?, probe::CONFIRM);
+                |d: usize, n: usize| modes::prefix(mode, b.as_ref(), v, None, f.get(d..)?, n);
             self.sweep(&ks, true, what, &more);
         }
     }
@@ -75,10 +75,13 @@ impl Scan<'_, '_, '_, '_> {
     pub(super) fn gcm_siv(&mut self, spec: &BlockSpec, kg: &dyn Block, nl: usize) {
         let f = self.plan.file;
         let n = f.len();
+        // A tag near the end: only a nonce and the trailer may follow it.
+        let far = self.plan.space.trailer_max + self.tag_max(ModeId::GcmSiv) + nl;
         let tags: Vec<usize> = self
             .plan
             .ends
             .iter()
+            .filter(|&&x| x <= far)
             .filter_map(|&x| n.checked_sub(x))
             .collect();
         // (nonce source, nonce, the tags to try: `None` for the ends and each start's chunk tags).
@@ -87,7 +90,7 @@ impl Scan<'_, '_, '_, '_> {
             .into_iter()
             .map(|(s, v)| (s, v, None))
             .collect();
-        for (s, v) in self.end_ivs(nl) {
+        for (s, v) in self.end_ivs(nl, self.tag_max(ModeId::GcmSiv)) {
             if let IvSrc::At { at } = s {
                 nonces.push((s, v, Some(vec![at + nl])));
             }
@@ -120,14 +123,14 @@ impl Scan<'_, '_, '_, '_> {
                     step: None,
                     tag_at: Some(at),
                 };
-                let more = |d: usize| {
+                let more = |d: usize, n: usize| {
                     modes::prefix(
                         ModeId::GcmSiv,
                         e.as_ref(),
                         &nonce,
                         Some(tag),
                         f.get(d..)?,
-                        probe::CONFIRM,
+                        n,
                     )
                 };
                 self.sweep(&ks, true, what, &more);
@@ -136,40 +139,30 @@ impl Scan<'_, '_, '_, '_> {
             if !self.plan.deep || only.is_some() {
                 continue;
             }
-            for &d in &self.plan.starts.clone() {
-                for &size in &self.plan.space.chunks.sizes.clone() {
+            let plan = self.plan;
+            for (k, &d) in plan.starts.iter().enumerate() {
+                let Some(Some(c)) = plan.cblk.get(k).copied() else {
+                    continue;
+                };
+                for &size in &plan.space.chunks.sizes {
                     for at in [d + size, d + size - 16.min(size)] {
-                        let (Some(tag), Some(c)) = (f.get(at..at + 16), f.get(d..d + probe::QUICK))
+                        let Some(ks) = f
+                            .get(at..at + 16)
+                            .and_then(|t| modes::gcm_siv_ks(e.as_ref(), t))
                         else {
                             continue;
                         };
-                        let Some(ks) = modes::prefix(
-                            ModeId::GcmSiv,
-                            e.as_ref(),
-                            &nonce,
-                            Some(tag),
-                            &[0; probe::QUICK],
-                            probe::QUICK,
-                        ) else {
-                            continue;
-                        };
-                        let mut plain = [0u8; probe::QUICK];
-                        plain
-                            .iter_mut()
-                            .zip(c.iter().zip(&ks))
-                            .for_each(|(p, (a, b))| *p = a ^ b);
-                        let more = || {
+                        let more = |n: usize| {
                             modes::prefix(
                                 ModeId::GcmSiv,
                                 e.as_ref(),
                                 &nonce,
-                                Some(tag),
+                                f.get(at..at + 16),
                                 f.get(d..)?,
-                                probe::CONFIRM,
+                                n,
                             )
                         };
-                        let allowed = self.plan.allowed.clone();
-                        if let Some(s) = self.test(&plain, &allowed, more) {
+                        if let Some(s) = self.test128(c ^ ks, &plan.acc, more) {
                             self.push(
                                 Found {
                                     mode: ModeId::GcmSiv,
@@ -190,7 +183,11 @@ impl Scan<'_, '_, '_, '_> {
         if !self.plan.deep || !self.plan.src(NonceSource::AfterHeader) {
             return;
         }
-        for &d in &self.plan.starts.clone() {
+        let plan = self.plan;
+        for (k, &d) in plan.starts.iter().enumerate() {
+            let Some(Some(c)) = plan.cblk.get(k).copied() else {
+                continue;
+            };
             let Some(nonce) = d.checked_sub(nl).and_then(|a| f.get(a..d)) else {
                 continue;
             };
@@ -200,41 +197,30 @@ impl Scan<'_, '_, '_, '_> {
             let Ok(e) = new_search_block(spec, &enc) else {
                 continue;
             };
-            let mut ats: Vec<usize> = tags.clone();
-            for &size in &self.plan.space.chunks.sizes {
-                ats.extend([d + size, d + size - 16.min(size)]);
-            }
-            for at in ats {
-                let (Some(tag), Some(c)) = (f.get(at..at + 16), f.get(d..d + probe::QUICK)) else {
+            let chunk_tags = plan
+                .space
+                .chunks
+                .sizes
+                .iter()
+                .flat_map(|&size| [d + size, d + size - 16.min(size)]);
+            for at in tags.iter().copied().chain(chunk_tags) {
+                let Some(ks) = f
+                    .get(at..at + 16)
+                    .and_then(|t| modes::gcm_siv_ks(e.as_ref(), t))
+                else {
                     continue;
                 };
-                let Some(ks) = modes::prefix(
-                    ModeId::GcmSiv,
-                    e.as_ref(),
-                    nonce,
-                    Some(tag),
-                    &[0; probe::QUICK],
-                    probe::QUICK,
-                ) else {
-                    continue;
-                };
-                let mut plain = [0u8; probe::QUICK];
-                plain
-                    .iter_mut()
-                    .zip(c.iter().zip(&ks))
-                    .for_each(|(p, (a, b))| *p = a ^ b);
-                let more = || {
+                let more = |n: usize| {
                     modes::prefix(
                         ModeId::GcmSiv,
                         e.as_ref(),
                         nonce,
-                        Some(tag),
+                        f.get(at..at + 16),
                         f.get(d..)?,
-                        probe::CONFIRM,
+                        n,
                     )
                 };
-                let allowed = self.plan.allowed.clone();
-                if let Some(s) = self.test(&plain, &allowed, more) {
+                if let Some(s) = self.test128(c ^ ks, &plan.acc, more) {
                     self.push(
                         Found {
                             mode: ModeId::GcmSiv,
@@ -271,7 +257,11 @@ impl Scan<'_, '_, '_, '_> {
                     .into_iter()
                     .map(|(s, v)| (s, v, false))
                     .collect();
-                fixed.extend(self.end_ivs(nl).into_iter().map(|(s, v)| (s, v, true)));
+                fixed.extend(
+                    self.end_ivs(nl, self.tag_max(mode))
+                        .into_iter()
+                        .map(|(s, v)| (s, v, true)),
+                );
                 for (src, base, at_end) in fixed {
                     for &step in &self.steps_for(mode, at_end).to_vec() {
                         let nonce = match step {
@@ -299,15 +289,8 @@ impl Scan<'_, '_, '_, '_> {
                             step,
                             tag_at: None,
                         };
-                        let more = |d: usize| {
-                            modes::stream_prefix(
-                                id,
-                                aead,
-                                &key,
-                                &nonce,
-                                f.get(d..)?,
-                                probe::CONFIRM,
-                            )
+                        let more = |d: usize, n: usize| {
+                            modes::stream_prefix(id, aead, &key, &nonce, f.get(d..)?, n)
                         };
                         self.sweep(&ks, at_end, what, &more);
                     }
@@ -325,7 +308,7 @@ impl Scan<'_, '_, '_, '_> {
                         continue;
                     };
                     let more =
-                        || modes::stream_prefix(id, aead, &key, nonce, f.get(d..)?, probe::CONFIRM);
+                        |n: usize| modes::stream_prefix(id, aead, &key, nonce, f.get(d..)?, n);
                     let allowed = self.plan.allowed.clone();
                     if let Some(s) = self.test(&plain, &allowed, more) {
                         self.push(

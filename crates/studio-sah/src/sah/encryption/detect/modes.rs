@@ -467,6 +467,18 @@ pub fn first_block(
     Some(xor16(&ks, c))
 }
 
+/// IGE's first plain block of `c` under a 64-bit block cipher and `iv` (16 bytes: x0 then y0).
+pub fn ige_first8(b: &dyn Block, iv: &[u8], c: &[u8]) -> Option<[u8; 8]> {
+    let (x, y, c) = (iv.get(..8)?, iv.get(8..16)?, c.get(..8)?);
+    let mut p = [0u8; 8];
+    p.iter_mut()
+        .zip(c.iter().zip(y))
+        .for_each(|(o, (a, b))| *o = a ^ b);
+    b.decrypt_block(&mut p);
+    p.iter_mut().zip(x).for_each(|(o, a)| *o ^= a);
+    Some(p)
+}
+
 /// OCB3's offset for the first block under `nonce` (1 to 15 bytes, a 16-byte tag): the same for every start.
 pub fn ocb_offset1(b: &dyn Block, f: &Fast, nonce: &[u8]) -> Option<[u8; 16]> {
     (1..=15)
@@ -506,12 +518,14 @@ pub fn cfb8_first(
 }
 
 /// CFB-8's first 16 plain bytes of `c` under `iv` (one block of any size up to 16), a block operation per byte; it
-/// stops (`None`) as soon as the bytes made rule out every start `acc` takes: after one, two and five bytes.
+/// stops (`None`) as soon as the bytes made rule out every start `acc` takes: after one, two and five bytes. `e0` is
+/// `iv` encrypted's first byte, when made already (the same for every start with this IV).
 pub fn cfb8_head(
     b: &dyn Block,
     iv: &[u8],
     c: &[u8],
     acc: &super::probe::Accept,
+    e0: Option<u8>,
 ) -> Option<[u8; 16]> {
     let bs = b.block_size();
     if iv.len() != bs || bs > 16 || c.len() < 16 {
@@ -521,13 +535,20 @@ pub fn cfb8_head(
     reg[..bs].copy_from_slice(iv);
     let mut p = [0u8; 16];
     for i in 0..16 {
-        let mut x = reg;
-        b.encrypt_block(&mut x[..bs]);
-        p[i] = x[0] ^ c[i];
+        let k = match (i, e0) {
+            (0, Some(k)) => k,
+            _ => {
+                let mut x = reg;
+                b.encrypt_block(&mut x[..bs]);
+                x[0]
+            }
+        };
+        p[i] = k ^ c[i];
         let ok = match i {
-            0 => super::probe::first_byte_ok(p[0], &acc.allowed),
+            0 => acc.first1_ok(p[0]),
             1 => acc.first2_ok(u16::from_le_bytes([p[0], p[1]])),
-            4 => super::probe::head_ok(&p[..5], &acc.allowed),
+            // Five bytes tell most heads; eight and eleven most dynamic deflate blocks' code-length codes.
+            4 | 7 | 10 => super::probe::head_ok(&p[..=i], &acc.allowed),
             _ => true,
         };
         if !ok {
@@ -565,6 +586,15 @@ fn ocb_offset0(b: &dyn Block, nonce: &[u8]) -> [u8; 16] {
     off
 }
 
+/// GCM-SIV's first keystream block under the message-encryption cipher `e` with `tag` (its first 16 bytes), as a
+/// little-endian `u128`: the counter is the tag with its top bit set.
+pub fn gcm_siv_ks(e: &dyn Block, tag: &[u8]) -> Option<u128> {
+    let mut c: [u8; 16] = tag.get(..16)?.try_into().ok()?;
+    c[15] |= 0x80;
+    e.encrypt_block(&mut c);
+    Some(u128::from_le_bytes(c))
+}
+
 /// GCM-SIV's (RFC 8452) message-encryption key for `nonce` (12 bytes) under the key-generating cipher `kg`, of
 /// `len` (16 or 32) bytes.
 pub fn gcm_siv_key(
@@ -594,6 +624,37 @@ mod tests {
 
     fn plain() -> Vec<u8> {
         (0..96u8).map(|i| i.wrapping_mul(29) ^ 0x5A).collect()
+    }
+
+    #[test]
+    fn a_short_block_ige_first_block_matches_its_prefix() {
+        let b = new_block(&BlockSpec::new(CipherId::TripleDes), &[6; 24]).unwrap();
+        let iv: Vec<u8> = (0..16u8).map(|i| i.wrapping_mul(41) ^ 0x6b).collect();
+        let data: Vec<u8> = (0..32u8).map(|i| i.wrapping_mul(13) ^ 0x22).collect();
+        let want = prefix(ModeId::Ige, b.as_ref(), &iv, None, &data, 16).unwrap();
+        assert_eq!(
+            ige_first8(b.as_ref(), &iv, &data).unwrap().to_vec(),
+            want[..8]
+        );
+    }
+
+    #[test]
+    fn gcm_siv_keystream_matches_its_prefix() {
+        let b = new_block(&BlockSpec::new(CipherId::Aes), &[5; 16]).unwrap();
+        let tag: Vec<u8> = (0..16u8).map(|i| i.wrapping_mul(53) ^ 0x3c).collect();
+        let ks = prefix(
+            ModeId::GcmSiv,
+            b.as_ref(),
+            &[7; 12],
+            Some(&tag),
+            &[0; 16],
+            16,
+        )
+        .unwrap();
+        assert_eq!(
+            gcm_siv_ks(b.as_ref(), &tag).unwrap().to_le_bytes().to_vec(),
+            ks
+        );
     }
 
     #[test]
