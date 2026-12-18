@@ -11,6 +11,7 @@ use std::ffi::OsString;
 
 mod actors;
 mod effects;
+mod pick;
 mod protocol;
 mod scene;
 mod view;

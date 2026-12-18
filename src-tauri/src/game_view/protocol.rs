@@ -347,6 +347,10 @@ pub struct Hit {
     pub model: String,
     pub center: [f32; 3],
     pub radius: f32,
+    /// Its model's box as placed (bit 0 of the index: high x, bit 1: high y, bit 2: high z), for the outline; an older
+    /// tool sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corners: Option<[[f32; 3]; 8]>,
 }
 
 /// A `pick`'s answer: the hit, and the tool's words when no monster or NPC can be picked there (looking

@@ -12,9 +12,10 @@ use serde_json::{Value, json};
 
 use crate::actors::{self, Tables, Template, Who};
 use crate::effects::{Effects, TICK};
+use crate::pick::{self, corners, placed};
 use crate::protocol::{self, Actor, ActorKind, Look, Op, Request};
 use crate::scene::{Client, Model, Pickable, Scene, Terrain, Texture};
-use crate::view::{self, V3, hit_sphere, ray};
+use crate::view::{self, V3, ray};
 use crate::win::{Frame, Renderer};
 
 /// The `list` a monster or NPC is picked from.
@@ -265,7 +266,8 @@ impl Session {
         ])
     }
 
-    /// The nearest placement whose bounding sphere the pixel's ray meets.
+    /// The nearest placement the pixel's ray meets: its sphere as a cull, then its own triangles. The answer carries its
+    /// box as placed (`corners`, pick.rs), for the page's outline.
     fn pick(&self, x: u32, y: u32) -> Value {
         let Some((width, height)) = self.size.filter(|&(w, h)| x < w && y < h) else {
             return Value::Null;
@@ -273,21 +275,20 @@ impl Session {
         let (origin, direction) = ray(self.eye, self.target, width, height, x, y);
         let placed = self.picks.iter().map(|p| (None, p));
         let actors = self.actor_picks.iter().map(|(key, p)| (Some(*key), p));
-        let nearest = (placed.chain(actors))
-            .filter_map(|(key, p)| {
-                hit_sphere(origin, direction, p.center, p.radius).map(|t| (t, key, p))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let nearest = pick::nearest(origin, direction, placed.chain(actors), |(_, p)| {
+            (p.center, p.radius, &p.instance, &p.shape)
+        });
         match nearest {
-            Some((_, None, p)) => json!({
+            Some((_, (None, p))) => json!({
                 "list": p.list,
                 "kind": p.kind,
                 "row": p.row,
                 "model": p.model,
                 "center": p.center,
                 "radius": p.radius,
+                "corners": corners(&p.instance, &p.shape),
             }),
-            Some((_, Some(key), p)) => json!({
+            Some((_, (Some(key), p))) => json!({
                 "list": p.list,
                 "kind": p.kind,
                 "row": p.row,
@@ -296,6 +297,7 @@ impl Session {
                 "model": p.model,
                 "center": p.center,
                 "radius": p.radius,
+                "corners": corners(&p.instance, &p.shape),
             }),
             None => Value::Null,
         }
@@ -437,12 +439,7 @@ impl Session {
             });
             let model = &mut models[at];
             model.instances.push(instance);
-            let c = model.center;
-            let center = [
-                instance[9] + instance[0] * c[0] + instance[3] * c[1] + instance[6] * c[2],
-                instance[10] + instance[1] * c[0] + instance[4] * c[1] + instance[7] * c[2],
-                instance[11] + instance[2] * c[0] + instance[5] * c[1] + instance[8] * c[2],
-            ];
+            let center = placed(&instance, model.center);
             let template = &self.templates[&who];
             picks.push((
                 key,
@@ -461,6 +458,8 @@ impl Session {
                     },
                     center,
                     radius: model.radius,
+                    instance,
+                    shape: model.shape.clone(),
                 },
             ));
         }

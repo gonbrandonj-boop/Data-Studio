@@ -432,7 +432,8 @@ export interface GameViewRect { x: number; y: number; width: number; height: num
 export interface GameViewLook { lighting: "original" | "modern" | "ultra"; minute: number | null; season: "none" | "before" | "active" | "after"; snow: boolean; as_players: boolean }
 /** A client placement the tool names under the mouse; or a monster or NPC: `list` 255, `row` 0, its `key` and
  *  the number of the `actors` list it was drawn from. */
-export interface GameViewHit { list: number; kind: string; row: number; key?: number; actors?: number; model: string; center: [number, number, number]; radius: number }
+/** `corners`: its model's box as placed, for the outline (bit 0 of the index: high x, 1: high y, 2: high z); an older tool sends none. */
+export interface GameViewHit { list: number; kind: string; row: number; key?: number; actors?: number; model: string; center: [number, number, number]; radius: number; corners?: [number, number, number][] }
 /** `game_view_pick` with `notes`: the hit, and why no monster or NPC could be picked there (looking straight down). */
 export interface GameViewPicked { hit: GameViewHit | null; note?: string }
 /** A world file of an open archive, as the old-client map page names it to the game view. */

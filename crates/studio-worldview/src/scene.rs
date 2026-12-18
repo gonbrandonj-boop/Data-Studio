@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use studio_formats::archive::ClientArchive;
 use studio_formats::archive::folder::list_folder;
@@ -19,6 +20,7 @@ use studio_formats::world::scene::{
 };
 
 use crate::effects::{Effects, PartOf, Record, Row, factor};
+use crate::pick::{Shape, placed};
 use crate::protocol::Open;
 use crate::view::{V3, add, cross, scale, sub, unit};
 
@@ -69,6 +71,8 @@ pub struct Model {
     pub instances: Vec<[f32; 12]>,
     /// Placed by the grass list: drawn near the eye only.
     pub grass: bool,
+    /// Its box and triangles, for a pick.
+    pub shape: Arc<Shape>,
 }
 
 /// A placement a `pick` can name.
@@ -80,6 +84,9 @@ pub struct Pickable {
     pub model: String,
     pub center: V3,
     pub radius: f32,
+    /// Its placement (right, up, forward, position) and its model's shape: what the pick tests after the sphere.
+    pub instance: [f32; 12],
+    pub shape: Arc<Shape>,
 }
 
 pub struct Scene {
@@ -292,7 +299,8 @@ impl<'a> Builder<'a> {
                     continue;
                 };
                 let path = [info.folder.as_bytes(), b"\\", name].concat();
-                let Some((center, radius)) = self.place(&path, &place.placement) else {
+                let Some((center, radius, instance, shape)) = self.place(&path, &place.placement)
+                else {
                     continue;
                 };
                 if let (true, Some(model)) = (grass, self.model(&path)) {
@@ -305,6 +313,8 @@ impl<'a> Builder<'a> {
                     model: studio_formats::file_name::decode_ansi(name),
                     center,
                     radius,
+                    instance,
+                    shape,
                 });
             }
         }
@@ -355,12 +365,13 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Places the model `path`: its world-space bounding sphere, or `None` when it is not drawn.
+    /// Places the model `path`: its world-space bounding sphere, its instance and its shape, or `None` when it is not
+    /// drawn.
     fn place(
         &mut self,
         path: &[u8],
         placement: &studio_formats::world::codec::Object,
-    ) -> Option<(V3, f32)> {
+    ) -> Option<(V3, f32, [f32; 12], Arc<Shape>)> {
         let PlacementOutcome::Placed(basis) = placement_basis(placement) else {
             return None;
         };
@@ -373,7 +384,7 @@ impl<'a> Builder<'a> {
             v(basis.position),
         );
         let model = &mut self.models[model];
-        model.instances.push([
+        let instance = [
             right[0],
             right[1],
             right[2],
@@ -386,16 +397,10 @@ impl<'a> Builder<'a> {
             position[0],
             position[1],
             position[2],
-        ]);
-        let c = model.center;
-        let center = add(
-            position,
-            add(
-                scale(right, c[0]),
-                add(scale(up, c[1]), scale(forward, c[2])),
-            ),
-        );
-        Some((center, model.radius))
+        ];
+        model.instances.push(instance);
+        let center = placed(&instance, model.center);
+        Some((center, model.radius, instance, model.shape.clone()))
     }
 
     /// The model `path`, read once; `None` (counted once) when it is missing or does not read.
@@ -470,6 +475,7 @@ impl<'a> Builder<'a> {
         let center = scale(add(lo, hi), 0.5);
         let radius = (dot3(sub(hi, lo)).sqrt() * 0.5).max(0.5);
         Some(Model {
+            shape: Shape::of(&meshes, lo, hi),
             meshes,
             center,
             radius,

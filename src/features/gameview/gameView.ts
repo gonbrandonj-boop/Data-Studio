@@ -242,3 +242,22 @@ export function picturePixel(rect: GameViewRect, clientX: number, clientY: numbe
   const x = Math.floor(clientX * dpr) - rect.x, y = Math.floor(clientY * dpr) - rect.y;
   return x >= 0 && y >= 0 && x < rect.width && y < rect.height ? { x, y } : null;
 }
+
+/** How long the pointer rests on a placement before its outline shows, in ms: a pointer passing by draws nothing. */
+export const OUTLINE_REST = 120;
+
+/** Whether the game's picture may name and outline what is under the pointer: not while a button is down or a gesture
+ *  (a drag, a move, turn or size handle, a drawing tool) holds the pointer, and not over a server thing or a client place,
+ *  whose own picks win there. */
+export const gameHovers = (s: { buttons: number; gesture: boolean; studio: boolean }): boolean => s.buttons === 0 && !s.gesture && !s.studio;
+
+/** The edges of a box given by its 8 corners (bit 0: high x, bit 1: high y, bit 2: high z): each pair one bit apart. */
+export const BOX_EDGES: [number, number][] = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [1, 2, 4].filter((bit) => !(i & bit)).map((bit): [number, number] => [i, i | bit]));
+
+/** The hovered placement's outline, as line ends in three.js's space (z turned, as MapStage): its own box as placed, once
+ *  the pointer `rested`; none from a tool that sends no box or a box that is not 8 finite corners. */
+export function outlineOf(hit: GameViewHit | null, rested: boolean): number[] | null {
+  const c = rested ? hit?.corners : undefined;
+  if (!c || c.length !== 8 || !c.every((p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite))) return null;
+  return BOX_EDGES.flatMap(([a, b]) => [c[a]!, c[b]!].flatMap(([x, y, z]) => [x, y, -z]));
+}

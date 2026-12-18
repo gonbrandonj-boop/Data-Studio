@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { GameViewState } from "../../src/lib/api.ts";
-import { deviceRect, fieldBounds, follow, gameViewBlocked, heard, hoverLabel, newest, notSaved, picturePixel, problemCovers, startPoint, throttle, toGameCamera, type Seen } from "../../src/features/gameview/gameView.ts";
+import { BOX_EDGES, deviceRect, fieldBounds, follow, gameHovers, gameViewBlocked, heard, hoverLabel, newest, notSaved, outlineOf, picturePixel, problemCovers, startPoint, throttle, toGameCamera, type Seen } from "../../src/features/gameview/gameView.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 
@@ -216,4 +216,40 @@ test("a click on the game's picture and the end of a load do not need the studio
   assert.ok(choose > 0 && choose < click.indexOf("aim(x)"), "the game's card is asked for before the studio aims");
   // The sign that a map is loading goes when the load fails.
   assert.match(read("src/features/servermap/MapStage.tsx"), /if \(stop\.signal\.aborted\) return;\s+setLoading\(false\);\s+mine\.clear\(\);/);
+});
+
+test("the game names and outlines only what no button, gesture, server thing or client place has", () => {
+  assert.equal(gameHovers({ buttons: 0, gesture: false, studio: false }), true);
+  assert.equal(gameHovers({ buttons: 1, gesture: false, studio: false }), false, "a drag or a look around");
+  assert.equal(gameHovers({ buttons: 0, gesture: true, studio: false }), false, "a move, turn, size or drawing tool");
+  assert.equal(gameHovers({ buttons: 0, gesture: false, studio: true }), false, "the studio's own pick wins");
+  // Both map pages ask it, and the server map's click shows the game's card only where no server thing is.
+  const page = read("src/features/servermap/MapPage.tsx");
+  assert.match(page, /gv\.pointAt\(gameHovers\(\{ buttons: at\.buttons, gesture, studio: !!hit \|\| \(cp\.on && cp\.mv\.under\(at\)\) \}\) \? at : null\)/);
+  assert.match(page, /const gesture = holds \|\| drawing \|\| drag\.moving \|\| cp\.mv\.pointer\.moving \|\| g\.dragging\(\);/);
+  assert.match(page, /x\.detail <= 1 && !server && x\.target instanceof HTMLCanvasElement\) gv\.choose\(x\)/);
+  assert.match(read("src/features/legacy/LegacyMap3D.tsx"), /gv\.pointAt\(gameHovers\(\{ buttons: x\.buttons, gesture: moving, studio: mv\.under\(x\) \}\) \? x : null\)/);
+});
+
+test("the outline is the placement's own box, after a rest, and never a sphere's white cube", () => {
+  // A box 2 wide, 4 high and 6 deep, turned nowhere, at x 10.
+  const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i): [number, number, number] => [10 + (i & 1 ? 2 : 0), i & 2 ? 4 : 0, i & 4 ? 6 : 0]);
+  const hit = { list: 1, kind: "building", row: 3, model: "house.SMOD", center: [11, 2, 3] as [number, number, number], radius: 40, corners };
+  assert.equal(outlineOf(hit, false), null, "not while the pointer moves");
+  assert.equal(outlineOf({ ...hit, corners: undefined }, true), null, "an older tool's hit: no box at all");
+  assert.equal(outlineOf({ ...hit, corners: corners.slice(0, 7) }, true), null);
+  assert.equal(outlineOf({ ...hit, corners: corners.map((c, i) => (i === 3 ? [NaN, 0, 0] : c)) }, true), null);
+  assert.equal(outlineOf(null, true), null);
+  const lines = outlineOf(hit, true)!;
+  assert.equal(lines.length, 12 * 2 * 3, "12 edges");
+  // Every edge runs along one axis, as long as the box's side there; z is turned for three.js.
+  const lengths = [];
+  for (let k = 0; k < lines.length; k += 6) lengths.push(Math.hypot(lines[k + 3]! - lines[k]!, lines[k + 4]! - lines[k + 1]!, lines[k + 5]! - lines[k + 2]!));
+  assert.deepEqual(lengths.sort(), [2, 2, 2, 2, 4, 4, 4, 4, 6, 6, 6, 6]);
+  assert.ok(lines.filter((_, k) => k % 3 === 2).every((z) => z <= 0));
+  assert.equal(new Set(BOX_EDGES.map((e) => e.join())).size, 12);
+  const hook = read("src/features/gameview/useGameView.ts");
+  assert.doesNotMatch(hook, /BoxGeometry|#ffffff|hit\.radius/);
+  assert.match(hook, /outline\.raycast = \(\) => \{\};/);
+  assert.match(hook, /setTimeout\(\(\) => setRested\(true\), OUTLINE_REST\)/);
 });

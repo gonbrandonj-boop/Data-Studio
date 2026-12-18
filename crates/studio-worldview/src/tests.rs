@@ -476,7 +476,25 @@ fn actors_are_answered_then_reported_then_drawn_and_picked() {
         (Some(255), Some(0), Some(10), Some(3))
     );
     assert_eq!(hit["kind"], "monster");
-    assert_eq!(view.ask(r#"{"n":6,"op":"bye"}"#)["ok"], true);
+    // Its outline is the marker's own box as placed (0.8 wide, 2 high, standing at x 2, z 2), not its sphere's.
+    let corners: Vec<[f32; 3]> = serde_json::from_value(hit["corners"].clone()).unwrap();
+    assert_eq!(corners.len(), 8);
+    let (lo, hi) = (corners[0], corners[7]);
+    let span = |k: usize| (hi[k] - lo[k]).abs();
+    assert!(
+        (span(0) - 0.8).abs() < 1e-4
+            && (span(1) - 2.0).abs() < 1e-4
+            && (span(2) - 0.8).abs() < 1e-4
+    );
+    assert!(
+        ((lo[0] + hi[0]) / 2.0 - 2.0).abs() < 1e-4 && ((lo[2] + hi[2]) / 2.0 - 2.0).abs() < 1e-4
+    );
+    // Beside the marker (0.9 to its left, inside its sphere of radius 1.1), nothing is picked.
+    assert_eq!(
+        view.ask(r#"{"n":6,"op":"pick","x":25,"y":24}"#)["hit"],
+        Value::Null
+    );
+    assert_eq!(view.ask(r#"{"n":7,"op":"bye"}"#)["ok"], true);
 }
 
 /// Real (`STUDIO_LEGACY_SAMPLES`): ten monsters of Episode 8's first map drawn in a row, close up, into
@@ -1158,4 +1176,69 @@ fn real_time_of_day_changes_the_original_light() {
     let noon = means[1].1;
     assert!(means.iter().all(|m| m.1 <= noon), "{means:?}");
     assert!(means[3].1 < noon / 2, "night is not dark: {means:?}");
+}
+
+/// Real (`STUDIO_NOTORIOUS_DATA`, else `D:\NotoriousCaptureData`): on map 0, a pick tests the triangles of only the few
+/// placements nearest the eye, and names the same placement at the same distance as testing every one the ray's sphere
+/// cull lets through. Prints the time per pick.
+#[test]
+fn real_pick_tests_few_models_and_agrees_with_every_model() {
+    use crate::pick::{hit_shape, nearest};
+    let dir = std::env::var_os("STUDIO_NOTORIOUS_DATA").map_or_else(
+        || std::path::PathBuf::from(r"D:\NotoriousCaptureData"),
+        Into::into,
+    );
+    let sah = dir.join("data.sah");
+    if !sah.is_file() {
+        return;
+    }
+    let open = Open {
+        source: sah,
+        map: 0,
+        x: 1024.0,
+        z: 1024.0,
+        revision: 1,
+        world: None,
+    };
+    let (scene, _) = crate::scene::load(&open).unwrap();
+    let g = scene.ground(1024.0, 1024.0);
+    let (eye, target) = ([1024.0, g + 6.0, 700.0], [1024.0, g + 4.0, 1024.0]);
+    let (w, h) = (96, 60);
+    let rays: Vec<_> = (0..w * h)
+        .map(|k| crate::view::ray(eye, target, w, h, k % w, k / w))
+        .collect();
+    let all = |(o, d): (crate::view::V3, crate::view::V3)| {
+        (scene.picks.iter().enumerate())
+            .filter(|(_, p)| crate::view::hit_sphere(o, d, p.center, p.radius).is_some())
+            .filter_map(|(k, p)| hit_shape(o, d, &p.instance, &p.shape).map(|t| (t, k)))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    };
+    let started = std::time::Instant::now();
+    let fast: Vec<_> = (rays.iter())
+        .map(|&(o, d)| {
+            nearest(o, d, scene.picks.iter().enumerate(), |(_, p)| {
+                (p.center, p.radius, &p.instance, &p.shape)
+            })
+            .map(|(t, (k, _))| (t, k))
+        })
+        .collect();
+    let fast_time = started.elapsed();
+    let started = std::time::Instant::now();
+    let slow: Vec<_> = rays.iter().map(|&r| all(r)).collect();
+    let slow_time = started.elapsed();
+    let triangles: usize = scene.picks.iter().map(|p| p.shape.triangles.len()).sum();
+    let hits = fast.iter().flatten().count();
+    eprintln!(
+        "{} placements, {triangles} triangles placed; {} picks, {hits} hits: {:?} a pick nearest first, {:?} testing \
+         every culled one",
+        scene.picks.len(),
+        rays.len(),
+        fast_time / rays.len() as u32,
+        slow_time / rays.len() as u32
+    );
+    assert!(hits > 0);
+    // The same distance each time (two placements met at one distance may be named either way).
+    let distance =
+        |v: &[Option<(f32, usize)>]| v.iter().map(|h| h.map(|(t, _)| t)).collect::<Vec<_>>();
+    assert_eq!(distance(&fast), distance(&slow));
 }

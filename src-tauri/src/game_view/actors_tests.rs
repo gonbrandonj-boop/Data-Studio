@@ -156,6 +156,12 @@ fn the_actors_lines_match_the_protocols_vectors() {
     }
     let hit: Hit = serde_json::from_str(actor).unwrap();
     assert_eq!((hit.key, hit.actors), (Some(17), Some(3)));
+    assert_eq!(hit.corners, None); // an older tool's: no outline
+    // Today's tool sends the box as placed, carried to the page as it came.
+    let boxed = r#"{"list":0,"kind":"object","row":4,"model":"tree","center":[1.0,2.0,3.0],"radius":1.5,"corners":[[0.0,0.0,0.0],[1.0,0.0,0.0],[0.0,1.0,0.0],[1.0,1.0,0.0],[0.0,0.0,1.0],[1.0,0.0,1.0],[0.0,1.0,1.0],[1.0,1.0,1.0]]}"#;
+    let hit: Hit = serde_json::from_str(boxed).unwrap();
+    assert_eq!(hit.corners.map(|c| c[7]), Some([1.0, 1.0, 1.0]));
+    assert_eq!(serde_json::to_string(&hit).unwrap(), boxed);
 }
 
 /// The longest text the serializer writes for any f32 of a sweep over every bit pattern's high bits, both ends and the

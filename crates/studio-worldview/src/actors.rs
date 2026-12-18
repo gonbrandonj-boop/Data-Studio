@@ -275,12 +275,14 @@ pub fn marker(argb: u32) -> Model {
         0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3,
         3, 7, 4, 3, 4, 0,
     ];
+    let meshes = vec![Mesh {
+        vertices,
+        indices,
+        texture: None,
+    }];
     Model {
-        meshes: vec![Mesh {
-            vertices,
-            indices,
-            texture: None,
-        }],
+        shape: crate::pick::Shape::of(&meshes, [-w, 0.0, -w], [w, h, w]),
+        meshes,
         center: [0.0, h / 2.0, 0.0],
         radius: h / 2.0 + 0.1,
         grass: false,

@@ -14,7 +14,7 @@ import { api, errorMessage, events, type GameViewEdits, type GameViewFile, type 
 import { useKept } from "../../lib/useKept";
 import { useApp } from "../../stores/app";
 import { pickNoted } from "./actors";
-import { DEFAULT_LOOK, deviceRect, editsAfter, follow, heard, newest, notSaved, picturePixel, queuedGoes, reloadHeard, startPoint, throttle, toGameCamera, withReload, type EditsRefused, type Seen } from "./gameView";
+import { DEFAULT_LOOK, OUTLINE_REST, deviceRect, editsAfter, follow, heard, newest, notSaved, outlineOf, picturePixel, queuedGoes, reloadHeard, startPoint, throttle, toGameCamera, withReload, type EditsRefused, type Seen } from "./gameView";
 
 type V3 = { x: number; y: number; z: number };
 type Camera = NonNullable<ReturnType<typeof toGameCamera>>;
@@ -24,8 +24,9 @@ type Pick = { x: number; y: number; at: number; drawn?: string | null };
 
 /** Hover names: at most 10 picks a second, the newest point winning. */
 const PICK_EVERY = 100;
-/** The hovered placement's box. */
-const OUTLINE = "#ffffff";
+/** The hovered placement's box: thin and dim, so it never hides what is under it. */
+const OUTLINE = "#c8c2b4";
+const OUTLINE_OPACITY = 0.45;
 
 /** The page's own count of starts: each start's revision, so its events are told from those of a start before it. */
 let starts = 0;
@@ -75,6 +76,9 @@ export function useGameView(game: boolean, number: number, box: RefObject<HTMLDi
   const [chosen, setChosen] = useKept<GameViewLook | null>("server-maps:game-look", null);
   const picture = chosen ?? DEFAULT_LOOK;
   const [hit, setHit] = useState<GameViewHit | null>(null);
+  // The pointer rested on the picture for OUTLINE_REST: only then is the hit outlined.
+  const [rested, setRested] = useState(false);
+  const rest = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [card, setCard] = useState<GameViewHit | null>(null);
   const [cardDrawn, setCardDrawn] = useState<string | null>(null);
   // Why the click picked no monster or NPC (the tool's words); the start whose tool answered (its actors' lists).
@@ -222,10 +226,16 @@ export function useGameView(game: boolean, number: number, box: RefObject<HTMLDi
     const el = box.current, dpr = devicePixelRatio, rect = now.current.shown && el ? deviceRect(el.getBoundingClientRect(), dpr) : null;
     return rect && picturePixel(rect, at.clientX, at.clientY, dpr);
   }, [box]);
-  /** The pointer over the picture; null: gone, or on a server thing the studio names itself. */
+  /** The pointer over the picture; null: gone, held, or on a studio thing that names itself (`gameHovers`). Each move
+   *  hides the outline until the pointer rests again. */
   const pointAt = useCallback((at: Pointer | null) => {
     const n = now.current, pixel = at && pixelAt(at);
-    if (pixel) return send.hover({ ...pixel, at: n.hovered });
+    clearTimeout(rest.current);
+    setRested(false);
+    if (pixel) {
+      rest.current = setTimeout(() => setRested(true), OUTLINE_REST);
+      return send.hover({ ...pixel, at: n.hovered });
+    }
     n.hovered++;
     setHit(null);
   }, [pixelAt, send]);
@@ -311,14 +321,17 @@ export function useGameView(game: boolean, number: number, box: RefObject<HTMLDi
     };
   }, [look, place]);
 
-  // The placement the pointer is on, outlined over the picture: its sphere's box, all of it (z turned back, as MapStage).
+  useEffect(() => () => clearTimeout(rest.current), []);
+  // The placement the pointer rests on, outlined over the picture: its own box as placed (`outlineOf`), all of it.
+  const lines = outlineOf(hit, rested);
+  const outlineKey = lines && lines.join();
   useEffect(() => {
-    const s = stage.current;
-    if (!s || !hit) return;
-    const [x, y, z] = hit.center, side = 2 * hit.radius;
-    const shape = new THREE.EdgesGeometry(new THREE.BoxGeometry(side, side, side)), ink = new THREE.LineBasicMaterial({ color: OUTLINE, depthTest: false });
+    const s = stage.current, ends = outlineKey && lines;
+    if (!s || !ends) return;
+    const shape = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(ends, 3));
+    const ink = new THREE.LineBasicMaterial({ color: OUTLINE, transparent: true, opacity: OUTLINE_OPACITY, depthTest: false });
     const outline = new THREE.LineSegments(shape, ink);
-    outline.position.set(x, y, -z);
+    outline.raycast = () => {}; // never in the way of a pick
     outline.renderOrder = 10;
     s.scene.add(outline);
     s.draw();
@@ -328,7 +341,8 @@ export function useGameView(game: boolean, number: number, box: RefObject<HTMLDi
       ink.dispose();
       s.draw();
     };
-  }, [hit, stage]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outlineKey, stage]);
 
   /** Where the studio's camera looks at the ground (x, z), the place the nearest monsters and NPCs are chosen around. */
   const aimAt = useCallback(() => {
