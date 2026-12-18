@@ -1,6 +1,6 @@
 [package]
 name = "data-studio"
-version = "0.1.1"
+version = "0.1.2"
 description = "Data Studio"
 authors = ["Data Studio"]
 license = "MIT"
