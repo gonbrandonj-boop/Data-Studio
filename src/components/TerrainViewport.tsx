@@ -63,6 +63,8 @@ interface TerrainOptions {
 export interface TerrainHandle {
   fit: () => void;
   top: () => void;
+  /** Draws a picture soon: after a change to `extra`. */
+  draw: () => void;
 }
 
 export interface TerrainPick {
@@ -196,6 +198,8 @@ export function TerrainViewport({
   mode = "studio",
   onDrawn,
   field,
+  groundLook,
+  extra,
 }: {
   terrain: TerrainGrid | null;
   /** Vertex colours (side × side × 3, 0..255); without them it is shaded by height. Updating them does not rebuild the mesh. */
@@ -218,6 +222,10 @@ export function TerrainViewport({
   /** What Fit and Look straight down frame with no ground and no marker: the field the game view shows (three.js's
    *  space). */
   field?: { min: [number, number, number]; max: [number, number, number] } | null;
+  /** Draws the ground with this instead of its colours (the caller frees it). */
+  groundLook?: THREE.Material | null;
+  /** More to draw, in three.js's space (client z negated); the caller frees it. */
+  extra?: THREE.Object3D | null;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const ctx = useRef<{
@@ -449,7 +457,7 @@ export function TerrainViewport({
     c.camera.updateProjectionMatrix();
     c.dirty = true;
   };
-  if (handle) handle.current = { fit, top };
+  if (handle) handle.current = { fit, top, draw: () => void (ctx.current && (ctx.current.dirty = true)) };
 
   /** Fits without a key on every change; with one, once per key when there is something to fit, and once more when
    * the ground first appears after a fit on the markers alone. */
@@ -549,6 +557,33 @@ export function TerrainViewport({
     c.dirty = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownColors, terrain?.heights, terrain?.side]);
+
+  // The ground's own look, when it has one: its colours stay for when it has none.
+  const coloured = useRef<THREE.Material | null>(null);
+  useEffect(() => {
+    const c = ctx.current;
+    if (!c || !c.ground) return;
+    coloured.current ??= c.ground.material as THREE.Material;
+    if (c.ground.material !== coloured.current && c.ground.material !== groundLook) coloured.current = c.ground.material as THREE.Material;
+    c.ground.material = groundLook ?? coloured.current;
+    (c.ground.material as THREE.MeshStandardMaterial).wireframe = options.wireframe;
+    c.dirty = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groundLook, terrain?.heights, terrain?.side]);
+
+  useEffect(() => {
+    const c = ctx.current;
+    if (!c || !extra) return;
+    c.scene.add(extra);
+    // `extra.userData.beforeRender(camera)`: told before each picture, as a crowd needs to know who is near.
+    c.scene.onBeforeRender = (_r, _s, camera) => (extra.userData.beforeRender as ((camera: THREE.Camera) => void) | undefined)?.(camera);
+    c.dirty = true;
+    return () => {
+      c.scene.onBeforeRender = () => undefined;
+      c.scene.remove(extra);
+      c.dirty = true;
+    };
+  }, [extra]);
 
   // Overlays.
   useEffect(() => {

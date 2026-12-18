@@ -191,6 +191,7 @@ export default function LegacyMap3D({ archiveId, entry, side, file, unread, tabK
       {...view}
       doc={mv.doc}
       visible={visible}
+      client={{ archiveId, entry }}
       game={{ tools, over, box, stage, mode: gv.look, onDrawn: (p, d) => (gv.drawn(p, d), mv.follow(p)), pointer, field: fieldBounds(side) }}
     />
   );

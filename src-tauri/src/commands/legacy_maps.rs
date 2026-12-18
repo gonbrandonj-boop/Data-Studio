@@ -67,7 +67,7 @@ pub async fn legacy_map_terrain(
 /// Reads entry `entry` of `archive_id` (its staged replacement when it has one) by the reader its name gives, a `.wld`
 /// by its client's environment rule first: Episode 8's for a version-1 index; with the code page of the
 /// client's texts, the SHA-256 of the bytes read, and the bytes.
-fn read_entry(
+pub(crate) fn read_entry(
     state: &AppState,
     archive_id: u64,
     entry: usize,

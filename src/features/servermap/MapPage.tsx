@@ -24,7 +24,8 @@ import { useChanges } from "../../lib/legacy/editApi";
 import { lockOf, MapPanel, TITLES } from "./MapPanel";
 import MapStage, { type MapSource, type StageHandle } from "./MapStage";
 import { PlacementCard } from "../gameview/PlacementCard";
-import { footOf, hitsOf, layersOf, monstersOf, shapeOf, sunk, under, type Change, type Hit, type Kind, type Shape } from "./shapes";
+import { footOf, hitsOf, layersOf, monstersOf, shapeOf, standing as standingIn, standsAt, sunk, under, type Change, type Hit, type Kind, type Shape } from "./shapes";
+import { Crowd, type Standing } from "./crowd";
 import { tableWrite, useDrag, type Aimed } from "./useDrag";
 import { useGizmo } from "./useGizmo";
 import { useGameView } from "../gameview/useGameView";
@@ -90,18 +91,20 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
   );
   // The game view's look, names and card are this page's; its picture is MapStage's box.
   const stageBox = useRef<HTMLDivElement>(null);
-  const gv = useGameView(game && number !== null, number ?? 0, stageBox, handle, size);
-  // The monsters and NPCs of the rows read, sent to the game view; none while a value typed is not written.
-  const actorRows = useMemo<ActorRows | null>(() => (read && walls ? { revision: read.revision, size: read.view.size, walls, areas: read.view.areas, npcs: read.view.npcs, hiddenShown: read.view.hiddenShown } : null), [read, walls]);
-  const ga = useGameActors(gv, useActorsSwitch(), actorRows, e.revision, e.busy || typed);
   const refused =
     view && number === null ? "No 3D view: the file's name does not start with a map's number"
     : view && map?.field && map.extent !== size ? `No 3D view: this file is ${formatCount(size)} steps wide and your client's map ${number} is ${formatCount(map.extent)}`
     : null;
+  const cp = useClientPlaces({ archiveId, number, ground, handle, ready: !!map && !refused });
+  // Game draws the client's own world\<n>.wld: without one there is nothing for it to open.
+  const gameFile = useMemo(() => (cp.read && archiveId !== null ? { archiveId, entry: cp.read.entry } : undefined), [cp.read, archiveId]);
+  const gv = useGameView(game && number !== null && gameFile !== undefined, number ?? 0, stageBox, handle, size, gameFile);
+  // The monsters and NPCs of the rows read, sent to the game view; none while a value typed is not written.
+  const actorRows = useMemo<ActorRows | null>(() => (read && walls ? { revision: read.revision, size: read.view.size, walls, areas: read.view.areas, npcs: read.view.npcs, hiddenShown: read.view.hiddenShown } : null), [read, walls]);
+  const ga = useGameActors(gv, useActorsSwitch(), actorRows, e.revision, e.busy || typed);
   useEffect(() => {
     if (refused) onRefused(refused);
   }, [refused, onRefused]);
-  const cp = useClientPlaces({ archiveId, number, ground, handle, ready: !!map && !refused });
   const { deselect } = cp;
   // A server row selected (here, in the panel or the grid) lets the client's place go.
   useEffect(() => {
@@ -115,7 +118,53 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
   const shapeAt = (s: Spot | null) => s && shapeOf(layers.find((l) => l.list === s.list)?.shapes ?? [], s.row);
   const shape = shapeAt(selected); // the layers' own object, so the same one until they change
   const monsters = useMemo(() => (view && map && walls ? monstersOf(view, { size: view.size, bits: walls }, map) : { all: [], wanted: 0 }), [view, map, walls]);
-  const areasOn = kinds.includes("monster_areas");
+  const areasOn = kinds.includes("monster_areas"), npcsOn = kinds.includes("npcs");
+  const [grassOn, setGrassOn] = useKept("server-maps:grass", true);
+  const [modelsOn, setModelsOn] = useKept("server-maps:creature-models", true);
+  const [crowdSaid, setCrowdSaid] = useState<{ found: number; total: number; problems: string[] } | null>(null);
+  useEffect(() => {
+    if (!map) return;
+    map.grass.visible = grassOn;
+    handle.current?.draw();
+  }, [map, grassOn]);
+  // Who stands where: the monsters as their areas give them, the NPCs where the game stands them.
+  const crowd = useMemo(() => {
+    if (!view || !map || !walls) return null;
+    const placed = standingIn(view.areas, { size: view.size, bits: walls }).all;
+    const monsterList: Standing[] = placed.flatMap((s, i) => {
+      const id = view.areas[s.area]?.monsters[s.entry]?.[1], at = monsters.all[i];
+      return id === undefined || !at ? [] : [{ key: id, at, angle: s.angle, npc: false }];
+    });
+    const npcList: Standing[] = (layersOf(view, new Set()).find((l) => l.list === "npcs")?.shapes ?? []).flatMap((s) => {
+      const npc = view.npcs[s.row];
+      return npc && s.at ? [{ key: (npc.kind << 16) | npc.id, at: standsAt(map, s.at, s.guard), angle: npc.angle ?? 0, npc: true }] : [];
+    });
+    return [...monsterList, ...npcList];
+  }, [view, map, walls, monsters]);
+  const crowdDrawn = useRef<Crowd | null>(null);
+  useEffect(() => {
+    const stage = handle.current;
+    if (!stage || !map || refused || archiveId === null || !crowd || !modelsOn) return void setCrowdSaid(null);
+    const drawn = new Crowd(stage.camera.position), stop = new AbortController();
+    crowdDrawn.current = drawn;
+    stage.scene.add(drawn.group);
+    stage.scene.onBeforeRender = () => drawn.update(stage.mode === "studio"); // the game view draws its own
+    drawn.load(archiveId, crowd.filter((c) => !c.npc), crowd.filter((c) => c.npc), map.own, stop.signal, () => stage.draw()).then(
+      (said) => (setCrowdSaid(said), stage.draw()),
+      (x: unknown) => !stop.signal.aborted && setCrowdSaid({ found: 0, total: 0, problems: [errorMessage(x)] }),
+    );
+    return () => {
+      stop.abort();
+      crowdDrawn.current = null;
+      stage.scene.onBeforeRender = () => undefined;
+      drawn.dispose();
+      stage.draw();
+    };
+  }, [map, refused, archiveId, crowd, modelsOn]);
+  useEffect(() => {
+    crowdDrawn.current?.showKinds(areasOn, npcsOn);
+    handle.current?.draw();
+  }, [areasOn, npcsOn, crowd, modelsOn]);
   useEffect(() => {
     const stage = handle.current;
     if (!stage || !map || refused) return;
@@ -355,6 +404,16 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
           {layers.map((l) => (
             <MapSwitch key={l.list} on={l.on} name={TITLES[l.list][1]} colour={COLOURS[l.list]} more={formatCount(l.count)} title={l.on ? "Hide them" : "Show them"} turn={() => setKinds((now) => (l.on ? now.filter((k) => k !== l.list) : [...now, l.list]))} />
           ))}
+          {map && <MapSwitch on={grassOn} name="Grass" title={grassOn ? "Hide the grass" : "Show the grass"} turn={() => setGrassOn(!grassOn)} />}
+          {archiveId !== null && (
+            <MapSwitch
+              on={modelsOn}
+              name="Monster models"
+              more={crowdSaid && crowdSaid.total > 0 ? `${formatCount(crowdSaid.found)} of ${formatCount(crowdSaid.total)}` : undefined}
+              title={crowdSaid?.problems.length ? crowdSaid.problems.slice(0, 12).join("\n") : modelsOn ? "Draw the monsters and NPCs as dots and pins only" : "Draw the monsters and NPCs with their models"}
+              turn={() => setModelsOn(!modelsOn)}
+            />
+          )}
           {areasOn && monsters.wanted > monsters.all.length && <p className="max-w-44 px-2 py-1 text-xs text-warn">Only {formatCount(monsters.all.length)} of {formatCount(monsters.wanted)} monsters are drawn</p>}
         </div>
         {hover && named && (

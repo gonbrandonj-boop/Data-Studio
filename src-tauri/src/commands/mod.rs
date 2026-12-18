@@ -10,6 +10,7 @@ pub mod legacy_build;
 pub mod legacy_db;
 pub mod legacy_edit;
 pub mod legacy_exact;
+pub mod legacy_map_draw;
 pub mod legacy_maps;
 pub mod legacy_models;
 pub mod legacy_open;

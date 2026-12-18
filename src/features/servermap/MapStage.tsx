@@ -6,7 +6,8 @@ import * as THREE from "three";
 import { errorMessage } from "../../lib/api";
 import { useApp } from "../../stores/app";
 import { Button } from "../../components/ui/primitives";
-import type { ClientMap } from "./legacyGround";
+import type { ClientMap, Loading } from "./legacyGround";
+import { missingText } from "./clientScene";
 import { flyCamera } from "../gameview/flyCamera";
 import { fieldBounds, problemCovers } from "../gameview/gameView";
 import { rendererNote } from "./renderer";
@@ -242,6 +243,8 @@ export default function MapStage({ number, handle, onMap, source, box, view, onS
   const [again, setAgain] = useState(0);
   const [loading, setLoading] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [models, setModels] = useState<Loading | null>(null);
+  const [missing, setMissing] = useState<string[]>([]);
   const [drawnOn, setDrawnOn] = useState<ReturnType<typeof rendererNote> | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -296,8 +299,12 @@ export default function MapStage({ number, handle, onMap, source, box, view, onS
           mine.show(await source.load(stop.signal));
           mine.source = source.id;
         }
-        setNote(mine.map!.note);
-        tell.current(mine.map, !same);
+        const map = mine.map!;
+        setNote(map.note);
+        // The models come in behind the ground: each one drawn as it comes.
+        map.onChange = () => (setModels(map.loading), setMissing([...map.missing]), mine.draw());
+        map.onChange();
+        tell.current(map, !same);
         setLoading(false);
       } catch (e) {
         if (stop.signal.aborted) return;
@@ -309,7 +316,10 @@ export default function MapStage({ number, handle, onMap, source, box, view, onS
     })();
     return () => {
       stop.abort();
+      if (mine.map) mine.map.onChange = () => undefined;
       if (mine.source === null) mine.clear();
+      setModels(null);
+      setMissing([]);
       tell.current(null);
     };
   }, [number, run, again, source]);
@@ -333,11 +343,23 @@ export default function MapStage({ number, handle, onMap, source, box, view, onS
             )}
             <GameViewWords view={view} onStudio={onStudio} />
             <p role="status" className={loading ? chip : "sr-only"}>{loading ? "Loading the map…" : "The map is loaded"}</p>
+            {models && <p className={chip} role="status">{`Loading the models: ${models.done} of ${models.total}`}</p>}
             {note && <p className={`${chip} max-w-xl`}>{note}</p>}
+            {missing.length > 0 && (
+              <details className={`${chip} pointer-events-auto max-w-md`}>
+                <summary className="cursor-pointer text-warn">{missingText(missing)}</summary>
+                <ul className="mt-1 max-h-60 overflow-auto break-all" data-selectable>{missing.map((m, i) => <li key={i}>{m}</li>)}</ul>
+              </details>
+            )}
             {drawnOn && <p className={`${chip} max-w-xl ${drawnOn.kind === "fine" || drawnOn.kind === "unknown" ? "" : "text-warn"}`}>{drawnOn.words}</p>}
             <FlyHint />
           </div>
           <div className="pointer-events-auto flex items-end gap-2">
+            {!models && (
+              <Button icon={RotateCcw} onClick={() => (stage.current?.clear(), setAgain(again + 1))} title="Read the map and its models again, for files that changed or were missing">
+                Load again
+              </Button>
+            )}
             <Button icon={ArrowDownToLine} onClick={() => stage.current?.above()}>From above</Button>
           </div>
         </div>
