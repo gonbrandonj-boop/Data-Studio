@@ -535,7 +535,8 @@ pub fn cfb8_head(
         let ok = match i {
             0 => acc.first1_ok(p[0]),
             1 => acc.first2_ok(u16::from_le_bytes([p[0], p[1]])),
-            4 => super::probe::head_ok(&p[..5], &acc.allowed),
+            // Five bytes tell most heads; eight and eleven most dynamic deflate blocks' code-length codes.
+            4 | 7 | 10 => super::probe::head_ok(&p[..=i], &acc.allowed),
             _ => true,
         };
         if !ok {

@@ -157,6 +157,24 @@ const fn rev8(b: u8) -> u8 {
 const FIXED_SAH: u32 =
     rev8(0x30 + b'S') as u32 | (rev8(0x30 + b'A') as u32) << 8 | (rev8(0x30 + b'H') as u32) << 16;
 
+/// Three 3-bit code lengths (the first the lowest bits): their Kraft sum in 128ths, and (from bit 16) how many are not 0.
+const KRAFT3: [u32; 512] = {
+    let mut t = [0u32; 512];
+    let mut x = 0;
+    while x < 512 {
+        let mut i = 0;
+        while i < 3 {
+            let l = (x >> (3 * i)) & 7;
+            if l > 0 {
+                t[x] += (1 << (7 - l)) | 1 << 16;
+            }
+            i += 1;
+        }
+        x += 1;
+    }
+    t
+};
+
 /// [`deflate_start`] on at least 14 bytes held as a little-endian `u128` (the stream's first bit its lowest).
 #[inline]
 fn deflate_bits(v: u128) -> bool {
@@ -171,63 +189,85 @@ fn deflate_bits(v: u128) -> bool {
             if hlit > 29 || hdist > 29 {
                 return false;
             }
-            let (mut kraft, mut any) = (0u32, 0);
-            for i in 0..hclen as usize + 4 {
-                let l = (v >> (17 + 3 * i)) as u32 & 7;
-                if l > 0 {
-                    kraft += 1 << (7 - l);
-                    any += 1;
-                }
-            }
+            // The code lengths it has, those past them cleared (a length of 0 adds nothing), three at a time.
+            let field = (v >> 17) as u64 & ((1 << (3 * (hclen + 4))) - 1);
+            let sum: u32 = (0..7)
+                .map(|i| KRAFT3[(field >> (9 * i)) as usize & 511])
+                .sum();
+            let (kraft, any) = (sum & 0xFFFF, sum >> 16);
             kraft == 128 || (any == 1 && kraft == 64)
         }
         _ => false,
     }
 }
 
-/// How many plain bytes [`head_ok`] reads.
+/// How many plain bytes [`head_ok`] needs at least.
 pub const HEAD: usize = 5;
 
-/// Whether the first [`HEAD`] plain bytes `p` may start one of the `allowed` transforms' plain bytes: a byte-at-a-time
-/// mode makes these first and stops when none may.
+/// Whether the first plain bytes `p` (at least [`HEAD`], at most 16 read) may start one of the `allowed` transforms'
+/// plain bytes: a byte-at-a-time mode makes these first and stops when none may.
 pub fn head_ok(p: &[u8], allowed: &[Transform]) -> bool {
-    let Some(p) = p.get(..HEAD) else {
+    if p.len() < HEAD {
         return true;
-    };
+    }
+    let p = &p[..p.len().min(QUICK)];
+    let mut w = [0u8; QUICK];
+    w[..p.len()].copy_from_slice(p);
+    let (v, bits) = (u128::from_le_bytes(w), 8 * p.len() as u32);
     allowed.iter().any(|t| match t {
-        Transform::None => &p[..3] == b"SAH" && p[3] <= 2 && p[4] == 0,
+        Transform::None => {
+            &p[..3] == b"SAH" && p[3] <= 2 && p.iter().skip(4).take(3).all(|&b| b == 0)
+        }
         Transform::Zstd => p[..4] == ZSTD,
         Transform::Lz4Frame => p[..4] == LZ4,
         Transform::Gzip => p[..3] == [0x1F, 0x8B, 0x08] && p[3] & 0xE0 == 0,
-        Transform::Zlib => zlib_header(p) && deflate_head(&p[2..]),
-        Transform::Deflate => deflate_head(p),
+        Transform::Zlib => zlib_header(p) && deflate_known(v >> 16, bits - 16),
+        Transform::Deflate => deflate_known(v, bits),
     })
 }
 
-/// [`deflate_start`] on what `p` holds of a stream's start: false only when those bytes already rule it out.
-fn deflate_head(p: &[u8]) -> bool {
-    let mut b = Bits { p, at: 0 };
-    let Some(head) = b.take(3) else {
+/// [`deflate_bits`] on a stream's first `bits` bits, the rest unknown: false only when those bits already rule it out
+/// (a dynamic block's code-length code over full counts as soon as it is).
+fn deflate_known(v: u128, bits: u32) -> bool {
+    if bits < 3 {
         return true;
-    };
-    match head >> 1 {
-        0 => match p.get(1..5) {
-            Some(x) => {
-                let (l, n) = (
-                    u16::from_le_bytes([x[0], x[1]]),
-                    u16::from_le_bytes([x[2], x[3]]),
-                );
-                l == !n && l >= 7
+    }
+    match (v >> 1) & 3 {
+        0 => {
+            let (l, n) = ((v >> 8) as u16, (v >> 24) as u16);
+            if bits >= 40 && !(l == !n && l >= 7) {
+                return false;
             }
-            None => true,
-        },
-        1 => b"SAH"
-            .iter()
-            .all(|&c| b.code(8).is_none_or(|v| v == 0x30 + u32::from(c))),
-        2 => match (b.take(5), b.take(5)) {
-            (Some(hlit), Some(hdist)) => hlit <= 29 && hdist <= 29,
-            _ => true,
-        },
+            // `SAH` from byte 5, as far as known.
+            let known = (bits.saturating_sub(40) / 8).min(3);
+            let mask = (1u128 << (8 * known)) - 1;
+            (v >> 40) & mask == SAH24 & mask
+        }
+        1 => {
+            let known = (bits - 3).min(24);
+            let mask = (1u32 << known) - 1;
+            ((v >> 3) as u32 ^ FIXED_SAH) & mask == 0
+        }
+        2 => {
+            let (hlit, hdist, hclen) = ((v >> 3) & 31, (v >> 8) & 31, (v >> 13) & 15);
+            if (bits >= 8 && hlit > 29) || (bits >= 13 && hdist > 29) {
+                return false;
+            }
+            if bits < 17 {
+                return true;
+            }
+            let all = hclen as u32 + 4;
+            let known = ((bits - 17) / 3).min(all);
+            let field = (v >> 17) as u64 & ((1 << (3 * known)) - 1);
+            let sum: u32 = (0..7)
+                .map(|i| KRAFT3[(field >> (9 * i)) as usize & 511])
+                .sum();
+            let (kraft, any) = (sum & 0xFFFF, sum >> 16);
+            match known == all {
+                true => kraft == 128 || (any == 1 && kraft == 64),
+                false => kraft <= 128,
+            }
+        }
         _ => false,
     }
 }
@@ -246,11 +286,13 @@ fn zlib_header(p: &[u8]) -> bool {
 }
 
 /// Bits of a deflate stream, least significant first.
+#[cfg(test)]
 struct Bits<'a> {
     p: &'a [u8],
     at: usize,
 }
 
+#[cfg(test)]
 impl Bits<'_> {
     fn take(&mut self, n: usize) -> Option<u32> {
         let mut v = 0u32;
@@ -507,6 +549,11 @@ mod tests {
             for (set, accept) in &sets {
                 let want = reference(&p, set);
                 passed += usize::from(want.is_some());
+                if want.is_some() {
+                    for n in HEAD..=QUICK {
+                        assert!(head_ok(&p[..n], set), "{n} {p:02x?} {set:?}");
+                    }
+                }
                 let got = accept.test(u128::from_le_bytes(p));
                 assert_eq!(got, want, "{p:02x?} {set:?}");
             }
