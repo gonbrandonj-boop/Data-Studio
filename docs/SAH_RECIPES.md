@@ -118,6 +118,13 @@ it knows one server's format.
 A quick search gives up after 25 s (all keys together; a debug build gets less in the app). A deep search (`deep` in
 the CLI) tries every tier and data start for 30 minutes at a time, and saves its place to resume.
 
+Speed (release build, 16 threads, the same generated cases before and after the 0.1.2 work): a deep search's scan costs
+about 270 ms of thread time per unit (a key derivation under one pass of modes), from about 800 ms; deep searches that
+found their recipe took 35.7 s instead of 101.4 s, 86 s instead of 200 s, 56 s instead of 148 s. The rest is block
+cipher calls the space needs once per IV source, nonce step and data start (GCM-SIV, OCB, IGE and CFB-8 most). An IV,
+nonce or tag near the end is tried only within the declared trailer plus the mode's tag and nonce of the end. `search`
+and `deep` take `--profile` (where the time went) and `--threads N`; `deep` takes `--max-units N` (a fixed slice).
+
 The old AES search (`detect/aes.rs`, rung 3) stays: AES keys as they are, SHA-256, HKDF-SHA256 and PBKDF2-SHA256 with
 salts from the first 256 bytes, every IV or nonce the file could hold, chunks of each power of two.
 
@@ -368,8 +375,14 @@ Every open says how it was verified (`Verification`):
 | `verifiedStructure` | nothing keyed checked it; the plain bytes read whole (an index parsed), under `verify: parse` |
 | `keyMatched` | the file's key check matched; the data itself not verified |
 | `unverified` | nothing checked it |
-| `verifiedFingerprint` | reserved for the studio's own check of the bytes kept in a key profile; never set by an open |
-| `ownerConfirmed` | reserved for the owner's say-so, set by the app; never set by an open |
+| `verifiedFingerprint` | an owner fingerprint (below) holds the plain index's hash and every entry's, and this client matches all of them; never set by an open alone |
+| `ownerConfirmed` | an owner fingerprint holds part of the client (the index only, or some entries) and this client matches all it holds |
+
+An **owner fingerprint** (`sah-owner-fingerprint`, version 1) is kept when the owner says a client opened right
+(*This opened right…* in the Keys dialog, `sah-recipe confirm`). It holds hashes only: the SHA-256 of the plain index,
+and each entry's path, size and SHA-256 of its plain bytes (all of them when the client's data.saf is beside it). A
+later open earns a label from it only when every hash it holds matches; one that holds nothing is refused. A key
+profile may keep one.
 
 `keyMatched` and `unverified` count as not verified. A recipe with `verify: tag` opened with no tag over all of it
 opens read only.
@@ -443,6 +456,17 @@ fn decode(level) {
   `Salted__`). *Compare with its plain formâ€¦* takes the same index unencrypted. It finds the header size, and either a
   repeating xor pattern (which opens the whole file) or a stream cipher's keystream (which opens any file made with the
   same key and IV). Nothing is quoted but counts and offsets.
+- **Edit / Inspect…** (each recipe), **Edit a recipe file…**, **New recipe…**: the recipe as JSON, checked by the
+  engine as it is typed (why it fails, and its notes). *Save to library* or *Export…*. Under it, the **step inspector**
+  opens a chosen data.sah or data.saf with the recipe one layer at a time: each layer's sizes, entropy and first 16
+  bytes, the layer that fails and why, the last layer whose bytes look structured, and near-miss hints, each with
+  *Apply* (a JSON Patch of the recipe). No bytes are shown when a key is under 8 bytes, or the recipe is key-exposing
+  or scripted.
+- **This opened right…**: once the inspected client opens, writes an owner fingerprint (hashes only) to a file you
+  choose, or keeps it in a key profile; *Check against a fingerprint…* shows the label one gives.
+- **Key profiles** (`sah-key-profile`, version 1): a name, key files by role and path, recipe files by path, notes and
+  an optional owner fingerprint. A field that reads as key bytes is refused. Written only to `.json` files, and over an
+  existing file only when it is a profile.
 
 ## Command line
 
@@ -477,7 +501,24 @@ sah-recipe compare <folder> ... --reference DIR
     opens both (DIR a plain client) and reports entries whose path or bytes differ, and whether the plain data.sah
     bytes match; it fails (exit 2) only when entries differ (a per-entry recipe stores more bytes, so its plain
     data.sah need not match)
+sah-recipe inspect <recipe.json> <file> [--role NAME=PATH]... [--scripts] [--json]
+    the file opened one layer at a time: sizes, entropy, first bytes, the failing layer and why, near-miss hints
+    with their JSON Patch
+sah-recipe convert <layout.json | recipe.json> [--out FILE]
+    an old layout (the Keys dialog's) as a recipe file
+sah-recipe export <search-outcome.json> [--out FILE]
+    the recipe `search` or `deep` found (their JSON output) as a recipe file; its notes said first
+sah-recipe import <recipe.json> [--json]
+    checked as the app's library takes it: roles, read only or not, key-exposing, script roles, notes
+sah-recipe confirm <folder> --recipe FILE --key ROLE=PATH... --out FILE [--profile FILE]
+    the client opened, hashed and written as an owner fingerprint; kept in the profile too when given
+sah-recipe label <folder> --recipe FILE --key ROLE=PATH... --fingerprint FILE [--json]
+    the label a fingerprint (or a profile keeping one) gives the client
+sah-recipe profile new <name> --out FILE [--key ROLE=PATH]... [--recipe PATH]... | profile check <file> [--json]
+    key profiles: key files by path only; check says which files are found and which recipes read
 ```
+
+- `--out` never writes over an existing file (the profile `confirm` keeps a fingerprint in is replaced by rename).
 
 - `--role NAME=PATH` (test) and `--key ROLE=PATH` (open and on) bind a key file to a role; `--key ROLE=PATH` binds
   it to that role of every given recipe that names it. A bare `--key PATH` is a key file for the search.
