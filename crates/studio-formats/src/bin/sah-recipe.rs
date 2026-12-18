@@ -32,7 +32,7 @@ use studio_formats::sah::encryption::doc::RecipeDoc;
 use studio_formats::sah::encryption::help;
 use studio_formats::sah::{Protection, Sah, SahKey, envelope};
 
-const USAGE: &str = "usage: sah-recipe test <recipe.json> <data.sah> [--role NAME=PATH]... [--scripts] (runs its script layers) [--key-writes] (lets a recipe that combines its key with the data save) | detect <data.sah> --key PATH... | search <data.sah> --key PATH... [--saf PATH] [--budget SECS] [--threads N] [--profile] | deep <data.sah> --key PATH... [--saf PATH] [--checkpoint PATH] [--budget SECS] [--threads N] [--profile] (Ctrl-C stops either; deep saves its place) | hints <data.sah> [--plain PATH] | check <recipe.json> | open <folder> [--recipe FILE]... [--key ROLE=PATH | --key PATH]... [--scripts] [--key-writes] [--json] | extract <folder> ... --out DIR | save <folder> ... --out DIR [--edit ENTRY=FILE]... | compare <folder> ... --reference DIR (Ctrl-C stops these at the next read)";
+const USAGE: &str = "usage: sah-recipe test <recipe.json> <data.sah> [--role NAME=PATH]... [--scripts] (runs its script layers) [--key-writes] (lets a recipe that combines its key with the data save) | detect <data.sah> --key PATH... | search <data.sah> --key PATH... [--saf PATH] [--budget SECS] [--threads N] [--profile] | deep <data.sah> --key PATH... [--saf PATH] [--checkpoint PATH] [--budget SECS] [--threads N] [--max-units N] [--profile] (Ctrl-C stops either; deep saves its place) | hints <data.sah> [--plain PATH] | check <recipe.json> | open <folder> [--recipe FILE]... [--key ROLE=PATH | --key PATH]... [--scripts] [--key-writes] [--json] | extract <folder> ... --out DIR | save <folder> ... --out DIR [--edit ENTRY=FILE]... | compare <folder> ... --reference DIR (Ctrl-C stops these at the next read)";
 /// The largest file read: an index is far smaller.
 const MAX_READ: u64 = 64 << 20;
 
@@ -258,7 +258,14 @@ fn search(args: &[String], deep: bool) -> Result<(), String> {
     let args: Vec<String> = args.iter().filter(|a| *a != "--profile").cloned().collect();
     let (values, rest) = split_any(
         &args,
-        &["--key", "--saf", "--checkpoint", "--budget", "--threads"],
+        &[
+            "--key",
+            "--saf",
+            "--checkpoint",
+            "--budget",
+            "--threads",
+            "--max-units",
+        ],
     )?;
     let [sah_path] = &rest[..] else {
         return Err(USAGE.into());
@@ -292,8 +299,17 @@ fn search(args: &[String], deep: bool) -> Result<(), String> {
             .map_err(|_| format!("--threads {v}: a whole number"))?,
         None => 0,
     };
+    // --max-units: a fixed slice of the work, to time it.
+    let max_units = match values[5].first() {
+        Some(v) => Some(
+            v.parse()
+                .map_err(|_| format!("--max-units {v}: a whole number"))?,
+        ),
+        None => None,
+    };
     let options = Options {
         deep,
+        max_units,
         budget,
         threads,
         profile,
