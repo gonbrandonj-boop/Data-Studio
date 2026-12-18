@@ -259,7 +259,20 @@ impl Spk {
         for r in &records {
             let bad = match r.flags {
                 WHOLE => r.offset.checked_add(r.packed).is_none_or(|e| e > table_at),
-                SPLIT => u64::from(r.first_piece) + u64::from(r.pieces) > pieces.len() as u64,
+                // A split file's pieces add up to its packed size, which the file holds: a crafted index cannot make one
+                // file read more than that.
+                SPLIT => {
+                    let (first, count) = (r.first_piece as usize, r.pieces as usize);
+                    first
+                        .checked_add(count)
+                        .is_none_or(|end| end > pieces.len())
+                        || r.packed > table_at
+                        || pieces[first..first + count]
+                            .iter()
+                            .map(|p| u64::from(p.1))
+                            .sum::<u64>()
+                            != r.packed
+                }
                 _ => false,
             };
             if bad {
@@ -333,6 +346,12 @@ impl Spk {
                 let mut all = Vec::new();
                 for i in first..first + r.pieces as usize {
                     all.extend(self.piece(i)?);
+                    if all.len() as u64 > r.packed {
+                        return Err(FormatError::invalid(format!(
+                            "data.spk's file {:016x} holds more than its packed size",
+                            r.hash
+                        )));
+                    }
                 }
                 all
             }
