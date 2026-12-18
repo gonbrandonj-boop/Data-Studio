@@ -467,6 +467,18 @@ pub fn first_block(
     Some(xor16(&ks, c))
 }
 
+/// IGE's first plain block of `c` under a 64-bit block cipher and `iv` (16 bytes: x0 then y0).
+pub fn ige_first8(b: &dyn Block, iv: &[u8], c: &[u8]) -> Option<[u8; 8]> {
+    let (x, y, c) = (iv.get(..8)?, iv.get(8..16)?, c.get(..8)?);
+    let mut p = [0u8; 8];
+    p.iter_mut()
+        .zip(c.iter().zip(y))
+        .for_each(|(o, (a, b))| *o = a ^ b);
+    b.decrypt_block(&mut p);
+    p.iter_mut().zip(x).for_each(|(o, a)| *o ^= a);
+    Some(p)
+}
+
 /// OCB3's offset for the first block under `nonce` (1 to 15 bytes, a 16-byte tag): the same for every start.
 pub fn ocb_offset1(b: &dyn Block, f: &Fast, nonce: &[u8]) -> Option<[u8; 16]> {
     (1..=15)
@@ -612,6 +624,18 @@ mod tests {
 
     fn plain() -> Vec<u8> {
         (0..96u8).map(|i| i.wrapping_mul(29) ^ 0x5A).collect()
+    }
+
+    #[test]
+    fn a_short_block_ige_first_block_matches_its_prefix() {
+        let b = new_block(&BlockSpec::new(CipherId::TripleDes), &[6; 24]).unwrap();
+        let iv: Vec<u8> = (0..16u8).map(|i| i.wrapping_mul(41) ^ 0x6b).collect();
+        let data: Vec<u8> = (0..32u8).map(|i| i.wrapping_mul(13) ^ 0x22).collect();
+        let want = prefix(ModeId::Ige, b.as_ref(), &iv, None, &data, 16).unwrap();
+        assert_eq!(
+            ige_first8(b.as_ref(), &iv, &data).unwrap().to_vec(),
+            want[..8]
+        );
     }
 
     #[test]

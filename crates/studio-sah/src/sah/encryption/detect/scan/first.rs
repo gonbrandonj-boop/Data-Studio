@@ -224,6 +224,19 @@ impl Scan<'_, '_, '_, '_> {
                                 }
                             }
                         }
+                        // A 64-bit block's IGE: its first block alone tells most starts apart.
+                        _ if mode == ModeId::Ige && bs == 8 => {
+                            let Some(p0) = modes::ige_first8(b, &iv, c) else {
+                                continue;
+                            };
+                            if !acc.first2_ok(u16::from_le_bytes([p0[0], p0[1]])) {
+                                continue;
+                            }
+                            match modes::prefix(mode, b, &iv, None, &f[d..], probe::QUICK) {
+                                Some(p) => plain.copy_from_slice(&p),
+                                None => continue,
+                            }
+                        }
                         _ if fast.is_some() => {
                             let shortcut = fast
                                 .zip(c16(c))
