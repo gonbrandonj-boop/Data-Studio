@@ -8,6 +8,7 @@ import { Modal } from "../../components/Modal";
 import { SahLayoutForm } from "./SahLayoutForm";
 import { layoutWords } from "./sahLayout";
 import { SahRecipes } from "./SahRecipes";
+import { SahProfiles } from "./SahProfiles";
 
 /** The list, with Add, Layout and Remove; each change is saved at once, and a file that is not a key, or a layout
  * that cannot be, is refused. */
@@ -109,6 +110,7 @@ export default function SahKeysDialog({ onClose }: { onClose: () => void }) {
     <Modal title="Keys" width={680} onClose={onClose}>
       <SahKeys />
       <SahRecipes />
+      <SahProfiles />
     </Modal>
   );
 }
