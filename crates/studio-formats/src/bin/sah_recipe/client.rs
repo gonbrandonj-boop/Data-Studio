@@ -29,18 +29,20 @@ const DEVICES: [&str; 22] = [
 ];
 
 /// What every client command takes.
-struct Args {
-    folder: PathBuf,
-    keys: Vec<SahKey>,
-    json: bool,
-    out: Option<PathBuf>,
+pub(super) struct Args {
+    pub(super) folder: PathBuf,
+    pub(super) keys: Vec<SahKey>,
+    pub(super) json: bool,
+    pub(super) out: Option<PathBuf>,
     edits: Vec<String>,
     reference: Option<PathBuf>,
+    pub(super) fingerprint: Option<PathBuf>,
+    pub(super) profile: Option<PathBuf>,
 }
 
 /// `<folder> [--recipe FILE]... [--key ROLE=PATH | --key PATH]... [--scripts] [--key-writes] [--json]`, and `extra`
 /// flags with a value (`--out`, `--edit`, `--reference`).
-fn args(raw: &[String], extra: &[&str]) -> Result<Args, String> {
+pub(super) fn args(raw: &[String], extra: &[&str]) -> Result<Args, String> {
     let has = |f: &str| raw.iter().any(|a| a == f);
     let (scripts, key_writes, json) = (has("--scripts"), has("--key-writes"), has("--json"));
     let raw: Vec<String> = raw
@@ -68,6 +70,8 @@ fn args(raw: &[String], extra: &[&str]) -> Result<Args, String> {
         out: value("--out").pop().map(PathBuf::from),
         edits: value("--edit"),
         reference: value("--reference").pop().map(PathBuf::from),
+        fingerprint: value("--fingerprint").pop().map(PathBuf::from),
+        profile: value("--profile").pop().map(PathBuf::from),
     })
 }
 
@@ -494,7 +498,7 @@ fn copy_client(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 /// The time now (UTC) as a save names the index it keeps: `2026-12-15 09.30.00`.
-fn now_stamp() -> String {
+pub(super) fn now_stamp() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());

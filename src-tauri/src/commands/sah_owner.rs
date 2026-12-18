@@ -215,7 +215,7 @@ pub async fn sah_profile_write(path: PathBuf, profile: KeyProfile) -> CommandRes
 /// [`client_digests`] of the data.sah at `sah`, read here.
 fn digests_of(sah: &Path, key: SahKey) -> CommandResult<ClientDigests> {
     let stored = read_capped(sah, MAX_FILE, "The data.sah")?;
-    client_digests(sah, &stored, key).map_err(bad)
+    client_digests(sah, &stored, &[key]).map_err(bad)
 }
 
 /// The label in words, or why there is none.

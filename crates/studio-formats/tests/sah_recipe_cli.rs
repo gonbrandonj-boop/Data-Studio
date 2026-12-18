@@ -343,3 +343,201 @@ fn no_script_host_starts_for_a_recipe_without_a_script() {
         plain
     );
 }
+
+/// `args` run alone (no folder, no key flags).
+fn run_args(args: &[&str]) -> Output {
+    Command::new(exe()).args(args).output().unwrap()
+}
+
+#[test]
+fn confirm_writes_a_fingerprint_that_labels_the_client_and_no_other() {
+    let s = all_recipes();
+    let (folder, _) = client(&s, "client", true);
+    let fp = s.dir.path().join("fingerprint.json");
+    let profile = s.dir.path().join("profile.json");
+    let out = run_args(&[
+        "profile",
+        "new",
+        "server",
+        "--out",
+        profile.to_str().unwrap(),
+        "--key",
+        "key=throwaway.key",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = run(
+        "confirm",
+        &folder,
+        &s,
+        &[
+            "--out",
+            fp.to_str().unwrap(),
+            "--profile",
+            profile.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = std::fs::read_to_string(&fp).unwrap();
+    assert!(text.contains(&sha(&big())), "{text}");
+    // No key byte in what was written or said.
+    let key = String::from_utf8(throwaway_key()).unwrap();
+    for t in [&text, &std::fs::read_to_string(&profile).unwrap()] {
+        assert!(!t.contains(&key) && !t.contains(&hex::encode(throwaway_key())));
+    }
+    // An existing fingerprint file is never written over.
+    assert!(
+        !run("confirm", &folder, &s, &["--out", fp.to_str().unwrap()])
+            .status
+            .success()
+    );
+    let label = |with: &Path| {
+        json(&run(
+            "label",
+            &folder,
+            &s,
+            &["--fingerprint", with.to_str().unwrap(), "--json"],
+        ))
+    };
+    assert!(
+        label(&fp).as_str().unwrap().contains("fingerprint"),
+        "{}",
+        label(&fp)
+    );
+    assert_eq!(label(&fp), label(&profile));
+    let out = run_args(&["profile", "check", profile.to_str().unwrap()]);
+    let words = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        words.contains("key key: throwaway.key (found)") && words.contains("confirmed"),
+        "{words}"
+    );
+    // Another client (one entry changed) earns no label.
+    let other = client(&s, "other", true).0;
+    std::fs::write(
+        folder.join("data.sah"),
+        std::fs::read(other.join("data.sah")).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(folder.join("data.saf"), b"").unwrap();
+    assert!(
+        !run(
+            "label",
+            &folder,
+            &s,
+            &["--fingerprint", fp.to_str().unwrap()]
+        )
+        .status
+        .success()
+    );
+}
+
+#[test]
+fn a_profile_refuses_key_bytes_in_place_of_a_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_args(&[
+        "profile",
+        "new",
+        "p",
+        "--out",
+        dir.path().join("p.json").to_str().unwrap(),
+        "--key",
+        &format!("key={}", hex::encode(throwaway_key())),
+    ]);
+    assert!(!out.status.success());
+    assert!(!String::from_utf8_lossy(&out.stderr).contains(&hex::encode(throwaway_key())));
+    assert!(!dir.path().join("p.json").exists());
+}
+
+#[test]
+fn inspect_traces_each_layer_and_hints_when_it_fails() {
+    let s = all_recipes();
+    let (folder, _) = client(&s, "client", true);
+    let recipe = s.dir.path().join("recipe0.json");
+    let sah = folder.join("data.sah");
+    let r = json(&run_args(&[
+        "inspect",
+        recipe.to_str().unwrap(),
+        sah.to_str().unwrap(),
+        "--json",
+    ]));
+    assert_eq!(r["nearMiss"]["opened"], true, "{r}");
+    assert_eq!(r["layers"].as_array().unwrap().len(), 1);
+    // The plain index is no reversed one: the trace says where it fails.
+    let plain = s.dir.path().join("plain.sah");
+    let mut back = std::fs::read(&sah).unwrap();
+    back.reverse();
+    std::fs::write(&plain, back).unwrap();
+    let r = json(&run_args(&[
+        "inspect",
+        recipe.to_str().unwrap(),
+        plain.to_str().unwrap(),
+        "--json",
+    ]));
+    assert_eq!(r["nearMiss"]["opened"], false, "{r}");
+    // A role the recipe does not have is refused.
+    let out = run_args(&[
+        "inspect",
+        recipe.to_str().unwrap(),
+        plain.to_str().unwrap(),
+        "--role",
+        "nope=x",
+    ]);
+    assert!(!out.status.success());
+}
+
+#[test]
+fn import_convert_and_export_give_recipe_files() {
+    use studio_formats::sah::encryption::detect::{Found, Outcome};
+    use studio_formats::sah::encryption::doc::Verification;
+    let dir = tempfile::tempdir().unwrap();
+    let p = |n: &str| dir.path().join(n).display().to_string();
+    std::fs::write(p("r.json"), entry_recipe()).unwrap();
+    let r = json(&run_args(&["import", &p("r.json"), "--json"]));
+    assert_eq!(r["roles"], serde_json::json!(["key"]));
+    assert_eq!(r["exposesKeys"], false);
+    // An old layout becomes a recipe file; a recipe file stays one.
+    let layout =
+        r#"{"mode":"ctr","kdf":{"kind":"raw"},"header":16,"iv":{"kind":"at","pos":{"at":0}}}"#;
+    std::fs::write(p("layout.json"), layout).unwrap();
+    let out = run_args(&["convert", &p("layout.json"), "--out", &p("converted.json")]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    RecipeDoc::from_json(&std::fs::read(p("converted.json")).unwrap()).unwrap();
+    assert!(
+        !run_args(&["convert", &p("layout.json"), "--out", &p("converted.json")])
+            .status
+            .success()
+    );
+    // What a search found, as a recipe file.
+    let outcome = Outcome {
+        found: Some(Found {
+            key_file: 0,
+            role: "key".into(),
+            recipe: RecipeDoc::from_json(entry_recipe().as_bytes()).unwrap(),
+            label: Verification::VerifiedStructure,
+            rung: "search".into(),
+            words: String::new(),
+        }),
+        ..Outcome::default()
+    };
+    std::fs::write(p("outcome.json"), serde_json::to_vec(&outcome).unwrap()).unwrap();
+    let out = run_args(&["export", &p("outcome.json")]);
+    assert!(out.status.success());
+    RecipeDoc::from_json(&out.stdout).unwrap();
+    std::fs::write(
+        p("none.json"),
+        serde_json::to_vec(&Outcome::default()).unwrap(),
+    )
+    .unwrap();
+    assert!(!run_args(&["export", &p("none.json")]).status.success());
+}

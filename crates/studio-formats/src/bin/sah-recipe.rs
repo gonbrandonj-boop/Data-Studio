@@ -19,6 +19,17 @@
 //! sah-recipe extract <folder> ... --out DIR                        each entry's plain bytes under a new folder
 //! sah-recipe save <folder> ... --out DIR [--edit ENTRY=FILE]...    saved into a copy, never in place; reopened
 //! sah-recipe compare <folder> ... --reference DIR                  entries and plain index against a plain client
+//! sah-recipe inspect <recipe.json> <file> [--role NAME=PATH]... [--scripts] [--json]
+//!                                                                  its open layer by layer, why it fails, hints
+//! sah-recipe convert <layout.json | recipe.json> [--out FILE]      an old layout as a recipe file
+//! sah-recipe export <search-outcome.json> [--out FILE]             the recipe a search found, as a recipe file
+//! sah-recipe import <recipe.json> [--json]                         checked as the app's library takes it
+//! sah-recipe confirm <folder> --recipe FILE --key ROLE=PATH... --out FILE [--profile FILE]
+//!                                                                  a fingerprint of a client that opened right
+//! sah-recipe label <folder> --recipe FILE --key ROLE=PATH... --fingerprint FILE
+//!                                                                  the label that fingerprint gives it
+//! sah-recipe profile new <name> --out FILE [--key ROLE=PATH]... [--recipe PATH]... | profile check <file> [--json]
+//!                                                                  key profiles: key files by path only
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -27,12 +38,14 @@ use std::time::Instant;
 
 #[path = "sah_recipe/client.rs"]
 mod client;
+#[path = "sah_recipe/owner.rs"]
+mod owner;
 
 use studio_formats::sah::encryption::doc::RecipeDoc;
 use studio_formats::sah::encryption::help;
 use studio_formats::sah::{Protection, Sah, SahKey, envelope};
 
-const USAGE: &str = "usage: sah-recipe test <recipe.json> <data.sah> [--role NAME=PATH]... [--scripts] (runs its script layers) [--key-writes] (lets a recipe that combines its key with the data save) | detect <data.sah> --key PATH... | search <data.sah> --key PATH... [--saf PATH] [--budget SECS] [--threads N] [--profile] | deep <data.sah> --key PATH... [--saf PATH] [--checkpoint PATH] [--budget SECS] [--threads N] [--max-units N] [--profile] (Ctrl-C stops either; deep saves its place) | hints <data.sah> [--plain PATH] | check <recipe.json> | open <folder> [--recipe FILE]... [--key ROLE=PATH | --key PATH]... [--scripts] [--key-writes] [--json] | extract <folder> ... --out DIR | save <folder> ... --out DIR [--edit ENTRY=FILE]... | compare <folder> ... --reference DIR (Ctrl-C stops these at the next read)";
+const USAGE: &str = "usage: sah-recipe test <recipe.json> <data.sah> [--role NAME=PATH]... [--scripts] (runs its script layers) [--key-writes] (lets a recipe that combines its key with the data save) | detect <data.sah> --key PATH... | search <data.sah> --key PATH... [--saf PATH] [--budget SECS] [--threads N] [--profile] | deep <data.sah> --key PATH... [--saf PATH] [--checkpoint PATH] [--budget SECS] [--threads N] [--max-units N] [--profile] (Ctrl-C stops either; deep saves its place) | hints <data.sah> [--plain PATH] | check <recipe.json> | open <folder> [--recipe FILE]... [--key ROLE=PATH | --key PATH]... [--scripts] [--key-writes] [--json] | extract <folder> ... --out DIR | save <folder> ... --out DIR [--edit ENTRY=FILE]... | compare <folder> ... --reference DIR (Ctrl-C stops these at the next read) | inspect <recipe.json> <file> [--role NAME=PATH]... [--scripts] [--json] | convert <layout.json|recipe.json> [--out FILE] | export <search-outcome.json> [--out FILE] | import <recipe.json> [--json] | confirm <folder> --recipe FILE --key ROLE=PATH... --out FILE [--profile FILE] | label <folder> --recipe FILE --key ROLE=PATH... --fingerprint FILE [--json] | profile new <name> --out FILE [--key ROLE=PATH]... [--recipe PATH]... | profile check <file> [--json]";
 /// The largest file read: an index is far smaller.
 const MAX_READ: u64 = 64 << 20;
 
@@ -79,6 +92,13 @@ fn main() -> ExitCode {
         Some("extract") => client::extract(&args[1..]),
         Some("save") => client::save(&args[1..]),
         Some("compare") => client::compare(&args[1..]),
+        Some("inspect") => owner::inspect(&args[1..]),
+        Some("convert") => owner::convert(&args[1..]),
+        Some("export") => owner::export(&args[1..]),
+        Some("import") => owner::import(&args[1..]),
+        Some("confirm") => owner::confirm(&args[1..]),
+        Some("label") => owner::label(&args[1..]),
+        Some("profile") => owner::profile(&args[1..]),
         _ => Err(USAGE.to_string()),
     };
     match result {

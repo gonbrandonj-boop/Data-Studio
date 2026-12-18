@@ -15,14 +15,13 @@ use crate::sah::{Protection, Saf, Sah, SahKey};
 /// A client's plain index hash, its entries' digests, and whether those are all of them.
 pub type ClientDigests = (Option<[u8; 32]>, Vec<EntryDigest>, bool);
 
-/// What a client opened with `key` holds: the SHA-256 of its plain index (none when it cannot be told), each entry's
+/// What a client opened with `keys` holds: the SHA-256 of its plain index (none when it cannot be told), each entry's
 /// path, size and plain bytes' SHA-256 (from the data.saf beside `sah`), and whether that is every entry (no data.saf
 /// beside it: the index alone). `stored` is the data.sah's bytes as read from `sah`.
-pub fn client_digests(sah: &Path, stored: &[u8], key: SahKey) -> Result<ClientDigests, String> {
+pub fn client_digests(sah: &Path, stored: &[u8], keys: &[SahKey]) -> Result<ClientDigests, String> {
     use sha2::{Digest as _, Sha256};
     use zeroize::Zeroizing;
-    let keys = [key];
-    let index = Sah::parse_with_keys(stored, &keys)
+    let index = Sah::parse_with_keys(stored, keys)
         .map_err(|e| format!("The client did not open with this recipe: {e}"))?;
     let plain: Option<Zeroizing<Vec<u8>>> = match &index.protection {
         None => Some(Zeroizing::new(stored.to_vec())),
@@ -34,7 +33,7 @@ pub fn client_digests(sah: &Path, stored: &[u8], key: SahKey) -> Result<ClientDi
     let Ok(mut saf) = Saf::open(&sah.with_file_name("data.saf")) else {
         return Ok((index_sha, Vec::new(), false));
     };
-    saf.attach_with_index(&index, stored, &keys)
+    saf.attach_with_index(&index, stored, keys)
         .map_err(|e| format!("Its data.saf did not open with this recipe: {e}"))?;
     let mut entries = Vec::new();
     for (path, f) in index.files() {
