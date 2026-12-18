@@ -101,6 +101,35 @@ fn built_in_names() -> Result<Vec<Vec<u8>>> {
         .collect())
 }
 
+/// Every folder `names` hold, by its lower-case spelling: its spelling there.
+fn folders_by_case<'a>(names: impl Iterator<Item = &'a [u8]>) -> HashMap<Vec<u8>, Vec<u8>> {
+    let mut out = HashMap::new();
+    for name in names {
+        for (at, _) in name.iter().enumerate().filter(|(_, b)| **b == b'\\') {
+            out.entry(name[..at].to_ascii_lowercase())
+                .or_insert_with(|| name[..at].to_vec());
+        }
+    }
+    out
+}
+
+/// `name` with its folder spelled as `cased` spells it (the longest folder there), so a lower-case built-in name lands
+/// in the folder a client's own name opened, not in a second one.
+fn in_case_of(cased: &HashMap<Vec<u8>, Vec<u8>>, name: &[u8]) -> Vec<u8> {
+    let slashes = name
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| **b == b'\\')
+        .map(|(at, _)| at)
+        .rev();
+    for at in slashes {
+        if let Some(folder) = cased.get(&name[..at].to_ascii_lowercase()) {
+            return [folder.as_slice(), &name[at..]].concat();
+        }
+    }
+    name.to_vec()
+}
+
 /// One file of the index.
 #[derive(Clone, Copy)]
 struct Record {
@@ -386,8 +415,9 @@ impl ClientArchive {
         } else {
             b""
         };
+        let cased = folders_by_case(known.iter().map(|(n, _)| n.as_slice()));
         for name in built_in_names()? {
-            let name = [prefix, &name].concat();
+            let name = in_case_of(&cased, &[prefix, &name].concat());
             by_hash.entry(keys.hash(&name)).or_insert((name, None));
         }
         let mut versions: BTreeMap<u32, usize> = BTreeMap::new();
@@ -516,6 +546,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_built_in_name_takes_the_case_of_a_known_folder() {
+        let cased = folders_by_case(
+            [&br"data\Character\Human\a.3dc"[..], br"data\Item\b.sdata"].into_iter(),
+        );
+        assert_eq!(
+            in_case_of(&cased, br"data\character\human\dds\c.dds"),
+            br"data\Character\Human\dds\c.dds"
+        );
+        assert_eq!(in_case_of(&cased, br"data\item\c.dds"), br"data\Item\c.dds");
+        assert_eq!(in_case_of(&cased, br"data\new\c.dds"), br"data\new\c.dds");
+        assert_eq!(in_case_of(&cased, b"top.dds"), b"top.dds");
+    }
+
+    #[test]
     fn a_name_hashes_in_lower_case_with_slashes_and_no_data_folder() {
         let keys = SpkKeys::built_in();
         assert_eq!(
@@ -570,6 +614,19 @@ mod tests {
             .iter()
             .filter(|e| !e.name.starts_with(b"unnamed\\"))
             .count();
+        // No folder is listed twice in two spellings.
+        let mut spelled: HashMap<Vec<u8>, Vec<u8>> = HashMap::new();
+        for e in pack.entries() {
+            let folder = e.name[..e.name.iter().rposition(|b| *b == b'\\').unwrap_or(0)].to_vec();
+            let was = spelled
+                .entry(folder.to_ascii_lowercase())
+                .or_insert_with(|| folder.clone());
+            assert_eq!(
+                String::from_utf8_lossy(was),
+                String::from_utf8_lossy(&folder),
+                "one folder in two spellings"
+            );
+        }
         println!(
             "{} files, {named} named, version {}",
             pack.entries().len(),
