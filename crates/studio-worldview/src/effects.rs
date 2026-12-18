@@ -12,6 +12,8 @@ use crate::view::V3;
 pub const TICK: f32 = 1.0 / 60.0;
 /// Pictures at once, of all effects together.
 pub const MOST_PICTURES: usize = 15_000;
+/// The most picture corners one frame uploads; the corner buffer is this long.
+pub const MOST_CORNERS: usize = 150_000;
 /// A row's emitters, at most.
 const MOST_PARTS: usize = 1000;
 /// Births of one emitter in one step, at most (the game's limit).
@@ -276,6 +278,8 @@ impl Effects {
     /// Every picture now, seen by a camera with axes `camera` (right, up, forward) from `eye`, out to `far`.
     pub fn pictures(&self, camera: [V3; 3], eye: V3, far: f32) -> Vec<Picture> {
         let mut out: Vec<Picture> = self.water.iter().map(|w| w.picture(self.clock)).collect();
+        // Corners are what the upload is sized by, so the budget counts corners, not pictures.
+        let mut corners = out.iter().map(|p| p.corners.len()).sum::<usize>();
         for row in &self.rows {
             let b = &row.basis;
             let place = |p: V3| -> V3 {
@@ -295,7 +299,7 @@ impl Effects {
                 let Some(blend) = record.blend else {
                     continue;
                 };
-                emitter.pictures(record, camera, &place, blend, &mut out);
+                emitter.pictures(record, camera, &place, blend, &mut out, &mut corners);
             }
         }
         out
@@ -587,6 +591,7 @@ impl Emitter {
         place: &dyn Fn(V3) -> V3,
         blend: [u8; 2],
         out: &mut Vec<Picture>,
+        used: &mut usize,
     ) {
         let r = &record.eft;
         let basis = basis_of(r.base_axis, camera);
@@ -650,10 +655,14 @@ impl Emitter {
                 Some(([v[0] + centre[0], v[1] + centre[1], v[2] + centre[2]], uv))
             };
             let indices = each.map_or(&QUAD[..], |m| &m.indices[..]);
+            if *used + indices.len() > MOST_CORNERS {
+                continue;
+            }
             let corners: Option<Vec<_>> = indices.iter().map(|&i| placed(usize::from(i))).collect();
             let Some(corners) = corners else {
                 continue;
             };
+            *used += corners.len();
             out.push(Picture {
                 mirror: r.alternate_uv != 0,
                 corners,

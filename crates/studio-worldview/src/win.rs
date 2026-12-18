@@ -55,7 +55,7 @@ type Batch = ([u8; 2], Option<usize>, bool, u32, u32);
 /// An effect picture's corner: position, uv and colour bytes (RGBA).
 type Corner = [f32; 6];
 /// The corners of the pictures a frame draws at most (a picture is two triangles; a mesh's take more).
-const MOST_CORNERS: usize = 150_000;
+use crate::effects::MOST_CORNERS;
 /// D3D11 blend factors 1 to 11 (ZERO to SRC_ALPHA_SAT), as the game's blend table names them.
 const FACTORS: usize = 11;
 
