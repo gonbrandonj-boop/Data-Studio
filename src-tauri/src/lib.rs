@@ -39,7 +39,7 @@ mod versioned_file;
 mod window_place;
 
 use commands::{
-    archive, batch_preview, game_view as game_view_cmd, legacy_open, models, name_text,
+    archive, batch_preview, game_view as game_view_cmd, legacy_open, map_rows, models, name_text,
     prefs as prefs_cmd, project as project_cmd, server_maps as maps_cmd, sounds, system,
     table_assets, table_backups, table_files, table_format, table_views as views_cmd, tables,
     textures,
@@ -212,6 +212,7 @@ pub fn run() {
             legacy::map_edit::legacy_map_edit,
             legacy::map_edit::legacy_map_save,
             legacy::map_edit::legacy_map_heights_out,
+            legacy::map_edit::ground::legacy_map_ground_edit,
             commands::legacy_stage::legacy_table_model,
             commands::legacy_stage::legacy_model_open_parts,
             commands::legacy_stage::legacy_icon_atlas,
@@ -292,6 +293,7 @@ pub fn run() {
             tables::table_create_row,
             tables::table_template,
             tables::table_remove_rows,
+            map_rows::table_edit_rows,
             tables::table_undo,
             tables::table_redo,
             tables::table_changes,
@@ -325,6 +327,11 @@ pub fn run() {
             commands::grades::item_grades_set,
             maps_cmd::server_map_view,
             maps_cmd::server_map_walls,
+            maps_cmd::server_map_paint,
+            maps_cmd::server_map_player_walls,
+            maps_cmd::server_map_reach,
+            maps_cmd::server_map_pockets,
+            maps_cmd::server_map_values,
             table_files::table_open_file,
             table_files::table_save_file,
             table_backups::table_backups,

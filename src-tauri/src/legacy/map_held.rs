@@ -33,7 +33,9 @@ fn words(op: &Op, place: &str, label: &dyn Fn(&str) -> String) -> String {
         Op::Add { name, .. } => format!("{place}: \"{name}\" added where it is"),
         Op::Delete { .. } | Op::RemoveRow { .. } => format!("{place}: taken out"),
         Op::AppendRow { .. } => format!("{place}: a new row like it added after the last"),
-        Op::Heights { .. } => place.to_owned(),
+        Op::Heights { .. } | Op::Ground(_) | Op::Paint(_) | Op::Line(_) | Op::Scatter(_) => {
+            place.to_owned()
+        }
     }
 }
 
@@ -77,7 +79,13 @@ fn held(form: Form, bytes: &[u8], op: &Op) -> Option<(String, CommandResult<Stri
             names: list, at, ..
         }
         | Op::Delete { list, at, .. } => (list, *at, false),
-        Op::Add { like: None, .. } | Op::AppendRow { like: None, .. } | Op::Heights { .. } => {
+        Op::Add { like: None, .. }
+        | Op::AppendRow { like: None, .. }
+        | Op::Heights { .. }
+        | Op::Ground(_)
+        | Op::Paint(_)
+        | Op::Line(_)
+        | Op::Scatter(_) => {
             return None;
         }
     };

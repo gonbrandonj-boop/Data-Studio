@@ -96,9 +96,17 @@ pub struct TableFile {
     /// An old client's or a linked old server's map is named from that game's own tables,
     /// never the project's ([`crate::legacy::map_names`]); `None` for any other file.
     pub names: Option<Arc<crate::legacy::map_names::OwnNames>>,
+    /// A server map's file as opened with the walls painted since ([`crate::server_maps::walls`]); `None` when none
+    /// were painted. Kept after a save: `data.opened` stays the file as it was opened.
+    pub painted: Option<Arc<[u8]>>,
 }
 
 impl TableFile {
+    /// What a server map's save and view start from: the file as opened, with the walls painted since.
+    pub(crate) fn map_base(&self) -> &[u8] {
+        self.painted.as_deref().unwrap_or(&self.data.opened)
+    }
+
     /// The format the table's save writes, and the file it starts from: a change of format's
     /// ([`Session::base`]), else the file's own as it was opened.
     pub(crate) fn now(&self, session: &Session) -> (FileFormat, Arc<[u8]>) {
@@ -227,6 +235,7 @@ pub(crate) fn read_table(state: &AppState, path: &Path) -> CommandResult<(Sessio
         layouts: store,
         project: state.project().ok().map(Arc::new),
         names: None,
+        painted: None,
     };
     Ok((session, file))
 }
@@ -401,7 +410,7 @@ pub(crate) fn save_file(state: &AppState, table_id: u64) -> CommandResult<FileSa
                 return Err(invalid("this table has no edits to save"));
             }
             let table = match file.format {
-                FileFormat::ServerMap => server_maps::bytes_of(&doc.session, &file.data.opened)?,
+                FileFormat::ServerMap => server_maps::bytes_of(&doc.session, file.map_base())?,
                 _ => {
                     let table = doc.session.save_bytes(&file.layouts)?;
                     own_bytes(&doc.session, &file, table, &mut new_rows)?
@@ -619,7 +628,7 @@ pub(crate) fn save_copy(state: &AppState, table_id: u64, dir: &Path) -> CommandR
                 crate::legacy::route::OWN_FORM
             )));
         };
-        let bytes = server_maps::bytes_of(&doc.session, &map.data.opened)?;
+        let bytes = server_maps::bytes_of(&doc.session, map.map_base())?;
         server_maps::check::before_save(&map.data.opened, &bytes)?;
         Ok((name_of(&map.data.path), bytes))
     })?;

@@ -114,7 +114,7 @@ fn server_now(state: &AppState, table_id: u64, saved: bool) -> CommandResult<Opt
         if saved && doc.session.dirty() {
             return Ok(None);
         }
-        crate::server_maps::bytes_of(&doc.session, &file.data.opened).map(Some)
+        crate::server_maps::bytes_of(&doc.session, file.map_base()).map(Some)
     })
 }
 
@@ -173,7 +173,7 @@ fn put_server(
         let kept = t
             .file
             .as_ref()
-            .and_then(|f| svmap::read(&f.data.opened).ok())
+            .and_then(|f| svmap::read(f.map_base()).ok())
             .map(|m| (m.size, m.walls));
         t.session.replace(ready.doc);
         t.session.mark_unsaved();
@@ -409,8 +409,7 @@ pub async fn world_problems(
                 .as_ref()
                 .filter(|f| matches!(f.format, FileFormat::ServerMap));
             let file = file.ok_or_else(|| refuse("This tab is not a server map"))?;
-            server_map::map_of(&doc.session.doc, &file.data.opened)
-                .map_err(|e| refuse(e.to_string()))
+            server_map::map_of(&doc.session.doc, file.map_base()).map_err(|e| refuse(e.to_string()))
         })?;
         let mut unread = None;
         let world = match map.client() {
@@ -442,6 +441,9 @@ pub async fn world_problems(
             None => None,
         };
         let mut found = studio_world::problems(Some(&server), world.as_ref(), maps.as_ref());
+        let mut other = crate::server_maps::walls::other_walls(state, map.table_id)?;
+        let number = crate::server_maps::walls::number(state, map.table_id)?;
+        found.extend(studio_world::wall_problems(&server, number, &mut other));
         if let Some(why) = unread {
             let words = format!("The client's map cannot be read, so it was not checked: {why}");
             found.insert(

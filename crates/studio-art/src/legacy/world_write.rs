@@ -18,6 +18,10 @@ use crate::error::{FormatError, Result};
 use crate::world::codec::{Object, Vec3};
 use crate::world::scene::{PlacementOutcome, placement_basis, validate_asset_name};
 
+/// A `.wld`'s sky and fog, and a `.env` timeline's records.
+mod atmosphere;
+/// A field's ground: boxes of heights and slots, places lifted with it, places added many at once.
+pub mod ground;
 mod heights;
 mod layout;
 mod rows;
@@ -33,8 +37,12 @@ pub use rows::{PortalOwn, append_portal, remove_last_portal};
 /// Which file, and for a `.wld` the environment rule it is read by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Form {
-    World { episode8: bool },
+    World {
+        episode8: bool,
+    },
     Zones,
+    /// An Episode 8 `.env` timeline.
+    Env,
 }
 
 pub(super) fn refuse(words: impl Into<String>) -> FormatError {
@@ -46,6 +54,7 @@ pub fn check(form: Form, bytes: &[u8]) -> Result<()> {
     match form {
         Form::World { episode8 } => read_wld(bytes, episode8).map(|_| ()),
         Form::Zones => zone::read(bytes).map(|_| ()),
+        Form::Env => super::world_extras::env(bytes).map(|_| ()),
     }
 }
 
@@ -84,6 +93,7 @@ pub fn map(form: Form, bytes: &[u8]) -> Result<Map> {
     match form {
         Form::World { episode8 } => walk(bytes, episode8),
         Form::Zones => super::zone_write::walk(bytes),
+        Form::Env => atmosphere::env(bytes),
     }
 }
 
@@ -533,6 +543,27 @@ pub fn delete_file(episode8: bool, bytes: &mut Vec<u8>, list: &str, at: usize) -
     Ok(words)
 }
 
+/// Takes place `row` of list `list` (a placement list or the objects) out of the world. Its file's name stays, so no
+/// index moves; the rows after it move up by one. Nothing names a placement or an object by its row.
+pub fn remove_place(episode8: bool, bytes: &mut Vec<u8>, list: &str, row: usize) -> Result<()> {
+    let form = Form::World { episode8 };
+    let before = map(form, bytes)?;
+    let rows = before.list(list)?;
+    if !rows.files {
+        return Err(refuse(format!("{} take no place out here", rows.label)));
+    }
+    let at = row_of(rows, row)?;
+    let (count_at, n) = (rows.count_at, rows.rows.len());
+    edited(form, bytes, |b| {
+        put_u32(b, count_at, n - 1)?;
+        b.drain(at..at + 40);
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod place_tests;
 #[cfg(test)]
 mod real_tests;
 #[cfg(test)]

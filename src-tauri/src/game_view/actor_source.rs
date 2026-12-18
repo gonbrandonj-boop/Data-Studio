@@ -217,7 +217,7 @@ fn unsaved(state: &AppState, path: &Path, name: &str) -> CommandResult<Option<Se
     let tables = state.tables();
     let open = tables.values().filter(|d| d.session.dirty()).find_map(|d| {
         let file = d.file.as_ref().filter(|f| f.data.path == path)?;
-        Some(map_of(&d.session.doc, &file.data.opened))
+        Some(map_of(&d.session.doc, file.map_base()))
     });
     let words = |e| {
         refuse(format!(

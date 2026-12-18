@@ -1581,7 +1581,7 @@ pub(crate) fn validate(state: &AppState, id: u64) -> CommandResult<Vec<Issue>> {
     let (mut issues, map) = with_doc(state, id, |doc| {
         let file = doc.file.as_ref();
         let file = file.filter(|f| matches!(f.format, FileFormat::ServerMap));
-        let map = file.map(|f| map_of(&doc.session.doc, &f.data.opened).map(|m| (f.clone(), m)));
+        let map = file.map(|f| map_of(&doc.session.doc, f.map_base()).map(|m| (f.clone(), m)));
         Ok((doc.session.validate(), map.transpose()?))
     })?;
     if let Some((file, now)) = map {

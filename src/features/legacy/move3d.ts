@@ -142,12 +142,17 @@ export function turned(p: Place, angle: number): Place {
   return { ...p, ...(p.forward && { forward: turn(p.forward) }), ...(p.up && { up: turn(p.up) }) };
 }
 
-/** The page's document with the tab's position and facing cells of the moved lists drawn over it, up to the first edit
- *  that takes a file out (the rows after it are other rows). Other edits are not drawn. The same document without any. */
+/** The page's document with the tab's position and facing cells of the moved lists drawn over it, and its rows added
+ *  and taken out, up to the first edit that takes a file out (the rows after it are other rows). Other edits are not
+ *  drawn. The same document without any. */
 export function withMoves(doc: WorldDoc, ops: readonly MapOp[]): WorldDoc {
   let out = doc;
   for (const op of ops) {
     if (op.op === "delete") break;
+    if (op.op === "add" || op.op === "appendRow" || op.op === "removeRow") {
+      out = withRow(out, op);
+      continue;
+    }
     if (op.op !== "set") continue;
     if (op.list === "portals") {
       out = withBox(out, op);
@@ -166,6 +171,36 @@ export function withMoves(doc: WorldDoc, ops: readonly MapOp[]): WorldDoc {
     out = l.put(out, next);
   }
   return out;
+}
+
+const ORIGIN = { position: { x: 0, y: 0, z: 0 }, forward: { x: 0, y: 0, z: 1 }, up: { x: 0, y: 1, z: 0 } };
+const placeIn = (p: number[]) => ({ position: { x: p[0]!, y: p[1]!, z: p[2]! }, forward: { x: p[3]!, y: p[4]!, z: p[5]! }, up: { x: p[6]!, y: p[7]!, z: p[8]! } });
+const without = <T,>(rows: readonly T[], row: number) => rows.filter((_, i) => i !== row);
+
+/** `doc` with a row added or taken out as the backend does it (map_edit_rows.rs): after the last, or a placement from
+ *  anywhere. An edit it would refuse leaves `doc` as it is. */
+function withRow(doc: WorldDoc, op: Extract<MapOp, { op: "add" | "appendRow" | "removeRow" }>): WorldDoc {
+  const k = /^place([0-6])$/.exec(op.list)?.[1], at = k === undefined ? -1 : Number(k);
+  if (op.op === "removeRow") {
+    if (at >= 0) return { ...doc, placements: doc.placements.map((p, i) => (i === at ? { ...p, rows: without(p.rows, op.row) } : p)) };
+    if (op.list === "objects") return { ...doc, objects: without(doc.objects, op.row) };
+    if (op.list === "portals") return { ...doc, portals: without(doc.portals, op.row) };
+    return op.list === "npcs" ? { ...doc, npcs: without(doc.npcs, op.row) } : doc;
+  }
+  if (op.op === "appendRow") {
+    if (op.list === "npcs") return { ...doc, npcs: [...doc.npcs, (op.like === null ? null : doc.npcs[op.like]) ?? { type: 0, id: 0, position: { x: 0, y: 0, z: 0 } }] };
+    if (op.list !== "portals") return doc;
+    const zero = { x: 0, y: 0, z: 0 }, like = op.like === null ? null : doc.portals[op.like];
+    return { ...doc, portals: [...doc.portals, like ?? { minimum: zero, maximum: zero, radius: 0, destinationMap: 0, faction: 0, levels: [0, 999], destination: zero }] };
+  }
+  const like = op.like === null ? null : at >= 0 ? doc.placements[at]?.rows[op.like]?.placement : doc.objects[op.like]?.placement;
+  const placement = op.place?.length === 9 ? placeIn(op.place) : (like ?? ORIGIN);
+  if (op.list === "objects") return { ...doc, objects: [...doc.objects, { model: op.name, placement }] };
+  const list = doc.placements[at];
+  if (!list) return doc;
+  const found = list.names.findIndex((n) => n.toLowerCase() === op.name.toLowerCase()), index = found < 0 ? list.names.length : found;
+  const next = { names: found < 0 ? [...list.names, op.name] : list.names, rows: [...list.rows, { index, placement }] };
+  return { ...doc, placements: doc.placements.map((p, i) => (i === at ? next : p)) };
 }
 
 /** A portal box's cells (layout.rs `boxed!`). */

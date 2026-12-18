@@ -20,13 +20,16 @@ function pushBox(out: number[], min: V3, max: V3, angle: number) {
   }
 }
 
-function pushCircle(out: number[], c: V3, r: number) {
+/** An ambient sound's reach as a sphere: three rings, flat, along x and along z. */
+function pushSphere(out: number[], c: V3, r: number) {
   if (!finite3(c) || !Number.isFinite(r)) return;
   const n = 48;
   for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2;
-    const b = ((i + 1) / n) * Math.PI * 2;
-    out.push(c.x + Math.cos(a) * r, c.y, c.z + Math.sin(a) * r, c.x + Math.cos(b) * r, c.y, c.z + Math.sin(b) * r);
+    const [a, b] = [(i / n) * Math.PI * 2, ((i + 1) / n) * Math.PI * 2];
+    const [ca, sa, cb, sb] = [Math.cos(a) * r, Math.sin(a) * r, Math.cos(b) * r, Math.sin(b) * r];
+    out.push(c.x + ca, c.y, c.z + sa, c.x + cb, c.y, c.z + sb);
+    out.push(c.x + ca, c.y + sa, c.z, c.x + cb, c.y + sb, c.z);
+    out.push(c.x, c.y + sa, c.z + ca, c.x, c.y + sb, c.z + cb);
   }
 }
 
@@ -55,7 +58,7 @@ export function markersOf(doc: WorldDoc, shownLayers: readonly LayerDef[], selec
   return out;
 }
 
-/** The areas' boxes and the sounds' circles of the layers in client space, and the selected one's in white. */
+/** The areas' boxes and the sounds' spheres (heard within radius x 20) of the layers in client space, and the selected one's in white. */
 export function linesOf(doc: WorldDoc, shownLayers: readonly LayerDef[], selection: MapSel | null): TerrainLines[] {
   const out: TerrainLines[] = [];
   for (const l of shownLayers) {
@@ -68,7 +71,7 @@ export function linesOf(doc: WorldDoc, shownLayers: readonly LayerDef[], selecti
     } else if (l.id === "sounds") {
       for (const row of l.rows) {
         const s = doc.sounds[row];
-        if (s) pushCircle(segs, s.center, Math.abs(s.radius * 20));
+        if (s) pushSphere(segs, s.center, Math.abs(s.radius * 20));
       }
     }
     if (segs.length) out.push({ positions: new Float32Array(segs), color: hexColor(l.color) });
@@ -79,7 +82,7 @@ export function linesOf(doc: WorldDoc, shownLayers: readonly LayerDef[], selecti
     if (b) pushBox(segs, b.minimum, b.maximum, b.angle);
     if (selection.layer === "sounds") {
       const s = doc.sounds[selection.row];
-      if (s) pushCircle(segs, s.center, Math.abs(s.radius * 20));
+      if (s) pushSphere(segs, s.center, Math.abs(s.radius * 20));
     }
     if (segs.length) out.push({ positions: new Float32Array(segs), color: 0xffffff });
   }

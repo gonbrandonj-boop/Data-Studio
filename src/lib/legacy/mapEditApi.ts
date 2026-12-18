@@ -4,6 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ClientChanges } from "./editApi";
 import type { ClientRow, FolderNode } from "./openApi";
+import { groundWords, type GroundOp } from "./groundApi.ts";
 
 /** `held`: what the edit's row or name held when it was first read, filled by that reading; the edit applies only
  * where its row still holds it. */
@@ -11,13 +12,16 @@ export type MapOp =
   /** `also`: more values of the same row, set with it as one edit (a move or a turn in 3D). */
   | { op: "set"; list: string; row: number; column: string; value: string; also?: { column: string; value: string }[]; held?: string }
   | { op: "rename"; names: string; at: number; name: string; held?: string }
-  | { op: "add"; list: string; name: string; like: number | null; held?: string }
+  /** `place`: position, forward and up where it goes, instead of row `like`'s. */
+  | { op: "add"; list: string; name: string; like: number | null; place?: number[]; held?: string }
   | { op: "delete"; list: string; at: number; held?: string }
   /** A new portal or NPC after the last: row `like`'s values (an NPC without its patrol points), else zeros. */
   | { op: "appendRow"; list: string; like: number | null; held?: string }
-  /** The last portal or NPC taken out; any other row is refused, so no row moves. */
+  /** The last portal, NPC or object taken out; a placement from anywhere (the rows after it move up). */
   | { op: "removeRow"; list: string; row: number; held?: string }
-  | { op: "heights"; path: string; sha256: string | null };
+  | { op: "heights"; path: string; sha256: string | null }
+  /** The ground shaped, painted, a road laid or a rule run (groundApi.ts). */
+  | GroundOp;
 
 /** An edit not applied to the file as it is now, as its row no longer holds what it held; the words say which and
  * why. */
@@ -97,6 +101,19 @@ export interface MapDraft {
   ops: MapOp[];
   list: string | null;
   refused?: MapRefused[];
+  /** The edits made by the same gesture as the one before them: Undo takes them back together. */
+  joined?: number[];
+}
+
+/** `d` without its last gesture: the last edit, and those joined to it. */
+export function undoStep(d: MapDraft): MapDraft {
+  const joined = new Set(d.joined ?? []);
+  let cut = d.ops.length - 1;
+  while (cut > 0 && joined.has(cut)) cut--;
+  // shortcut: an edit the backend did not apply shifts the marks after it; then Undo may take one edit too few or many.
+  const ops = d.ops.slice(0, Math.max(cut, 0)), kept = [...joined].filter((i) => i < ops.length);
+  const { joined: _, ...rest } = d;
+  return kept.length ? { ...rest, ops, joined: kept } : { ...rest, ops };
 }
 
 export const NO_DRAFT: MapDraft = { base: null, seen: null, ops: [], list: null };
@@ -139,6 +156,8 @@ export function opWords(op: MapOp, labels: MapLabels = labelsOf(null)): string {
       return `Row ${op.row} of ${labels.list(op.list)}: taken out`;
     case "heights":
       return `Heights from ${op.path}`;
+    default:
+      return groundWords(op);
   }
 }
 

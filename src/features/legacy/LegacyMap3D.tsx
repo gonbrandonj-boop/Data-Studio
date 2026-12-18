@@ -8,7 +8,7 @@
 // Its own switches say which lists are marked, apart for Studio's picture and the game's, which has none at first; a click
 // on a placement of the game's picture selects it (shown3d).
 
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent, type PointerEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent, type PointerEvent } from "react";
 import { ChevronDown, ChevronRight, Undo2 } from "lucide-react";
 import { formatCount } from "../../lib/format";
 import { NO_DRAFT, type MapDraft } from "../../lib/legacy/mapEditApi";
@@ -29,6 +29,8 @@ import type { MapSel, WorldDoc } from "../world/mapModel";
 import { placedBy, shownIn } from "./shown3d";
 import { fieldHeight, type Floor } from "./move3d";
 import { useMove3D } from "./useMove3D";
+
+const TerrainPanel = lazy(() => import("../servermap/terrain/TerrainPanel"));
 
 /** What the studio says of its own reading of a file it cannot draw (LegacyMap's words). */
 export interface Unread {
@@ -142,6 +144,14 @@ export default function LegacyMap3D({ archiveId, entry, side, file, unread, tabK
         {said && <p role="note" className="studio-hud max-w-xl rounded-sm px-3 py-1.5 text-xs text-text-1">{said}</p>}
         {gv.card && <PlacementCard hit={gv.card} onClose={gv.closeCard} at={ga.known(gv.card)} words={gv.card.list === ACTOR_LIST ? `${OPEN_SERVER_MAP}.` : chosenSays} />}
         {gv.note && <p role="note" className="studio-hud max-w-xl rounded-sm px-3 py-1.5 text-xs text-text-1">{gv.note}</p>}
+        {editable && tabKey && terrain && (
+          <Suspense fallback={null}>
+            <TerrainPanel
+              terrain={terrain} handle={stage} canvas={() => box.current?.querySelector("canvas")} archiveId={archiveId} entry={entry} read={read} draft={draft} edit={mv.edit} deselect={() => onSelect(null)}
+              doc={asRead} lists={[]} undo={mv.undo} edits={mv.edits}
+            />
+          </Suspense>
+        )}
       </div>
       {listed.length > 0 && (
         <div className={cx("studio-hud absolute top-3 right-3 flex max-h-[calc(100%-8rem)] flex-col rounded-md p-1.5", open && "w-60")} role="group" aria-label="Shown in the map">

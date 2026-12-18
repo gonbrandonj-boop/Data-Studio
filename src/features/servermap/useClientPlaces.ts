@@ -16,6 +16,7 @@ import { buildLayers, readMapValue, type MapSel, type WorldDoc } from "../world/
 import type { Floor } from "../legacy/move3d";
 import { linesOf, markersOf } from "../world/marks3d";
 import { withMoves } from "../legacy/move3d";
+import { atmosphereOf } from "./atmosphere/atmosphere";
 import { clientKey } from "../../lib/drafts";
 import { cardOf, CLIENT_KEPT, clientShown, clientSwitches, keptAfter, lookOf } from "./clientKinds";
 import { useMove3D } from "../legacy/useMove3D";
@@ -68,8 +69,8 @@ export function useClientPlaces({ tableId, archiveId, number, ground, handle, re
   const file = useMemo(() => (read?.file.view.kind === "world" ? (readMapValue("world", read.file.view.value) as WorldDoc | null) : null), [read]);
   const tabKey = read && archiveId !== null ? clientKey(tableId) : undefined;
   const draft = useApp((s) => (tabKey ? (s.drafts[tabKey] as MapDraft | undefined) : undefined));
-  // The tab's moves drawn over the file, while they are on this reading of it (as LegacyMap draws them).
-  const doc = useMemo(() => (!file || (draft?.base && draft.base !== read?.file.sha256) ? file : withMoves(file, draft?.ops ?? [])), [file, draft, read]);
+  // The tab's moves, and its atmosphere and sound edits (zone boxes, files, radii), drawn over the file, while they are on this reading of it (as LegacyMap draws them).
+  const doc = useMemo(() => (!file || (draft?.base && draft.base !== read?.file.sha256) ? file : withMoves(atmosphereOf(file, draft?.ops ?? []), draft?.ops ?? [])), [file, draft, read]);
   const lists = useMemo(() => read?.file.view.placementLists ?? [], [read]);
   const layers = useMemo(() => buildLayers(doc, lists, null), [doc, lists]);
   const [on, setOn] = useKept("server-maps:client", true);
@@ -120,6 +121,9 @@ export function useClientPlaces({ tableId, archiveId, number, ground, handle, re
     problem,
     on,
     count,
+    /** The kinds of the client's places, and which are shown (the tool row's choosing). */
+    layers,
+    visible,
     turn: () => (setOn(!on), setSel(null)),
     /** A switch for each kind of the client's places, with its count. */
     switches: on ? clientSwitches(layers, kinds) : [],

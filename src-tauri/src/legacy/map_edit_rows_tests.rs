@@ -7,7 +7,7 @@ use std::path::Path;
 
 use studio_formats::legacy::world::read_wld;
 
-use super::super::map_edit_tests::{field, set};
+use super::super::map_edit_tests::{field, field_with, set};
 use super::super::route::tests::{client_of, entry, state};
 use super::{Op, edit_view, edited_bytes};
 use crate::commands::legacy_open::open;
@@ -140,4 +140,76 @@ fn a_remove_made_on_one_last_row_is_not_applied_to_another() {
     let npcs = |b: &[u8]| read_wld(b, false).unwrap().npcs;
     let bytes = edited_bytes(&state, id, at, Some(&view.base), view.ops).unwrap();
     assert_eq!(npcs(&bytes)[0].id, 9);
+}
+
+fn put(list: &str, name: &str, x: f32) -> Op {
+    Op::Add {
+        list: list.into(),
+        name: name.into(),
+        like: None,
+        place: Some([x, 1.0, x, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0]),
+        held: None,
+    }
+}
+
+/// Two houses, at x 1 and 2.
+fn houses() -> Vec<u8> {
+    field_with(false, &[b"house.smod"], &[(0, 1.0), (0, 2.0)])
+}
+
+fn opened_houses(dir: &Path) -> (AppState, u64, usize, String) {
+    let state = state(&dir.join("profile"));
+    let client = client_of(&dir.join("EP4"), &[("world", vec![("0.wld", houses())])]);
+    let id = open(&state, &client).unwrap().id;
+    let at = entry(&state, id, WLD);
+    let base = edit_view(&state, id, at, None, Vec::new(), None)
+        .unwrap()
+        .base;
+    (state, id, at, base)
+}
+
+#[test]
+fn a_place_put_down_where_asked_and_taken_out_leaves_the_file_byte_for_byte() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, id, at, base) = opened_houses(dir.path());
+    let ops = vec![put("place0", "house.smod", 12.5)];
+    let bytes = edited_bytes(&state, id, at, Some(&base), ops.clone()).unwrap();
+    let w = read_wld(&bytes, false).unwrap();
+    let last = w.placements[0].rows.last().unwrap().placement.position;
+    assert_eq!(
+        (last.x, last.y, last.z, w.placements[0].rows.len()),
+        (12.5, 1.0, 12.5, 3)
+    );
+    let mut back = ops;
+    back.push(remove("place0", 2));
+    assert_eq!(
+        edited_bytes(&state, id, at, Some(&base), back).unwrap(),
+        houses()
+    );
+}
+
+#[test]
+fn a_placement_goes_from_anywhere_but_an_object_only_when_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, id, at, base) = opened_houses(dir.path());
+    let bytes = edited_bytes(&state, id, at, Some(&base), vec![remove("place0", 0)]).unwrap();
+    let rows = &read_wld(&bytes, false).unwrap().placements[0].rows;
+    assert_eq!((rows.len(), rows[0].placement.position.x), (1, 2.0));
+    // Two ladders, the last taken out again: as after the first.
+    let one = vec![put("objects", "ladder.smod", 3.0)];
+    let first = edited_bytes(&state, id, at, Some(&base), one.clone()).unwrap();
+    let mut two = one.clone();
+    two.extend([put("objects", "ladder.smod", 4.0), remove("objects", 1)]);
+    assert_eq!(
+        edited_bytes(&state, id, at, Some(&base), two).unwrap(),
+        first
+    );
+    let mut middle = one;
+    middle.extend([put("objects", "ladder.smod", 4.0), remove("objects", 0)]);
+    let refused = edited_bytes(&state, id, at, Some(&base), middle)
+        .unwrap_err()
+        .message;
+    assert!(refused.contains("Only the last row"), "{refused}");
+    let nan = vec![put("place0", "house.smod", f32::NAN)];
+    assert!(edited_bytes(&state, id, at, Some(&base), nan).is_err());
 }

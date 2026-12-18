@@ -242,7 +242,7 @@ test("the page and the 3D view: the page's own selection, the tab's own edit lis
   const hook = read("src/features/legacy/useMove3D.ts");
   assert.match(hook, /editInTurn\(tabKey, store, /, "each edit in turn, into the tab's own list");
   assert.match(hook, /mapEditApi\.edit\(archiveId, entry, d\.name \?\? null, d\.base \?\? read, d\.ops, null\)/, "on the file the page read, without rows");
-  assert.match(hook, /ops: d\.ops\.slice\(0, -1\)/, "Undo drops the last edit");
+  assert.match(hook, /editInTurn\(tabKey, store, undoStep, call\)/, "Undo drops the last edit, or the last gesture of many (undoStep)");
   assert.match(hook, /setDraft\(tabKey, d, markOf\(d\)\)/, "the tab is marked as the Edit view marks it");
   assert.match(read("src/features/legacy/LegacyMapEdit.tsx"), /setDraft\(tabKey, d, markOf\(d\)\)/);
   assert.match(read("src/lib/legacy/mapEditApi.ts"), /export const UNSAVED = "edits that are not saved";/);

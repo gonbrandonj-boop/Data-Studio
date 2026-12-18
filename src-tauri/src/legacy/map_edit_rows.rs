@@ -68,7 +68,7 @@ pub(super) fn append(
     Ok(())
 }
 
-/// Row `row` of `list` taken out, refused unless it is the last.
+/// Row `row` of `list` taken out: a placement anywhere; a portal, NPC or object only when it is the last.
 pub(super) fn remove(
     episode8: bool,
     bytes: &mut Vec<u8>,
@@ -77,7 +77,11 @@ pub(super) fn remove(
 ) -> CommandResult<()> {
     let map = ww::map(Form::World { episode8 }, bytes).map_err(bad)?;
     let rows = map.list(list).map_err(bad)?;
-    if !matches!(list, "portals" | "npcs") {
+    let placement = list.starts_with("place") && rows.files;
+    if placement {
+        return ww::remove_place(episode8, bytes, list, row).map_err(bad);
+    }
+    if !matches!(list, "portals" | "npcs" | "objects") {
         return Err(only_rows(rows.label));
     }
     let count = rows.rows.len();
@@ -88,8 +92,10 @@ pub(super) fn remove(
         )));
     }
     match list {
-        "portals" => ww::remove_last_portal(episode8, bytes).map_err(bad)?,
-        _ => rows_npc::remove_last_npc(episode8, bytes).map_err(bad)?,
+        "portals" => drop(ww::remove_last_portal(episode8, bytes).map_err(bad)?),
+        // Ladders pair with the server's rows by order: only the last goes, as with portals.
+        "objects" => ww::remove_place(episode8, bytes, list, row).map_err(bad)?,
+        _ => drop(rows_npc::remove_last_npc(episode8, bytes).map_err(bad)?),
     };
     Ok(())
 }

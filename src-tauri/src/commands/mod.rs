@@ -21,6 +21,7 @@ pub mod legacy_server;
 pub mod legacy_stage;
 pub mod legacy_svmap;
 pub mod legacy_text;
+pub mod map_rows;
 mod map_view;
 
 pub mod model_choices;

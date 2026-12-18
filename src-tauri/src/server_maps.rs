@@ -18,7 +18,9 @@ use crate::state::AppState;
 
 pub mod check;
 pub mod hidden;
+pub mod values;
 pub mod view;
+pub mod walls;
 
 pub fn is_map(path: &Path) -> bool {
     path.extension()
@@ -48,6 +50,7 @@ pub fn read(state: &AppState, data: DiskFile) -> CommandResult<(Session, TableFi
         layouts: Arc::default(),
         project: state.project().ok().map(Arc::new),
         names: names.map(|data| Arc::new(OwnNames::server(data))),
+        painted: None,
     };
     Ok((Session::of(doc, code_page(state)), file))
 }

@@ -467,5 +467,6 @@ pub(super) fn walk(bytes: &[u8], episode8: bool) -> Result<Map> {
         remaining = remaining.saturating_sub(patrol + 1);
     }
     w.push("npcs", "NPCs", &NPC, count_at, rows, None, false);
+    super::atmosphere::world_tail(&mut w.map, &mut w.r, field)?;
     Ok(w.map)
 }

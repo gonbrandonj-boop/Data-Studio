@@ -25,6 +25,8 @@ export interface StageHandle extends GameStage {
   above: () => void;
   /** "game": the game's picture is under the canvas, which draws only the studio's overlays on it. */
   mode: "studio" | "game";
+  /** The map's own fog start and end over a field (atmosphere/AtmospherePanel); null: the studio's clear air. */
+  mapFog: [number, number] | null;
 }
 
 interface Stage extends StageHandle {
@@ -119,7 +121,7 @@ function makeStage(): Stage {
     const up = Math.max(0, height());
     camera.near = THREE.MathUtils.clamp(up / 50, 0.3, 30);
     camera.updateProjectionMatrix();
-    if (scene.fog instanceof THREE.Fog) [scene.fog.near, scene.fog.far] = [CLEAR + 2 * up, CLEAR + 2 * up + HAZE]; // from above, all is clear
+    if (scene.fog instanceof THREE.Fog) [scene.fog.near, scene.fog.far] = stage.mapFog ?? [CLEAR + 2 * up, CLEAR + 2 * up + HAZE]; // from above, all is clear
     const undo = stage.mode === "game" ? gameOnly(renderer, scene, stage.map) : null;
     renderer.render(scene, camera);
     undo?.();
@@ -166,7 +168,7 @@ function makeStage(): Stage {
 
   const stage: Stage = {
     scene, camera, canvas, draw, renderer: named,
-    map: null, number: null, source: null, side: 0, lost: false, onLost: () => undefined, stop: new AbortController(), mode: "studio", onDrawn: () => undefined,
+    map: null, number: null, source: null, side: 0, lost: false, onLost: () => undefined, stop: new AbortController(), mode: "studio", mapFog: null, onDrawn: () => undefined,
     setMode: (mode) => {
       if (stage.mode === mode) return;
       stage.mode = mode;

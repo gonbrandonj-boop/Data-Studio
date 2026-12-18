@@ -8,11 +8,13 @@ mod notes;
 mod problems;
 mod rows;
 mod store;
+mod walls;
 
 pub use notes::{Note, Notes};
 pub use problems::{Problem, problems};
 pub use rows::{Change, List, changes, client_rows, server_rows};
 pub use store::{Entry, Half, HalfSave, Store};
+pub use walls::{Walls, wall_problems};
 
 /// Every error here is plain words for the window.
 pub type Result<T> = std::result::Result<T, String>;

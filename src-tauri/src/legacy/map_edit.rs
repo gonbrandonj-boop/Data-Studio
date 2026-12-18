@@ -54,11 +54,14 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         held: Option<String>,
     },
-    /// A place of file `name` in list `list`, where row `like` of the list is (else at 0, facing +z, up +y).
+    /// A place of file `name` in list `list`, where row `like` of the list is (else at 0, facing +z, up +y); `place`
+    /// (position, forward, up) puts it there instead.
     Add {
         list: String,
         name: String,
         like: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<[f32; 9]>,
         /// The SHA-256 of row `like`, as [`Op::Set`]'s.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         held: Option<String>,
@@ -80,7 +83,8 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         held: Option<String>,
     },
-    /// Row `row` of list `list` taken out: only the last portal or NPC is, so no other row moves.
+    /// Row `row` of list `list` taken out: only the last portal, NPC or object (ladders pair with the server's by order);
+    /// a placement anywhere, as nothing names a placement by its row.
     RemoveRow {
         list: String,
         row: usize,
@@ -94,6 +98,14 @@ pub enum Op {
         path: PathBuf,
         sha256: Option<String>,
     },
+    /// A brush stroke on a field's heights (`map_edit_ground.rs`).
+    Ground(ground::Stroke),
+    /// A paint stroke on a field's ground slots.
+    Paint(ground::Paint),
+    /// A road or river, laid over the hand work; the latest of each line wins.
+    Line(ground::Line),
+    /// A rule's places, laid over the hand work; the latest of each rule wins.
+    Scatter(ground::Rule),
 }
 
 impl Op {
@@ -106,7 +118,9 @@ impl Op {
             | Op::Delete { held, .. }
             | Op::AppendRow { held, .. }
             | Op::RemoveRow { held, .. } => Some(held),
-            Op::Heights { .. } => None,
+            Op::Heights { .. } | Op::Ground(_) | Op::Paint(_) | Op::Line(_) | Op::Scatter(_) => {
+                None
+            }
         }
     }
 }
@@ -199,6 +213,8 @@ struct Edited {
 /// 2048), so its `.raw` is about 2 MB and an 8-bit `.bmp` about 1 MB; 16 MB leaves room for a picture of more bits.
 const MOST: u64 = 16 << 20;
 
+#[path = "map_edit_ground.rs"]
+pub(crate) mod ground;
 #[path = "map_edit_rows.rs"]
 mod rows;
 #[cfg(test)]
@@ -304,7 +320,7 @@ fn apply(
 ) -> CommandResult<Option<String>> {
     let world = |form| match form {
         Form::World { episode8 } => Ok(episode8),
-        Form::Zones => Err(refuse("Only a .wld has names, files and heights")),
+        Form::Zones | Form::Env => Err(refuse("Only a .wld has names, files and heights")),
     };
     match op {
         Op::Set {
@@ -343,11 +359,20 @@ fn apply(
             ww::rename(world(form)?, bytes, names, *at, &name).map_err(bad)?;
         }
         Op::Add {
-            list, name, like, ..
+            list,
+            name,
+            like,
+            place: at,
+            ..
         } => {
             let episode8 = world(form)?;
             let mut place = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0];
-            if let Some(like) = like {
+            if let Some(at) = at {
+                if at.iter().any(|v| !v.is_finite()) {
+                    return Err(refuse("A place is given as numbers only"));
+                }
+                place = *at;
+            } else if let Some(like) = like {
                 let map = ww::map(form, bytes).map_err(bad)?;
                 let rows = map.list(list).map_err(bad)?;
                 let at = *rows
@@ -378,6 +403,10 @@ fn apply(
             let new = heights_of(path, sha256, side, &now)?;
             set_heights(episode8, bytes, &new).map_err(bad)?;
         }
+        Op::Ground(s) => ground::stroke(world(form)?, bytes, s)?,
+        Op::Paint(p) => ground::paint(world(form)?, bytes, p)?,
+        // Laid over everything else once all edits are applied ([`ground::layers`]).
+        Op::Line(_) | Op::Scatter(_) => world(form).map(|_| ())?,
     }
     Ok(None)
 }
@@ -455,9 +484,10 @@ fn edit(
             episode8: ww::rule_for(&bytes, episode8).map_err(bad)?,
         },
         Some(WorldKind::TacticsZones) => Form::Zones,
+        Some(WorldKind::EnvironmentPhases) => Form::Env,
         _ => {
             return Err(refuse(format!(
-                "{title} is not edited here: only a .wld and TacticsZone.zon are"
+                "{title} is not edited here: only a .wld, a .env and TacticsZone.zon are"
             )));
         }
     };
@@ -498,6 +528,7 @@ fn edit(
             }
         }
     }
+    ground::layers(form, page, &mut edited, ops)?;
     let mut done = Edited {
         title,
         seen,
@@ -853,3 +884,7 @@ pub async fn legacy_map_heights_out(
     })
     .await
 }
+
+#[cfg(test)]
+#[path = "map_edit_env_tests.rs"]
+mod env_tests;

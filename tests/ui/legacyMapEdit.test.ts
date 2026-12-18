@@ -29,10 +29,10 @@ test("a name opens the entry of its folder and file, in any case, through folder
   assert.deepEqual(foldersUnder(nodes, 1).map((f) => f.path), ["", "Tree", "Building", "Building\\Old"]);
 });
 
-test("the Edit view loads on first use, only for a client's world or zone file in a tab", () => {
+test("the Edit view loads on first use, only for a client's world, timeline or zone file in a tab", () => {
   const map = read("src/features/legacy/LegacyMap.tsx");
   assert.match(map, /const LegacyMapEdit = lazy\(\(\) => import\("\.\/LegacyMapEdit"\)\);/);
-  assert.match(map, /const edits = kind === "world" \|\| kind === "tacticsZones";/);
+  assert.match(map, /const edits = kind === "world" \|\| kind === "tacticsZones" \|\| kind === "environmentPhases";/);
   assert.match(read("src/features/AssetTab.tsx"), /<LegacyMap tabKey=\{tabKey\} archiveId=\{archiveId\} entry=\{entry\} \/>/);
   const edit = read("src/features/legacy/LegacyMapEdit.tsx");
   assert.match(edit, /openClientFile\(archiveId, row\)/, "the Client folder's own open path");

@@ -123,7 +123,7 @@ fn world(o: &mut Outcome, path: &str, bytes: &[u8], episode8: bool) {
     let form = Form::World { episode8 };
     let m = map(form, bytes).unwrap();
     let walked: Vec<(&str, usize)> = (m.lists.iter())
-        .filter(|l| !["objects", "spawns"].contains(&l.key))
+        .filter(|l| !["objects", "spawns", "fog"].contains(&l.key))
         .map(|l| (l.key, l.rows.len()))
         .collect();
     let read = read_counts(&read_wld(bytes, episode8).unwrap());

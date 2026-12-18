@@ -2,5 +2,6 @@
 
 pub mod svmap;
 pub mod svmap_check;
+pub mod walk;
 
 pub use studio_worldfiles::world::{codec, scene};

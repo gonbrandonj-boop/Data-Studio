@@ -116,7 +116,7 @@ export default function LegacyMap({ archiveId, entry, tabKey }: { archiveId: num
   const layers = useMemo(() => buildLayers(doc, lists, zoneMap), [doc, lists, zoneMap]);
   const kind = view?.kind ?? null;
   const terrainState: TerrainState = !info ? "none" : terrain ? "ready" : terrainError ? "failed" : "loading";
-  const edits = kind === "world" || kind === "tacticsZones";
+  const edits = kind === "world" || kind === "tacticsZones" || kind === "environmentPhases";
   const viewTabs: { value: ViewId; label: string }[] =
     kind === "world"
       ? [
@@ -218,7 +218,7 @@ export default function LegacyMap({ archiveId, entry, tabKey }: { archiveId: num
           </WithReason>
         )}
         {!edits && (
-          <Badge tone="warn" title="Read as the client reads it; only a client's .wld and TacticsZone.zon are edited">
+          <Badge tone="warn" title="Read as the client reads it; only a client's .wld, .env and TacticsZone.zon are edited">
             <Lock size={10} className="mr-1" /> Read-only
           </Badge>
         )}

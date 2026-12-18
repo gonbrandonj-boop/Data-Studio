@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from "react";
 import * as THREE from "three";
 import { errorMessage } from "../../lib/api";
-import { NO_DRAFT, editInTurn, mapEditApi, markOf, type MapDraft, type MapOp } from "../../lib/legacy/mapEditApi";
+import { NO_DRAFT, editInTurn, mapEditApi, markOf, undoStep, type MapDraft, type MapOp } from "../../lib/legacy/mapEditApi";
 import { useApp } from "../../stores/app";
 import { still } from "../gameview/gameView";
 import type { GameStage } from "../gameview/useGameView";
@@ -181,7 +181,7 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
   /** One edit of the selected row: `change` made to its place as the tab's edits leave it, in turn after the others. */
   const send = (sel: MapSel, change: Change | ((was: Place) => Change | null)) =>
     tabKey ? run(editInTurn(tabKey, store, moveInTurn(file, read, sel, change), call), "The move was not kept: ") : Promise.resolve();
-  const undo = () => tabKey && draft.ops.length > 0 && void run(editInTurn(tabKey, store, (d) => ({ ...d, ops: d.ops.slice(0, -1) }), call), "The last edit was not taken back: ");
+  const undo = () => tabKey && draft.ops.length > 0 && void run(editInTurn(tabKey, store, undoStep, call), "The last edit was not taken back: ");
 
   // The press on a handle, which OrbitControls must not see; a click after it is not a pick. `dragging`: until it ends.
   const grabbed = useRef(false), dragging = useRef(false);

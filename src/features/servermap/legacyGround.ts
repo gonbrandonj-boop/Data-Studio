@@ -22,6 +22,8 @@ export interface ClientMap {
   /** The grass, a group of its own: its switch. */
   grass: THREE.Group;
   field: boolean;
+  /** A field's heights and slots as drawn: the terrain tools change them in place and redraw (terrain/live.ts). */
+  terrain: MapTerrain | null;
   /** A field's side in the game's steps; 0 for a dungeon. */
   extent: number;
   /** The height of the ground at the game's x and z; null without one. */
@@ -68,6 +70,7 @@ export async function legacyGround(archiveId: number | null, number: number, siz
     group,
     grass: groupOf("grass"),
     field: field !== null,
+    terrain: field,
     extent: field?.extent ?? 0,
     floor: field ? (x, z) => heightAt(field, x, z) : () => null,
     note,

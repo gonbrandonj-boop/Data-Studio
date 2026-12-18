@@ -5,7 +5,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import * as THREE from "three";
-import { Undo2 } from "lucide-react";
+import { CloudFog, Undo2 } from "lucide-react";
 import { api, errorMessage, type ServerMapView } from "../../lib/api";
 import { formatCount } from "../../lib/format";
 import { useKept } from "../../lib/useKept";
@@ -39,9 +39,18 @@ import { useClientPlaces } from "./useClientPlaces";
 import { useBothHalves } from "./useBothHalves";
 import { gameEdits } from "../gameview/gameView";
 import { lookOf } from "./clientKinds";
+import { useMapTools } from "./tools/useMapTools";
+import { useRowValues } from "./walls/useRowValues";
+import { hoverWords } from "./walls/values";
+import { useAtmosphere } from "./atmosphere/useAtmosphere";
 
 const ClientCard = lazy(() => import("./ClientCard"));
 const WorldTools = lazy(() => import("./WorldTools"));
+const ToolRow = lazy(() => import("./tools/ToolRow"));
+const WallsTools = lazy(() => import("./walls/WallsTools"));
+const AtmospherePanel = lazy(() => import("./atmosphere/AtmospherePanel"));
+const HearTheMap = lazy(() => import("./atmosphere/HearTheMap"));
+const TerrainPanel = lazy(() => import("./terrain/TerrainPanel"));
 
 /** The named areas lie over everything else, so they are off at first. */
 const FIRST: Kind[] = ["monster_areas", "npcs", "portals", "respawn_areas", "ladders"];
@@ -110,6 +119,7 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
   // The monsters and NPCs of the rows read, sent to the game view; none while a value typed is not written.
   const actorRows = useMemo<ActorRows | null>(() => (read && walls ? { revision: read.revision, size: read.view.size, walls, areas: read.view.areas, npcs: read.view.npcs, hiddenShown: read.view.hiddenShown } : null), [read, walls]);
   const ga = useGameActors(gv, useActorsSwitch(), actorRows, e.revision, e.busy || typed);
+  const rows = useRowValues(tableId, archiveId, e.revision);
   useEffect(() => {
     if (refused) onRefused(refused);
   }, [refused, onRefused]);
@@ -119,7 +129,8 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
     if (e.row !== null) deselect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [e.row]);
-  const stageView = useMemo(() => ({ ...gv, drawn: (...at: Parameters<typeof gv.drawn>) => (gv.drawn(...at), cp.mv.follow(at[0])) }), [gv, cp.mv.follow]);
+  const air = useAtmosphere(), heard = air.heard;
+  const stageView = useMemo(() => ({ ...gv, drawn: (...at: Parameters<typeof gv.drawn>) => (gv.drawn(...at), cp.mv.follow(at[0]), heard.current?.(at[0])) }), [gv, cp.mv.follow, heard]);
 
   // ---- what is drawn ----
   const layers = useMemo(() => (view ? layersOf(view, new Set(kinds)) : []), [view, kinds]);
@@ -261,6 +272,14 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
     server: selected && shape && view ? { ...selected, at: shape.at, angle: list === "npcs" ? (view.npcs[selected.row]?.angle ?? null) : null, free: drag.free && editable, name } : null,
     say: (words) => toast("warn", words),
   });
+  // The tool row: Select, Move, Turn, Size, many things chosen, copy and paste, new areas (tools/useMapTools.ts).
+  const t = useMapTools({
+    tableId, view, map, layers, handle, aim, fresh, run: e.run, server: selected && shape ? selected : null, show: (to, row) => e.show(to, row),
+    client: { sel: cp.sel, doc: cp.doc, file: cp.file, read: cp.read?.file.sha256 ?? "", draft: cp.draft ?? null, layers: cp.layers, visible: cp.visible, edit: cp.mv.edit, deselect: cp.deselect },
+    typing: () => open.current.size > 0, refuse, busy: () => g.dragging() || drag.moving || cp.mv.pointer.moving,
+    ring: (on) => void g.onKey({ key: on ? "e" : "w", code: on ? "KeyE" : "KeyW", ctrlKey: false, altKey: false, metaKey: false, preventDefault: () => undefined }),
+    say: (words) => toast("warn", words), announce,
+  });
   const flown = useRef(0);
   const onMap = (map: ClientMap | null, loaded?: boolean) => {
     if (loaded) flown.current = -1; // what is selected is looked at again
@@ -305,6 +324,7 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
     return !!s && !!map && !!under(hitsOf(s.ray, layers, map, s.pixel));
   };
   const onClick = async (x: MouseEvent<HTMLDivElement>) => {
+    if (t.onClick(x, down.current)) return;
     if (x.buttons || drag.dragged.current || g.pressed() || !still(down.current, x)) return;
     // A client place under the pointer is selected before the server's shapes; the server's row is then let go.
     // The client's boxes (portals, zones, named boxes) are taken where no server shape is under the pointer.
@@ -343,6 +363,7 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
   };
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
   const onMove = (x: PointerEvent<HTMLDivElement>) => {
+    t.onMove(x);
     cp.mv.hover(x);
     cancelAnimationFrame(frame.current);
     const box = x.currentTarget.getBoundingClientRect(), at = { clientX: x.clientX, clientY: x.clientY, target: x.target };
@@ -351,11 +372,12 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
       const aimed = aim(at), hit = aimed && map && under(hitsOf(aimed.ray, layers, map, aimed.pixel));
       const text = shapeAt(hit)?.text, holds = !!aimed && drag.holds(aimed);
       gv.pointAt(hit ? null : at); // a server thing under the pointer is named by the studio
-      const said = hit ? `${TITLES[hit.list][0]} ${hit.row}${text ? `: ${text}` : ""}` : null;
+      const said = hit ? `${TITLES[hit.list][0]} ${hit.row}${text ? `: ${text}` : ""}${view ? hoverWords(rows.values, view.areas, hit.list, hit.row) : ""}` : null;
       setHover(hit || holds || gv.look === "game" ? { x: at.clientX - box.left, y: at.clientY - box.top, right: at.clientX > box.left + box.width / 2, holds, text: said } : null);
     });
   };
   const onKey = (x: KeyboardEvent<HTMLDivElement>) => {
+    if (t.onKey(x)) return;
     // A client place selected takes the keys as on the .wld page: arrows, Page Up and Down, [ and ], Ctrl+Z.
     if (cp.sel) cp.mv.pointer.onKeyDown(x);
     if (x.defaultPrevented) return;
@@ -387,9 +409,9 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
     <div className="flex min-h-0 flex-1">
       <div
         ref={box}
-        className={cx("relative flex min-w-0 flex-1 flex-col", drag.moving || hover?.holds || cp.mv.pointer.moving ? "cursor-move" : named && "cursor-pointer")}
-        onPointerDownCapture={cp.mv.pointer.onPointerDownCapture}
-        onPointerDown={(x) => ((down.current = { x: x.clientX, y: x.clientY }), leave(), g.dragging() || drag.onDown(x))}
+        className={cx("relative flex min-w-0 flex-1 flex-col", t.mode === "area" || t.mode === "respawn" ? "cursor-crosshair" : drag.moving || hover?.holds || cp.mv.pointer.moving ? "cursor-move" : named && "cursor-pointer")}
+        onPointerDownCapture={(x) => (cp.mv.pointer.onPointerDownCapture(x), x.isPropagationStopped() || t.onPointerDownCapture(x))}
+        onPointerDown={(x) => ((down.current = { x: x.clientX, y: x.clientY }), leave(), g.dragging() || t.mode === "select" || drag.onDown(x))}
         onPointerMove={onMove}
         onPointerLeave={leave}
         onWheel={leave}
@@ -399,11 +421,41 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
         {number !== null && source && <MapStage number={number} handle={handle} onMap={onMap} source={source} box={stageBox} view={stageView} onStudio={onStudio} side={size} />}
         <div className="pointer-events-none absolute top-3 right-52 left-3 flex flex-col items-start gap-2 rounded-md *:pointer-events-auto">
           {tools}
+          {map && !refused && (
+            <Suspense fallback={null}>
+              <ToolRow t={t} focusMap={focusMap} />
+            </Suspense>
+          )}
           {number !== null && (
             <Suspense fallback={null}>
               <WorldTools
                 map={worldMap} handle={handle} floor={map?.floor} draft={cp.draft ?? null} here={here} showClient={cp.select} namedTypes={cp.doc?.namedBoxes.map((b) => b.type) ?? []}
                 showServer={(to, row) => (e.show(to as Kind, row), lookAt(shapeAt({ list: to as Kind, row })))}
+              />
+            </Suspense>
+          )}
+          {number !== null && (
+            <Suspense fallback={null}>
+              <WallsTools tableId={tableId} view={view} map={map} walls={walls} setWalls={setWalls} handle={handle} box={box} values={rows.values} valuesProblem={rows.problem} />
+            </Suspense>
+          )}
+          {cp.read && cp.file && archiveId !== null && number !== null && (
+            <>
+              <Button icon={CloudFog} onClick={air.toggle} title="The map's fog and sky, its music zones and ambient sounds, and its time of day">
+                Atmosphere and sound
+              </Button>
+              {air.open && (
+                <Suspense fallback={null}>
+                  <AtmospherePanel tableId={tableId} archiveId={archiveId} number={number} entry={cp.read.entry} read={cp.read.file.sha256} file={cp.file} draft={cp.draft ?? null} handle={handle} select={cp.select} onClose={air.close} />
+                </Suspense>
+              )}
+            </>
+          )}
+          {cp.read && cp.file && archiveId !== null && map?.terrain && !refused && (
+            <Suspense fallback={null}>
+              <TerrainPanel
+                map={map} handle={handle} canvas={canvas} archiveId={archiveId} entry={cp.read.entry} read={cp.read.file.sha256} draft={cp.draft ?? null} edit={cp.mv.edit} deselect={cp.deselect}
+                doc={cp.file} lists={cp.read.file.view.placementLists} undo={cp.mv.undo} edits={cp.mv.edits}
               />
             </Suspense>
           )}
@@ -444,6 +496,12 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
           {layers.map((l) => (
             <MapSwitch key={l.list} on={l.on} name={TITLES[l.list][1]} colour={COLOURS[l.list]} more={formatCount(l.count)} title={l.on ? "Hide them" : "Show them"} turn={() => setKinds((now) => (l.on ? now.filter((k) => k !== l.list) : [...now, l.list]))} />
           ))}
+          {cp.read && <MapSwitch on={air.hear} name="Hear the map" more={air.missing.length ? `${formatCount(air.missing.length)} missing` : undefined} title={air.missing.length ? `Not in the client: ${air.missing.join(", ")}` : air.hear ? "Stop the map's music and sounds" : "Play the music and nearby sounds of the client's map where the camera flies"} turn={() => (air.turnHear(), handle.current?.draw())} />}
+          {air.hear && cp.doc && archiveId !== null && (
+            <Suspense fallback={null}>
+              <HearTheMap archiveId={archiveId} doc={cp.doc} listen={heard} missing={air.miss} />
+            </Suspense>
+          )}
           {map && <MapSwitch on={grassOn} name="Grass" title={grassOn ? "Hide the grass" : "Show the grass"} turn={() => setGrassOn(!grassOn)} />}
           {archiveId !== null && (
             <MapSwitch
@@ -456,6 +514,9 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
           )}
           {areasOn && monsters.wanted > monsters.all.length && <p className="max-w-44 px-2 py-1 text-xs text-warn">Only {formatCount(monsters.all.length)} of {formatCount(monsters.wanted)} monsters are drawn</p>}
         </div>
+        {t.rect && box.current && (
+          <div aria-hidden className="pointer-events-none absolute z-10 border border-gold bg-gold/10" style={{ left: t.rect.x0 - box.current.getBoundingClientRect().left, top: t.rect.y0 - box.current.getBoundingClientRect().top, width: t.rect.x1 - t.rect.x0, height: t.rect.y1 - t.rect.y0 }} />
+        )}
         {hover && named && (
           <p className="pointer-events-none absolute z-10 max-w-[70%] truncate rounded-md border border-line bg-bg-0/95 px-2 py-1 text-xs text-text-0" style={{ left: hover.x, top: hover.y, transform: `translate(${hover.right ? "calc(-100% - 12px)" : "14px"}, 14px)` }}>
             {named}

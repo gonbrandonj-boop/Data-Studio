@@ -214,6 +214,7 @@ fn a_model_named_to_a_file_the_client_lacks_is_warned_of_and_an_empty_name_refus
         list: "place2".into(),
         name: "pine.smod".into(),
         like: None,
+        place: None,
         held: None,
     };
     assert!(notes(vec![named("Gate.SMOD")]).unwrap().is_empty());

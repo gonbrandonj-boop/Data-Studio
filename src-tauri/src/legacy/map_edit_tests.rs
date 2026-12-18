@@ -132,6 +132,7 @@ fn a_building_moved_and_a_tree_added_are_saved_as_one_replace_that_undo_takes_ba
             list: "place2".into(),
             name: "pine.smod".into(),
             like: None,
+            place: None,
             held: None,
         },
     ];

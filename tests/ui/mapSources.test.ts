@@ -47,7 +47,7 @@ test("the server map's page draws the client's places, and keeps their moves in 
   const page = read("src/features/servermap/MapPage.tsx");
   assert.match(page, /useClientPlaces\(\{ tableId, archiveId, number, ground, handle, ready: !!map && !refused, floor: map\?\.floor \}\)/);
   assert.match(page, /cp\.pick\(x, down\.current, !serverUnder\(x\)\)/, "client boxes only where no server shape is under the pointer");
-  assert.match(page, /onPointerDownCapture=\{cp\.mv\.pointer\.onPointerDownCapture\}/, "the .wld page's handles");
+  assert.match(page, /onPointerDownCapture=\{\(x\) => \(cp\.mv\.pointer\.onPointerDownCapture\(x\), x\.isPropagationStopped\(\) \|\| t\.onPointerDownCapture\(x\)\)\}/, "the .wld page's handles first, then the tool row's");
   assert.match(page, /name="Client's places"/, "switched on and off");
   assert.match(page, /cp\.switches\.map\(/, "a switch per kind");
   assert.match(page, /<ClientCard card=\{cp\.card\}/);

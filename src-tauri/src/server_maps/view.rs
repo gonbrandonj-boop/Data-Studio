@@ -140,7 +140,7 @@ fn not_a_map() -> CommandError {
 pub fn walls(state: &AppState, id: u64) -> CommandResult<Vec<u8>> {
     with_doc(state, id, |doc| {
         let file = doc.file.as_ref().ok_or_else(not_a_map)?;
-        Ok(svmap::read(&file.data.opened)?.walls)
+        Ok(svmap::read(file.map_base())?.walls)
     })
 }
 
@@ -154,7 +154,7 @@ pub fn view(state: &AppState, id: u64) -> CommandResult<ServerMapView> {
         };
         let editable = lists(|i| !matches!(i, Identity::ShownOnly { .. } | Identity::Locked));
         Ok((
-            map_of(&doc.session.doc, &file.data.opened)?,
+            map_of(&doc.session.doc, file.map_base())?,
             number_of(&file.data.path),
             editable,
             file.data.path.clone(),

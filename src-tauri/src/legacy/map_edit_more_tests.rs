@@ -251,6 +251,7 @@ fn an_edit_never_read_on_the_file_it_was_made_on_is_refused_not_filled_from_the_
         list: "place0".into(),
         name: "shed.smod".into(),
         like: None,
+        place: None,
         held: None,
     };
     let view = map_edit::edit_view(&state, id, at, None, vec![add], Some("place0")).unwrap();
