@@ -459,7 +459,8 @@ impl Service {
                 ["game_view::tests::fake_tool", "--exact", "--nocapture"].map(OsString::from);
             return spawn_piped(state, tool, &args, &[(FAKE, &fake)]);
         }
-        spawn_piped(state, tool, &[OsString::from(mode)], &[])
+        let args = [super::WORLD_VIEW_ARG, mode].map(OsString::from);
+        spawn_piped(state, tool, &args, &[])
     }
 
     /// The tool just started, with its reader thread.

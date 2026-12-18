@@ -288,13 +288,6 @@ pub async fn sah_help(
     .await
 }
 
-/// The game view tool Settings names; `None` goes back to the bundled one.
-#[tauri::command]
-pub async fn prefs_set_view_tool(path: Option<std::path::PathBuf>) -> CommandResult<PrefsView> {
-    blocking(move || prefs::update(&prefs::config_dir()?, |p| p.view_tool = path).map(PrefsView))
-        .await
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {

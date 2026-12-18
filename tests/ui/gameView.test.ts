@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { GameViewState } from "../../src/lib/api.ts";
-import { deviceRect, fieldBounds, follow, gameViewBlocked, heard, hoverLabel, newest, notSaved, picturePixel, problemCovers, startPoint, throttle, toGameCamera, toolWords, type Seen } from "../../src/features/gameview/gameView.ts";
+import { deviceRect, fieldBounds, follow, gameViewBlocked, heard, hoverLabel, newest, notSaved, picturePixel, problemCovers, startPoint, throttle, toGameCamera, type Seen } from "../../src/features/gameview/gameView.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 
@@ -20,7 +20,7 @@ test("device_rect_rounds_and_never_sends_zero", () => {
 
 test("Game is greyed with the reason where no view tool is found", () => {
   assert.equal(gameViewBlocked("public"), null);
-  assert.equal(gameViewBlocked(null), "No view tool found. Settings names it.");
+  assert.equal(gameViewBlocked(null), "The 3D view did not start on this PC: the Output panel says why.");
 });
 
 test("a greyed Game says why in words on the page, not only in its tooltip, on both map pages", () => {
@@ -196,22 +196,11 @@ test("with no map of its own the 3D box frames the field of the size the page kn
   assert.match(stage, /mine\.side = side;\s+if \(!mine\.map\) mine\.overview\(\);/);
 });
 
-test("Settings names a bundled tool only when the studio has one, and says how to name one", () => {
-  const at = { toolPath: "C:\\app\\view-tool\\native_world_view.exe", bundled: true };
-  assert.deepEqual(toolWords(at, false), {
-    tool: "C:\\app\\view-tool\\native_world_view.exe (bundled with the studio)",
-    help: "Kept on this PC only. Choose another build of the view tool here to use it instead.",
-    back: "Use the bundled tool",
-  });
-  assert.equal(toolWords({ toolPath: "D:\\own\\native_world_view.exe", bundled: true }, true).tool, "D:\\own\\native_world_view.exe (chosen here)");
-  const none = toolWords({ ...at, bundled: false }, false);
-  assert.deepEqual(none, {
-    tool: "None: no view tool is bundled with this studio. Choose… names one.",
-    help: "Kept on this PC only. No view tool is bundled with this studio: choose native_world_view.exe to see the game's pictures.",
-    back: "Forget this tool",
-  });
-  assert.equal(toolWords({ toolPath: "D:\\own\\native_world_view.exe", bundled: false }, true).tool, "D:\\own\\native_world_view.exe (chosen here)");
-  assert.match(read("src/features/GameViewSettings.tsx"), /toolWords\(info, custom\)/);
+test("Settings names no tool path: the 3D view is built into the studio", () => {
+  const settings = read("src/features/GameViewSettings.tsx");
+  assert.match(settings, /Built into the studio \(Direct3D 11\)/);
+  assert.doesNotMatch(settings, /pickFile|prefsSetViewTool|native_world_view/);
+  assert.doesNotMatch(read("src/lib/api.ts"), /viewTool|prefs_set_view_tool|toolPath/);
 });
 
 test("a picture not saved is said once, with the path and why", () => {

@@ -62,8 +62,8 @@ folder holding the clients `EP4`, `EP5`, `EP6` and `EP8` (each with its `data.sa
 
 ## The 3D map view
 
-The 3D view of a client's maps runs an external program, `native_world_view.exe`, which is not part of this source.
-Without it the studio works as usual and the 3D map view is unavailable; a path to the tool can be set in Settings.
+The 3D view of a client's maps is drawn by the studio itself with Direct3D 11 (`crates/studio-worldview`), in a
+process of its own: the studio's exe started with `--world-view`. It reads old clients only. No other program is needed.
 
 ## Contributing
 

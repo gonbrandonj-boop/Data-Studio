@@ -21,6 +21,10 @@ const USAGE: &str = "data-studio.exe [<data.sah> | <file.patch>]";
 pub fn main_from_args(args: impl IntoIterator<Item = OsString>) -> Option<i32> {
     let args: Vec<OsString> = args.into_iter().skip(1).collect();
     match args.as_slice() {
+        // The 3D map view's own process (`game_view::service`): it runs no script and opens no window.
+        [arg, rest @ ..] if arg == crate::game_view::WORLD_VIEW_ARG => {
+            return Some(studio_worldview::run(rest));
+        }
         [arg] if arg == studio_script::HOST_ARG => return Some(studio_script::host_main()),
         [arg] if arg == studio_script::CLEANUP_ARG => return Some(script_host_cleanup()),
         _ => {}

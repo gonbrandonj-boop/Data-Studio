@@ -31,6 +31,7 @@ studio-formats = { version = "0.1.0", path = "../crates/studio-formats" }
 studio-script = { version = "0.1.0", path = "../crates/studio-script" }
 # W7 S2: the game view's picture (DirectComposition); the only `unsafe` stays in that crate.
 studio-view = { version = "0.1.0", path = "../crates/studio-view" }
+studio-worldview = { version = "0.1.0", path = "../crates/studio-worldview" }
 # Files dragged out into Explorer (OLE); its `unsafe` stays in that crate.
 studio-drag = { version = "0.1.0", path = "../crates/studio-drag" }
 hex = "0.4.3"

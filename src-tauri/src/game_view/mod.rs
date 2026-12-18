@@ -1,5 +1,5 @@
-//! The game view: the game's own Direct3D 11 picture of the open map, drawn by
-//! the view tool (`native_world_view`) and shown under the page by `studio-view`'s compositor.
+//! The game view: a Direct3D 11 picture of the open map, drawn by the view tool (`studio-worldview`, this exe started
+//! with [`WORLD_VIEW_ARG`]) and shown under the page by `studio-view`'s compositor.
 //!
 //! - [`protocol`]: the view protocol, version 1. [`service`]: the tool's process, requests, frames and events.
 //! - The map page names a world file ([`GameFile`]): its own client is the source and its `world\<n>.wld` the map
@@ -56,11 +56,6 @@ pub struct GameViewInfo {
     pub luid: Option<String>,
     pub adapter: Option<String>,
     pub warp: Option<bool>,
-    /// Shown as the plain path: `.resource_dir` gives `\\?\` paths on Windows.
-    #[serde(serialize_with = "serialize_plain")]
-    pub tool_path: PathBuf,
-    /// A tool is bundled with the studio ([`bundled`]): Settings names none otherwise.
-    pub bundled: bool,
     /// The running tool draws the page's edits (its hello says `world`).
     pub draws_edits: bool,
     /// The running tool draws monsters and NPCs (its hello says `actors`).
@@ -81,13 +76,8 @@ pub fn plain_path(path: &Path) -> PathBuf {
     }
 }
 
-#[allow(clippy::ptr_arg)] // serde passes the field's own type
-fn serialize_plain<S: serde::Serializer>(path: &PathBuf, s: S) -> Result<S::Ok, S::Error> {
-    plain_path(path).serialize(s)
-}
-
 impl GameViewInfo {
-    pub fn running(hello: Hello, tool_path: PathBuf, bundled: bool) -> Self {
+    pub fn running(hello: Hello) -> Self {
         Self {
             draws_edits: hello.world,
             draws_actors: hello.actors,
@@ -95,8 +85,6 @@ impl GameViewInfo {
             luid: Some(hello.luid),
             adapter: Some(hello.adapter),
             warp: Some(hello.warp),
-            tool_path,
-            bundled,
             edits_refused: None,
         }
     }
@@ -108,14 +96,13 @@ fn is_pair(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("sah") || e.eq_ignore_ascii_case("saf"))
 }
 
-/// The view tool: the one Settings names (`prefs.view_tool`), else the one bundled in `resources`.
-pub fn tool_path(view_tool: Option<PathBuf>, resources: &Path) -> PathBuf {
-    view_tool.unwrap_or_else(|| resources.join("view-tool").join("native_world_view.exe"))
-}
+/// The first argument that starts this exe as the view tool (`studio_worldview::run` takes the rest).
+pub const WORLD_VIEW_ARG: &str = "--world-view";
 
-/// Whether the studio has a view tool bundled in `resources`: a studio delivered without `view-tool\` has none.
-pub fn bundled(resources: &Path) -> bool {
-    tool_path(None, resources).is_file()
+/// The view tool: this exe itself, started with [`WORLD_VIEW_ARG`].
+pub fn tool_path() -> CommandResult<PathBuf> {
+    std::env::current_exe()
+        .map_err(|e| CommandError::new("io", format!("the studio's own path: {e}")))
 }
 
 /// Why the view tool does not find map `map` held as `name` under a folder `data` that holds not every file.

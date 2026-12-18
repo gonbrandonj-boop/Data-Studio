@@ -347,7 +347,7 @@ export interface TableState {
 }
 
 /** `liveGamePc`: this PC runs the live game, so saves into an old server's folder are refused here. */
-export interface Prefs { formatVersion: number; tableAutoSave: boolean; liveGamePc: boolean; viewTool?: string | null; sahKeys?: SahKeyEntry[]; sahRecipes?: SahRecipeEntry[]; }
+export interface Prefs { formatVersion: number; tableAutoSave: boolean; liveGamePc: boolean; sahKeys?: SahKeyEntry[]; sahRecipes?: SahRecipeEntry[]; }
 
 /** A place in an encrypted data.sah: `at` bytes from its start, or (`fromEnd`) before its end. */
 export interface SahPos { at: number; fromEnd?: boolean }
@@ -397,7 +397,7 @@ export interface SahRecipeEntry { doc: SahRecipeDoc; enabled: boolean; source: s
 export interface SahRecipeFacts { exposesKeys: boolean; keyWritesWarning: string; scriptRoles: [string, string[]][]; notes: string[] }
 
 /** The game view: the view tool's build and adapter (null while it does not run; `build` null: no tool answers). */
-export interface GameViewInfo { build: string | null; luid: string | null; adapter: string | null; warp: boolean | null; toolPath: string; /** A tool is bundled with the studio. */ bundled: boolean;
+export interface GameViewInfo { build: string | null; luid: string | null; adapter: string | null; warp: boolean | null;
   /** The tool draws the page's edits; why a start shows the map as saved, without them. */ drawsEdits: boolean; editsRefused: string | null;
   /** The tool draws monsters and NPCs (its hello says `actors`). */ drawsActors: boolean }
 /** The 3D box in device pixels. */
@@ -957,7 +957,6 @@ export const api = {
   prefsGet: () => invoke<Prefs>("prefs_get"),
   prefsSetTableAutoSave: (on: boolean) => invoke<Prefs>("prefs_set_table_auto_save", { on }),
   prefsSetLiveGamePc: (on: boolean) => invoke<Prefs>("prefs_set_live_game_pc", { on }),
-  prefsSetViewTool: (path: string | null) => invoke<Prefs>("prefs_set_view_tool", { path }),
   prefsSetSahKeys: (keys: SahKeyEntry[]) => invoke<Prefs>("prefs_set_sah_keys", { keys }),
   prefsSetSahRecipes: (recipes: SahRecipeEntry[]) => invoke<Prefs>("prefs_set_sah_recipes", { recipes }),
   sahRecipeRead: (path: string) => invoke<SahRecipeDoc>("sah_recipe_read", { path }),

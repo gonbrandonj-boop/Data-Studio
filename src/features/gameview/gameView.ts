@@ -36,8 +36,8 @@ export function deviceRect(r: { left: number; top: number; width: number; height
   return { x: Math.round(r.left * dpr), y: Math.round(r.top * dpr), width: size(r.width), height: size(r.height) };
 }
 
-/** Why Game cannot run here; null: it can. `build`: the view tool's, null when there is none. */
-export const gameViewBlocked = (build: string | null): string | null => (build === null ? "No view tool found. Settings names it." : null);
+/** Why Game cannot run here; null: it can. `build`: the studio's own 3D view's, null when it did not answer. */
+export const gameViewBlocked = (build: string | null): string | null => (build === null ? "The 3D view did not start on this PC: the Output panel says why." : null);
 
 /** What `game_view_file` answered the old-client page: the file's map and note, or why the game draws none of it; null
  *  while it is asked. */
@@ -138,22 +138,6 @@ export const problemCovers = (seen: Seen | null): boolean => seen === null;
  *  three.js's space (z turned): what From above and the first look frame. null for no size. */
 export function fieldBounds(side: number): { min: Triple; max: Triple } | null {
   return side > 0 && Number.isFinite(side) ? { min: [0, 0, -side], max: [side, 0, 0] } : null;
-}
-
-/** Settings' words for the view tool: its path and where it is from, else that the studio has none bundled and how to
- *  name one; `help` under them; `back`, the button that forgets the one chosen here. */
-export function toolWords(info: { toolPath: string; bundled: boolean }, custom: boolean): { tool: string; help: string; back: string } {
-  if (!info.bundled)
-    return {
-      tool: custom ? `${info.toolPath} (chosen here)` : "None: no view tool is bundled with this studio. Choose… names one.",
-      help: "Kept on this PC only. No view tool is bundled with this studio: choose native_world_view.exe to see the game's pictures.",
-      back: "Forget this tool",
-    };
-  return {
-    tool: `${info.toolPath} (${custom ? "chosen here" : "bundled with the studio"})`,
-    help: "Kept on this PC only. Choose another build of the view tool here to use it instead.",
-    back: "Use the bundled tool",
-  };
 }
 
 /** A picture not saved: said once, where to when the path is known, and why. */

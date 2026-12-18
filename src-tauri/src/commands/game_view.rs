@@ -17,13 +17,10 @@ use crate::game_view::edits::{self, Edits};
 use crate::game_view::protocol::{Actor, Hit, Look, Op, Picked};
 use crate::game_view::service::Service;
 use crate::game_view::{
-    CompositorSink, FileView, GameFile, GameViewInfo, bundled, data_root, file_args, file_view,
+    CompositorSink, FileView, GameFile, GameViewInfo, data_root, file_args, file_view,
     not_saved_why, tool_path,
 };
-use crate::prefs;
 use crate::state::AppState;
-
-const NO_TOOL: &str = "No view tool found. Settings names it.";
 
 /// The page's 3D box in device pixels.
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -67,15 +64,6 @@ fn hwnd(_window: &WebviewWindow) -> CommandResult<isize> {
     ))
 }
 
-/// The view tool Settings names, else the bundled one; and whether the studio has one bundled.
-fn the_tool(app: &AppHandle, view_tool: Option<PathBuf>) -> CommandResult<(PathBuf, bool)> {
-    let resources = app
-        .path()
-        .resource_dir()
-        .map_err(|e| CommandError::new("io", e.to_string()))?;
-    Ok((tool_path(view_tool, &resources), bundled(&resources)))
-}
-
 fn ask(app: &AppHandle, op: Op) -> CommandResult<crate::game_view::protocol::Answer> {
     app.state::<Service>().request(op)
 }
@@ -96,11 +84,7 @@ pub async fn game_view_start(
 ) -> CommandResult<GameViewInfo> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let prefs = prefs::load(&prefs::config_dir()?)?;
-        let (tool, bundled) = the_tool(&app, prefs.view_tool)?;
-        if !tool.is_file() {
-            return Err(CommandError::not_found(NO_TOOL));
-        }
+        let tool = tool_path()?;
         let args = file_args(&state, file, map, [x, z], revision)?;
         // A client under `data\` is read through a stand-in pair, kept until the tool lets go of it.
         let args = data_root::stand_in(args, &data_root::root())?;
@@ -115,7 +99,7 @@ pub async fn game_view_start(
         })?;
         Ok(GameViewInfo {
             edits_refused: started.edits_refused,
-            ..GameViewInfo::running(started.hello, tool, bundled)
+            ..GameViewInfo::running(started.hello)
         })
     })
     .await
@@ -301,22 +285,16 @@ pub async fn game_view_backdrop(app: AppHandle, on: bool) -> CommandResult<()> {
 pub async fn game_view_info(app: AppHandle) -> CommandResult<GameViewInfo> {
     blocking(move || {
         let service = app.state::<Service>();
-        let prefs = prefs::load(&prefs::config_dir()?)?;
-        let (tool, bundled) = the_tool(&app, prefs.view_tool)?;
-        if let Some((hello, path)) = service.running().filter(|(_, path)| *path == tool) {
-            return Ok(GameViewInfo::running(hello, path, bundled));
+        let tool = tool_path()?;
+        if let Some((hello, _)) = service.running().filter(|(_, path)| *path == tool) {
+            return Ok(GameViewInfo::running(hello));
         }
-        let build = tool
-            .is_file()
-            .then(|| service.about(&app.state::<AppState>(), &tool))
-            .flatten();
+        let build = service.about(&app.state::<AppState>(), &tool);
         Ok(GameViewInfo {
             build,
             luid: None,
             adapter: None,
             warp: None,
-            tool_path: tool,
-            bundled,
             draws_edits: false,
             draws_actors: false,
             edits_refused: None,

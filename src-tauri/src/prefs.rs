@@ -252,13 +252,6 @@ pub struct Prefs {
     /// until switched off, also in an older file.
     #[serde(default = "on")]
     pub live_game_pc: bool,
-    /// The game view's tool; `None` is the one bundled with the studio.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "if_it_fits"
-    )]
-    pub view_tool: Option<std::path::PathBuf>,
     /// Key files an encrypted old client's `data.sah` is opened with ([`studio_formats::sah::encryption`]), each a
     /// server's own key, and the layout the user stated, if any. Only their paths are kept here, never the keys.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -298,7 +291,6 @@ impl Default for Prefs {
             old_client_dir: None,
             associate: false,
             live_game_pc: true,
-            view_tool: None,
             sah_keys: Vec::new(),
             sah_recipes: Vec::new(),
             window: None,
@@ -382,7 +374,8 @@ mod tests {
         dir
     }
 
-    /// A window's place or a view tool that does not fit is left out alone: every other setting still reads, and the
+    /// A window's place that does not fit is left out alone, and a key an older studio kept (`viewTool`) is passed over:
+    /// every other setting still reads, and the
     /// next save goes on.
     #[test]
     fn a_window_place_that_does_not_fit_leaves_the_rest_readable() {
@@ -405,7 +398,7 @@ mod tests {
             "null",
         ] {
             let prefs = read(bad);
-            assert_eq!((prefs.window, prefs.view_tool), (None, None), "{bad}");
+            assert_eq!(prefs.window, None, "{bad}");
             assert!(
                 prefs.table_auto_save && prefs.old_client_dir.is_some(),
                 "{bad}"

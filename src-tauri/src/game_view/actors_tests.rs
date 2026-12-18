@@ -276,10 +276,10 @@ fn an_older_tool_is_sent_no_actors_and_says_why() {
     let refused = f.service.actors(5, 1, vec![npc(1)]).unwrap_err();
     assert_eq!(refused.message, OLD_TOOL);
     assert_eq!(f.actors_seen(), 0);
-    let info = super::GameViewInfo::running(f.service.running().unwrap().0, tool(), false);
+    let info = super::GameViewInfo::running(f.service.running().unwrap().0);
     assert!(!info.draws_actors && info.draws_edits);
     let f = started("actors");
-    let info = super::GameViewInfo::running(f.service.running().unwrap().0, tool(), false);
+    let info = super::GameViewInfo::running(f.service.running().unwrap().0);
     assert!(info.draws_actors);
 }
 

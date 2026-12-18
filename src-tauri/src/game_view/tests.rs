@@ -573,28 +573,14 @@ fn a_slow_open_is_waited_for() {
     service.stop();
 }
 
+/// The view tool is the studio's own exe: no path to set, nothing to bundle beside it.
 #[test]
-fn bundled_tool_path_is_the_default() {
-    let resources = PathBuf::from(r"C:\app\resources");
+fn the_tool_is_this_exe() {
     assert_eq!(
-        super::tool_path(None, &resources),
-        resources.join("view-tool").join("native_world_view.exe")
+        super::tool_path().unwrap(),
+        std::env::current_exe().unwrap()
     );
-    let chosen = PathBuf::from(r"D:\tools\native_world_view.exe");
-    assert_eq!(super::tool_path(Some(chosen.clone()), &resources), chosen);
-}
-
-/// A studio delivered without `view-tool\native_world_view.exe` beside it has no bundled tool, and
-/// Settings says so rather than name a path that is not there.
-#[test]
-fn a_tool_is_bundled_only_when_its_file_is_there() {
-    let resources = tempfile::tempdir().unwrap();
-    assert!(!super::bundled(resources.path()));
-    let tool = super::tool_path(None, resources.path());
-    std::fs::create_dir_all(tool.parent().unwrap()).unwrap();
-    assert!(!super::bundled(resources.path()), "the folder alone");
-    std::fs::write(&tool, b"MZ").unwrap();
-    assert!(super::bundled(resources.path()));
+    assert_eq!(super::WORLD_VIEW_ARG, "--world-view");
 }
 
 /// A tool that ends by itself (here killed by its PID, as an earlier build killed it) is marked in the Output panel,
@@ -704,47 +690,14 @@ fn a_probe_file_that_cannot_be_deleted_is_named() {
     assert!(!asked.get(), "and never deleted");
 }
 
-/// The bundler must put the tool where `tool_path` looks: `<resources>/view-tool/` (Tauri keeps the whole relative path
-/// for the list form, so the config uses the map form).
-#[test]
-fn the_bundle_puts_the_tool_in_the_view_tool_folder() {
-    use tauri::utils::resources::ResourcePaths;
-    let conf: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
-    let res = &conf["bundle"]["resources"];
-    let found: Vec<_> = if let Some(map) = res.as_object() {
-        let map = map
-            .iter()
-            .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
-            .collect();
-        ResourcePaths::from_map(&map, true)
-            .iter()
-            .map(|r| r.unwrap())
-            .collect()
-    } else {
-        let list: Vec<String> = serde_json::from_value(res.clone()).unwrap();
-        ResourcePaths::new(&list, true)
-            .iter()
-            .map(|r| r.unwrap())
-            .collect()
-    };
-    let readme = found
-        .iter()
-        .find(|r| r.path().file_name().is_some_and(|n| n == "README.md"))
-        .expect("the README is bundled");
-    assert_eq!(
-        readme.target(),
-        std::path::Path::new("view-tool").join("README.md")
-    );
-}
-
-/// Settings shows the tool's path plain: `.resource_dir` gives `\\?\` paths on Windows.
+/// A path is shown plain: Windows' verbatim `\\?\` prefix is left out.
 #[test]
 fn shown_path_has_no_verbatim_prefix() {
     use super::plain_path;
     let plain = |s: &str| plain_path(&PathBuf::from(s)).to_string_lossy().into_owned();
     assert_eq!(
-        plain(r"\\?\C:\app\resources\view-tool\native_world_view.exe"),
-        r"C:\app\resources\view-tool\native_world_view.exe"
+        plain(r"\\?\C:\app\data-studio.exe"),
+        r"C:\app\data-studio.exe"
     );
     assert_eq!(
         plain(r"\\?\UNC\host\share\tool.exe"),
@@ -757,15 +710,12 @@ fn shown_path_has_no_verbatim_prefix() {
         luid: None,
         adapter: None,
         warp: None,
-        tool_path: PathBuf::from(r"\\?\C:\t.exe"),
-        bundled: false,
         draws_edits: false,
         draws_actors: false,
         edits_refused: None,
     };
     let sent = serde_json::to_value(&info).unwrap();
-    assert_eq!(sent["toolPath"], r"C:\t.exe");
-    assert_eq!(sent["bundled"], false);
+    assert!(sent.get("toolPath").is_none() && sent.get("bundled").is_none());
     // The names the old-client page reads (api.ts).
     assert_eq!(sent["drawsEdits"], false);
     assert!(sent["editsRefused"].is_null());
