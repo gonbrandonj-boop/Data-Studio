@@ -249,7 +249,7 @@ test("the outline is the placement's own box, after a rest, and never a sphere's
   assert.ok(lines.filter((_, k) => k % 3 === 2).every((z) => z <= 0));
   assert.equal(new Set(BOX_EDGES.map((e) => e.join())).size, 12);
   const hook = read("src/features/gameview/useGameView.ts");
-  assert.doesNotMatch(hook, /BoxGeometry|#ffffff|hit\.radius/);
+  assert.doesNotMatch(hook, /BoxGeometry|hit\.radius/);
   assert.match(hook, /outline\.raycast = \(\) => \{\};/);
   assert.match(hook, /setTimeout\(\(\) => setRested\(true\), OUTLINE_REST\)/);
 });

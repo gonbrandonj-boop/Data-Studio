@@ -24,9 +24,9 @@ type Pick = { x: number; y: number; at: number; drawn?: string | null };
 
 /** Hover names: at most 10 picks a second, the newest point winning. */
 const PICK_EVERY = 100;
-/** The hovered placement's box: thin and dim, so it never hides what is under it. */
-const OUTLINE = "#c8c2b4";
-const OUTLINE_OPACITY = 0.45;
+/** The hovered placement's box: white and thin, fitted to the model, so it is seen and hides nothing. */
+const OUTLINE = "#ffffff";
+const OUTLINE_OPACITY = 1;
 
 /** The page's own count of starts: each start's revision, so its events are told from those of a start before it. */
 let starts = 0;
