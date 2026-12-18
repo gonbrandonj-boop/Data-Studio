@@ -23,6 +23,8 @@ lines, and may start with a `**short name**`.
 - Old clients were checked against the official games: fixes for maps, lists and files the game could not read, and
   names that only official files prove
 - monsterEx.SData keeps numbers up to 65,535 again, and encrypted clients with a small index save safely
+- Encrypted data.sah: tools for a client's owner to write, check and prove a recipe, and a key search about 3 times faster
+- A weapon skin's model is chosen in its item's window, and written into DBWeaponSkinData for you
 
 ### The 3D map view
 
@@ -76,6 +78,8 @@ lines, and may start with a `**short name**`.
   with notes, keys and the game's own checks. The transform tables keep the last row of an id, as the game reads them.
 - **Sigils and weapon skins** are kinds of items with their own tabs, shown where a table holds them, and their icons. A
   weapon skin draws its model; a sigil says why the game draws none.
+- **A weapon skin's Model** picks from its weapon type's models, one list for each faction that can use it. The choice is
+  drawn at once and written into the skin's DBWeaponSkinData row, which is added when it is missing.
 - **DBItemData** shows a weapon skin's skin, and a table whose checksum does not match its body opens when its own counts
   end it, as the newer client checks none.
 - **A client opens on its Tables page,** and the Inspector shows the file of a table you point at. Notes, files left out
@@ -90,6 +94,17 @@ lines, and may start with a `**short name**`.
 - **The server's numbers** inside an old client's Monster.SData and Skill.SData are columns and fields: a monster's HP,
   AI, attack skills and quest item; a skill's damage, damage over time, heal, defence and HP limit.
 - **Episode 8 tables open faster:** the list of a client's tables in about half the time, its quests in under half.
+
+### Encrypted data.sah
+
+- **The Keys dialog** has a recipe editor that checks a recipe as you type, and a step inspector that shows what each
+  layer makes and why the one that fails fails, with hints you can apply.
+- **Key profiles** keep where a client's key files are, never the keys themselves.
+- **"This opened right…"** writes a fingerprint of a client you know opened right; "Check against a fingerprint…"
+  tells whether another copy is the same.
+- **The console tool sah-recipe** can inspect, convert, export, import, confirm, label and keep profiles, with --json.
+- **Export** names every key or pattern a recipe would carry, however short, before it writes it.
+- **The search for a client's recipe** is about 3 times faster, and can use more threads.
 
 ### Your server's database
 
@@ -147,6 +162,7 @@ lines, and may start with a `**short name**`.
 - While a list inside a record is being changed, its text waits with "Wait for the last change to finish".
 - A table larger than 32 MiB, or with bytes after its last row, says that the studio, not the game, does not open it.
 - A map that places one model thousands of times no longer freezes the page.
+- The game view's Time setting changes the light at every hour, and its slider can always be moved.
 
 ### Good to know
 
