@@ -204,6 +204,21 @@ fn items() -> Vec<u8> {
     envelope::seal(&file.write()).unwrap()
 }
 
+/// `BinarySData\DBWeaponSkinData.SData` as Episode 8 keeps it (raw): skin 263 on weapon type 1 draws record 1 for the
+/// Alliance of Light and the weapon's own for the Union of Fury.
+pub(crate) fn weapon_skins() -> Vec<u8> {
+    let mut out = vec![0u8; 128];
+    let columns = ["skin", "type", "weapon", "weapon1"];
+    out.extend((columns.len() as u32).to_le_bytes());
+    for c in columns {
+        out.push(c.len() as u8);
+        out.extend(c.encode_utf16().flat_map(u16::to_le_bytes));
+    }
+    out.extend(1u32.to_le_bytes());
+    out.extend([263i64, 1, 1, 0].iter().flat_map(|v| v.to_le_bytes()));
+    out
+}
+
 /// `Monster\Monster.SData`: monster 0 draws record 0, monster 1 record 1.
 fn monsters() -> Vec<u8> {
     let monster = |model: u16| {
@@ -327,6 +342,10 @@ fn client(dir: &Path) -> PathBuf {
                         vec![leaf("3DC", vec![("el.3DC", character())])],
                     ),
                 ],
+            ),
+            leaf(
+                "BinarySData",
+                vec![("DBWeaponSkinData.SData", weapon_skins())],
             ),
             Tree(
                 "interface",

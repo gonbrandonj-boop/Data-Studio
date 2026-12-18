@@ -503,7 +503,7 @@ export default function RecordEditor(p: RecordEditorProps) {
                 <aside aria-label="Preview" className={cx("flex shrink-0 flex-col border-r border-line", staged ? "w-[clamp(440px,47%,820px)]" : isCharacterFile(info.schemaId) ? "w-[52%]" : "w-[360px]")}>
                   {npc && <p className="shrink-0 border-b border-line px-4 py-2 text-xs text-text-1">{NPC_BODY}</p>}
                   <Suspense fallback={<div className="min-h-0 flex-1" />}>
-                    <RecordStage tableId={tableId} list={list} index={rec.row.index} edits={models.stage ?? seen?.edits ?? NO_EDITS} own={isCharacterFile(info.schemaId)} revision={revision} glow={glow} beside={tip && <Shop tip={tip} />} />
+                    <RecordStage tableId={tableId} list={list} index={rec.row.index} edits={models.stage ?? seen?.edits ?? NO_EDITS} skinModel={models.skinModel} own={isCharacterFile(info.schemaId)} revision={revision} glow={glow} beside={tip && <Shop tip={tip} />} />
                   </Suspense>
                   {npc && (
                     <NpcPortrait

@@ -229,6 +229,7 @@ pub fn run() {
             commands::legacy_stage::legacy_model_pose_parts,
             commands::legacy_stage::legacy_clip_open,
             commands::model_choices::legacy_model_choices,
+            commands::model_choices::legacy_skin_model_set,
             commands::legacy_build::legacy_rebuild,
             commands::legacy_build::legacy_build,
             commands::legacy_build::legacy_new_client,

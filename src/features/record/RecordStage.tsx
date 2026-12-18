@@ -25,9 +25,10 @@ const WEAPON = Math.PI / 2 - 0.35, BODY = -0.5, CAPE = Math.PI + BODY;
 
 /** `edits`: the draft, once typing pauses. `own`: the row is the model itself (a character table's), so every change of it
  *  is drawn again, on the body the file belongs to. `revision`: asks again when it moves. `glow`: the color of an item's
- *  name, which lights the stage. `beside`: shown on the stage, right of the model. */
-export default function RecordStage(p: { tableId: number; list: Step[]; index: number; edits: FieldEdit[]; own: boolean; revision?: number; glow?: string; beside?: ReactNode }) {
-  const { tableId, list, index, edits, own, revision, glow, beside } = p;
+ *  name, which lights the stage. `beside`: shown on the stage, right of the model. `skinModel`: a weapon skin's model
+ *  drawn instead of its DBWeaponSkinData row's (the model picker's look). */
+export default function RecordStage(p: { tableId: number; list: Step[]; index: number; edits: FieldEdit[]; own: boolean; revision?: number; glow?: string; beside?: ReactNode; skinModel?: number | null }) {
+  const { tableId, list, index, edits, own, revision, glow, beside, skinModel = null } = p;
   const [target, setTarget] = useState<ClientTarget | null>(null);
   const [noModel, setNoModel] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -44,13 +45,13 @@ export default function RecordStage(p: { tableId: number; list: Step[]; index: n
     if (!client) return void (setTarget(null), setNoModel(NO_MODEL));
     let live = true;
     const timer = setTimeout(() => {
-      stageApi.target(tableId, list, index, edits, body ?? undefined).then(
+      stageApi.target(tableId, list, index, edits, body ?? undefined, skinModel).then(
         (t) => live && (setNoModel(null), setTarget((old) => (!own && JSON.stringify(old) === JSON.stringify(t) ? old : t))),
         (e: unknown) => live && (setNoModel(errorMessage(e)), setTarget(null)),
       );
     }, REST);
     return () => (live = false, clearTimeout(timer));
-  }, [tableId, list, index, edits, own, revision, client, body]);
+  }, [tableId, list, index, edits, own, revision, client, body, skinModel]);
 
   const look = target?.look ?? null;
   const worn = body ?? look?.[1] ?? null;

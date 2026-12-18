@@ -18,6 +18,7 @@ import { AddMaterial } from "./AddMaterial";
 import type { Beside } from "./dbRow.ts";
 import { modelLabel } from "./modelPick.ts";
 import { ModelOpen, ModelPicker } from "./ModelPicker";
+import { SkinModel } from "./SkinModel";
 import { NumberChoice } from "./NumberChoice";
 import { choiceLabel } from "./numberNames.ts";
 import type { ModelPick } from "./useModelPick";
@@ -223,6 +224,8 @@ export function FieldView({ form, f, bare }: { form: Form; f: Field; bare?: bool
 
 /** A model field's picker: what it looks at and chooses are the field's own places, as typing in it writes them. */
 function FieldModel({ form, models, f, text, changed, bad }: { form: Form; models: ModelPick; f: Field; text: string; changed: boolean; bad: boolean }) {
+  const c = models.choices;
+  if (c && !("why" in c) && c.skin) return <SkinModel models={models} choices={c} skin={c.skin} label={f.label} />;
   const writes = (model: number) => writeField(f, form.get, String(model)).map(({ path, text }) => ({ path, text }));
   return (
     <ModelPicker

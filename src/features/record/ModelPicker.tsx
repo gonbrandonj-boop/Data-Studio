@@ -29,9 +29,11 @@ interface ModelPickerProps {
   onChoose: (model: number) => void;
   /** Opens a model's record in its catalog. */
   onOpen?: (c: Choice) => void;
+  /** The number typed is left with Enter or by leaving the box (a weapon skin's, written then). */
+  onCommit?: () => void;
 }
 
-export function ModelPicker({ label, text, choices, reading = false, changed, bad, onType, onLook, onChoose, onOpen }: ModelPickerProps) {
+export function ModelPicker({ label, text, choices, reading = false, changed, bad, onType, onLook, onChoose, onOpen, onCommit }: ModelPickerProps) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -90,6 +92,7 @@ export function ModelPicker({ label, text, choices, reading = false, changed, ba
     putBack();
   };
   const step = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter" && onCommit) return (e.preventDefault(), onCommit());
     const by = e.key === "ArrowUp" ? 1 : e.key === "ArrowDown" ? -1 : 0;
     const n = parseInteger(text);
     if (!by || n === null || e.altKey || e.ctrlKey) return;
@@ -101,7 +104,7 @@ export function ModelPicker({ label, text, choices, reading = false, changed, ba
     <div className="flex min-w-0 flex-col gap-1">
       <div className="relative flex min-w-0 items-center gap-1.5">
         <input
-          aria-label={label} aria-invalid={bad || undefined} inputMode="numeric" value={text} onKeyDown={step} onFocus={(e) => e.target.select()} onChange={(e) => onType(e.target.value)}
+          aria-label={label} aria-invalid={bad || undefined} inputMode="numeric" value={text} onKeyDown={step} onFocus={(e) => e.target.select()} onBlur={onCommit} onChange={(e) => onType(e.target.value)}
           className={cx(BOX, line, "font-mono tabular", catalog ? "w-16 shrink-0" : "w-full")}
         />
         {catalog && (

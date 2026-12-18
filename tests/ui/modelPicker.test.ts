@@ -8,8 +8,8 @@ import type { FieldEdit, Step } from "../../src/lib/api.ts";
 import { put, writeField, type Get, type Write } from "../../src/features/record/form.ts";
 import { formOf } from "../../src/features/record/forms.ts";
 import {
-  askKey, askedEdits, caughtUp, comboKey, listStart, marked, modelLabel, moveActive, notInCatalog, openable, peekEdits, searchModels, shownChoices, usedBy,
-  type Choice, type ModelChoices,
+  askKey, askedEdits, caughtUp, comboKey, listStart, marked, modelLabel, moveActive, notInCatalog, openable, peekEdits, searchModels, shownChoices, skinTyped, skinWhere, usedBy,
+  type Choice, type ModelChoices, type SkinChoice,
 } from "../../src/features/record/modelPick.ts";
 
 const choice = (model: number, name: string, uses = 0): Choice => ({ model, row: model, name, uses });
@@ -194,4 +194,51 @@ test("the list's scrollbar scrolls it: the box keeps the keys, a held button or 
   assert.match(src, /role="listbox"[\s\S]{0,200}onMouseDown=\{\(e\) => e\.preventDefault\(\)\}/);
   assert.ok(src.includes("onMouseMove={(e) => e.buttons === 0 && (e.movementX || e.movementY) && at !== active && point(at)}"));
   assert.match(src, /if \(open && byKey\.current\) listRef/);
+});
+
+// ---- a weapon skin -----------------------------------------------------------------------------------------------------
+
+const SKIN: SkinChoice = { skin: 263, weapon: 1, entry: 40, row: 5, sides: [{ column: "weapon", faction: "Alliance of Light", model: 12 }, { column: "weapon1", faction: "Union of Fury", model: 0 }] };
+
+test("a weapon skin's model is asked again when its skin number changes, and says where it is kept", () => {
+  // Its skin number is bytes 114-117 of the fixed record.
+  const skin: FieldEdit[] = [114, 115, 116, 117].map((at) => ({ path: ["fixed_record", at], text: "1" }));
+  assert.deepEqual(askedEdits([...skin, { path: ["fixed_record", 118], text: "1" }], ["[\"model\"]"]), skin);
+  assert.match(skinWhere(SKIN), /^Stored in DBWeaponSkinData \(skin 263, type 1\)\. A choice is written to that table at once/);
+  assert.match(skinWhere({ ...SKIN, row: null }), /has no row for it yet: choosing a model adds one/);
+  assert.match(skinWhere({ ...SKIN, entry: null }), /this client has none/);
+});
+
+test("a skin model typed is written once it is a model number that differs from its row's", () => {
+  assert.equal(skinTyped("40", 12), 40);
+  assert.equal(skinTyped(" 0 ", 12), 0);
+  assert.equal(skinTyped("12", 12), null, "the row's own");
+  assert.equal(skinTyped("65536", 12), null, "past a model number");
+  assert.equal(skinTyped("x", 12), null);
+});
+
+test("a weapon skin's Model picks per faction from its weapon's catalog and writes its DBWeaponSkinData row behind the window", () => {
+  const fields = readFileSync(new URL("../../src/features/record/FormFields.tsx", import.meta.url), "utf8");
+  assert.match(fields, /c\.skin\) return <SkinModel models=\{models\} choices=\{c\} skin=\{c\.skin\}/);
+  const field = readFileSync(new URL("../../src/features/record/SkinModel.tsx", import.meta.url), "utf8");
+  // One picker per faction that may use it, named by its faction; the note says where the model is kept.
+  assert.match(field, /skin\.sides\.map\(\(side\) =>/);
+  assert.match(field, /label=\{`\$\{label\}, \$\{side\.faction\}`\}/);
+  assert.match(field, /onLook=\{\(model\) => models\.lookSkin\(model\)\} onChoose=\{choose\}/);
+  assert.ok(field.includes("{skinWhere(skin)}"));
+  const hook = readFileSync(new URL("../../src/features/record/useModelPick.ts", import.meta.url), "utf8");
+  // Written as one change of that table, opened behind what is in front; the stage draws the model looked at or chosen.
+  assert.match(hook, /showTable\(info, openStart\(\), false\);\s*useApp\.setState\(\{ activeTab: front \}\)/);
+  assert.match(hook, /invoke<TableState>\("legacy_skin_model_set"/);
+  assert.match(hook, /track\(id, useApp\.getState\(\)\.runAfterSave\(id, write, true/);
+  const editor = readFileSync(new URL("../../src/features/record/RecordEditor.tsx", import.meta.url), "utf8");
+  assert.ok(editor.includes("skinModel={models.skinModel}"));
+  // The write sends the keys the Rust side takes, and is registered.
+  const rust = readFileSync(new URL("../../src-tauri/src/commands/model_choices.rs", import.meta.url), "utf8");
+  assert.match(hook, /\{ item, skinTableId: id, column, model \}/);
+  assert.match(hook, /const item = \{ tableId: at\.tableId, list: at\.list, row: at\.row, draft: askedEdits\(edits, at\.model\) \}/);
+  assert.match(rust, /pub async fn legacy_skin_model_set\(\s*app: AppHandle,\s*item: SkinItem,\s*skin_table_id: u64,\s*column: String,\s*model: u16,\s*\)/);
+  assert.match(rust, /pub struct SkinItem \{\s*pub table_id: u64,\s*pub list: ListPath,\s*pub row: usize,\s*#\[serde\(default\)\]\s*pub draft: Vec<FieldEdit>,/);
+  const lib = readFileSync(new URL("../../src-tauri/src/lib.rs", import.meta.url), "utf8");
+  assert.ok(lib.includes("commands::model_choices::legacy_skin_model_set,"));
 });

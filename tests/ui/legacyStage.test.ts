@@ -14,7 +14,7 @@ test("the stage's commands send the keys the Rust side takes, and are registered
   const api = read("src/lib/legacy/stageApi.ts") + read("src/features/table/IconSprite.tsx");
   const rust = read("src-tauri/src/commands/legacy_stage.rs");
   const sent: [string, string[]][] = [
-    ["legacy_table_model", ["tableId", "list", "row", "draft", "body"]],
+    ["legacy_table_model", ["tableId", "list", "row", "draft", "body", "skinModel"]],
     ["legacy_model_open_parts", ["archiveId", "parts"]],
     ["legacy_icon_atlas", ["archiveId", "file", "fallback"]],
   ];
@@ -35,7 +35,7 @@ test("the stage's commands send the keys the Rust side takes, and are registered
 test("only an old client's item, monster or NPC table draws a model", () => {
   const stage = read("src/features/record/RecordStage.tsx");
   assert.match(stage, /\/\^\(ITEM\|MONS\|NPCQ\|MON_\|ITM_\|MLT_\)\$\/\.test\(t\.schemaId\) && s\.archives\[t\.archiveId\]\?\.client/);
-  assert.match(stage, /stageApi\.target\(tableId, list, index, edits, body \?\? undefined\)/);
+  assert.match(stage, /stageApi\.target\(tableId, list, index, edits, body \?\? undefined, skinModel\)/);
   assert.match(stage, /await stageApi\.open\(target\)/);
 });
 
@@ -79,13 +79,13 @@ test("F6 on an old client's item or monster row opens what its record page draws
 test("an old client's armour, costume, cloak or mount row is drawn on the body picked", () => {
   // The row is asked again on the body picked, and its parts are opened as they come back, never with the old ones.
   const stage = read("src/features/record/RecordStage.tsx");
-  assert.match(stage, /\}, \[tableId, list, index, edits, own, revision, client, body\]\);/);
+  assert.match(stage, /\}, \[tableId, list, index, edits, own, revision, client, body, skinModel\]\);/);
   assert.match(stage, /<BodyBar body=\{worn\} raceOnly=\{look\[0\]\.kind === "mount"\} onChange=\{pick\} \/>/);
   assert.match(read("src/features/ModelViewer.tsx"), /<BodyBar body=\{body\} raceOnly=\{look\[0\]\.kind === "mount"\} onChange=\{setBody\} \/>/);
   const bar = read("src/features/modelParts.tsx");
   assert.match(bar, /bodies\?: LookBody\[\] \}\)/);
   assert.match(bar, /const offers = \(race: number, job\?: number, sex\?: number\) =>\s+!bodies\?\.length \|\| bodies\.some/);
-  assert.match(read("src/lib/legacy/stageApi.ts"), /"legacy_table_model", \{ tableId, list, row, draft, body: body \?\? null \}/);
+  assert.match(read("src/lib/legacy/stageApi.ts"), /"legacy_table_model", \{ tableId, list, row, draft, body: body \?\? null, skinModel: skinModel \?\? null \}/);
 });
 
 test("a body that refuses an old client's item keeps the body bar, with the refusal's words on the stage", () => {

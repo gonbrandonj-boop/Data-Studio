@@ -6,8 +6,12 @@ import { keyOf } from "./form.ts";
 
 /** One model of a catalog: its number, its row in the catalog's list, its file name and how many rows name it. */
 export interface Choice { model: number; row: number | null; name: string; uses: number }
-/** What a row's model field picks from (model_choices.rs `ModelChoices`). */
-export interface ModelChoices { catalog: string; archiveId: number; entry: number; list: string | null; note: string | null; rows: string; models: Choice[] }
+/** The model one faction sees of a weapon skin (model_choices.rs `SkinSide`): its column of DBWeaponSkinData. */
+export interface SkinSide { column: "weapon" | "weapon1"; faction: string; model: number }
+/** A weapon skin's row of DBWeaponSkinData (`SkinChoice`): `entry` null, the client has no such table; `row` null, none yet. */
+export interface SkinChoice { skin: number; weapon: number; entry: number | null; row: number | null; sides: SkinSide[] }
+/** What a row's model field picks from (model_choices.rs `ModelChoices`); a weapon skin's model is kept in `skin`. */
+export interface ModelChoices { catalog: string; archiveId: number; entry: number; list: string | null; note: string | null; rows: string; models: Choice[]; skin?: SkinChoice | null }
 /** The catalog, or why the game reads none for this row. */
 export type Choices = ModelChoices | { why: string };
 
@@ -112,9 +116,9 @@ export function listStart(count: number, at: number, size: number): number {
 
 /** What picks a row's catalog (model_choices.rs `row_pick`): an item's type (`key`), the body that wears it (`family`, `jobs`,
  *  `special`, and their copies in the fixed record, bytes 6, 7-12 and 38: item.ts), the fixed record's type and Episode 8
- *  bytes (0, 95), a monster's level. */
+ *  bytes (0, 95), a weapon skin's skin number (bytes 114-117), a monster's level. */
 const ROUTE = new Set(["key", "family", "jobs", "special", "level"]);
-const ROUTE_BYTES = new Set([0, 6, 7, 8, 9, 10, 11, 12, 38, 95]);
+const ROUTE_BYTES = new Set([0, 6, 7, 8, 9, 10, 11, 12, 38, 95, 114, 115, 116, 117]);
 const routes = ([field, at]: readonly Step[]): boolean =>
   ROUTE.has(String(field)) || (field === "fixed_record" && (at === undefined || ROUTE_BYTES.has(Number(at))));
 
@@ -136,3 +140,15 @@ export const shownChoices = (got: { key: string; choices: Choices } | null, key:
   choices: got?.choices ?? null,
   reading: got?.key !== key,
 });
+
+/** The words under a weapon skin's Model: where its model is kept. */
+export const skinWhere = (s: SkinChoice): string =>
+  s.entry === null
+    ? "A weapon skin's model is kept in DBWeaponSkinData, and this client has none: the game draws the weapon's own."
+    : `Stored in DBWeaponSkinData (skin ${s.skin}, type ${s.weapon})${s.row === null ? ", which has no row for it yet: choosing a model adds one" : ""}. A choice is written to that table at once (its own tab, Undo there); save it as any table.`;
+
+/** The skin model typed as `text` to write for a faction whose row holds `now`: a number 0 to 65535 that differs, else null. */
+export function skinTyped(text: string, now: number): number | null {
+  const n = numberOf(text);
+  return n !== null && n <= 0xffff && n !== now ? n : null;
+}

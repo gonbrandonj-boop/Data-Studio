@@ -62,6 +62,7 @@ pub struct ClientTarget {
 
 /// The model an old client's item or monster row draws, read from the client the table was opened from. `draft`: the
 /// record editor's values, as if they were written. `body`: of an item worn on a body, the one picked to wear it.
+/// `skin_model`: of a weapon skin, the model the model picker looks at, drawn instead of its row's.
 #[tauri::command]
 pub async fn legacy_table_model(
     app: AppHandle,
@@ -70,16 +71,11 @@ pub async fn legacy_table_model(
     row: usize,
     draft: Option<Vec<FieldEdit>>,
     body: Option<Body>,
+    skin_model: Option<u32>,
 ) -> CommandResult<ClientTarget> {
     on_state(&app, move |state| {
-        target(
-            state,
-            table_id,
-            &list,
-            row,
-            &draft.unwrap_or_default(),
-            body,
-        )
+        let draft = draft.unwrap_or_default();
+        looked_at(state, table_id, &list, row, &draft, body, skin_model)
     })
     .await
 }
@@ -187,6 +183,7 @@ pub(crate) fn table_at(
 }
 
 /// [`legacy_table_model`] on the app state.
+#[cfg(test)]
 pub(crate) fn target(
     state: &AppState,
     table_id: u64,
@@ -195,9 +192,32 @@ pub(crate) fn target(
     draft: &[FieldEdit],
     body: Option<Body>,
 ) -> CommandResult<ClientTarget> {
+    looked_at(state, table_id, list, row, draft, body, None)
+}
+
+/// [`target`], a weapon skin drawn with `skin_model` when there is one ([`legacy_table_model`]).
+pub(crate) fn looked_at(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    row: usize,
+    draft: &[FieldEdit],
+    body: Option<Body>,
+    skin_model: Option<u32>,
+) -> CommandResult<ClientTarget> {
     let (archive_id, wanted, own) = wanted(state, table_id, list, row, draft)?;
     let archive = client(state, archive_id)?;
     let mut wanted = wanted.map_err(not_drawn)?;
+    // A skin's model looked at in the picker, before its DBWeaponSkinData row holds it.
+    if let (Some(record), looks::Wanted::Skin { table, .. }) = (skin_model, &wanted) {
+        if record == 0 {
+            return Err(not_drawn(
+                "a skin's model 0 draws the equipped weapon's own model, and the skin none",
+            ));
+        }
+        let table = table.clone();
+        wanted = looks::Wanted::Weapon { table, record };
+    }
     // The body picked, any of them; one the game lets not wear the
     // item (`Body::may_wear`) is drawn as picked, and said so.
     let mut foreign = false;

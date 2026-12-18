@@ -39,9 +39,10 @@ const rowKey = (tableId: number, list: Step[], row: number) => `${tableId}:${JSO
 export const pickBody = (tableId: number, list: Step[], row: number, body: LookBody) => void picks.set(rowKey(tableId, list, row), body);
 
 export const stageApi = {
-  /** The model the row `row` of the list `list` draws, the record editor's `draft` in it, on `body` when it is worn. */
-  target: (tableId: number, list: Step[], row: number, draft: FieldEdit[], body?: LookBody) =>
-    invoke<ClientTarget>("legacy_table_model", { tableId, list, row, draft, body: body ?? null }),
+  /** The model the row `row` of the list `list` draws, the record editor's `draft` in it, on `body` when it is worn;
+   *  a weapon skin drawn with `skinModel` when one is given. */
+  target: (tableId: number, list: Step[], row: number, draft: FieldEdit[], body?: LookBody, skinModel?: number | null) =>
+    invoke<ClientTarget>("legacy_table_model", { tableId, list, row, draft, body: body ?? null, skinModel: skinModel ?? null }),
   /** Refused, in the target's own words, when its body draws nothing. */
   open: (t: Pick<ClientTarget, "archiveId" | "parts"> & { refused?: string | null }) =>
     t.refused ? Promise.reject(new Error(t.refused)) : invoke<ModelInfo>("legacy_model_open_parts", { archiveId: t.archiveId, parts: t.parts }),

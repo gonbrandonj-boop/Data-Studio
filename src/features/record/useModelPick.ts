@@ -1,11 +1,14 @@
 // The model picker's catalog (`legacy_model_choices`), asked again when the row
 // changes what it picks from, and the preview: a model looked at is drawn on the stage as a draft of its own, never put in
-// the window's. The calls are made here, not in lib/api.ts: the startup chunk does not carry them.
+// the window's. A weapon skin's model is its DBWeaponSkinData row's: looked at, the stage draws it by number; chosen, it
+// is written to that table at once (`legacy_skin_model_set`), opened behind this window as NPC numbers open theirs, one
+// undo step there. The calls are made here, not in lib/api.ts: the startup chunk does not carry them.
 
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { errorMessage, type FieldEdit } from "../../lib/api";
-import { useApp } from "../../stores/app";
+import { api, errorMessage, type FieldEdit, type TableState } from "../../lib/api";
+import { openStart, showTable, useApp } from "../../stores/app";
+import { track } from "../table/pending";
 import { askedEdits, askKey, caughtUp, peekEdits, shownChoices, type Choice, type Choices, type PickAt } from "./modelPick.ts";
 
 /** What a model field asks of its picker (ModelPicker.tsx). */
@@ -22,6 +25,12 @@ export interface ModelPick {
   open: (c: Choice) => void;
   /** The stage's draft while a model is looked at, else null. */
   stage: FieldEdit[] | null;
+  /** A weapon skin's model the stage draws instead of its row's: looked at, or chosen and not yet read back. */
+  skinModel: number | null;
+  /** Draws this skin model on the stage; null: its row's again. */
+  lookSkin: (model: number | null) => void;
+  /** Writes the skin model `model` as `column` of its DBWeaponSkinData row (`weapon`: Alliance of Light, `weapon1`: Union of Fury). */
+  chooseSkin: (column: string, model: number) => void;
 }
 
 /** Waits this long after the last change before the catalog is asked again. */
@@ -39,9 +48,11 @@ export function useModelPick(
 ): ModelPick {
   const [got, setGot] = useState<{ key: string; choices: Choices } | null>(null);
   const [peek, setPeek] = useState<{ writes: FieldEdit[]; held: boolean } | null>(null);
+  const [skinPeek, setSkinPeek] = useState<{ model: number; held: boolean } | null>(null);
   const tablesRevision = useApp((s) => s.tablesRevision); // the catalog may have been changed in its tab
   const key = at ? askKey(at, edits, [revision, tablesRevision]) : "";
-  useEffect(() => setPeek(null), [at?.tableId, at?.row]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => (setPeek(null), setSkinPeek(null)), [at?.tableId, at?.row]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setSkinPeek((p) => (p?.held ? null : p)), [got]); // a chosen skin model is read back with the list
   useEffect(() => {
     if (!at) return setGot(null);
     if (!at.client) return setGot({ key, choices: { why: "Models are listed for an old client's tables" } });
@@ -65,10 +76,42 @@ export function useModelPick(
     stage,
     look: (writes) => setPeek((p) => (writes ? { writes, held: false } : p?.held ? p : null)),
     choose: (writes) => setPeek({ writes, held: true }),
+    skinModel: skinPeek?.model ?? null,
+    lookSkin: (model) => setSkinPeek((p) => (model !== null ? { model, held: false } : p?.held ? p : null)),
+    chooseSkin: (column, model) => {
+      const skin = !reading && choices && !("why" in choices) ? choices.skin : null;
+      if (!at || !skin || skin.entry === null || !choices || "why" in choices) return;
+      const { archiveId } = choices;
+      const item = { tableId: at.tableId, list: at.list, row: at.row, draft: askedEdits(edits, at.model) };
+      const words = `skin ${skin.skin}, type ${skin.weapon}`;
+      setSkinPeek({ model, held: true });
+      void writeSkin(archiveId, skin.entry, item, column, model).then(
+        () => useApp.getState().toast("ok", `Model ${model} written to DBWeaponSkinData (${words}); it is unsaved there`),
+        (e: unknown) => (setSkinPeek(null), useApp.getState().toast("error", `DBWeaponSkinData (${words}) was not changed: ${errorMessage(e)}`)),
+      );
+    },
     open: (c) => {
       if (reading || !choices || "why" in choices || !choices.list || c.row === null) return;
       const { archiveId, entry, list } = choices;
       request(() => void useApp.getState().openTable(archiveId, entry, { path: [list], key: c.row!, row: c.row! }, undefined, list));
     },
   };
+}
+
+/** Opens the client's DBWeaponSkinData behind what is in front (as NPC numbers open theirs) and writes the skin model
+ *  there as one change of that table, after any save of it that runs. */
+async function writeSkin(archiveId: number, entry: number, item: { tableId: number; list: unknown; row: number; draft: FieldEdit[] }, column: string, model: number) {
+  const info = await api.tableOpen(archiveId, entry);
+  const app = useApp.getState();
+  if (!app.tabs.some((t) => t.key === `table:${info.tableId}`)) {
+    const front = app.activeTab;
+    showTable(info, openStart(), false);
+    useApp.setState({ activeTab: front });
+  }
+  const id = info.tableId;
+  const write = async () => {
+    const state = await invoke<TableState>("legacy_skin_model_set", { item, skinTableId: id, column, model });
+    useApp.getState().setTableState(id, state);
+  };
+  await track(id, useApp.getState().runAfterSave(id, write, true, () => undefined));
 }
