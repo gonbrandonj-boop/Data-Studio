@@ -83,6 +83,24 @@ impl SpkKeys {
     }
 }
 
+/// The names of the files in a client's `data.spk`, each one found by its hash in the client's own archive: lower case,
+/// `\` between parts, no `data\` before them.
+fn built_in_names() -> Result<Vec<Vec<u8>>> {
+    const NAMES: &[u8] = include_bytes!("spk_names.zst");
+    const MAX: u64 = 8 << 20;
+    let text = unzstd(NAMES, MAX)
+        .ok_or_else(|| FormatError::invalid("the studio's data.spk names do not unpack"))?;
+    Ok(text
+        .split(|&b| b == b'\n')
+        .filter(|n| !n.is_empty())
+        .map(|n| {
+            n.iter()
+                .map(|&b| if b == b'/' { b'\\' } else { b })
+                .collect()
+        })
+        .collect())
+}
+
 /// One file of the index.
 #[derive(Clone, Copy)]
 struct Record {
@@ -354,10 +372,24 @@ impl ClientArchive {
     pub fn from_spk(path: &Path, keys: &SpkKeys, known: &[(Vec<u8>, u32)]) -> Result<Self> {
         let held = super::client::hold(path).map_err(|e| FormatError::io(path, e))?;
         let mut spk = Spk::open(path, keys, held)?;
-        let by_hash: HashMap<u64, (&[u8], u32)> = known
+        // The clients' own names first (they keep their case and give the version), then the built-in ones.
+        let mut by_hash: HashMap<u64, (Vec<u8>, Option<u32>)> = known
             .iter()
-            .map(|(n, v)| (keys.hash(n), (n.as_slice(), *v)))
+            .map(|(n, v)| (keys.hash(n), (n.clone(), Some(*v))))
             .collect();
+        let under_data = known
+            .iter()
+            .filter(|(n, _)| n.to_ascii_lowercase().starts_with(br"data\"))
+            .count();
+        let prefix: &[u8] = if under_data * 2 > known.len() {
+            br"data\"
+        } else {
+            b""
+        };
+        for name in built_in_names()? {
+            let name = [prefix, &name].concat();
+            by_hash.entry(keys.hash(&name)).or_insert((name, None));
+        }
         let mut versions: BTreeMap<u32, usize> = BTreeMap::new();
         // Each named file by its folded name, then its name: its record and its name.
         type Named = BTreeMap<(Vec<u8>, Vec<u8>), (usize, Vec<u8>)>;
@@ -370,8 +402,10 @@ impl ClientArchive {
             // upgrade when those files need their own views.
             let name = match by_hash.get(&r.hash) {
                 Some((name, version)) => {
-                    *versions.entry(*version).or_default() += 1;
-                    name.to_vec()
+                    if let Some(v) = version {
+                        *versions.entry(*v).or_default() += 1;
+                    }
+                    name.clone()
                 }
                 None => format!("unnamed\\{:016x}", r.hash).into_bytes(),
             };
@@ -518,14 +552,15 @@ mod tests {
     }
 
     /// A real `data.spk` (`STUDIO_SPK`), named from the `data.sah` files listed
-    /// in `STUDIO_SPK_NAMES` (`;` between them): every file with bytes reads, at its recorded size.
+    /// in `STUDIO_SPK_NAMES` (`;` between them, or none): every file with bytes reads, at its recorded size.
     #[test]
     #[ignore = "needs a real data.spk"]
     fn every_file_of_a_real_spk_reads() {
         let var = |n: &str| std::env::var_os(n).unwrap_or_else(|| panic!("{n} is not set"));
         let keys = SpkKeys::built_in();
         let mut known = Vec::new();
-        for sah in var("STUDIO_SPK_NAMES").to_string_lossy().split(';') {
+        let names = std::env::var("STUDIO_SPK_NAMES").unwrap_or_default();
+        for sah in names.split(';').filter(|s| !s.is_empty()) {
             let index = Sah::parse(&std::fs::read(sah).unwrap()).unwrap();
             known.extend(index.files().into_iter().map(|(n, _)| (n, index.version)));
         }
