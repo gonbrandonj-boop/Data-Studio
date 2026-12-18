@@ -15,7 +15,7 @@ cbuffer Frame : register(b0)
 
 cbuffer Draw : register(b1)
 {
-    float4 params; // tile size, textured, alpha test
+    float4 params; // tile size, textured, alpha test, distance a model is gone at (0: never)
 };
 
 Texture2D picture : register(t0);
@@ -57,8 +57,12 @@ Pixel model_vs(float3 position : POSITION, float3 normal : NORMAL, float2 uv : T
 float4 ps(Pixel i) : SV_Target
 {
     float4 c = params.y > 0.5 ? picture.Sample(linearWrap, i.uv) : float4(0.55, 0.55, 0.52, 1.0);
+    // Past half its distance a faded model's alpha cut rises, so it thins out and then is gone.
+    float thin = params.w > 0.0 ? saturate(distance(i.world, eye.xyz) / params.w * 2.0 - 1.0) : 0.0;
+    if (params.w > 0.0 && thin >= 1.0)
+        discard;
     if (params.z > 0.5)
-        clip(c.a - 0.5);
+        clip(c.a - lerp(0.5, 1.0, thin));
     c.rgb *= i.color.rgb;
     float length2 = dot(i.normal, i.normal);
     float3 n = length2 > 1e-8 ? i.normal * rsqrt(length2) : float3(0.0, 1.0, 0.0);

@@ -1038,6 +1038,15 @@ fn real_folder_client_map_one() {
         "water {water:?}; ground parts {layers:?}; skipped textures {}",
         scene.skipped_textures
     );
+    for list in 0..7u8 {
+        let picks = scene.picks.iter().filter(|p| p.list == list).count();
+        eprintln!("list {list}: {picks} placed");
+    }
+    eprintln!(
+        "models {} skipped {}",
+        scene.models.len(),
+        scene.skipped_models
+    );
     let h = &scene.terrain.as_ref().unwrap().heights;
     let below = h.iter().filter(|v| **v < 0.0).count();
     eprintln!(
@@ -1046,15 +1055,28 @@ fn real_folder_client_map_one() {
         h.iter().copied().fold(f32::MIN, f32::max),
         h.len()
     );
-    let mut renderer = crate::win::Renderer::new(false).unwrap();
-    renderer.resize(1280, 720).unwrap();
-    renderer.load(&scene).unwrap();
     let suffix = std::env::var("STUDIO_PNG_SUFFIX").unwrap_or_default();
+    let g = scene
+        .picks
+        .iter()
+        .filter(|p| p.list == 3)
+        .nth(20000)
+        .unwrap();
+    eprintln!("grass {:?} {} {}", g.center, g.radius, g.model);
     let views = [
         ("whole", [-250.0, 1400.0, -250.0], [1024.0, 0.0, 1024.0]),
         ("near", [900.0, 160.0, 900.0], [1060.0, 40.0, 1060.0]),
+        (
+            "grass",
+            [g.center[0] - 12.0, g.center[1] + 4.0, g.center[2] - 12.0],
+            g.center,
+        ),
     ];
     for (name, eye, target) in views {
+        // The test hands no slot back, and a renderer has two.
+        let mut renderer = crate::win::Renderer::new(false).unwrap();
+        renderer.resize(1280, 720).unwrap();
+        renderer.load(&scene).unwrap();
         let (right, up, forward) = crate::view::axes(eye, target);
         let pictures = scene
             .effects

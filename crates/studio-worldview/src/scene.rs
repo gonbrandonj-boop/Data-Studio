@@ -14,12 +14,16 @@ use studio_formats::texture::import::read_image;
 use studio_formats::texture::legacy_read::client_alpha;
 use studio_formats::texture::legacy_write::level0;
 use studio_formats::world::scene::{
-    PLACEMENT_LISTS, PlacementOutcome, TERRAIN_CELL, World, WorldModel, placement_basis,
+    PLACEMENT_LISTS, PlacementKind, PlacementOutcome, TERRAIN_CELL, World, WorldModel,
+    placement_basis,
 };
 
 use crate::effects::{Effects, PartOf, Record, Row, factor};
 use crate::protocol::Open;
 use crate::view::{V3, add, cross, scale, sub, unit};
+
+/// The most grass placed; beyond it every n-th is kept.
+const MOST_GRASS: usize = 100_000;
 
 /// The largest texture side uploaded (Direct3D 11's limit).
 const MOST_TEXTURE_SIDE: u32 = 16384;
@@ -63,6 +67,8 @@ pub struct Model {
     pub radius: f32,
     /// One per placement: right, up, forward, position.
     pub instances: Vec<[f32; 12]>,
+    /// Placed by the grass list: drawn near the eye only.
+    pub grass: bool,
 }
 
 /// A placement a `pick` can name.
@@ -274,7 +280,14 @@ impl<'a> Builder<'a> {
                 .ok()
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .unwrap_or_default();
-            for (row, place) in placed.rows.iter().enumerate() {
+            let grass = info.kind == PlacementKind::Grass;
+            // A field can place hundreds of thousands of grass: every n-th is kept, as the studio does.
+            let step = if grass {
+                placed.rows.len().div_ceil(MOST_GRASS).max(1)
+            } else {
+                1
+            };
+            for (row, place) in placed.rows.iter().enumerate().step_by(step) {
                 let Some(name) = placed.names.get(place.index as usize) else {
                     continue;
                 };
@@ -282,6 +295,9 @@ impl<'a> Builder<'a> {
                 let Some((center, radius)) = self.place(&path, &place.placement) else {
                     continue;
                 };
+                if let (true, Some(model)) = (grass, self.model(&path)) {
+                    self.models[model].grass = true;
+                }
                 picks.push(Pickable {
                     list: list as u8,
                     kind: kind.clone(),
@@ -458,6 +474,7 @@ impl<'a> Builder<'a> {
             center,
             radius,
             instances: Vec::new(),
+            grass: false,
         })
     }
 

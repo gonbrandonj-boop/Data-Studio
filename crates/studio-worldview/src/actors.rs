@@ -283,6 +283,7 @@ pub fn marker(argb: u32) -> Model {
         }],
         center: [0.0, h / 2.0, 0.0],
         radius: h / 2.0 + 0.1,
+        grass: false,
         instances: Vec::new(),
     }
 }

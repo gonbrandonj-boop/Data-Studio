@@ -102,6 +102,10 @@ struct Target {
     slots: [Slot; 2],
 }
 
+/// Grass is gone this far from the eye (it thins out over the last half).
+// shortcut: the game's own grass distance was not found in public files; tune when it is.
+const GRASS_GONE: f32 = 160.0;
+
 struct GpuMesh {
     vertices: ID3D11Buffer,
     indices: ID3D11Buffer,
@@ -112,6 +116,7 @@ struct GpuMesh {
 struct GpuModel {
     instances: ID3D11Buffer,
     count: u32,
+    grass: bool,
     meshes: Vec<GpuMesh>,
 }
 
@@ -351,6 +356,7 @@ impl Renderer {
             models.push(GpuModel {
                 instances: buffer(&self.device, &model.instances, D3D11_BIND_VERTEX_BUFFER)?,
                 count: model.instances.len() as u32,
+                grass: model.grass,
                 meshes,
             });
         }
@@ -587,13 +593,21 @@ impl Renderer {
         }
     }
 
-    fn set_draw(&self, scene: &GpuScene, texture: Option<usize>, tile: f32, alpha_test: bool) {
+    /// `fade_end` > 0 thins a model out by distance until it is gone there (the grass).
+    fn set_draw(
+        &self,
+        scene: &GpuScene,
+        texture: Option<usize>,
+        tile: f32,
+        alpha_test: bool,
+        fade_end: f32,
+    ) {
         let view = texture.and_then(|t| scene.textures.get(t)).cloned();
         let params = [
             tile,
             f32::from(u8::from(view.is_some())),
             f32::from(u8::from(alpha_test)),
-            0.0,
+            fade_end,
         ];
         // SAFETY: COM calls on live interfaces; `params` is the 16 bytes of the shaders' `Draw`.
         unsafe {
@@ -627,7 +641,7 @@ impl Renderer {
                 c.IASetIndexBuffer(&terrain.indices, DXGI_FORMAT_R32_UINT, 0);
             }
             for &(texture, tile, first, count) in &terrain.parts {
-                self.set_draw(scene, texture, tile, false);
+                self.set_draw(scene, texture, tile, false, 0.0);
                 // SAFETY: the indices lie in the buffer bound above.
                 unsafe { c.DrawIndexed(count, first, 0) };
             }
@@ -638,8 +652,9 @@ impl Renderer {
             c.VSSetShader(&p.model_vs, None);
         }
         for model in &scene.models {
+            let fade_end = if model.grass { GRASS_GONE } else { 0.0 };
             for mesh in &model.meshes {
-                self.set_draw(scene, mesh.texture, 1.0, true);
+                self.set_draw(scene, mesh.texture, 1.0, true, fade_end);
                 let buffers = [Some(mesh.vertices.clone()), Some(model.instances.clone())];
                 let (strides, offsets) = ([36u32, 48], [0u32, 0]);
                 // SAFETY: COM calls on live interfaces; two buffers, strides and offsets each; every index is below
