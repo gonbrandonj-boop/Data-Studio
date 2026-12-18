@@ -128,3 +128,11 @@ test("a world file the studio cannot read still has Game, with the studio's word
   assert.match(page, /field: fieldBounds\(side\)/);
   assert.match(read("src/components/TerrainViewport.tsx"), /if \(box\.isEmpty\(\) && fieldRef\.current\)/);
 });
+
+test("the Time switch and slider work in every light, and the slider turns Time on", () => {
+  const bar = read("src/features/gameview/GameViewBar.tsx");
+  assert.doesNotMatch(bar, /Modern and Ultra only/, "the renderer lights every look by the time");
+  const time = bar.slice(bar.indexOf("<Switch on={look.minute"), bar.indexOf("</span>", bar.indexOf('aria-label="Time of day"')));
+  assert.doesNotMatch(time, /disabled=/, "neither the switch nor the slider is greyed");
+  assert.match(time, /onChange=\{\(e\) => set\(\{ minute: Number\(e\.target\.value\) \}\)\}/);
+});

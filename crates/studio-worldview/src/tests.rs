@@ -1095,3 +1095,67 @@ fn real_folder_client_map_one() {
         eprintln!("drawn into {}", png.display());
     }
 }
+
+/// Real (`STUDIO_NOTORIOUS_DATA`, else `D:\NotoriousCaptureData`): map 0 in the Original light at morning, noon, evening
+/// and night, into `%TEMP%\worldview-time-<name>.png`. Each time is a different picture, and noon the brightest.
+#[test]
+fn real_time_of_day_changes_the_original_light() {
+    use crate::protocol::Look;
+    let dir = std::env::var_os("STUDIO_NOTORIOUS_DATA").map_or_else(
+        || std::path::PathBuf::from(r"D:\NotoriousCaptureData"),
+        Into::into,
+    );
+    let sah = dir.join("data.sah");
+    if !sah.is_file() {
+        return;
+    }
+    let open = Open {
+        source: sah,
+        map: 0,
+        x: 1024.0,
+        z: 1024.0,
+        revision: 1,
+        world: None,
+    };
+    let (scene, _) = crate::scene::load(&open).unwrap();
+    let g = scene.ground(1024.0, 1024.0);
+    let mut renderer = crate::win::Renderer::new(false).unwrap();
+    renderer.load(&scene).unwrap();
+    let mut means = Vec::new();
+    for (name, minute) in [
+        ("morning", 450),
+        ("noon", 720),
+        ("evening", 1110),
+        ("night", 60),
+    ] {
+        renderer.resize(480, 300).unwrap();
+        let frame = crate::win::Frame {
+            eye: [1024.0, g + 80.0, 860.0],
+            target: [1024.0, g, 1024.0],
+            light: crate::view::light(&Look {
+                minute: Some(minute),
+                ..Look::default()
+            }),
+            pictures: Vec::new(),
+        };
+        assert!(renderer.draw(&frame).unwrap().is_some());
+        let png = std::env::temp_dir().join(format!("worldview-time-{name}.png"));
+        renderer.save(&png).unwrap();
+        let mean: u64 = image::open(&png)
+            .unwrap()
+            .to_rgb8()
+            .pixels()
+            .map(|p| u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2]))
+            .sum();
+        eprintln!("{name}: {} ({mean})", png.display());
+        means.push((name, mean));
+    }
+    for (k, a) in means.iter().enumerate() {
+        for b in &means[k + 1..] {
+            assert_ne!(a.1, b.1, "{} and {} look alike", a.0, b.0);
+        }
+    }
+    let noon = means[1].1;
+    assert!(means.iter().all(|m| m.1 <= noon), "{means:?}");
+    assert!(means[3].1 < noon / 2, "night is not dark: {means:?}");
+}
