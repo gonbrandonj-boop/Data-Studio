@@ -90,7 +90,7 @@ fn zones() -> Vec<u8> {
 }
 
 /// An Episode 4 client with the field, the zones and a tree model, open in a state.
-fn opened(dir: &Path) -> (AppState, u64) {
+pub(super) fn opened(dir: &Path) -> (AppState, u64) {
     let state = state(&dir.join("profile"));
     let folders = [(
         "world",
@@ -339,7 +339,7 @@ fn heights_go_out_and_come_back_in_without_a_change_and_a_painted_one_moves_one_
     assert!(map_edit::reads(form, b"FLD").is_err());
     // A save over a file that is there replaces it only by a file that passed; the source says so in one call.
     let source = include_str!("map_edit.rs");
-    assert!(source.contains("write_checked(target, &e.bytes, |back| reads(e.form, back))"));
+    assert!(source.contains("write_kept(target, &e.bytes, |back| reads(e.form, back))"));
     let before = now(&state, id, WLD);
     let differ: Vec<usize> = (0..before.len())
         .filter(|&i| before[i] != written[i])

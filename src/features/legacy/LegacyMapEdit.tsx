@@ -4,6 +4,7 @@
 // map's row too), saved to the client's change list (Undo there takes it back) or as a new file. The tab keeps its
 // edits as a list; Undo here drops the last. Loaded on first use, from LegacyMap's Edit view. Every call runs
 // in turn, after the ones asked before it, and the tab keeps each answer, so an edit asked as the view closes is kept.
+// The edits of a save the program did not live to end are offered here, to bring back or drop.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -11,7 +12,7 @@ import { CircleAlert, FilePlus2, MapPinned, Mountain, Pencil, Plus, Redo2, Save,
 import { api, errorMessage } from "../../lib/api";
 import { formatCount } from "../../lib/format";
 import { keepChanges } from "../../lib/legacy/editApi";
-import { NO_DRAFT, ROW_LISTS, afterSave, editInTurn, entryNamed, folderOf, foldersUnder, inTurn, isConflict, keptAfter, labelsOf, mapEditApi, markOf, onBase, redoStep, undoStep, type MapDraft, type MapEdit, type MapOp, type MapRefused } from "../../lib/legacy/mapEditApi";
+import { NO_DRAFT, ROW_LISTS, afterSave, broughtBack, editInTurn, entryNamed, folderOf, foldersUnder, inTurn, isConflict, keptAfter, labelsOf, mapEditApi, markOf, onBase, redoStep, undoStep, type MapDraft, type MapEdit, type MapLeft, type MapOp, type MapRefused } from "../../lib/legacy/mapEditApi";
 import { pairTableOf, redoBoth, redoesBoth, undoBoth, useRevision, type Pair } from "./ladderPair";
 import { mapsApi } from "../../lib/legacy/mapsApi";
 import { legacyApi, type ClientRow } from "../../lib/legacy/openApi";
@@ -136,6 +137,29 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
     };
   }, [load]);
 
+  // What a save left when the program stopped before it ended: offered, never brought back unasked.
+  const [left, setLeft] = useState<MapLeft | null>(null);
+  const askLeft = useCallback(
+    (forget: boolean) =>
+      mapEditApi.left(archiveId, entry, store.get().name ?? null, forget).then(
+        (l) => void (live.current && setLeft(l)),
+        (e: unknown) => toast("error", errorMessage(e), "message"),
+      ),
+    [archiveId, entry, store, toast],
+  );
+  useEffect(() => void askLeft(false), [askLeft]);
+  // The kept edits become the tab's, are read on the file as it is now, and only then are no longer kept on the disk.
+  // Asked in turn, after every edit asked before it: a tab that has edits of its own by then keeps them, and the
+  // kept ones stay kept.
+  const bringBack = (l: MapLeft) =>
+    void counted(
+      inTurn(tabKey, async () => {
+        const back = broughtBack(store.get(), l);
+        if (back) store.set(back);
+        return back !== null;
+      }),
+    ).then((back) => (back ? load().then(() => askLeft(true)) : toast("warn", "This tab has edits of its own: save or undo them first. The kept edits are still kept.", "message")));
+
   const current = view?.lists.find((l) => l.key === list) ?? null;
   const names = current?.names ? (view?.names.find((n) => n.key === current.names) ?? null) : null;
   const rows = view?.rows ?? [];
@@ -224,7 +248,8 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
         return r;
       }),
     ).catch((e: unknown) => void say("error", `${title} was not saved. The edits are still here. ${errorMessage(e)}`, "message"));
-    if (!saved) return false;
+    // A save refused for the kept edits of a stopped one shows them, to bring back or drop.
+    if (!saved) return void askLeft(false), false;
     if (saved.changes) keepChanges({ ...saved.changes, replaced: [] });
     say("ok", saved.message);
     if (!asNew) {
@@ -334,6 +359,22 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
           Save
         </Button>
       </div>
+      {left && (
+        <div className="flex items-center gap-1.5 border-b border-line bg-warn/5 px-3 py-1 text-2xs text-text-1" role="status">
+          <CircleAlert size={12} className="shrink-0 text-warn" />
+          <span className="flex-1" data-selectable>
+            {left.words}
+          </span>
+          {left.ops.length > 0 && (
+            <Button tone="ghost" disabled={busy || ops.length > 0} onClick={() => bringBack(left)} title={ops.length > 0 ? "This tab has edits of its own: save or undo them first, so they are not replaced" : "Makes them this tab's edits again, not saved"}>
+              Bring the edits back
+            </Button>
+          )}
+          <Button tone="ghost" disabled={busy} onClick={() => void askLeft(true)} title="Forgets the edits that save kept">
+            Drop them
+          </Button>
+        </div>
+      )}
       {notApplied.length > 0 && (
         <div className="border-b border-line bg-warn/5 px-3 py-1 text-2xs text-text-1" role="status">
           <div className="flex items-center gap-1.5">

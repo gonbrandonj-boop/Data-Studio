@@ -4,12 +4,17 @@
 //! on, and applies them by [`world_write`], which keeps every byte it does not change and refuses what the client would
 //! not read. Saved to the change list as one Replace that Undo takes back, or to a new file; never in place. Only
 //! one save runs at a time; a refused save changes nothing.
+//!
+//! Either save runs the same steps ([`save_of`]): the edited map is read whole in memory; its edits are kept on the
+//! disk while the save runs ([`left`]); it is written under a temporary name, flushed, opened again and read; what
+//! was there goes to a `.bak`, and to an `.orig` the first time; a rename puts it in place, tried again when another
+//! program holds the file; and it is opened and read once more where it is.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use studio_formats::archive::extract::{write_atomically, write_checked};
+use studio_formats::archive::extract::{Kept, keep_backups, write_atomically, write_kept};
 use studio_formats::crypto::sha256;
 use studio_formats::legacy::world::{kind_of, read_wld};
 use studio_formats::legacy::world_write::{
@@ -19,10 +24,10 @@ use studio_formats::tables::text::{CodePage, parse_codepage, show_codepage};
 use studio_formats::world::scene::WorldKind;
 use tauri::AppHandle;
 
-use super::changes::{ClientChanges, client_seen, refuse};
+use super::changes::{ClientChanges, client_seen, refuse, work_of};
 use super::map_held::{MOVED, still_held};
 use super::route::bytes_now;
-use super::tables::{Part, stage_files};
+use super::tables::{Part, stage_files_checked};
 use super::text::page_of;
 use crate::error::{CommandError, CommandResult};
 use crate::state::AppState;
@@ -233,6 +238,8 @@ const MOST: u64 = 16 << 20;
 pub(crate) mod ground;
 #[path = "map_edit_labels.rs"]
 mod labels;
+#[path = "map_edit_left.rs"]
+pub(crate) mod left;
 pub(crate) use labels::rows_past_problems;
 #[cfg(test)]
 #[path = "map_edit_labels_tests.rs"]
@@ -782,6 +789,54 @@ pub(crate) fn save(
     save_of(state, id, (entry, &name), seen, base, ops, target)
 }
 
+/// Why a Save as of the map `title` to `target` did not happen (`why`; `as_it_was`: the file that failed is as it
+/// was). The files the save had put before that one (`put`) are taken back first, so every file is as it was; when
+/// one is not, the save's edits stay kept on the disk too (`left`).
+fn not_saved(
+    (title, target): (&str, &Path),
+    (why, as_it_was): (String, bool),
+    put: Vec<(&Path, Kept)>,
+    left: &mut left::Running,
+) -> CommandError {
+    let mut wrong = Vec::new();
+    for (path, kept) in put.into_iter().rev() {
+        if let Some(why) = kept.take_back(path) {
+            wrong.push(format!(" {} could not be put back: {why}.", path.display()));
+        }
+    }
+    let end = match as_it_was && wrong.is_empty() {
+        true => "A file that was there is as it was, and the edits are still here.".to_owned(),
+        false => {
+            left.keep();
+            format!(
+                "Not every file is as it was.{} The edits are still here, and stay kept on the disk until a save \
+                 of them ends: save again.",
+                wrong.concat()
+            )
+        }
+    };
+    CommandError::new(
+        "io",
+        format!(
+            "{title} was not saved to {}: {why}. {end}",
+            target.display()
+        ),
+    )
+}
+
+/// What a save kept of the map it replaced, in words (empty when nothing was there to keep).
+fn kept_words(orig: &Path, made: bool, bak: &Path) -> String {
+    format!(
+        " What it held before this save is kept as {}; the first it ever held is kept as {} ({}).",
+        bak.display(),
+        orig.display(),
+        match made {
+            true => "made now",
+            false => "made by an earlier save, and left as it is",
+        }
+    )
+}
+
 /// [`legacy_map_save`] on the app state: the file at `place.0`, refused when it is not the file `place.1` names.
 pub(crate) fn save_of(
     state: &AppState,
@@ -798,6 +853,21 @@ pub(crate) fn save_of(
         message: m,
         changes: None,
     };
+    if target.is_none() && sha256(&e.bytes) == e.was {
+        return Ok(message(format!(
+            "{} is as it was: nothing to save.",
+            e.title
+        )));
+    }
+    // The edited map whole, before anything is written.
+    reads(e.form, &e.bytes).map_err(|why| {
+        refuse(format!(
+            "{} with these edits does not read as the file it is ({why}). Nothing was written, and the edits are \
+             still here.",
+            e.title
+        ))
+    })?;
+    let work = work_of(state, &*state.archive(id)?)?;
     match target {
         Some(target) => {
             super::import::refuse_key(target).map_err(|_| {
@@ -814,21 +884,35 @@ pub(crate) fn save_of(
                 })?;
                 crate::project::refuse_export_into(state, path, "The file")?;
             }
-            // Checked before it takes the place of a file that may be there: a refused one changes nothing.
-            write_checked(target, &e.bytes, |back| reads(e.form, back)).map_err(|why| {
-                CommandError::new(
-                    "io",
-                    format!(
-                        "{} was not saved to {}: {why}. A file that was there is as it was, and the edits are \
-                         still here.",
-                        e.title,
-                        target.display()
-                    ),
-                )
-            })?;
+            let mut left =
+                left::Running::start(&work, (&e.title, base), &ops, Some(target), &e.bytes)?;
+            // The label files first, each written as the map is (read again, its `.orig` and `.bak` kept): one that
+            // is not saved takes back those before it, and the map after them is never touched.
+            let mut put: Vec<(&Path, Kept)> = Vec::new();
             for (path, bytes) in &files {
-                write_atomically(path, bytes)?;
+                match write_kept(path, bytes, |_| Ok(())) {
+                    Ok(kept) => put.push((path, kept)),
+                    Err(no) => {
+                        let why = format!(
+                            "its label file {} was not written ({})",
+                            path.display(),
+                            no.why
+                        );
+                        let why = (why, no.as_it_was);
+                        return Err(not_saved((&e.title, target), why, put, &mut left));
+                    }
+                }
             }
+            // Checked before it takes the place of a file that may be there, and again in that place: a refused one
+            // changes nothing.
+            let kept = match write_kept(target, &e.bytes, |back| reads(e.form, back)) {
+                Ok(kept) => kept,
+                Err(no) => {
+                    let why = (no.why.to_string(), no.as_it_was);
+                    return Err(not_saved((&e.title, target), why, put, &mut left));
+                }
+            };
+            let unkept = left.end();
             let also = (files.iter().map(|(p, _)| p.display().to_string()))
                 .collect::<Vec<_>>()
                 .join(", ");
@@ -837,17 +921,29 @@ pub(crate) fn save_of(
             } else {
                 format!(", with its label files re-pointed to the named boxes' new rows: {also}")
             };
+            let opened = match kept.same {
+                true => "The file held exactly these bytes already, so it was not written again.",
+                false => {
+                    "Before it took its place the new file was opened again: it holds the saved bytes, and reads \
+                     as the file it is. In its place it was opened once more, and passed again."
+                }
+            };
+            let backups = match (&kept.orig, &kept.bak) {
+                (Some((orig, made)), Some(bak)) => kept_words(orig, *made, bak),
+                _ => String::new(),
+            };
+            let tries = match kept.tries {
+                0 | 1 => String::new(),
+                n => {
+                    format!(" Another program held the file: it took {n} tries to put it in place.")
+                }
+            };
             Ok(message(format!(
-                "{} is saved as {}{with}. Before it took its place the new file was opened again: it holds the \
-                 saved bytes, and reads as the file it is.",
+                "{} is saved as {}{with}. {opened}{backups}{tries}{unkept}",
                 e.title,
                 target.display()
             )))
         }
-        None if sha256(&e.bytes) == e.was => Ok(message(format!(
-            "{} is as it was: nothing to save.",
-            e.title
-        ))),
         None => {
             // Held to the end: Refresh cannot list the folder again before the part is staged, and
             // the file at `entry` in this listing is the one the tab names.
@@ -859,14 +955,60 @@ pub(crate) fn save_of(
             let also = (labels.iter().map(|(n, _)| n.as_str()))
                 .collect::<Vec<_>>()
                 .join(", ");
+            let mut left = left::Running::start(&work, (&e.title, base), &ops, None, &e.bytes)?;
+            // The list replaces no file, so what the map held is kept in the client's work folder: the client's own
+            // file the first time, and the map as it was read before this save.
+            let own = listed.pack.read_entry(entry)?;
+            let backups = keep_backups(&left::backup_of(&work, &e.title), &own, &before)?;
+            let form = e.form;
             let mut parts = vec![Part {
                 entry,
                 was: e.was,
                 bytes: e.bytes,
             }];
             parts.extend(labels.into_iter().map(|(_, p)| p));
-            let changes = stage_files(state, id, parts)?;
+            let reads_back = |at: usize, back: &[u8]| match at == entry {
+                true => reads(form, back),
+                false => Ok(()),
+            };
+            // Staged, each copy is read again before the list names it and once more through the list; one that
+            // does not pass leaves the list as it was.
+            let changes = match stage_files_checked(state, id, parts, Some(&reads_back)) {
+                Ok(Some(changes)) => changes,
+                // Nothing was staged: the backups made for this save go again. They stay, with the save's edits on
+                // the disk, when the list does not give the map as it was (it could not be written back).
+                none => {
+                    let as_it_was = bytes_now(state, id, entry).is_ok_and(|now| now == before);
+                    let back = match as_it_was {
+                        true => backups.take_back().map_or_else(String::new, |left| {
+                            format!(
+                                " A backup made for this save could not be taken back ({left})."
+                            )
+                        }),
+                        false => {
+                            left.keep();
+                            format!(
+                                " The change list does not give the map as it was: what it held before this save \
+                                 is kept as {}, and the edits stay kept on the disk too.",
+                                backups.bak.display()
+                            )
+                        }
+                    };
+                    return match none {
+                        Err(mut why) => {
+                            why.message += " The edits are still here.";
+                            why.message += &back;
+                            Err(why)
+                        }
+                        _ => Ok(message(format!(
+                            "{} is as it was: nothing to save.{back}",
+                            e.title
+                        ))),
+                    };
+                }
+            };
             drop(listed);
+            let unkept = left.end();
             let with = if also.is_empty() {
                 String::new()
             } else {
@@ -874,10 +1016,13 @@ pub(crate) fn save_of(
             };
             Ok(MapSaved {
                 message: format!(
-                    "{}{with} is saved in the change list: save the client to write it into data.saf.",
-                    e.title
+                    "{}{with} is saved in the change list: save the client to write it into data.saf. Its staged \
+                     copy was opened again before the list named it, and once more through the list: it holds the \
+                     saved bytes, and reads as the file it is.{}{unkept}",
+                    e.title,
+                    kept_words(&backups.orig, backups.made, &backups.bak)
                 ),
-                changes,
+                changes: Some(changes),
             })
         }
     }
@@ -989,3 +1134,6 @@ pub async fn legacy_map_heights_out(
 #[cfg(test)]
 #[path = "map_edit_env_tests.rs"]
 mod env_tests;
+#[cfg(test)]
+#[path = "map_edit_save_tests.rs"]
+mod save_tests;

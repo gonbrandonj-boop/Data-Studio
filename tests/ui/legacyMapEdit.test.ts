@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { UNSAVED, editInTurn, entryNamed, folderOf, foldersUnder, inTurn, keptAfter, markOf, onBase, afterSave, redoStep, undoStep, type MapDraft, type MapEdit, type MapOp } from "../../src/lib/legacy/mapEditApi.ts";
+import { NO_DRAFT, UNSAVED, broughtBack, editInTurn, entryNamed, folderOf, foldersUnder, inTurn, keptAfter, markOf, onBase, afterSave, redoStep, undoStep, type MapDraft, type MapEdit, type MapOp } from "../../src/lib/legacy/mapEditApi.ts";
 import type { ClientRow, FolderNode } from "../../src/lib/legacy/openApi.ts";
 import { withGesture, withoutGesture } from "../../src/features/servermap/tools/gestureLog.ts";
 
@@ -42,7 +42,7 @@ test("the Edit view loads on first use, only for a client's world, timeline or z
   assert.match(edit, /counted\(editInTurn\(tabKey, store, \(d\) => onBase\(next\(d\), shownView\.current\?\.base \?\? null\), call, labelsOf\(shownView\.current\)\)\)/, "edits in turn");
   assert.match(edit, /This tab's edits are kept/, "edits that no longer apply stay kept, with a choice");
   assert.doesNotMatch(edit, /were dropped/, "returning to the view never drops the list");
-  assert.equal(edit.match(/counted\(\s*inTurn\(tabKey,/g)?.length, 4, "the first read, Save, Heights out and the error screen's Drop in turn");
+  assert.equal(edit.match(/counted\(\s*inTurn\(tabKey,/g)?.length, 5, "the first read, Save, Heights out, the error screen's Drop and the kept edits brought back, in turn");
   assert.doesNotMatch(edit, /invoke\(/, "through mapEditApi only");
 });
 
@@ -239,4 +239,21 @@ test("a step of both halves keeps what Redo can make again, and a Redo the file 
   refuse = null;
   await editInTurn("t4", store, redoStep, call);
   assert.deepEqual([kept.ops, kept.undone], [[typed("1"), typed("g"), typed("b")], undefined]);
+});
+
+test("the edits a stopped save kept come back as the tab's own, on the file they began on", () => {
+  const op: MapOp = { op: "set", list: "place0", row: 0, column: "x", value: "5.5", held: "aa" };
+  const left = { words: "The program stopped during a save.", title: "world\\0.wld", base: "b1", ops: [op] };
+  const listed = [{ op, why: "not applied" }];
+  const back = broughtBack({ ...NO_DRAFT, list: "place0", seen: "old", undone: [[op]], refused: listed }, left);
+  assert.deepEqual(back, { base: "b1", seen: null, ops: [op], list: "place0", name: "world\\0.wld", refused: listed });
+  assert.equal(markOf(back!), UNSAVED, "brought back, they are not saved");
+  // A tab with edits of its own keeps them: nothing is brought back over them.
+  assert.equal(broughtBack({ ...NO_DRAFT, ops: [op] }, left), null);
+  // The page offers them and never brings them back unasked; the tab's edits are looked at in turn, when it acts,
+  // and what was kept goes only once the tab holds them.
+  const edit = readFileSync(new URL("../../src/features/legacy/LegacyMapEdit.tsx", import.meta.url), "utf8");
+  assert.match(edit, /useEffect\(\(\) => void askLeft\(false\), \[askLeft\]\)/);
+  assert.match(edit, /inTurn\(tabKey, async \(\) => \{\s*const back = broughtBack\(store\.get\(\), l\);\s*if \(back\) store\.set\(back\);/);
+  assert.match(edit, /back \? load\(\)\.then\(\(\) => askLeft\(true\)\) : toast\("warn"/);
 });

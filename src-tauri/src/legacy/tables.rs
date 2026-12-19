@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use serde::Serialize;
-use studio_formats::archive::extract::write_atomically;
+use studio_formats::archive::extract::write_checked;
 use studio_formats::crypto::sha256;
 use studio_formats::file_name::fold;
 use studio_formats::sdata::ep8_file::Ep8Format;
@@ -489,11 +489,26 @@ pub(crate) fn stage_files(
     id: u64,
     parts: Vec<Part>,
 ) -> CommandResult<Option<ClientChanges>> {
+    stage_files_checked(state, id, parts, None)
+}
+
+/// What a staged copy must pass when it is read again, by the entry it replaces ([`stage_files_checked`]).
+pub(crate) type Check<'a> = &'a dyn Fn(usize, &[u8]) -> studio_formats::error::Result<()>;
+
+/// [`stage_files`], each copy passing `check` when it is read again from the disk: before the list names it, where
+/// one that fails is removed and nothing is staged; and once the list names it, read through the list as every
+/// reader reads it, where one that fails (or holds other bytes) has the list written as it was again.
+pub(crate) fn stage_files_checked(
+    state: &AppState,
+    id: u64,
+    parts: Vec<Part>,
+    check: Option<Check<'_>>,
+) -> CommandResult<Option<ClientChanges>> {
     let archive = state.archive(id)?;
     let work = changes::work_of(state, &archive)?;
     let _held = changes::hold(&work)?;
     let list = changes::current(&archive, &work)?;
-    stage_held(state, id, &archive, &work, list, parts)
+    stage_held(state, id, &archive, &work, list, parts, check)
 }
 
 /// [`stage_files`] while the list `list` is held.
@@ -504,6 +519,7 @@ fn stage_held(
     work: &Path,
     mut list: ChangeList,
     parts: Vec<Part>,
+    check: Option<Check<'_>>,
 ) -> CommandResult<Option<ClientChanges>> {
     let index = archive.pack.client().index();
     let files = index.files();
@@ -527,9 +543,16 @@ fn stage_held(
         return Ok(None);
     }
     let (mut made, mut staged): (Vec<String>, _) = (Vec::new(), Vec::new());
+    let mut saved = Vec::new();
     for (part, path) in changed {
         let n = changes::reserve(&mut list);
-        let copy = copy(work, n, &part.bytes).inspect_err(|_| {
+        let reads = |back: &[u8]| check.map_or(Ok(()), |check| check(part.entry, back));
+        saved.push((
+            part.entry,
+            sha256(&part.bytes),
+            changes::shown(index, &path),
+        ));
+        let copy = copy(work, n, &part.bytes, &reads).inspect_err(|_| {
             let parts: Vec<String> = made.iter().map(|c| c.replace(".copy", ".part")).collect();
             changes::remove_copies(work, &parts);
         })?;
@@ -546,13 +569,46 @@ fn stage_held(
             },
         ));
     }
-    changes::commit_as(work, archive, id, list, staged, &made, true).map(Some)
+    // The last look, with `check`: each file read through the list that now names its copy.
+    let read = || {
+        let Some(check) = check else { return Ok(()) };
+        for (entry, sha, shown) in &saved {
+            let why = match route::bytes_now(state, id, *entry) {
+                Ok(now) if sha256(&now) != *sha => {
+                    "it holds other bytes than were saved".to_owned()
+                }
+                Ok(now) => match check(*entry, &now) {
+                    Ok(()) => continue,
+                    Err(e) => e.to_string(),
+                },
+                Err(e) => e.message,
+            };
+            return Err(CommandError::new(
+                "io",
+                format!("{shown} was staged, but read again through the change list: {why}."),
+            ));
+        }
+        Ok(())
+    };
+    changes::commit_read(work, archive, id, list, staged, (&made, &read), true).map(Some)
 }
 
 /// The copy of change `n`, `bytes`, written as `<n>.part` while the list is held: [`changes::commit_as`] makes it
-/// `<n>.copy`, or removes it when the change is refused.
-fn copy(work: &Path, n: u64, bytes: &[u8]) -> CommandResult<Imported> {
-    write_atomically(&part_of(work, n), bytes)?;
+/// `<n>.copy`, or removes it when the change is refused. Read again from the disk before and after it takes that
+/// name, it must hold `bytes` and pass `check`; one that does not is not left there.
+fn copy(
+    work: &Path,
+    n: u64,
+    bytes: &[u8],
+    check: &dyn Fn(&[u8]) -> studio_formats::error::Result<()>,
+) -> CommandResult<Imported> {
+    write_checked(&part_of(work, n), bytes, check).map_err(|e| {
+        // One that failed in its place and could not be removed there: once more, or it is logged.
+        if !e.as_it_was {
+            changes::remove_copies(work, &[format!("{n}.part")]);
+        }
+        e.why
+    })?;
     Ok(Imported {
         file: format!("{n}.copy"),
         size: bytes.len() as u64,
@@ -707,7 +763,7 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<Sta
         ));
         notes.extend(gap);
     }
-    let (files, staged) = match stage_held(state, id, &archive, &work, list, parts)? {
+    let (files, staged) = match stage_held(state, id, &archive, &work, list, parts, None)? {
         None => {
             warnings.push(note(format!(
                 "{} and {} hold these values already: nothing was added to the change list.",

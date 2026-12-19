@@ -604,11 +604,34 @@ pub(super) fn commit_as(
     work: &Path,
     archive: &OpenArchive,
     id: u64,
-    mut list: ChangeList,
+    list: ChangeList,
     changes: Vec<(u64, Change)>,
     made: &[String],
     together: bool,
 ) -> CommandResult<ClientChanges> {
+    commit_read(
+        work,
+        archive,
+        id,
+        list,
+        changes,
+        (made, &|| Ok(())),
+        together,
+    )
+}
+
+/// [`commit_as`], then `read` once the list names the new copies (`copies.1`; the copies are `copies.0`): when it
+/// fails, the list is written again as it was, the new copies go, and the copies they took the place of stay.
+pub(super) fn commit_read(
+    work: &Path,
+    archive: &OpenArchive,
+    id: u64,
+    mut list: ChangeList,
+    changes: Vec<(u64, Change)>,
+    (made, read): (&[String], &dyn Fn() -> CommandResult<()>),
+    together: bool,
+) -> CommandResult<ClientChanges> {
+    let before = list.clone();
     let index = archive.pack.client().index();
     // Numbers just reserved: above every change the list held. One change alone is no group.
     let first = (changes.first().map(|(n, _)| *n)).filter(|_| together && changes.len() > 1);
@@ -622,7 +645,8 @@ pub(super) fn commit_as(
     let staged: CommandResult<()> = (made.iter()).try_for_each(|copy| {
         let to = work.join(COPIES).join(copy);
         let from = to.with_extension("part");
-        std::fs::rename(&from, &to)
+        // Tried again when another program holds the copy a moment, as every file put in its place is.
+        studio_formats::archive::extract::rename_retried(&from, &to)
             .map_err(|e| CommandError::new("io", format!("{}: {e}", from.display())))
     });
     let staged = staged.and_then(|()| {
@@ -646,6 +670,22 @@ pub(super) fn commit_as(
         remove_copies(work, made);
         let parts: Vec<String> = made.iter().map(|c| c.replace(".copy", ".part")).collect();
         remove_copies(work, &parts);
+        return Err(e);
+    }
+    if let Err(mut e) = read() {
+        match write(work, &before) {
+            Ok(()) => {
+                remove_copies(work, made);
+                e.message += " The change list is as it was before: nothing was staged.";
+            }
+            Err(back) => {
+                e.message += &format!(
+                    " The change list could not be written as it was before ({}): the change is in it, so undo it \
+                     there.",
+                    back.message
+                );
+            }
+        }
         return Err(e);
     }
     let dropped: Vec<&Change> = dropped

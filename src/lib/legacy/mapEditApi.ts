@@ -82,6 +82,15 @@ interface MapSaved {
   changes: ClientChanges | null;
 }
 
+/** What a save left when the program stopped before it ended: where its file stands, in words, and the edits it kept
+ *  (none when what it kept does not read). */
+export interface MapLeft {
+  words: string;
+  title: string;
+  base: string;
+  ops: MapOp[];
+}
+
 /** Every call names the tab's file (`name`, as its first reading had it) beside its place `entry`; one
  *  whose place holds another file now is refused (a conflict: the tab keeps its edits), never applied there. */
 export const mapEditApi = {
@@ -92,6 +101,9 @@ export const mapEditApi = {
     invoke<MapSaved>("legacy_map_save", { archiveId, entry, name, seen, base, ops, target }),
   heightsOut: (archiveId: number, entry: number, name: string, base: string, ops: MapOp[], target: string) =>
     invoke<string>("legacy_map_heights_out", { archiveId, entry, name, base, ops, target }),
+  /** What a save of the file left when the program stopped before it ended, or null; with `forget`, it is removed. */
+  left: (archiveId: number, entry: number, name: string | null, forget: boolean) =>
+    invoke<MapLeft | null>("legacy_map_save_left", { archiveId, entry, name, forget }),
 };
 
 /** What a tab keeps of its edits, as the last answer left them: the file they began on, the client's index as read,
@@ -156,6 +168,12 @@ function settled(before: MapDraft, want: MapDraft): MapDraft {
 }
 
 export const NO_DRAFT: MapDraft = { base: null, seen: null, ops: [], list: null };
+
+/** What the tab keeps once the edits a stopped save kept (`left`) are brought back: they are its edits again, on the
+ *  file they began on, so one that changed since is asked about as any other. The edits it keeps listed, not applied,
+ *  stay listed. Null when the tab has edits of its own: they are never replaced. */
+export const broughtBack = (d: MapDraft, left: MapLeft): MapDraft | null =>
+  d.ops.length ? null : { ...NO_DRAFT, list: d.list, name: left.title, base: left.base, ops: left.ops, ...(d.refused?.length ? { refused: d.refused } : {}) };
 
 /** How a tab with edits kept is marked (the Edit view's and the 3D view's). */
 export const UNSAVED = "edits that are not saved";

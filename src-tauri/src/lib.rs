@@ -215,6 +215,7 @@ pub fn run() {
             commands::legacy_map_draw::legacy_map_creatures,
             legacy::map_edit::legacy_map_edit,
             legacy::map_edit::legacy_map_save,
+            legacy::map_edit::left::legacy_map_save_left,
             legacy::map_edit::legacy_map_heights_out,
             legacy::map_edit::ground::legacy_map_ground_edit,
             legacy::map_edit_dungeon::legacy_dungeon_edit,

@@ -166,6 +166,87 @@ fn save_as_writes_the_re_pointed_label_files_beside_the_copy() {
     save(&state, id, at, &view.seen, &view.base, ops(), Some(&target)).unwrap();
 }
 
+/// Windows refuses a rename over a file another program has open.
+#[cfg(windows)]
+#[test]
+fn save_as_with_a_label_file_that_cannot_be_written_leaves_every_file_as_it_was() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let labels = vec![
+        ("0.txt", utf16("0\tGate\r\n1\tHill\r\n2\tLake\r\n")),
+        ("0_USA.txt", utf16("2\tLake\r\n1\tHill")),
+    ];
+    let (state, id, at) = opened(dir.path(), labels);
+    let view = edit_view(&state, id, at, None, Vec::new(), None).unwrap();
+    let into = dir.path().join("out");
+    std::fs::create_dir(&into).unwrap();
+    let target = into.join("copy.wld");
+    // A map and both its label files are there already.
+    let there = [
+        ("copy.txt", utf16("0\tOld\r\n")),
+        ("copy.wld", b"what was there".to_vec()),
+        ("copy_USA.txt", utf16("0\tOlder\r\n")),
+    ];
+    for (name, bytes) in &there {
+        std::fs::write(into.join(name), bytes).unwrap();
+    }
+    let now = || {
+        let mut all: Vec<(String, Vec<u8>)> = (std::fs::read_dir(&into).unwrap())
+            .map(|e| e.unwrap())
+            .map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                (name, std::fs::read(e.path()).unwrap())
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    let before = now();
+    let go = || {
+        save(
+            &state,
+            id,
+            at,
+            &view.seen,
+            &view.base,
+            vec![out(1)],
+            Some(&target),
+        )
+    };
+    // Whichever label file is held, the one written before it is put back and the map is never touched.
+    for held in ["copy.txt", "copy_USA.txt"] {
+        let hold = (std::fs::OpenOptions::new().read(true).share_mode(1))
+            .open(into.join(held))
+            .unwrap();
+        let why = go().unwrap_err();
+        for words in [
+            "was not saved to",
+            "its label file",
+            held,
+            "5 tries were made",
+            "is as it was, and the edits are still here",
+        ] {
+            assert!(why.message.contains(words), "{words}: {}", why.message);
+        }
+        drop(hold);
+        assert_eq!(now(), before, "{held}");
+    }
+    // Let go, the save goes through, and each file it replaced is kept.
+    go().unwrap();
+    let names: Vec<String> = now().into_iter().map(|(name, _)| name).collect();
+    for kept in [
+        "copy.txt.bak",
+        "copy.txt.orig",
+        "copy.wld.bak",
+        "copy_USA.txt.orig",
+    ] {
+        assert!(names.iter().any(|n| n == kept), "{kept}: {names:?}");
+    }
+    let read = |n: &str| std::fs::read(into.join(n)).unwrap();
+    assert_eq!(read("copy.txt.bak"), there[0].1);
+    assert_eq!(read("copy.txt"), utf16("0\tGate\r\n1\tLake\r\n"));
+}
+
 /// A client's files by name: (name, bytes).
 type Files = Vec<(String, Vec<u8>)>;
 
