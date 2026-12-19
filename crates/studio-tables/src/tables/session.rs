@@ -4,8 +4,8 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Serialize;
 
@@ -44,6 +44,9 @@ mod transfer;
 mod transfer_add;
 #[cfg(test)]
 mod transfer_add_tests;
+mod view_cache;
+#[cfg(test)]
+mod view_cache_tests;
 pub use super::issue::Issue;
 pub use batch::{BatchChange, BatchPreview};
 pub use block::{Block, Cleared, Span};
@@ -61,6 +64,7 @@ pub use records::RecordTarget;
 pub use rows_edit::RowsEdit;
 pub use template::Template;
 pub use transfer::{ImportColumn, ImportPlan, ImportProblem, ImportSkipped, TableFormat};
+use view_cache::{OrderKey, SearchKey, ViewCache, row_hash};
 
 use super::cells::{parse_scalar, parse_scalars, show_scalar, show_scalars};
 use super::document::{LayoutStore, TableDocument};
@@ -377,9 +381,9 @@ pub struct Session {
     revision: u64,
     /// The NPCs that got another number by the edit that made the revision ([`Session::npc_moved`]).
     moved: (u64, Vec<(u64, u64)>),
-    /// The filtered, sorted row order of the last view that needed one ([`OrderKey`] says what it is valid for).
-    order_cache: Mutex<Option<(OrderKey, Arc<Vec<usize>>)>>,
-    /// How many times an order was built (not found in `order_cache`).
+    /// The filtered, sorted row orders of the last views that needed one, and the rows' search texts.
+    views: ViewCache,
+    /// How many times an order was built (not found in `views`).
     order_builds: AtomicU64,
     /// The file the table's save starts from once a change of format read it again ([`Session::reread`]); `None`: the
     /// one it was opened from.
@@ -405,18 +409,6 @@ struct Saved {
 pub struct Base {
     pub file: Arc<[u8]>,
     pub format: Option<SDataFormat>,
-}
-
-/// Everything a filtered, sorted row order depends on: the document, its code page (cell text), the list, the
-/// filter, the sort keys and the labels (`None` source: no labels).
-#[derive(Debug, PartialEq)]
-struct OrderKey {
-    revision: u64,
-    code_page: &'static str,
-    path: Vec<Step>,
-    filter: String,
-    sort: Vec<(String, bool)>,
-    labels: Option<u64>,
 }
 
 const MAX_UNDO: usize = 500;
@@ -485,10 +477,10 @@ fn scalar_kind(base: BaseType) -> CellKind {
 }
 
 /// Builds the view of one row by its index.
-type RowFn<'a> = Box<dyn Fn(usize) -> RowView + 'a>;
+type RowFn<'a> = Box<dyn Fn(usize) -> RowView + Sync + 'a>;
 
 /// Fills the labels of a row's view, by the row's index.
-type LabelFn<'a> = Box<dyn Fn(usize, &mut RowView) + 'a>;
+type LabelFn<'a> = Box<dyn Fn(usize, &mut RowView) + Sync + 'a>;
 
 #[cfg(test)]
 thread_local! {
@@ -581,7 +573,7 @@ impl Session {
             saved: Saved::default(),
             revision: 0,
             moved: (0, Vec::new()),
-            order_cache: Mutex::new(None),
+            views: ViewCache::default(),
             order_builds: AtomicU64::new(0),
             base: None,
         }
@@ -1166,30 +1158,34 @@ impl Session {
                 sort: sort.iter().map(|&(k, d)| (k.to_owned(), d)).collect(),
                 labels,
             });
-        let kept = key.as_ref().and_then(|key| {
-            let held = self
-                .order_cache
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            held.as_ref()
-                .filter(|(k, _)| k == key)
-                .map(|(_, o)| o.clone())
-        });
+        let kept = key.as_ref().and_then(|key| self.views.order(key));
         let order: Arc<Vec<usize>> = if !needs_rows {
             Arc::new((0..count).collect())
         } else if let Some(order) = kept {
             order
         } else {
             self.order_builds.fetch_add(1, Ordering::Relaxed);
-            let mut order: Vec<usize> = (0..count).collect();
-            // A table row is built whole only for a bare word, which reads every cell; a sort and a condition read
-            // their own columns (an edit builds the order again, over every row).
+            // A bare word over a list of tables reads each row's search text, kept between views ([`ViewCache`]);
+            // elsewhere a row is built whole for it. A sort and a condition read their own columns.
+            let searched = label_all
+                && key.is_some()
+                && matches!(at, At::Vector(Vector::Tables(_)))
+                && filter.text.iter().all(|(word, _)| !word.contains('\0'));
             let fields = match at {
-                At::Vector(Vector::Tables(items)) if !label_all => {
+                At::Vector(Vector::Tables(items)) if !label_all || searched => {
                     let object = schema.object(self.list_object(path)?)?;
                     Some((items, shown_fields(schema, object).collect::<Vec<Shown>>()))
                 }
                 _ => None,
+            };
+            // The rows of a kept order of the same view whose filter holds for all the rows this one does: already in
+            // its order, so they need no sort.
+            let narrowed = key.as_ref().and_then(|key| {
+                (self.views).narrower(key, |was| filter.narrows(&Filter::parse(was, &columns)))
+            });
+            let mut order: Vec<usize> = match &narrowed {
+                Some(rows) => rows.to_vec(),
+                None => (0..count).collect(),
             };
             if fields.is_none() {
                 cache = (0..count)
@@ -1207,71 +1203,92 @@ impl Session {
                 }
                 _ => None,
             };
-            order.retain(|&i| {
-                cache
-                    .get(i)
-                    .and_then(Option::as_ref)
-                    .is_none_or(|r| filter.matches_words(r, &unnamed, |left| read(i, left)))
-                    && filter.matches_conditions(|left| read(i, left))
-            });
-            enum By {
-                Row,
-                Column(usize),
-                Holds(Filter),
-            }
-            let keys: Vec<(By, bool)> = sort
-                .iter()
-                .filter_map(|&(key, descending)| {
-                    let by = if key == "#" {
-                        By::Row
-                    } else if let Some(ci) = columns.iter().position(|c| c.key == key) {
-                        By::Column(ci)
-                    } else {
-                        let rule = Filter::parse(key, &columns);
-                        if !rule.text.is_empty() || rule.conditions.is_empty() {
-                            return None;
-                        }
-                        By::Holds(rule)
+            match (&fields, &key) {
+                (Some((items, _)), Some(key)) if searched => {
+                    let search = SearchKey {
+                        code_page: key.code_page,
+                        path: key.path.clone(),
+                        labels: key.labels,
                     };
-                    Some((by, descending))
-                })
-                .collect();
-            let mut sorted: Vec<(Vec<SortText>, usize)> = order
-                .into_iter()
-                .map(|i| {
-                    let texts = keys.iter().filter_map(|(by, _)| match by {
-                        By::Row => None,
-                        By::Column(ci) => Some(SortText::of(text(i, *ci).unwrap_or_default())),
-                        By::Holds(rule) => {
-                            let holds = rule.matches_conditions(|left| read(i, left));
-                            Some(SortText::Number(if holds { 0.0 } else { 1.0 }))
-                        }
+                    let hash = |i: usize| row_hash(&items[i]);
+                    let text = |i: usize| search_text(&labelled(i), &unnamed);
+                    (self.views).with_search(search, self.revision, count, hash, text, |texts| {
+                        order.retain(|&i| {
+                            filter.matches_text(&texts[i].1, |left| read(i, left))
+                                && filter.matches_conditions(|left| read(i, left))
+                        });
                     });
-                    (texts.collect(), i)
-                })
-                .collect();
-            sorted.sort_by(|(a, ai), (b, bi)| {
-                let mut texts = a.iter().zip(b);
-                keys.iter()
-                    .map(|(by, descending)| {
-                        let ord = match by {
-                            By::Row => ai.cmp(bi),
-                            _ => texts
-                                .next()
-                                .map_or(std::cmp::Ordering::Equal, |(a, b)| a.compare(b)),
-                        };
-                        if *descending { ord.reverse() } else { ord }
-                    })
-                    .find(|o| o.is_ne())
-                    .unwrap_or_else(|| ai.cmp(bi))
-            });
-            let order: Vec<usize> = sorted.into_iter().map(|(_, i)| i).collect();
+                }
+                _ => order.retain(|&i| {
+                    cache
+                        .get(i)
+                        .and_then(Option::as_ref)
+                        .is_none_or(|r| filter.matches_words(r, &unnamed, |left| read(i, left)))
+                        && filter.matches_conditions(|left| read(i, left))
+                }),
+            }
+            let order = match narrowed {
+                Some(_) => order,
+                None => {
+                    enum By {
+                        Row,
+                        Column(usize),
+                        Holds(Filter),
+                    }
+                    let keys: Vec<(By, bool)> = sort
+                        .iter()
+                        .filter_map(|&(key, descending)| {
+                            let by = if key == "#" {
+                                By::Row
+                            } else if let Some(ci) = columns.iter().position(|c| c.key == key) {
+                                By::Column(ci)
+                            } else {
+                                let rule = Filter::parse(key, &columns);
+                                if !rule.text.is_empty() || rule.conditions.is_empty() {
+                                    return None;
+                                }
+                                By::Holds(rule)
+                            };
+                            Some((by, descending))
+                        })
+                        .collect();
+                    let mut sorted: Vec<(Vec<SortText>, usize)> = order
+                        .into_iter()
+                        .map(|i| {
+                            let texts = keys.iter().filter_map(|(by, _)| match by {
+                                By::Row => None,
+                                By::Column(ci) => {
+                                    Some(SortText::of(text(i, *ci).unwrap_or_default()))
+                                }
+                                By::Holds(rule) => {
+                                    let holds = rule.matches_conditions(|left| read(i, left));
+                                    Some(SortText::Number(if holds { 0.0 } else { 1.0 }))
+                                }
+                            });
+                            (texts.collect(), i)
+                        })
+                        .collect();
+                    sorted.sort_by(|(a, ai), (b, bi)| {
+                        let mut texts = a.iter().zip(b);
+                        keys.iter()
+                            .map(|(by, descending)| {
+                                let ord = match by {
+                                    By::Row => ai.cmp(bi),
+                                    _ => texts
+                                        .next()
+                                        .map_or(std::cmp::Ordering::Equal, |(a, b)| a.compare(b)),
+                                };
+                                if *descending { ord.reverse() } else { ord }
+                            })
+                            .find(|o| o.is_ne())
+                            .unwrap_or_else(|| ai.cmp(bi))
+                    });
+                    sorted.into_iter().map(|(_, i)| i).collect()
+                }
+            };
             let order = Arc::new(order);
             if let Some(key) = key {
-                *self
-                    .order_cache
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = Some((key, order.clone()));
+                self.views.keep(key, order.clone());
             }
             order
         };
@@ -3692,6 +3709,24 @@ impl SortText {
     }
 }
 
+/// What a bare filter word finds a row by ([`Filter::matches_words`]): its number, its name, its cells' texts and the names
+/// their labels show (but those of the columns in `unnamed`), lowercased and each after a NUL, which no word holds.
+fn search_text(row: &RowView, unnamed: &[usize]) -> String {
+    let names = (row.cells.iter().enumerate())
+        .filter(|(ci, _)| !unnamed.contains(ci))
+        .filter_map(|(_, c)| label_names(c));
+    let parts = std::iter::once(row.label.as_str())
+        .chain(row.name.as_deref())
+        .chain(row.cells.iter().map(|c| c.text.as_str()))
+        .chain(names);
+    let mut text = String::new();
+    for part in parts {
+        text.push('\0');
+        text.push_str(&part.to_lowercase());
+    }
+    text
+}
+
 /// The names a cell's label shows: none when the label is only the word for a missing or sentinel id.
 fn label_names(cell: &CellView) -> Option<&str> {
     let label = cell.label.as_deref()?;
@@ -3912,6 +3947,25 @@ impl Filter {
                 })
                 || others.iter().any(|c| c.holds(&text))
         })
+    }
+
+    /// [`Filter::matches_words`] over a row's [`search_text`].
+    fn matches_text(&self, search: &str, text: impl Fn(&Left) -> Option<String>) -> bool {
+        (self.text.iter()).all(|(needle, others)| {
+            search.contains(needle.as_str()) || others.iter().any(|c| c.holds(&text))
+        })
+    }
+
+    /// Whether every row this filter holds for, `was` holds for too: both are plain words only, and each word of `was`
+    /// is inside one of these.
+    fn narrows(&self, was: &Filter) -> bool {
+        let plain = |f: &Filter| {
+            f.conditions.is_empty() && f.text.iter().all(|(_, others)| others.is_empty())
+        };
+        plain(self)
+            && plain(was)
+            && (was.text.iter())
+                .all(|(old, _)| self.text.iter().any(|(new, _)| new.contains(old.as_str())))
     }
 
     /// Conditions compare cell text only: `text` gives it.

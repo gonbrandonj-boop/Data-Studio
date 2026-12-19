@@ -4,7 +4,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::sync::atomic::AtomicU64;
 
 use super::records::is_header_row;
@@ -253,7 +252,7 @@ pub(super) fn session(root: Table) -> Session {
         redo: Vec::new(),
         saved: Saved::default(),
         revision: 0,
-        order_cache: Mutex::new(None),
+        views: ViewCache::default(),
         moved: (0, Vec::new()),
         order_builds: AtomicU64::new(0),
         base: None,
@@ -1111,7 +1110,7 @@ fn session_of(schema_id: [u8; 4], layout: u32, schema: Schema, root: Table) -> S
         redo: Vec::new(),
         saved: Saved::default(),
         revision: 0,
-        order_cache: Mutex::new(None),
+        views: ViewCache::default(),
         moved: (0, Vec::new()),
         order_builds: AtomicU64::new(0),
         base: None,

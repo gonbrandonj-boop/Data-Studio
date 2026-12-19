@@ -466,8 +466,9 @@ pub fn costume_names_of(
 
 // ---- labels in the grid ---------------------------------------------------------------------------------------
 
-/// Where the grid's labels come from ([`Session::view`](super::Session::view)): the rows that target keys find.
-pub trait LabelSource {
+/// Where the grid's labels come from ([`Session::view`](super::Session::view)): the rows that target keys find. Shared
+/// between threads: a long list's search texts are built on several ([`super::session`]).
+pub trait LabelSource: Sync {
     /// The row of `target` whose key is `key`, or `None` when no row has it.
     fn label(&self, target: Target, key: u64) -> Option<Label>;
 
