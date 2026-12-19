@@ -38,14 +38,23 @@ files. The editor is extended where it is; a new dependency is added only when o
 | History, versions, problems, notes, differences between versions, stamps | read | |
 | Headless check of every map of a client or folder (`--map-check`) | run | new, see README |
 | A client place's position and yaw typed as numbers in its card, each one undo step | run | new; a field map, not yet a dungeon |
+| A list of everything placed on a map beside its 3D picture, by kind, filtered by name or file | run | new; a field of 66,201 places and a dungeon, see gap 2 |
 
 ## Gaps, in the order they will be taken
 
 1. **A map with bytes after its last list is refused whole.** Five of 132 maps of one private server's loose folder
    end this way and cannot be opened at all. What the original game does with such a file is not known; until it is,
    the honest step is to open them to read only and say why. Needs evidence from a game exe first.
-2. **No list of a map's placed things.** The 3D page has layer switches and the Edit view has rows; there is no one
-   searchable outliner that selects in 3D. To build: a virtual list over all lists, by kind and file name.
+2. **Built: the list of a map's placed things** ("Placed on the map" on the 3D page,
+   `src/features/servermap/PlaceList.tsx`, its rules in `placeLines.ts`). One row for each of the client's places and
+   the server's rows, by kind, with its row and its name or file; a typed text and a kind filter it; a row clicked is
+   chosen as a click in the picture chooses it, and the picture's choice is the row marked; "Look at it" on a row
+   flies to it. The list is one stop of the Tab key: the arrows, Home and End choose a row, Enter looks at it. It is
+   the page's own layers, selection and card, and it edits nothing. Only the rows on screen are drawn.
+   Run: the rules' tests, and the program on a field of 66,201 places and on a dungeon (`TEST_RESULTS.md`).
+   Read only: the Game picture keeping its place when the list opens beside it (it follows its box's size).
+   Left out: kinds do not fold, a kind that is switched off is listed and chosen without being switched on, and
+   several rows cannot be chosen at once (gaps 3 and 4). Not tried with a screen reader.
 3. **Several places cannot be typed at once.** One place's card takes numbers; a selection of many has no shared
    fields, mixed values or relative steps yet.
 4. **Picking in the Studio picture is by box**, by triangle only in the Game picture. Multi-select and the select box

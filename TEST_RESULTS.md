@@ -83,3 +83,73 @@ once more: X typed as `1e39` was marked wrong and Enter kept nothing; X typed as
 
 Not run: a save of a typed value into a client, the same card on a dungeon map, and a typed value the map refuses
 (none could be made to happen; the field's return of its text is read from the code only).
+
+## 2026-12-18: the list of everything placed on a map (the program, run for real)
+
+A debug build on the Episode 8 client, the 3D page, the Studio picture, with a profile folder of its own, driven
+over the webview's DevTools port. Nothing was edited or saved. Map 1 is the largest map of the four clients (a field,
+66,201 places in its placement lists); map 81 is a dungeon (10,245).
+
+Map 1, the field. The list holds 67,826 things: the client's 66,983 in 17 kinds and the server's 843 rows that have
+a place, in 6 kinds.
+
+| Step | What the page showed |
+|---|---|
+| "Placed on the map" pressed | the list beside the picture, "67,826 placed", Buildings first |
+| `portal` typed | "7 of 67,826 placed": 6 buildings and 1 shape whose file holds the word |
+| `HOUSE01` typed | "19 of 67,826 placed": the case does not count |
+| The kind "NPCs (server)" chosen | "252 of 67,826 placed", the NPCs by their names |
+| A text no name holds | "0 of 67,826 placed", "Nothing is left by this filter." |
+| The row of building 9 clicked (the buildings' dots are switched off) | the client's card of Buildings, row 9, with X, Y, Z and yaw to type; the row marked |
+| Its "Look at it" | the camera on the building, its handles in the middle of the picture |
+| The row of client NPC 20 clicked twice | its card, the row marked, the camera on it |
+| The card closed, the list scrolled to its top, the NPC clicked in the picture | its card again; the list went to its row (1,735,054 pixels down) and marked it |
+| The row of server NPC 5 clicked | the panel "NPC 5", the client's card gone, the row marked |
+| Its "Look at it" | the camera on the NPC, its mark gold |
+| Another server NPC clicked in the picture | the panel "NPC 74"; the list went to its row and marked it |
+| The kind changed while the chosen place is not of it | the list at its top |
+| The whole list scrolled, 300 frames | a frame took 6.7 ms in the middle, 10.9 ms at the 95th of 100, 16.9 ms at most; never a frame without rows; 641 elements in the list at most, for 67,849 lines (before the review's changes: 9.2, 14 and 20.7 ms, 696 elements) |
+| One letter typed over all 67,826 names | two frames drawn 31.5 ms after the key |
+| The pointer moved over the picture, the list open and closed (on map 81) | the same frame times (1.7 ms in the middle) |
+| Tab from the kind field, then Arrow down | the list has the focus; the row after the one chosen is chosen, and it is the row named to a screen reader |
+| End, Home, Arrow down in the list | the last of the 67,849 lines chosen (server named area 67, its panel shown), then building 0 with its card, then building 1 |
+
+Map 81, the dungeon. The list holds 10,505 things.
+
+| Step | What the page showed |
+|---|---|
+| The map opened | the list open as it was left, "10,505 placed" |
+| `door` typed | "0 of 10,505 placed" |
+| The kind "Portals (client)" chosen | "9 of 10,505 placed", each portal with the map it leads to |
+| `StreetObj` typed, the row of building 3 clicked | "31 of 10,505 placed"; the client's card of Buildings, row 3, with X, Y, Z and yaw; the row marked |
+| The row clicked twice | the camera on the building, its handles in the middle |
+| The row of client NPC 12 clicked twice, the card closed, the list at its top, the NPC clicked in the picture | its card again; the list went to its row and marked it |
+| The row of server monster area 4 clicked, then its "Look at it" | the panel "Monster area 4", the row marked, the camera on the area |
+| A row clicked, then Arrow down twice, Arrow up, End, Home, Arrow up | the list has the focus; rows 13, 14, 13, the last (34), the first (0), and 0 again, each with its card |
+| Enter | the camera on the row chosen |
+| "All like this" (35 chosen), then a row clicked | "1 chosen": the many are let go, as a click in the picture lets them go |
+
+The steps on map 1 were run before a review; the review's changes (the many chosen let go, the list as one stop of
+the Tab key with its keys, a new filter read from its top) were then run on map 81 as above, and on map 1 again: the
+keys, the scroll, a server NPC's row clicked and looked at, and another NPC clicked in the picture with the list
+following.
+
+Two reviews of the change were made. The first found one fault of weight: a row chosen in the list left the many
+chosen by Ctrl+click as they were, so the tools would have acted on them and not on the row shown. The second, of
+the changed code, found none of weight. Its smaller points that were taken (the row named to a screen reader is one
+that is drawn, "Look at it" leaves the focus in the list, the words for an empty list stand outside it, the many are
+kept when a server row cannot be chosen yet) were made after it and run on map 1: an empty filter, a row clicked,
+its "Look at it" (the focus stayed in the list), "All like this" (259 chosen) then a row clicked ("1 chosen"), and
+a place clicked in the picture with the list following. They were not reviewed again.
+
+The suites after this change:
+
+| Run | Result |
+|---|---|
+| `npm run test:ui` | 1,240 passed, 0 failed (6 new: the list's kinds, filter, lines and key steps, and its wiring read from the page) |
+| `npm run typecheck`, `npm run build` | clean |
+| `cargo fmt --all --check`, `cargo clippy --workspace --all-targets` | clean (no Rust was changed) |
+
+Not run: the list beside the Game picture (the picture is drawn behind the window and is not in a screenshot of the
+page; that it keeps its place when the list opens is read from the code), a screen reader, a list on a map with no
+`.svmap`, which opens on the `.wld` page and has no list, and `cargo test`.
