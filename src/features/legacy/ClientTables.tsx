@@ -1,11 +1,11 @@
-// An old client's tables page: its tables by set (Quick edit, Ctrl+E, holds the most edited). In Episode 8, BinarySData's tables are the game's and the older .SData files are also shipped; quests
+// An old client's tables page: Quick edit's most edited tables for its episode (Ctrl+E holds them too), then its tables by set. In Episode 8, BinarySData's tables are the game's and the older .SData files are also shipped; quests
 // whose texts do not fit them are named damaged and open read only. A table opens in the language chosen here, kept between
 // runs. Part of LegacyHome's chunk.
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronRight, RefreshCw, Search, Table2, X } from "lucide-react";
 import { api, errorMessage } from "../../lib/api";
-import { LANGUAGE_KEY, LANGUAGES, SETS, entryFor, matchTables, missingLanguages, quickLabels, savedLanguage, setTitle, shortPath, type ClientTable, type ClientTables } from "../../lib/legacy/quick";
+import { LANGUAGE_KEY, LANGUAGES, SETS, entryFor, matchTables, missingLanguages, quickLabels, quickTables, savedLanguage, setTitle, shortPath, type ClientTable, type ClientTables } from "../../lib/legacy/quick";
 import { useApp } from "../../stores/app";
 import { Badge, Button, EmptyState, TextInput } from "../../components/ui/primitives";
 import { Banner } from "../../components/ui/Banner";
@@ -149,6 +149,16 @@ export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
         </Banner>
       ))}
       {!matches.length && <p className="rounded-sm border border-line py-6 text-center text-sm text-text-2">No matching tables</p>}
+      {!needle && quickTables(list).length > 0 && (
+        <section>
+          <h3 className="mb-2 text-[16px] font-semibold tracking-tight text-text-0">Quick edit</h3>
+          <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,430px),1fr))] gap-2 [&>li]:overflow-hidden [&>li]:rounded-sm [&>li]:border [&>li]:border-line [&>li]:bg-bg-1">
+            {quickTables(list).map(({ label, table }) => (
+              <Row key={table.entry} table={table} label={label} language={language} archiveId={archiveId} />
+            ))}
+          </ul>
+        </section>
+      )}
       {SETS.map((set) => {
         const tables = matches.filter((t) => t.set === set);
         if (!tables.length) return null;

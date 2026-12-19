@@ -56,7 +56,8 @@ test("the sidebar lists Tables, Client folder and Maps under the client in front
   assert.match(home, /usePageAsk\.setState\(\{ asked: null \}\);\s*show\("client", page\);/);
 });
 
-test("the Tables page holds no Quick edit cards any more: they are in Quick edit", () => {
+test("the Tables page keeps its Quick edit cards, as Ctrl+E holds them too", () => {
   const page = read("src/features/legacy/ClientTables.tsx");
-  assert.doesNotMatch(page, /quickTables\(|>Quick edit</);
+  assert.match(page, /quickTables\(list\)\.map/);
+  assert.match(page, />Quick edit</);
 });
