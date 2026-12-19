@@ -321,7 +321,8 @@ function OpenFiles() {
             title={t.file ?? t.title}
             className={cx(NAV_ROW, "border-transparent text-text-1 hover:bg-bg-3 hover:text-text-0")}
             aria-current={active === t.key ? "page" : undefined}
-            onClick={() => activate(t.key)}
+            // An old client opens on its root, as the button with its name above its tab does.
+            onClick={() => (activate(t.key), t.archiveId !== undefined && usePageAsk.setState({ asked: { id: t.archiveId, to: null } }))}
           >
             <Folder size={17} strokeWidth={1.75} className="shrink-0" />
             <span className="truncate">{t.title}</span>

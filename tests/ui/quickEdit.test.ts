@@ -48,6 +48,8 @@ test("the sidebar lists Tables, Client folder and Maps under the client in front
   const shell = read("src/components/Shell.tsx");
   assert.match(shell, /\{t\.archiveId === front && <ClientPages tabKey=\{t\.key\} archiveId=\{front\} \/>\}/);
   assert.match(shell, /activate\(tabKey\);\s*usePageAsk\.setState\(\{ asked: \{ id: archiveId, to \} \}\);/);
+  // The client's own name opens its root, as the button with its name above its tab does.
+  assert.match(shell, /activate\(t\.key\), t\.archiveId !== undefined && usePageAsk\.setState\(\{ asked: \{ id: t\.archiveId, to: null \} \}\)/);
   assert.match(shell, /const on = shown && root === "client" && beside === to;/);
   // The client's view shows it as its own buttons do, and clears the ask.
   const home = read("src/features/legacy/LegacyHome.tsx");
