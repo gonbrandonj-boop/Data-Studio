@@ -10,7 +10,7 @@ use studio_formats::sah::name_text;
 use studio_formats::sdata::ep8_file::Ep8Format;
 use studio_formats::tables::legacy_layout;
 use studio_formats::tables::text::CodePage;
-use studio_formats::tables::{Base, Issue, LayoutStore, TableDocument};
+use studio_formats::tables::{Base, Issue, LayoutStore, Session, TableDocument};
 
 use super::changes::{self, Change, Imported, Which};
 use super::hold::part_of;
@@ -26,6 +26,12 @@ pub(crate) fn client_table(state: &AppState, doc: &TableDoc) -> Option<(u64, usi
     (client && own).then_some((doc.archive_id, doc.entry))
 }
 
+/// What [`TableDoc::read_as`] keeps of a table read in `form` from bytes of SHA-256 `sha`: only a form those bytes and
+/// their path decide alone (an Episode 8 table's depends on the text files beside it too).
+pub(crate) fn kept_form(sha: [u8; 32], form: route::Form) -> Option<([u8; 32], route::Form)> {
+    matches!(form, route::Form::Raw | route::Form::SData(_)).then_some((sha, form))
+}
+
 fn refuse(message: String) -> CommandError {
     CommandError::new("invalid_input", message)
 }
@@ -34,25 +40,29 @@ fn refuse(message: String) -> CommandError {
 /// the built-in layout ([`client_table`]); `None` for any other table, saved as before. Refused, nothing is staged and
 /// the edits stay in the table.
 pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<StageResult>> {
-    replace(state, table_id, |doc, was, form, store| {
-        if !doc.session.dirty() {
-            return Err(refuse("this table has no edits to save".to_owned()));
-        }
-        let (bytes, notes) = own_bytes(doc, was, form, store)?;
+    // Asked first: a table with nothing to save reads no file and holds no list.
+    let clean = with_doc(state, table_id, |doc| {
+        Ok(client_table(state, doc).is_some() && !doc.session.dirty())
+    })?;
+    if clean {
+        return Err(refuse("this table has no edits to save".to_owned()));
+    }
+    replace(state, table_id, true, |session, was, form, store| {
+        let (bytes, notes) = own_bytes(session, was, form, store)?;
         Ok((bytes, notes, true))
     })
 }
 
 /// The entry's file `was` with the session's values, in the form it was read in, and the notes about that file.
 fn own_bytes(
-    doc: &TableDoc,
+    session: &Session,
     was: &[u8],
     form: &route::Form,
     store: &LayoutStore,
 ) -> CommandResult<(Vec<u8>, Vec<String>)> {
-    let table = doc.session.save_bytes(store)?;
+    let table = session.save_bytes(store)?;
     let mut notes = Vec::new();
-    let base = doc.session.base().cloned();
+    let base = session.base().cloned();
     let doc = TableDocument::decode(&table, store)?;
     let bytes = match &base {
         // A table whose format was changed in place is saved in that format, from the file it was read from.
@@ -126,11 +136,11 @@ fn pair_files(
 /// The pair `pair` with the table `doc`'s values, its data file and its text file, as its save writes them (
 /// a text file the write leaves is kept as it is).
 fn pair_bytes(
-    doc: &TableDoc,
+    session: &Session,
     pair: &PairFiles,
     store: &LayoutStore,
 ) -> CommandResult<(Vec<u8>, Vec<u8>)> {
-    let table = TableDocument::decode(&doc.session.save_bytes(store)?, store)?;
+    let table = TableDocument::decode(&session.save_bytes(store)?, store)?;
     let (_, was) = &pair.text;
     let (data, texts) =
         (pair.format).write(&table, &pair.data, Some(was), store, &mut Vec::new())?;
@@ -201,7 +211,11 @@ pub(crate) fn client_bytes(state: &AppState, table_id: u64) -> CommandResult<Opt
             "{shown} is not the file this table was opened from any more: close the table and open it again"
         ))),
     };
-    with_doc(state, table_id, |doc| same(doc))?;
+    // The table as it is now, encoded without the tables' lock held.
+    let session = with_doc(state, table_id, |doc| {
+        same(doc)?;
+        Ok(doc.session.for_save())
+    })?;
     let now = |at: usize| route::bytes_now(state, id, at);
     let (_, form) = route::open_table(&archive.pack, entry, &was, &store, page, &now)?;
     let pair = match form {
@@ -217,22 +231,19 @@ pub(crate) fn client_bytes(state: &AppState, table_id: u64) -> CommandResult<Opt
         },
         _ => None,
     };
-    with_doc(state, table_id, |doc| {
-        same(doc)?;
-        let (own, texts) = match &pair {
-            Some(pair) => {
-                let (data, texts) = pair_bytes(doc, pair, &store)?;
-                (data, Some((pair.text.0.clone(), texts)))
-            }
-            None => (own_bytes(doc, &was, &form, &store)?.0, None),
-        };
-        Ok(Some(ClientBytes {
-            file: shown.clone(),
-            was: was.clone(),
-            own,
-            texts,
-        }))
-    })
+    let (own, texts) = match &pair {
+        Some(pair) => {
+            let (data, texts) = pair_bytes(&session, pair, &store)?;
+            (data, Some((pair.text.0.clone(), texts)))
+        }
+        None => (own_bytes(&session, &was, &form, &store)?.0, None),
+    };
+    Ok(Some(ClientBytes {
+        file: shown,
+        was,
+        own,
+        texts,
+    }))
 }
 
 /// A file of an old client a format of several files goes over: its name, its entry, its path as the change
@@ -304,8 +315,9 @@ pub(crate) fn stage_converted(
     make: impl FnOnce(&[u8], &[u8]) -> CommandResult<(Vec<u8>, bool)>,
 ) -> CommandResult<Option<(StageResult, bool, bool)>> {
     let (mut added, mut took) = (false, false);
-    let staged = replace(state, table_id, |doc, was, form, store| {
-        let (own, _) = own_bytes(doc, was, form, store)?;
+    // A converted file is in another form than the one the table was read in.
+    let staged = replace(state, table_id, false, |session, was, form, store| {
+        let (own, _) = own_bytes(session, was, form, store)?;
         let (bytes, taken) = make(was, &own)?;
         // The same test `replace` makes before it adds a change.
         added = bytes != was;
@@ -317,12 +329,16 @@ pub(crate) fn stage_converted(
 
 /// The client table `table_id`'s entry replaced by `make`'s file, as one Replace of its change list, the list
 /// held meanwhile. `make` gives the file, its notes and `own`: the file is the table's own (its Save), which marks it
-/// saved and takes the staged file as the one it has.
+/// saved and takes the staged file as the one it has. `save`: the table's own Save, refused without edits, whose file is
+/// in the form the table was read in.
+/// The file is made from a copy of the table without the tables' lock held, so other tables (and this one) can be
+/// edited meanwhile: an edit made then stays unsaved.
 fn replace(
     state: &AppState,
     table_id: u64,
+    save: bool,
     make: impl FnOnce(
-        &TableDoc,
+        &Session,
         &[u8],
         &route::Form,
         &LayoutStore,
@@ -352,56 +368,80 @@ fn replace(
              and make them again."
         ))),
     };
-    // Checked before the bytes are read as a table, so a replacement that does not open says so in these words.
-    with_doc(state, table_id, |doc| same(doc))?;
-    let store = legacy_layout::store()?;
-    let now = |at: usize| route::bytes_now(state, id, at);
-    let (_, form) = route::open_table(&archive.pack, entry, &was, &store, page, &now)?;
-    with_doc(state, table_id, |doc| {
+    let sha = sha256(&was);
+    // Checked before the bytes are read as a table, so a replacement that does not open says so in these words. The
+    // list is held from here on, and every change of the file the table was read from holds it too.
+    let (session, kept) = with_doc(state, table_id, |doc| {
         same(doc)?;
-        let (bytes, notes, own) = make(doc, &was, &form, &store)?;
-        let mut warnings: Vec<Issue> = match own {
-            true => doc.session.validate(),
-            false => Vec::new(),
+        // The copy keeps no undo steps, so it cannot tell.
+        if save && !doc.session.dirty() {
+            return Err(refuse("this table has no edits to save".to_owned()));
+        }
+        let kept = doc
+            .read_as
+            .filter(|(at, _)| *at == sha)
+            .map(|(_, form)| form);
+        Ok((doc.session.for_save(), kept))
+    })?;
+    let store = legacy_layout::store()?;
+    let form = match kept {
+        Some(form) => form,
+        None => {
+            let now = |at: usize| route::bytes_now(state, id, at);
+            route::open_table(&archive.pack, entry, &was, &store, page, &now)?.1
+        }
+    };
+    let (bytes, notes, own) = make(&session, &was, &form, &store)?;
+    let mut warnings: Vec<Issue> = match own {
+        true => session.validate(),
+        false => Vec::new(),
+    };
+    warnings.retain(|i| i.severity != "error");
+    let note = |message| Issue {
+        severity: "warning",
+        message,
+        path: Vec::new(),
+    };
+    let staged = bytes != was;
+    if staged {
+        let n = changes::reserve(&mut list);
+        let copy = copy(&work, n, &bytes)?;
+        let which = Which::at(&index.files(), entry);
+        let change = Change::Replace {
+            entry,
+            path,
+            copy: copy.clone(),
+            which,
         };
-        warnings.retain(|i| i.severity != "error");
-        let note = |message| Issue {
-            severity: "warning",
-            message,
-            path: Vec::new(),
-        };
-        if bytes == was {
-            warnings.push(note(format!(
-                "{shown} holds these values already: nothing was added to the change list."
-            )));
-        } else {
-            let n = changes::reserve(&mut list);
-            let copy = copy(&work, n, &bytes)?;
-            let which = Which::at(&index.files(), entry);
-            let change = Change::Replace {
-                entry,
-                path,
-                copy: copy.clone(),
-                which,
-            };
-            let view = changes::commit(&work, &archive, id, list, vec![(n, change)], &[copy.file])?;
-            warnings.extend(view.note.map(note));
-            if own {
-                doc.on_disk = Some(sha256(&bytes));
-                doc.from_staged = true;
+        let view = changes::commit(&work, &archive, id, list, vec![(n, change)], &[copy.file])?;
+        warnings.extend(view.note.map(note));
+    } else {
+        warnings.push(note(format!(
+            "{shown} holds these values already: nothing was added to the change list."
+        )));
+    }
+    warnings.splice(0..0, notes.into_iter().map(note));
+    tracing::info!(
+        "table staged in the old client's change list: {shown} ({} bytes)",
+        bytes.len()
+    );
+    let size = bytes.len();
+    with_doc(state, table_id, |doc| {
+        if own && staged {
+            let sha = sha256(&bytes);
+            doc.on_disk = Some(sha);
+            doc.from_staged = true;
+            if save {
+                doc.read_as = kept_form(sha, form);
             }
         }
-        warnings.splice(0..0, notes.into_iter().map(note));
-        if own {
-            doc.session.mark_saved();
+        // An edit made while the file was made is not in it: the table stays unsaved.
+        if own && !doc.session.mark_saved_at(session.revision()) {
+            doc.session.mark_unsaved();
         }
-        tracing::info!(
-            "table staged in the old client's change list: {shown} ({} bytes)",
-            bytes.len()
-        );
         Ok(Some(StageResult {
             state: state_of(&doc.session),
-            size: bytes.len(),
+            size,
             warnings,
             files: Vec::new(),
             tables: Vec::new(),

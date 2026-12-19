@@ -639,6 +639,19 @@ impl Session {
         true
     }
 
+    /// The document as it is now, to be saved apart from the open session (no lock held while it encodes): its rules,
+    /// code page, base and revision, without its undo steps. [`Session::mark_saved_at`] its revision afterwards.
+    pub fn for_save(&self) -> Session {
+        Session {
+            rules: self.rules,
+            entry_name: self.entry_name.clone(),
+            kept_keys: self.kept_keys.clone(),
+            revision: self.revision,
+            base: self.base.clone(),
+            ..Session::of(self.doc.clone(), self.code_page)
+        }
+    }
+
     /// Takes `doc`, kept by another owner (the shared world), as a change with no undo step: nothing is unsaved and
     /// there is nothing to undo.
     pub fn replace(&mut self, doc: TableDocument) {
@@ -3334,39 +3347,55 @@ impl Session {
     pub fn save_bytes(&self, layouts: &LayoutStore) -> Result<Vec<u8>> {
         self.require_editable()?;
         self.require_valid()?;
-        let mut doc = self.doc.clone();
-        if doc.layout_id == LAYOUT && !doc.schema.columns.is_empty() {
-            // The file's own columns are in no other store of the built-in layout.
-            layouts.insert(LAYOUT, Schema::clone(&doc.schema));
-        }
-        for rows in self.rules.map_or(&[][..], |r| r.rows) {
-            let Identity::UniqueKey { field } = rows.identity else {
-                continue;
-            };
-            let schema = doc.schema.clone();
-            if let Ok(AtMut::Slot(t, i)) = resolve_mut(
-                &schema,
-                &mut doc.root,
-                &[Step::Field(rows.field.to_owned())],
-            ) && let Some(Value::Vector(Vector::Tables(items))) = t.fields[i].as_mut()
-            {
-                let key_of = |t: &Table| -> u64 {
-                    schema
-                        .object(t.object)
-                        .ok()
-                        .and_then(|o| o.field_index(field))
-                        .and_then(|fi| match &t.fields[fi] {
-                            Some(Value::Scalar(s)) => s.as_u64(),
-                            _ => Some(0),
-                        })
-                        .unwrap_or(0)
-                };
-                // Stable: rows with equal keys cannot occur (validation refused them).
-                items.sort_by_key(key_of);
-            }
-        }
-        doc.encode_verified_with(layouts, self.rules.map_or(&[][..], |r| r.recipes))
+        save_doc(self.rules, self.doc.clone(), layouts)
     }
+
+    /// [`Session::save_bytes`] of a session needed no more (a [`Session::for_save`] copy): its document is encoded
+    /// without another copy.
+    pub fn into_save_bytes(self, layouts: &LayoutStore) -> Result<Vec<u8>> {
+        self.require_editable()?;
+        self.require_valid()?;
+        save_doc(self.rules, self.doc, layouts)
+    }
+}
+
+/// [`Session::save_bytes`] of `doc`, the document of a session with `rules`.
+fn save_doc(
+    rules: Option<&'static RootRules>,
+    mut doc: TableDocument,
+    layouts: &LayoutStore,
+) -> Result<Vec<u8>> {
+    if doc.layout_id == LAYOUT && !doc.schema.columns.is_empty() {
+        // The file's own columns are in no other store of the built-in layout.
+        layouts.insert(LAYOUT, Schema::clone(&doc.schema));
+    }
+    for rows in rules.map_or(&[][..], |r| r.rows) {
+        let Identity::UniqueKey { field } = rows.identity else {
+            continue;
+        };
+        let schema = doc.schema.clone();
+        if let Ok(AtMut::Slot(t, i)) = resolve_mut(
+            &schema,
+            &mut doc.root,
+            &[Step::Field(rows.field.to_owned())],
+        ) && let Some(Value::Vector(Vector::Tables(items))) = t.fields[i].as_mut()
+        {
+            let key_of = |t: &Table| -> u64 {
+                schema
+                    .object(t.object)
+                    .ok()
+                    .and_then(|o| o.field_index(field))
+                    .and_then(|fi| match &t.fields[fi] {
+                        Some(Value::Scalar(s)) => s.as_u64(),
+                        _ => Some(0),
+                    })
+                    .unwrap_or(0)
+            };
+            // Stable: rows with equal keys cannot occur (validation refused them).
+            items.sort_by_key(key_of);
+        }
+    }
+    doc.encode_verified_with(layouts, rules.map_or(&[][..], |r| r.recipes))
 }
 
 fn escape_tsv(text: &str) -> String {

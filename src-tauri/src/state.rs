@@ -33,6 +33,9 @@ pub struct TableDoc {
     /// The SHA-256 of the bytes it was opened from or last saved as: the file in a folder of extracted files, or the
     /// entry of an old client, which a stage into the client's change list checks first.
     pub on_disk: Option<[u8; 32]>,
+    /// The form an old client's table was read in and the SHA-256 of the bytes it was found for, kept so its save
+    /// does not read those bytes as a table again ([`crate::legacy::changes_table::kept_form`]).
+    pub(crate) read_as: Option<([u8; 32], crate::legacy::route::Form)>,
     /// Why it is read-only when it is an older release's copy ([`crate::packages::older_release`]) or a server map that
     /// is not edited ([`crate::server_maps::read_only`]), or a game map in the world ([`crate::world_store::read_only`]).
     pub older: Option<String>,

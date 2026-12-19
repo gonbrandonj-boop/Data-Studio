@@ -175,6 +175,7 @@ pub(crate) fn open_file(state: &AppState, path: &Path) -> CommandResult<TableInf
         title: name_of(&file.data.path),
         from_staged: false,
         on_disk: None,
+        read_as: None,
         file: Some(file),
         database: Default::default(),
     };

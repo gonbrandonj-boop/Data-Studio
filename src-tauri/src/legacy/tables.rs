@@ -578,7 +578,9 @@ fn client_table(state: &AppState, doc: &TableDoc) -> Option<(u64, usize)> {
 /// those it was read from any more (the stage refuses that in its words). Refused, nothing is staged and the edits
 /// stay in the table.
 pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<StageResult>> {
-    let Some((id, entry)) = with_doc(state, table_id, |doc| Ok(client_table(state, doc)))? else {
+    // A table with nothing to save reads no file: [`changes_table::stage`] refuses it.
+    let of = |doc: &TableDoc| client_table(state, doc).filter(|_| doc.session.dirty());
+    let Some((id, entry)) = with_doc(state, table_id, |doc| Ok(of(doc)))? else {
         return Ok(None);
     };
     let archive = state.archive(id)?;
@@ -608,7 +610,9 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<Sta
         let name = archive.pack.display_name(at);
         file_name(&name).to_owned()
     };
-    with_doc(state, table_id, |doc| {
+    // The table as it is now: its files are made without the tables' lock held, so other tables (and this one) can be
+    // edited meanwhile. The list is held, and every change of the files the table was read from holds it too.
+    let session = with_doc(state, table_id, |doc| {
         if doc.on_disk != Some(was) {
             return Err(refuse(format!(
                 "{} or its texts changed while this save waited. Nothing was staged, and your edits stay here.",
@@ -626,101 +630,109 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<Sta
                 shown(pair.data)
             )));
         }
-        let table = doc.session.save_bytes(&store)?;
-        let mut notes = Vec::new();
-        let table_doc = TableDocument::decode(&table, &store)?;
-        let (data, texts) =
-            pair.format
-                .write(&table_doc, &data_now, Some(&texts_now), &store, &mut notes)?;
-        let texts = texts.unwrap_or_else(|| texts_now.clone());
-        let before = (data_now.as_slice(), texts_now.as_slice());
-        let (more, grown) = other_languages(
-            pair.format,
-            (before, (data.as_slice(), texts.as_slice())),
-            &others,
-            &store,
-            &shown,
-        )?;
-        let pair_files = [(pair.data, &data, &data_now), (text, &texts, &texts_now)];
-        let changed: Vec<_> = pair_files
-            .iter()
-            .filter(|(_, new, now)| new != now)
+        Ok(doc.session.for_save())
+    })?;
+    let (revision, mut warnings) = (session.revision(), session.validate());
+    let table = session.into_save_bytes(&store)?;
+    let mut notes = Vec::new();
+    let table_doc = TableDocument::decode(&table, &store)?;
+    let (data, texts) =
+        pair.format
+            .write(&table_doc, &data_now, Some(&texts_now), &store, &mut notes)?;
+    let texts = texts.unwrap_or_else(|| texts_now.clone());
+    let before = (data_now.as_slice(), texts_now.as_slice());
+    let (more, grown) = other_languages(
+        pair.format,
+        (before, (data.as_slice(), texts.as_slice())),
+        &others,
+        &store,
+        &shown,
+    )?;
+    let pair_files = [(pair.data, &data, &data_now), (text, &texts, &texts_now)];
+    let changed: Vec<_> = pair_files
+        .iter()
+        .filter(|(_, new, now)| new != now)
+        .collect();
+    let files: Vec<String> = (changed.iter())
+        .map(|(at, ..)| shown(*at))
+        .chain(grown.clone())
+        .collect();
+    // the bytes of the files this change gives new bytes, not of those it leaves.
+    let size = (changed.iter().map(|(_, new, _)| new.len()))
+        .chain(more.iter().map(|p| p.bytes.len()))
+        .sum();
+    let languages: Vec<(String, &[u8], &[u8])> =
+        std::iter::once((text, texts_now.as_slice(), texts.as_slice()))
+            .chain(others.iter().map(|(at, was)| {
+                let made = more.iter().find(|p| p.entry == *at);
+                (
+                    *at,
+                    was.as_slice(),
+                    made.map_or(was.as_slice(), |p| p.bytes.as_slice()),
+                )
+            }))
+            .map(|(at, was, now)| (language(&archive.pack.display_name(at)), was, now))
             .collect();
-        let files: Vec<String> = (changed.iter())
-            .map(|(at, ..)| shown(*at))
-            .chain(grown.clone())
-            .collect();
-        // the bytes of the files this change gives new bytes, not of those it leaves.
-        let size = (changed.iter().map(|(_, new, _)| new.len()))
-            .chain(more.iter().map(|p| p.bytes.len()))
-            .sum();
-        let languages: Vec<(String, &[u8], &[u8])> =
-            std::iter::once((text, texts_now.as_slice(), texts.as_slice()))
-                .chain(others.iter().map(|(at, was)| {
-                    let made = more.iter().find(|p| p.entry == *at);
-                    (
-                        *at,
-                        was.as_slice(),
-                        made.map_or(was.as_slice(), |p| p.bytes.as_slice()),
-                    )
-                }))
-                .map(|(at, was, now)| (language(&archive.pack.display_name(at)), was, now))
-                .collect();
-        let gap = match grown.is_empty() {
-            true => None,
-            false => kept_gap(pair.format, (&data_now, &data), &languages),
-        };
-        let mut parts = vec![
-            Part {
-                entry: pair.data,
-                was: sha256(&data_now),
-                bytes: data.clone(),
-            },
-            Part {
-                entry: text,
-                was: sha256(&texts_now),
-                bytes: texts.clone(),
-            },
-        ];
-        parts.extend(more);
-        let mut warnings: Vec<Issue> = doc.session.validate();
-        warnings.retain(|i| i.severity != "error");
-        let note = |message| Issue {
-            severity: "warning",
-            message,
-            path: Vec::new(),
-        };
-        notes.retain(|n| file::on_save(n) && (others.is_empty() || !n.contains(file::OTHER_TEXTS)));
-        if !grown.is_empty() {
-            notes.push(format!(
-                "{} got the rows this save added or removed, each new one with the texts of {} until it is translated",
-                and_list(&grown),
+    let gap = match grown.is_empty() {
+        true => None,
+        false => kept_gap(pair.format, (&data_now, &data), &languages),
+    };
+    let mut parts = vec![
+        Part {
+            entry: pair.data,
+            was: sha256(&data_now),
+            bytes: data.clone(),
+        },
+        Part {
+            entry: text,
+            was: sha256(&texts_now),
+            bytes: texts.clone(),
+        },
+    ];
+    parts.extend(more);
+    warnings.retain(|i| i.severity != "error");
+    let note = |message| Issue {
+        severity: "warning",
+        message,
+        path: Vec::new(),
+    };
+    notes.retain(|n| file::on_save(n) && (others.is_empty() || !n.contains(file::OTHER_TEXTS)));
+    if !grown.is_empty() {
+        notes.push(format!(
+            "{} got the rows this save added or removed, each new one with the texts of {} until it is translated",
+            and_list(&grown),
+            shown(text)
+        ));
+        notes.extend(gap);
+    }
+    let (files, staged) = match stage_held(state, id, &archive, &work, list, parts)? {
+        None => {
+            warnings.push(note(format!(
+                "{} and {} hold these values already: nothing was added to the change list.",
+                shown(pair.data),
                 shown(text)
-            ));
-            notes.extend(gap);
+            )));
+            (Vec::new(), None)
         }
-        let files = match stage_held(state, id, &archive, &work, list, parts)? {
-            None => {
-                warnings.push(note(format!(
-                    "{} and {} hold these values already: nothing was added to the change list.",
-                    shown(pair.data),
-                    shown(text)
-                )));
-                Vec::new()
-            }
-            Some(view) => {
-                warnings.extend(view.note.map(note));
-                doc.on_disk = Some(pair_sha(&data, &texts));
-                doc.from_staged = true;
-                files
-            }
-        };
-        warnings.splice(0..0, notes.into_iter().map(note));
-        doc.session.mark_saved();
-        tracing::info!(
-            "table staged with its texts in the old client's change list as one change: {}",
-            files.join(", ")
-        );
+        Some(view) => {
+            warnings.extend(view.note.map(note));
+            (files, Some(pair_sha(&data, &texts)))
+        }
+    };
+    warnings.splice(0..0, notes.into_iter().map(note));
+    tracing::info!(
+        "table staged with its texts in the old client's change list as one change: {}",
+        files.join(", ")
+    );
+    with_doc(state, table_id, |doc| {
+        if let Some(sha) = staged {
+            doc.on_disk = Some(sha);
+            doc.from_staged = true;
+        }
+        // An edit made while the files were made is not in them: the table stays unsaved.
+        if !doc.session.mark_saved_at(revision) {
+            doc.session.mark_unsaved();
+        }
         Ok(Some(StageResult {
             state: state_of(&doc.session),
             size,

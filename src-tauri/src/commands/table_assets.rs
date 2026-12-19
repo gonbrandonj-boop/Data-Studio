@@ -4,28 +4,30 @@ use studio_formats::tables::Path as ListPath;
 use studio_formats::tables::icons::{IconChoices, atlas_path, is_atlas_file};
 use studio_formats::texture::codec::{decode_level, encode_png};
 use studio_formats::texture::ktx2::level_size;
-use tauri::State;
+use tauri::AppHandle;
 
 use crate::commands::tables::with_doc;
 use crate::commands::textures::load;
 use crate::error::{CommandError, CommandResult};
-use crate::state::AppState;
 
 /// What the icon picker offers for row `row` (a document index) of the list at `list`: the values its icon can take,
 /// each with its cell and the other rows that use it, named by the list's label rule.
 #[tauri::command]
-pub fn table_icon_choices(
-    state: State<'_, AppState>,
+pub async fn table_icon_choices(
+    app: AppHandle,
     table_id: u64,
     list: ListPath,
     row: usize,
     page: Option<u32>,
 ) -> CommandResult<IconChoices> {
-    with_doc(&state, table_id, |doc| {
-        doc.session
-            .icon_choices(&list, row, page)
-            .map_err(|e| CommandError::new("invalid_input", e.to_string()))
+    crate::state::on_state(&app, move |state| {
+        with_doc(state, table_id, |doc| {
+            doc.session
+                .icon_choices(&list, row, page)
+                .map_err(|e| CommandError::new("invalid_input", e.to_string()))
+        })
     })
+    .await
 }
 
 /// The client paths of an atlas and its fallback; a name that is a path is refused.

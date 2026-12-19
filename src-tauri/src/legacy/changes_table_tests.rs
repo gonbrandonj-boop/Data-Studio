@@ -258,6 +258,49 @@ fn a_save_over_a_replacement_made_since_the_table_opened_is_refused() {
     assert!(with_doc(&state, table, |doc| Ok(doc.session.dirty())).unwrap());
 }
 
+/// A table's file is made without the tables' lock held: an edit made meanwhile (here from inside the save) is not in
+/// the staged file and stays unsaved, and the next save stages it; a save with nothing to save is refused at once.
+#[test]
+fn an_edit_made_while_a_table_is_saved_stays_unsaved() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(&dir.path().join("profile"));
+    let sah = client_of(
+        &dir.path().join("EP5"),
+        &[("Item", vec![("Item.SData", ep5_items(10))])],
+    );
+    let id = open(&state, &sah).unwrap().id;
+    let at = entry(&state, id, ITEMS);
+    let table = opened(&state, id, ITEMS).table_id;
+    let level = [f("items"), Step::Index(1), f("required_level")];
+    let model = [f("items"), Step::Index(0), f("model")];
+    set(&state, table, &level, "70");
+    let (staged, _, took) = super::changes_table::stage_converted(&state, table, |_, own| {
+        set(&state, table, &model, "9");
+        Ok((own.to_vec(), true))
+    })
+    .unwrap()
+    .unwrap();
+    assert!(took);
+    assert!(
+        staged.state.dirty,
+        "the edit made during the save was taken for saved"
+    );
+    let first = replaced(&state, id, &kept(&state, id), at);
+    let changed = differing(&ep5_items(10), &first);
+    assert_eq!(
+        changed.len(),
+        1,
+        "only the first edit is in the staged file"
+    );
+    assert_eq!(plain(&first)[changed[0]], 70);
+    let again = stage(&state, table).unwrap();
+    assert!(!again.state.dirty);
+    let second = replaced(&state, id, &kept(&state, id), at);
+    assert_eq!(differing(&first, &second).len(), 1);
+    let why = stage(&state, table).unwrap_err();
+    assert!(why.message.contains("no edits to save"), "{why:?}");
+}
+
 /// An item moved to another key in a client's tab is staged with every byte of its record and its texts,
 /// its key's bytes (0, 1, 14 and 15) following the key; the other item stays as it was.
 #[test]

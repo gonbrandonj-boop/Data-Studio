@@ -380,8 +380,9 @@ pub(crate) async fn open_table(
         let route = crate::legacy::route::Entry::of(state, archive_id, &archive, entry)?;
         type Form = crate::legacy::route::Form;
         type Monsters = Option<studio_formats::sdata::monster_ex::MonsterExFile>;
-        type Opened = (Session, Form, bool, Option<[u8; 32]>, Monsters);
-        let (mut session, form, from_staged, on_disk, monsters) =
+        type ReadAs = Option<([u8; 32], Form)>;
+        type Opened = (Session, Form, bool, Option<[u8; 32]>, ReadAs, Monsters);
+        let (mut session, form, from_staged, on_disk, read_as, monsters) =
             tauri::async_runtime::spawn_blocking(move || -> CommandResult<Opened> {
                 let (bytes, from_staged) = match staged {
                     Some(p) => (
@@ -393,12 +394,13 @@ pub(crate) async fn open_table(
                     None => (archive.pack.read_entry(entry)?, false),
                 };
                 // An old client's table is staged over the bytes it was read from, and only those.
-                let sha = Some(studio_formats::crypto::sha256(&bytes));
+                let sha = studio_formats::crypto::sha256(&bytes);
                 // The bytes as they are, which a table's text does not always give back.
                 let monsters = studio_formats::sdata::monster_ex::MonsterExFile::parse(&bytes);
                 let (session, form) = route.open(bytes)?;
-                let on_disk = crate::legacy::route::on_disk(form, sha);
-                Ok((session, form, from_staged, on_disk, monsters.ok()))
+                let on_disk = crate::legacy::route::on_disk(form, Some(sha));
+                let read_as = crate::legacy::changes_table::kept_form(sha, form);
+                Ok((session, form, from_staged, on_disk, read_as, monsters.ok()))
             })
             .await
             .map_err(|e| CommandError::new("internal", format!("open task failed: {e}")))??;
@@ -436,6 +438,7 @@ pub(crate) async fn open_table(
             title,
             from_staged,
             on_disk,
+            read_as,
             file: None,
             database: Default::default(),
         };
@@ -451,8 +454,11 @@ pub(crate) async fn open_table(
 }
 
 #[tauri::command]
-pub fn table_info(state: State<'_, AppState>, table_id: u64) -> CommandResult<TableInfo> {
-    with_doc(&state, table_id, |doc| Ok(info(table_id, doc)))
+pub async fn table_info(app: AppHandle, table_id: u64) -> CommandResult<TableInfo> {
+    crate::state::on_state(&app, move |state| {
+        with_doc(state, table_id, |doc| Ok(info(table_id, doc)))
+    })
+    .await
 }
 
 /// The labels a view of table `table_id` needs: the label index's current snapshot when the table's rules have
@@ -1002,29 +1008,35 @@ pub async fn table_clear(
 }
 
 #[tauri::command]
-pub fn table_set(
-    state: State<'_, AppState>,
+pub async fn table_set(
+    app: AppHandle,
     table_id: u64,
     path: Path,
     text: String,
 ) -> CommandResult<TableState> {
-    with_edit(&state, table_id, |doc| {
-        doc.session.set(&path, &text)?;
-        Ok(state_of(&doc.session))
+    crate::state::on_state(&app, move |state| {
+        with_edit(state, table_id, |doc| {
+            doc.session.set(&path, &text)?;
+            Ok(state_of(&doc.session))
+        })
     })
+    .await
 }
 
 /// Points a reference column of a row at the row with `key`: a pair's type and id written in one undo step.
 #[tauri::command]
-pub fn table_set_ref(
-    state: State<'_, AppState>,
+pub async fn table_set_ref(
+    app: AppHandle,
     table_id: u64,
     row: Path,
     column: String,
     key: u64,
     seen: Option<u64>,
 ) -> CommandResult<TableState> {
-    set_ref(&state, table_id, &row, &column, key, seen)
+    crate::state::on_state(&app, move |state| {
+        set_ref(state, table_id, &row, &column, key, seen)
+    })
+    .await
 }
 
 /// [`table_set_ref`] on the app state. `seen`: [`shown_at`].
@@ -1045,16 +1057,19 @@ pub(crate) fn set_ref(
 
 /// The fields [`table_set_ref`] would write and their text, for a draft.
 #[tauri::command]
-pub fn table_ref_values(
-    state: State<'_, AppState>,
+pub async fn table_ref_values(
+    app: AppHandle,
     table_id: u64,
     row: Path,
     column: String,
     key: u64,
 ) -> CommandResult<Vec<(&'static str, String)>> {
-    with_doc(&state, table_id, |doc| {
-        Ok(doc.session.ref_values(&row, &column, key)?)
+    crate::state::on_state(&app, move |state| {
+        with_doc(state, table_id, |doc| {
+            Ok(doc.session.ref_values(&row, &column, key)?)
+        })
     })
+    .await
 }
 
 /// A mesh or texture a character table's row can name: one the file lists (`key`, its row), or one the open packs have. Or a
@@ -1134,41 +1149,47 @@ pub(crate) fn file_names(
 /// Adds a file name to a character table's `meshes` or `textures` (one undo step) and returns its row; a name the list
 /// has already is not added again.
 #[tauri::command]
-pub fn table_add_file_name(
-    state: State<'_, AppState>,
+pub async fn table_add_file_name(
+    app: AppHandle,
     table_id: u64,
     target: Target,
     name: String,
 ) -> CommandResult<(TableState, usize)> {
-    let list = match target {
-        Target::MeshFile => "meshes",
-        Target::TextureFile => "textures",
-        _ => return Err(CommandError::new("invalid_input", "not a file list")),
-    };
-    with_edit(&state, table_id, |doc| {
-        let s = &mut doc.session;
-        let there = FileNames::new(&s.doc, s.code_page, [])
-            .find(target, &name, usize::MAX)
-            .into_iter()
-            .find(|(_, n)| n.eq_ignore_ascii_case(&name));
-        let row = match there {
-            Some((row, _)) => row,
-            None => s.add_file_name(list, &name)?,
+    crate::state::on_state(&app, move |state| {
+        let list = match target {
+            Target::MeshFile => "meshes",
+            Target::TextureFile => "textures",
+            _ => return Err(CommandError::new("invalid_input", "not a file list")),
         };
-        Ok((state_of(s), row))
+        with_edit(state, table_id, |doc| {
+            let s = &mut doc.session;
+            let there = FileNames::new(&s.doc, s.code_page, [])
+                .find(target, &name, usize::MAX)
+                .into_iter()
+                .find(|(_, n)| n.eq_ignore_ascii_case(&name));
+            let row = match there {
+                Some((row, _)) => row,
+                None => s.add_file_name(list, &name)?,
+            };
+            Ok((state_of(s), row))
+        })
     })
+    .await
 }
 
 /// Writes the record editor's draft: every value of the row in one undo step, or none.
 #[tauri::command]
-pub fn table_set_fields(
-    state: State<'_, AppState>,
+pub async fn table_set_fields(
+    app: AppHandle,
     table_id: u64,
     row: Path,
     edits: Vec<FieldEdit>,
     seen: Option<u64>,
 ) -> CommandResult<TableState> {
-    set_fields(&state, table_id, &row, &edits, seen)
+    crate::state::on_state(&app, move |state| {
+        set_fields(state, table_id, &row, &edits, seen)
+    })
+    .await
 }
 
 /// [`table_set_fields`] on the app state; the 3D page's drag, drawn from revision `seen` of a map tab of the world,
@@ -1233,8 +1254,8 @@ pub async fn table_draft(
 }
 
 #[tauri::command]
-pub fn table_batch(
-    state: State<'_, AppState>,
+pub async fn table_batch(
+    app: AppHandle,
     table_id: u64,
     list: Path,
     rows: Vec<usize>,
@@ -1242,7 +1263,10 @@ pub fn table_batch(
     op: String,
     seen: Option<u64>,
 ) -> CommandResult<EditResult> {
-    batch(&state, table_id, &list, &rows, &column, &op, seen)
+    crate::state::on_state(&app, move |state| {
+        batch(state, table_id, &list, &rows, &column, &op, seen)
+    })
+    .await
 }
 
 /// [`table_batch`] on the app state; its rows shown on revision `seen` of a map tab of the world, refused once the
@@ -1271,8 +1295,8 @@ pub(crate) fn batch(
 /// A new row, or a copy of one, with the values of `edits` in it: one undo step, or nothing.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub fn table_insert_row(
-    state: State<'_, AppState>,
+pub async fn table_insert_row(
+    app: AppHandle,
     table_id: u64,
     list: Path,
     index: Option<usize>,
@@ -1282,11 +1306,14 @@ pub fn table_insert_row(
     like: Option<u64>,
     key: Option<String>,
 ) -> CommandResult<EditResult> {
-    let at = (index, duplicate, like);
-    match key {
-        Some(key) => insert_chosen(&state, table_id, &list, at, &edits, &key),
-        None => insert_like_seen(&state, table_id, &list, at, &edits, seen),
-    }
+    crate::state::on_state(&app, move |state| {
+        let at = (index, duplicate, like);
+        match key {
+            Some(key) => insert_chosen(state, table_id, &list, at, &edits, &key),
+            None => insert_like_seen(state, table_id, &list, at, &edits, seen),
+        }
+    })
+    .await
 }
 
 /// [`table_insert_row`] of an empty row with the number or code `key` chosen in the form; without one the row gets the
@@ -1344,33 +1371,39 @@ pub(crate) fn insert_like_seen(
 /// The number, code or place a new row of the list at `list` gets when [`table_insert_row`] puts it at `index`, and the
 /// ones that may be chosen instead (session/numbers.rs). `like`: as there.
 #[tauri::command]
-pub fn table_next_number(
-    state: State<'_, AppState>,
+pub async fn table_next_number(
+    app: AppHandle,
     table_id: u64,
     list: Path,
     index: Option<usize>,
     like: Option<u64>,
 ) -> CommandResult<NextNumber> {
-    with_doc(&state, table_id, |doc| {
-        Ok(doc.session.next_number(&list, index, like)?)
+    crate::state::on_state(&app, move |state| {
+        with_doc(state, table_id, |doc| {
+            Ok(doc.session.next_number(&list, index, like)?)
+        })
     })
+    .await
 }
 
 /// What "Create new Item / Skill / Monster" may make in the list at `list` (session/create.rs). `like`: an item of the
 /// type wanted.
 #[tauri::command]
-pub fn table_new_row_plan(
-    state: State<'_, AppState>,
+pub async fn table_new_row_plan(
+    app: AppHandle,
     table_id: u64,
     list: Path,
     like: Option<u64>,
 ) -> CommandResult<NewRowPlan> {
-    with_doc(&state, table_id, |doc| {
-        let mut plan = doc.session.new_row_plan(&list, like)?;
-        plan.newer &= !older_items(doc);
-        plan.of = doc.session.template_table(&list, older_items(doc))?;
-        Ok(plan)
+    crate::state::on_state(&app, move |state| {
+        with_doc(state, table_id, |doc| {
+            let mut plan = doc.session.new_row_plan(&list, like)?;
+            plan.newer &= !older_items(doc);
+            plan.of = doc.session.template_table(&list, older_items(doc))?;
+            Ok(plan)
+        })
     })
+    .await
 }
 
 /// Episode 4's and 5's 81-byte items (episode_item.rs): no pets, wings or costumes.
@@ -1381,23 +1414,26 @@ fn older_items(doc: &TableDoc) -> bool {
 
 /// Row `row` as a template for new rows (session/template.rs): its values without its key or id.
 #[tauri::command]
-pub fn table_template(
-    state: State<'_, AppState>,
+pub async fn table_template(
+    app: AppHandle,
     table_id: u64,
     list: Path,
     row: usize,
 ) -> CommandResult<Template> {
-    with_doc(&state, table_id, |doc| {
-        Ok(doc.session.template(&list, row, older_items(doc))?)
+    crate::state::on_state(&app, move |state| {
+        with_doc(state, table_id, |doc| {
+            Ok(doc.session.template(&list, row, older_items(doc))?)
+        })
     })
+    .await
 }
 
 /// "Create new Item / Skill / Monster": a copy of row `copy` or of `template` (or an empty row) with key `key` and name
 /// `name`, as one undo step; its place in `value`.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub fn table_create_row(
-    state: State<'_, AppState>,
+pub async fn table_create_row(
+    app: AppHandle,
     table_id: u64,
     list: Path,
     like: Option<u64>,
@@ -1406,29 +1442,35 @@ pub fn table_create_row(
     template: Option<Template>,
     name: String,
 ) -> CommandResult<EditResult> {
-    with_edit(&state, table_id, |doc| {
-        let older = older_items(doc);
-        let value = match &template {
-            Some(t) => doc.session.create_kept(&list, like, key, t, older, &name)?,
-            None => doc.session.create_row(&list, like, key, copy, &name)?,
-        };
-        Ok(EditResult {
-            state: state_of(&doc.session),
-            value,
-            note: None,
+    crate::state::on_state(&app, move |state| {
+        with_edit(state, table_id, |doc| {
+            let older = older_items(doc);
+            let value = match &template {
+                Some(t) => doc.session.create_kept(&list, like, key, t, older, &name)?,
+                None => doc.session.create_row(&list, like, key, copy, &name)?,
+            };
+            Ok(EditResult {
+                state: state_of(&doc.session),
+                value,
+                note: None,
+            })
         })
     })
+    .await
 }
 
 #[tauri::command]
-pub fn table_remove_rows(
-    state: State<'_, AppState>,
+pub async fn table_remove_rows(
+    app: AppHandle,
     table_id: u64,
     list: Path,
     rows: Vec<usize>,
     seen: Option<u64>,
 ) -> CommandResult<EditResult> {
-    remove_rows_seen(&state, table_id, &list, &rows, seen)
+    crate::state::on_state(&app, move |state| {
+        remove_rows_seen(state, table_id, &list, &rows, seen)
+    })
+    .await
 }
 
 /// [`table_remove_rows`] on the app state; a map of the world's command names the rows' ids. `seen`: [`shown_at`]
@@ -1456,12 +1498,15 @@ pub(crate) fn remove_rows_seen(
 }
 
 #[tauri::command]
-pub fn table_undo(
-    state: State<'_, AppState>,
+pub async fn table_undo(
+    app: AppHandle,
     table_id: u64,
     over: Option<String>,
 ) -> CommandResult<TableState> {
-    undo_with(&state, table_id, over.as_deref())
+    crate::state::on_state(&app, move |state| {
+        undo_with(state, table_id, over.as_deref())
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -1495,12 +1540,15 @@ fn busy() -> CommandError {
 }
 
 #[tauri::command]
-pub fn table_redo(
-    state: State<'_, AppState>,
+pub async fn table_redo(
+    app: AppHandle,
     table_id: u64,
     over: Option<String>,
 ) -> CommandResult<TableState> {
-    redo_with(&state, table_id, over.as_deref())
+    crate::state::on_state(&app, move |state| {
+        redo_with(state, table_id, over.as_deref())
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -1632,12 +1680,15 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<StageResul
 
 /// `if_saved`: a document an editor only borrowed (nactDoc.ts) is given back, and kept while it holds unsaved work.
 #[tauri::command]
-pub fn table_close(
-    state: State<'_, AppState>,
+pub async fn table_close(
+    app: AppHandle,
     table_id: u64,
     if_saved: Option<bool>,
 ) -> CommandResult<()> {
-    close_table(&state, table_id, if_saved == Some(true))
+    crate::state::on_state(&app, move |state| {
+        close_table(state, table_id, if_saved == Some(true))
+    })
+    .await
 }
 
 /// [`table_close`]: with `if_saved`, the check and the close of a document that is no map of the world happen under one
@@ -1889,11 +1940,8 @@ pub async fn table_import(
 
 /// Sets the code page of `[ubyte]` text for this project and every open table but those with edits typed in their own.
 #[tauri::command]
-pub fn table_set_code_page(
-    state: State<'_, AppState>,
-    label: String,
-) -> CommandResult<ProjectPage> {
-    set_code_page(&state, &label)
+pub async fn table_set_code_page(app: AppHandle, label: String) -> CommandResult<ProjectPage> {
+    crate::state::on_state(&app, move |state| set_code_page(state, &label)).await
 }
 
 /// [`table_set_code_page`] on the app state.
@@ -1935,3 +1983,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "tables_speed_tests.rs"]
+mod speed_tests;

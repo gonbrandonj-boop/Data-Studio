@@ -104,6 +104,7 @@ pub(crate) fn open(
             title,
             from_staged,
             on_disk,
+            read_as: None,
             older: None,
             file: Some(file),
             database: Default::default(),
