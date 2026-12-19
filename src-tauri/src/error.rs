@@ -46,6 +46,9 @@ impl From<FormatError> for CommandError {
             FormatError::Unsupported(_) => "unsupported",
             FormatError::Integrity(_) => "integrity",
             FormatError::Key(_) => "key",
+            FormatError::Io { source, .. } if studio_formats::error::in_use(source) => {
+                crate::file_io::IN_USE
+            }
             FormatError::Io { .. } => "io",
         };
         Self::new(code, error.to_string())
@@ -65,3 +68,21 @@ impl From<serde_json::Error> for CommandError {
 }
 
 pub type CommandResult<T> = Result<T, CommandError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Another program's hold is its own code on Windows, so the window can tell it from other filesystem errors.
+    #[test]
+    fn a_held_file_is_code_in_use() {
+        let held = FormatError::io(r"C:\a.SData", std::io::Error::from_raw_os_error(32));
+        let code = if cfg!(windows) { "in_use" } else { "io" };
+        assert_eq!(CommandError::from(held).code, code);
+        let gone = FormatError::io(
+            r"C:\a.SData",
+            std::io::Error::from(std::io::ErrorKind::NotFound),
+        );
+        assert_eq!(CommandError::from(gone).code, "io");
+    }
+}

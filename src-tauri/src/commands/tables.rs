@@ -1761,11 +1761,11 @@ fn write_export(text: &str, file: &std::path::Path, format: TableFormat) -> Comm
     // Written beside the target and renamed over it; the temporary file never outlives a failure.
     if let Err(e) = std::fs::write(&tmp, [bom, text.as_bytes()].concat()) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(CommandError::new("io", format!("{}: {e}", tmp.display())));
+        return Err(crate::file_io::io_error(&tmp.display().to_string(), &e));
     }
     if let Err(e) = std::fs::rename(&tmp, file) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(CommandError::new("io", format!("{}: {e}", file.display())));
+        return Err(crate::file_io::io_error(&file.display().to_string(), &e));
     }
     Ok(())
 }
@@ -1791,7 +1791,7 @@ enum ImportFile {
 /// An import file: an `.SData` is a language file. Any other is text (UTF-8 only, [`utf8_text`]) in `format`, else CSV
 /// for a `.csv` file and TSV for the rest.
 fn read_import(file: &std::path::Path, format: Option<TableFormat>) -> CommandResult<ImportFile> {
-    let io = |e: std::io::Error| CommandError::new("io", format!("{}: {e}", file.display()));
+    let io = |e: std::io::Error| crate::file_io::io_error(&file.display().to_string(), &e);
     if std::fs::metadata(file).map_err(io)?.len() > MAX_IMPORT {
         return Err(CommandError::new(
             "invalid_input",

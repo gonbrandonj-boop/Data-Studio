@@ -267,8 +267,16 @@ std::thread_local! {
     pub(crate) static ROOM_FOR: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
-/// `bytes` in a temporary file in `folder`.
-fn written(folder: &Path, target: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
+/// `bytes` in a temporary file in `folder`. `target` names the file a test's full disk refuses.
+fn written(
+    folder: &Path,
+    #[cfg_attr(
+        not(test),
+        allow(unused_variables, reason = "only a test's full disk names it")
+    )]
+    target: &Path,
+    bytes: &[u8],
+) -> Result<tempfile::NamedTempFile> {
     #[cfg(test)]
     if let Some(room) = ROOM_FOR.get() {
         ROOM_FOR.set(room.checked_sub(1));
@@ -281,11 +289,12 @@ fn written(folder: &Path, target: &Path, bytes: &[u8]) -> Result<tempfile::Named
     }
     let mut temp =
         tempfile::NamedTempFile::new_in(folder).map_err(|e| FormatError::io(folder, e))?;
-    temp.write_all(bytes)
-        .map_err(|e| FormatError::io(target, e))?;
+    // The temporary file's own path: an error here is not about `target`, which is only replaced by the rename.
+    let at = temp.path().to_path_buf();
+    temp.write_all(bytes).map_err(|e| FormatError::io(&at, e))?;
     temp.as_file()
         .sync_all()
-        .map_err(|e| FormatError::io(target, e))?;
+        .map_err(|e| FormatError::io(&at, e))?;
     Ok(temp)
 }
 

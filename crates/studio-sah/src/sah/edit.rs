@@ -9,6 +9,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
+use studio_base::error::{DENIED, IN_USE};
 
 use crate::crypto::sha256;
 use crate::error::{FormatError, Result};
@@ -25,10 +26,6 @@ mod anew;
 #[path = "edit_verify.rs"]
 mod verify;
 
-/// Windows: the file is open in another program (a sharing or lock violation).
-const IN_USE: [i32; 2] = [32, 33];
-/// Windows: access is denied (a read-only file, or one this account may not write).
-const DENIED: i32 = 5;
 /// The most bytes a 32-bit offset reaches.
 const FOUR_GIB: u64 = 1 << 32;
 

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Serialize;
+use studio_formats::error::{self, FormatError};
 use studio_formats::sdata::ep8_file::Ep8Format;
 use studio_formats::sdata::file::SDataFormat;
 use studio_formats::sdata::{self, Kind};
@@ -584,8 +585,52 @@ pub(super) fn replace(file: &DiskFile, bytes: &[u8]) -> CommandResult<()> {
             ),
         ));
     }
-    studio_formats::archive::extract::write_atomically(&file.path, bytes)?;
-    Ok(())
+    studio_formats::archive::extract::write_atomically(&file.path, bytes)
+        .map_err(|e| refused_rename(&file.path, e))
+}
+
+/// The step that puts a saved file in place, refused, in words that say what to do. Only an error on the file itself is
+/// read here (the temporary file and its folder carry their own paths and keep the system's words). Windows' 32 and 33
+/// mean another program holds it; 5 means it is read-only, or another program holds it, or this account may not
+/// replace it, and is said that way unless the file is read-only. Codes: `in_use`, `read_only`, else `io`.
+fn refused_rename(path: &Path, e: FormatError) -> CommandError {
+    let FormatError::Io {
+        path: failed,
+        source,
+    } = &e
+    else {
+        return e.into();
+    };
+    let held = error::in_use(source);
+    if failed != path || !(held || error::denied(source)) {
+        return e.into();
+    }
+    let read_only = std::fs::metadata(path).is_ok_and(|m| m.permissions().readonly());
+    let file = shown(path);
+    let holders = error::HOLDERS;
+    let (code, message) = match (held, read_only) {
+        (true, _) => (
+            crate::file_io::IN_USE,
+            format!(
+                "{file} is open in another program, such as {holders}, so nothing was saved: close it there, then save again"
+            ),
+        ),
+        (false, true) => (
+            "read_only",
+            format!(
+                "{file} is read-only, so nothing was saved: clear Read-only in its Properties, then save again"
+            ),
+        ),
+        // Not known to be a hold: the code stays `io`, the words say what it may be.
+        (false, false) => (
+            "io",
+            format!(
+                "Windows refused to replace {file}, so nothing was saved: it may be open in another program, such as \
+             {holders}, or this account may not change it. Close it there or check its rights, then save again"
+            ),
+        ),
+    };
+    CommandError::new(code, message)
 }
 
 /// Keeps `bytes` as `<file>.bak`, or `<file>.2.bak` and so on: a backup is never replaced, and one that holds the same
@@ -653,5 +698,7 @@ pub(crate) fn save_copy(state: &AppState, table_id: u64, dir: &Path) -> CommandR
 
 #[cfg(test)]
 mod ep8_alone_tests;
+#[cfg(all(test, windows))]
+mod held_tests;
 #[cfg(test)]
 mod old_forms_tests;
