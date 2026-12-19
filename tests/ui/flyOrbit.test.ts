@@ -8,6 +8,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { flyCamera } from "../../src/features/gameview/flyCamera.ts";
 import { flyOrbit, place } from "../../src/features/gameview/flyOrbit.ts";
+import { rebind, reset } from "../../src/lib/keyBindings.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const near = (a: number, b: number, by: number, what: string) => assert.ok(Math.abs(a - b) <= by, `${what}: ${a}, not ${b}`);
@@ -176,8 +177,25 @@ test("the keys: the canvas keeps the focus while the right button looks, and the
 
 test("the pages say how to fly in the same words, under the game view's", () => {
   const words = read("src/features/gameview/GameViewWords.tsx");
-  assert.match(words, /Right mouse to look, W A S D and Q E to fly, wheel for speed/);
+  assert.match(words, /Right mouse to look, \{say\("flyForward", "flyLeft", "flyBack", "flyRight"\)\} and \{say\("flyDown", "flyUp"\)\} to fly, wheel for speed/);
   assert.match(read("src/features/legacy/LegacyMap3D.tsx"), /<GameViewWords [^>]*=> setChosen\(false\)\} \/>\s*<FlyHint \/>/);
   assert.match(read("src/features/servermap/MapStage.tsx"), /<FlyHint \/>/);
   assert.match(read("src/features/world/map3d.tsx"), /<FlyHint \/>/);
+});
+
+test("the fly keys are the ones in force: a changed key flies, and the old one does not", () => {
+  const v = view([0, 300, 400], [0, 0, 0]);
+  assert.equal(rebind("flyForward", { code: "KeyI", ctrl: false, shift: false, alt: false }), null);
+  look(v, 0, 0);
+  v.send("keydown", { code: "KeyW" });
+  assert.equal(v.fly.step(0.1), false, "W is no fly key now");
+  v.send("keydown", { code: "KeyI" });
+  assert.equal(v.fly.step(0.1), true);
+  near(v.camera.position.x, 0, 1e-6, "straight on");
+  assert.ok(v.camera.position.z < 400, "forward");
+  v.send("keyup", { code: "KeyI" });
+  assert.equal(v.fly.step(0.1), false);
+  reset();
+  v.send("keydown", { code: "KeyW" });
+  assert.equal(v.fly.step(0.1), true);
 });

@@ -8,6 +8,7 @@
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from "react";
 import * as THREE from "three";
+import { mainBox } from "../splitViews.ts";
 import { api, errorMessage, type ServerMapView, type TableState } from "../../../lib/api";
 import { NO_DRAFT, type MapDraft, type MapOp } from "../../../lib/legacy/mapEditApi";
 import { useApp } from "../../../stores/app";
@@ -37,6 +38,7 @@ import { bodyOf } from "./crossRead";
 import { pasteAcross } from "./crossPaste";
 import { ladderAdded, ladderHalves, laddersOutOfPair, ladderUnpaired, objectFollows, objectsMoved, objectsShifted, withObjects } from "./ladders";
 import type { Change } from "../shapes";
+import { matches, shown } from "../../../lib/keyBindings";
 
 export type Mode = "select" | "move" | "turn" | "size" | "area" | "respawn" | "soundZone" | "namedBox";
 
@@ -128,7 +130,7 @@ export function useMapTools(a: ToolArgs) {
   const screenOf = () => {
     const camera = a.handle.current?.camera, canvas = a.handle.current && (pointer.current?.target as HTMLCanvasElement | null);
     if (!camera || !(canvas instanceof HTMLCanvasElement)) return null;
-    const r = canvas.getBoundingClientRect();
+    const r = mainBox(canvas);
     camera.updateMatrixWorld();
     return (s: Spot) => {
       const v = new THREE.Vector3(s.x, s.y, -s.z).applyMatrix4(camera.matrixWorldInverse);
@@ -347,7 +349,7 @@ export function useMapTools(a: ToolArgs) {
   };
   const paste = () => {
     const l = latest.current;
-    if (!clip) return void l.say("Nothing is copied yet: select something and press Ctrl+C.");
+    if (!clip) return void l.say(`Nothing is copied yet: select something and press ${shown("copy")}.`);
     const ground = groundSpot();
     if (!ground) return void l.say("Point at the ground where the copy is to go, or look at it, then paste.");
     if (clip.tableId !== l.tableId) return pasteOther(clip.rows, ground);
@@ -485,24 +487,22 @@ export function useMapTools(a: ToolArgs) {
     if (!(x.target instanceof HTMLCanvasElement) && x.target !== x.currentTarget) return false;
     const ctrl = x.ctrlKey || x.metaKey, plain = !ctrl && !x.altKey && !x.shiftKey;
     const take = (run: () => void) => (x.preventDefault(), run(), true);
-    // Ctrl+Z and Ctrl+Y take a gesture of both halves whole; other steps go to the halves' own Undo.
-    const verb = !ctrl || x.altKey ? null : x.code === "KeyZ" && !x.shiftKey ? "Undo" : x.code === "KeyY" || x.code === "KeyZ" ? "Redo" : null;
+    // The keys are those in force (lib/keyBindings.ts). Undo and Redo take a gesture of both halves whole; other steps go
+    // to the halves' own Undo.
+    const verb = matches(x, "undo") ? "Undo" : matches(x, "redo") || matches(x, "redoAlso") ? "Redo" : null;
     if (verb && canStep(verb)) return take(() => void stepBoth(verb));
-    if (plain && x.code === "KeyQ") return take(() => setMode("select"));
-    if (plain && x.code === "KeyW") return take(() => setMode("move"));
-    if (plain && x.code === "KeyE") return take(() => setMode("turn"));
-    if (plain && x.code === "KeyR") return take(() => setMode("size"));
-    if (ctrl && !x.altKey && x.code === "KeyC") return take(copy);
-    if (ctrl && !x.altKey && x.code === "KeyV") return take(paste);
-    if (ctrl && !x.altKey && x.code === "KeyD") return take(duplicate);
-    if (!ctrl && !x.altKey && x.key === "Delete") return take(remove);
+    for (const tool of ["select", "move", "turn", "size"] as const) if (matches(x, tool)) return take(() => setMode(tool));
+    if (matches(x, "copy")) return take(copy);
+    if (matches(x, "paste")) return take(paste);
+    if (matches(x, "duplicate")) return take(duplicate);
+    if (matches(x, "remove")) return take(remove);
     const drawing = mode === "area" || mode === "respawn" || mode === "soundZone" || mode === "namedBox";
     if (plain && x.key === "Escape" && (many.length > 0 || drawing)) return take(() => (setMany([]), drawing && setModeNow("move")));
-    if (plain && x.code === "KeyF" && many.length > 1) {
+    if (matches(x, "look") && many.length > 1) {
       const at = middle(many);
       return take(() => at && a.handle.current?.goTo(at.x, at.y, at.z, Math.max(24, at.size)));
     }
-    const step = (many.length > 1 || alonePick) && !ctrl && !x.altKey && arrowStep(x.key, x.shiftKey, a.handle.current?.camera.rotation.y ?? 0);
+    const step = (many.length > 1 || alonePick) && !ctrl && !x.altKey && arrowStep(x.code, x.shiftKey, a.handle.current?.camera.rotation.y ?? 0);
     if (step) return take(() => !x.repeat && moveAll(step[0], step[1]));
     return false;
   };

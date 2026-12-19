@@ -112,7 +112,7 @@ export function useDrag(a: Args) {
   useEffect(next, [shape, a.fresh]);
   /** The arrow keys, in the direction the camera looks: one step, with Shift ten. */
   const onKey = (x: KeyboardEvent) => {
-    const camera = a.handle.current?.camera, step = camera && arrowStep(x.key, x.shiftKey, camera.rotation.y);
+    const camera = a.handle.current?.camera, step = camera && arrowStep(x.code, x.shiftKey, camera.rotation.y);
     if (!step || x.ctrlKey || x.altKey || x.metaKey) return;
     x.preventDefault();
     if (!shape || !map || press.current?.on || (x.repeat && !(free && ready()))) return; // a held key waits

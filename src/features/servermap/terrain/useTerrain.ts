@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
+import { ndcAt } from "../splitViews.ts";
 import { errorMessage } from "../../../lib/api";
 import { groundApi, isGround, latestLayers, type GroundOp, type GroundSpot, type LineOp, type RuleOp } from "../../../lib/legacy/groundApi";
 import type { MapDraft } from "../../../lib/legacy/mapEditApi";
@@ -56,9 +57,10 @@ export interface TerrainProps {
 
 /** Where the pointer's ray meets the ground, in the game's space; null when it does not. */
 function groundHit(camera: THREE.Camera, canvas: HTMLCanvasElement, at: { clientX: number; clientY: number }, floor: (x: number, z: number) => number | null) {
-  const box = canvas.getBoundingClientRect(), caster = new THREE.Raycaster();
+  const ndc = ndcAt(canvas, at), caster = new THREE.Raycaster();
+  if (!ndc) return null; // on a look-only view
   camera.updateMatrixWorld();
-  caster.setFromCamera(new THREE.Vector2(((at.clientX - box.left) / box.width) * 2 - 1, 1 - ((at.clientY - box.top) / box.height) * 2), camera);
+  caster.setFromCamera(new THREE.Vector2(...ndc), camera);
   const o = caster.ray.origin, d = caster.ray.direction;
   const above = (t: number) => {
     const y = floor(o.x + d.x * t, -(o.z + d.z * t));

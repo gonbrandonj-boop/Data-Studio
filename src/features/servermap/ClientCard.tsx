@@ -9,6 +9,7 @@ import { Button, cx, IconButton, KeyValue, TextInput } from "../../components/ui
 import { typedChange, type Change, type Place, type TypedField } from "../legacy/move3d";
 import { fmt, yawDegrees } from "../world/mapModel";
 import type { ClientCardData } from "./clientKinds";
+import { PlaceInspect, type PlaceInspectProps } from "./InspectSections";
 
 const NOT_A_NUMBER = "Not a number: nothing was changed. Escape puts the value back";
 
@@ -47,13 +48,15 @@ function Typed({ label, value, keep }: { label: string; value: string; keep: (te
   );
 }
 
-export default function ClientCard({ card, place, onMove, onLook, onClose }: {
+export default function ClientCard({ card, place, onMove, onLook, onClose, inspect }: {
   card: ClientCardData;
   /** The place as it is now, when its numbers can be typed; null for one that does not move here. */
   place: Place | null;
   onMove: (change: (was: Place) => Change | null) => Promise<boolean>;
   onLook: () => void;
   onClose: () => void;
+  /** What its Materials and References are read from (InspectSections); null without the client's file. */
+  inspect?: PlaceInspectProps | null;
 }) {
   const title = `${card.kind}, row ${card.row}`;
   // The fields say the position and the yaw of a place that is typed (mapModel `placementValues`, and an NPC's row).
@@ -63,7 +66,7 @@ export default function ClientCard({ card, place, onMove, onLook, onClose }: {
   // A field's typed text is its place's: another place chosen starts its fields anew.
   const of = `${card.kind}:${card.row}:`;
   return (
-    <section aria-label={`Client's place: ${title}`} className="w-72 rounded-md border border-line bg-bg-0/95 p-3" data-selectable>
+    <section aria-label={`Client's place: ${title}`} className="p-3" data-selectable>
       <header className="mb-2 flex items-center justify-between gap-2">
         <h3 className="truncate text-sm font-semibold text-text-0" title={`${title}: ${card.name}`}>{card.name}</h3>
         <IconButton icon={X} label="Close" onClick={onClose} />
@@ -79,6 +82,7 @@ export default function ClientCard({ card, place, onMove, onLook, onClose }: {
         <p className="text-2xs text-text-2">Drag the handles or use the arrows (Shift: 10). End puts it on the ground; Ctrl snaps.</p>
         <Button icon={LocateFixed} onClick={onLook}>Look at it</Button>
       </div>
+      {inspect && <PlaceInspect {...inspect} />}
     </section>
   );
 }

@@ -116,7 +116,7 @@ export default function MapTab({ tableId }: { tableId: number }) {
         body: (e) =>
           drawn ? (
             <Suspense fallback={<Loading />}>
-              <MapPage tableId={tableId} archiveId={archiveId} e={e} tools={tools} onRefused={setRefused} game={game} onStudio={() => setGame(false)} />
+              <MapPage tableId={tableId} archiveId={archiveId} e={e} tools={tools} onRefused={setRefused} game={game} onStudio={() => setGame(false)} views={{ modes: modes.filter((m) => m !== "3D"), pick: (m) => pick(m as Mode), setGame, gameWhy: noGame }} />
             </Suspense>
           ) : !client && linked === null ? (
             <Loading />

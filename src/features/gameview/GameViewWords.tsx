@@ -3,12 +3,16 @@
 
 import { Box, RotateCcw } from "lucide-react";
 import { Button } from "../../components/ui/primitives";
+import { keyText, useMapKeys, type CommandId } from "../../lib/keyBindings";
 import type { GameView } from "./useGameView";
 
 const CHIP = "studio-hud rounded-sm px-3 py-1.5 text-2xs text-text-1";
 
-/** How flyCamera flies, on every 3D map that does. */
-export const FlyHint = () => <p className={CHIP}>Right mouse to look, W A S D and Q E to fly, wheel for speed</p>;
+/** How flyCamera flies, on every 3D map that does, with the fly keys in force (W A S D and Q E, unless changed). */
+export function FlyHint() {
+  const keys = useMapKeys(), say = (...ids: CommandId[]) => ids.map((id) => keyText(keys[id])).join(" ");
+  return <p className={CHIP}>Right mouse to look, {say("flyForward", "flyLeft", "flyBack", "flyRight")} and {say("flyDown", "flyUp")} to fly, wheel for speed</p>;
+}
 
 /** `onStudio`: [Studio view]. */
 export function GameViewWords({ view, onStudio }: { view: Pick<GameView, "seen" | "again">; onStudio?: () => void }) {

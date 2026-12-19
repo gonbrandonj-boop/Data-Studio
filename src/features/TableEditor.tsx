@@ -286,7 +286,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
         onValidate={issues.check} showChanges={() => setChangesOpen(true)} onStage={() => save.stage()} copying={save.copying} setCopying={save.setCopying}
         grades={grades} setGrades={setGrades} run={run}
       />
-      {st.body(saveNow) ?? <>
+      {st.body({ save: saveNow, undo, redo, shortcuts: sc.show }) ?? <>
       <Toolbar
         {...bar}
         tools={<>{stage?.tools}{paired && <Button tone="ghost" icon={Database} onClick={() => setDbOpen(true)} title="This table beside the old server's database">Database</Button>}{paired && <Suspense fallback={null}><DbMarks tableId={tableId} archiveId={info.archiveId} revision={info.state.revision} onOpen={() => setDbOpen(true)} /></Suspense>}</>}

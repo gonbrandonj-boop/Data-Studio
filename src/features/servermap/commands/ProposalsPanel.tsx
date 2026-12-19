@@ -15,6 +15,8 @@ import { Button } from "../../../components/ui/primitives";
 import type { WorldDoc } from "../../world/mapModel";
 import type { ClientMap } from "../legacyGround";
 import type { StageHandle } from "../MapStage";
+import { Float } from "../../workspace/Floating";
+import { useShared } from "../../workspace/shared";
 import type { RowsEdit, Seen } from "../tools/serverRows";
 import { wallsApi } from "../walls/wallsApi";
 import { overlay, pathPoints, ringPoints } from "../terrain/overlay";
@@ -48,6 +50,8 @@ export interface ProposalsProps {
   tools: { ready: () => boolean; write: (parts: RowsEdit[], next: ((d: MapDraft) => MapDraft) | null, about: string, seen?: Seen) => Promise<boolean> };
   say: (words: string) => void;
   announce: (words: string) => void;
+  /** The key the workspace's menus open it by: its body is then a floating window, and its own button is not drawn. */
+  tool?: string;
 }
 
 /** A short hash of a file's text: a file written again is a new proposal, with its commands pending again. */
@@ -65,7 +69,7 @@ async function hasPath(tableId: number, path: Step[]): Promise<boolean> {
 const fromFolder = (f: ProposalFile): Shown => ({ key: `folder:${f.name}:${hashOf(f.text ?? f.problem ?? "")}`, source: "folder", name: f.name, read: f.text === null ? (f.problem ?? "It cannot be read") : parseProposal(catalog, f.text) });
 
 export default function ProposalsPanel(p: ProposalsProps) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useShared(p.tool, false);
   const [folder, setFolder] = useState<{ path: string; shown: Shown[] } | null>(null);
   const [byHand, setByHand] = useState<Shown | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -210,65 +214,71 @@ export default function ProposalsPanel(p: ProposalsProps) {
   };
 
   const pending = list.length;
+  const body = open && (
+    <Float tool={p.tool} title="Proposals">
+      {/* In a window, the window is the dialog and scrolls. */}
+      <div role={p.tool ? "group" : "dialog"} aria-label="Proposals" className={p.tool ? "flex w-[28rem] flex-col gap-2 p-2 text-xs text-text-1" : "flex max-h-[60vh] w-[28rem] flex-col gap-2 overflow-y-auto rounded-md border border-line bg-bg-0/95 p-2 text-xs text-text-1"}>
+        <p className="text-2xs text-text-2">
+          A proposal is a JSON file of commands. Put it in {folder ? <code className="break-all text-text-1">{folder.path}</code> : "this map's proposals folder"} or open one. data-studio.exe --map-commands lists the commands; --map-read prints the map's rows.
+        </p>
+        <div className="flex flex-wrap items-center gap-1">
+          <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-line-strong bg-bg-2 px-2 py-1 text-xs text-text-0 hover:bg-bg-3">
+            <FileJson className="size-3.5" aria-hidden />
+            Open a proposal
+            <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => void openFile(e.target.files?.[0]).finally(() => (e.target.value = ""))} />
+          </label>
+        </div>
+        {list.length === 0 && <p className="text-text-2">No proposals for this map.</p>}
+        <ul className="flex flex-col gap-0.5" aria-label="Proposals of this map">
+          {list.map((s) => (
+            <li key={s.key}>
+              <button type="button" className={`w-full truncate rounded-xs px-1 py-0.5 text-left hover:bg-bg-3 ${s.key === chosen ? "bg-bg-3 text-text-0" : ""}`} onClick={() => setChosen(s.key === chosen ? null : s.key)} aria-pressed={s.key === chosen}>
+                {typeof s.read === "string" ? `${s.name}: not read` : s.read.title} <span className="text-text-2">· {s.source === "file" ? "opened" : s.name}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {current && typeof current.read === "string" && <p role="alert" className="text-warn">{current.name}: {current.read}</p>}
+        {proposal && (
+          <section aria-label={proposal.title} className="flex flex-col gap-1 border-t border-line pt-1">
+            <h3 className="font-semibold text-text-0">{proposal.title}</h3>
+            <p className="whitespace-pre-wrap rounded-xs bg-bg-2 p-1 text-text-1" aria-label="The plan">{proposal.plan}</p>
+            <div className="flex flex-wrap gap-1">
+              <Button tone="primary" icon={Check} disabled={busy || all || !p.fresh || !compiled.some((c) => c?.ok)} onClick={() => setAll(true)} title="Applies every command that can be, one undo step each">Approve all</Button>
+              <Button icon={X} disabled={busy || !status.includes("pending")} onClick={() => setStatuses((was) => ({ ...was, [current?.key ?? ""]: status.map((s) => (s === "pending" ? "denied" : s)) }))}>Deny all</Button>
+            </div>
+            <ol className="flex flex-col gap-1">
+              {proposal.commands.map((c, i) => {
+                const r = compiled[i], s = status[i] ?? "pending";
+                return (
+                  <li key={i} className="flex flex-col gap-0.5 rounded-xs border border-line p-1">
+                    <span className="text-text-0">{i + 1}. {c.ok ? commandWords(c.command) : c.name}</span>
+                    {s !== "pending" && <span className={s === "approved" ? "text-ok" : "text-text-2"}>{s === "approved" ? "Approved and applied" : "Denied"}</span>}
+                    {r && !r.ok && <span className="text-warn" role="note">Cannot be approved: {r.why}</span>}
+                    {r?.ok && <span className="text-text-2">{r.about}</span>}
+                    {s === "pending" && (
+                      <div className="flex gap-1">
+                        <Button disabled={busy || all || !p.fresh || !r?.ok} onClick={() => void approve(i)}>Approve</Button>
+                        <Button tone="ghost" disabled={busy || all} onClick={() => current && setOne(current.key, i, "denied")}>Deny</Button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+        )}
+      </div>
+    </Float>
+  );
+  // Opened by the workspace's menus, it is the window alone: closed, nothing.
+  if (p.tool) return body || null;
   return (
     <div className="flex flex-col gap-1">
       <Button icon={Sparkles} onClick={() => setOpen(!open)} aria-expanded={open} title="Changes proposed from outside the studio, each approved or denied on the map">
         Proposals{pending ? ` (${pending})` : ""}
       </Button>
-      {open && (
-        <div role="dialog" aria-label="Proposals" className="flex max-h-[60vh] w-[28rem] flex-col gap-2 overflow-y-auto rounded-md border border-line bg-bg-0/95 p-2 text-xs text-text-1">
-          <p className="text-2xs text-text-2">
-            A proposal is a JSON file of commands. Put it in {folder ? <code className="break-all text-text-1">{folder.path}</code> : "this map's proposals folder"} or open one. data-studio.exe --map-commands lists the commands; --map-read prints the map's rows.
-          </p>
-          <div className="flex flex-wrap items-center gap-1">
-            <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-line-strong bg-bg-2 px-2 py-1 text-xs text-text-0 hover:bg-bg-3">
-              <FileJson className="size-3.5" aria-hidden />
-              Open a proposal
-              <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => void openFile(e.target.files?.[0]).finally(() => (e.target.value = ""))} />
-            </label>
-          </div>
-          {list.length === 0 && <p className="text-text-2">No proposals for this map.</p>}
-          <ul className="flex flex-col gap-0.5" aria-label="Proposals of this map">
-            {list.map((s) => (
-              <li key={s.key}>
-                <button type="button" className={`w-full truncate rounded-xs px-1 py-0.5 text-left hover:bg-bg-3 ${s.key === chosen ? "bg-bg-3 text-text-0" : ""}`} onClick={() => setChosen(s.key === chosen ? null : s.key)} aria-pressed={s.key === chosen}>
-                  {typeof s.read === "string" ? `${s.name}: not read` : s.read.title} <span className="text-text-2">· {s.source === "file" ? "opened" : s.name}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-          {current && typeof current.read === "string" && <p role="alert" className="text-warn">{current.name}: {current.read}</p>}
-          {proposal && (
-            <section aria-label={proposal.title} className="flex flex-col gap-1 border-t border-line pt-1">
-              <h3 className="font-semibold text-text-0">{proposal.title}</h3>
-              <p className="whitespace-pre-wrap rounded-xs bg-bg-2 p-1 text-text-1" aria-label="The plan">{proposal.plan}</p>
-              <div className="flex flex-wrap gap-1">
-                <Button tone="primary" icon={Check} disabled={busy || all || !p.fresh || !compiled.some((c) => c?.ok)} onClick={() => setAll(true)} title="Applies every command that can be, one undo step each">Approve all</Button>
-                <Button icon={X} disabled={busy || !status.includes("pending")} onClick={() => setStatuses((was) => ({ ...was, [current?.key ?? ""]: status.map((s) => (s === "pending" ? "denied" : s)) }))}>Deny all</Button>
-              </div>
-              <ol className="flex flex-col gap-1">
-                {proposal.commands.map((c, i) => {
-                  const r = compiled[i], s = status[i] ?? "pending";
-                  return (
-                    <li key={i} className="flex flex-col gap-0.5 rounded-xs border border-line p-1">
-                      <span className="text-text-0">{i + 1}. {c.ok ? commandWords(c.command) : c.name}</span>
-                      {s !== "pending" && <span className={s === "approved" ? "text-ok" : "text-text-2"}>{s === "approved" ? "Approved and applied" : "Denied"}</span>}
-                      {r && !r.ok && <span className="text-warn" role="note">Cannot be approved: {r.why}</span>}
-                      {r?.ok && <span className="text-text-2">{r.about}</span>}
-                      {s === "pending" && (
-                        <div className="flex gap-1">
-                          <Button disabled={busy || all || !p.fresh || !r?.ok} onClick={() => void approve(i)}>Approve</Button>
-                          <Button tone="ghost" disabled={busy || all} onClick={() => current && setOne(current.key, i, "denied")}>Deny</Button>
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ol>
-            </section>
-          )}
-        </div>
-      )}
+      {body}
     </div>
   );
 }

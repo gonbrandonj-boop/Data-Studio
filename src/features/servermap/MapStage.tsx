@@ -11,6 +11,7 @@ import { missingText } from "./clientScene";
 import { flyCamera } from "../gameview/flyCamera";
 import { fieldBounds, problemCovers, VIEW_FOV } from "../gameview/gameView";
 import { rendererNote } from "./renderer";
+import { viewRects, VIEW_NAMES, type Split, type ViewKind } from "./splitViews.ts";
 import type { GameStage, GameView } from "../gameview/useGameView";
 import { FlyHint, GameViewWords } from "../gameview/GameViewWords";
 
@@ -27,6 +28,11 @@ export interface StageHandle extends GameStage {
   mode: "studio" | "game";
   /** The map's own fog start and end over a field (atmosphere/AtmospherePanel); null: the studio's clear air. */
   mapFog: [number, number] | null;
+  /** The edited (perspective) view's rectangle in the canvas, as three.js counts it: CSS pixels from the lower left, `z`
+   *  wide and `w` high (TransformControls' `viewport`). Always the same object; each picture sets it. */
+  mainView: THREE.Vector4;
+  /** `frame`, the pictures drawn so far; `calls` and `triangles`, the last one's, summed over its views (useStageStats). */
+  info: Readonly<Pick<THREE.WebGLInfo["render"], "frame" | "calls" | "triangles">>;
 }
 
 interface Stage extends StageHandle {
@@ -52,6 +58,9 @@ interface Stage extends StageHandle {
   resize: (width: number, height: number) => void;
   dispose: () => void;
   setMode: (mode: StageHandle["mode"]) => void;
+  /** The views chosen (splitViews.ts); the game view always has one. */
+  split: Split;
+  setSplit: (split: Split) => void;
   /** After each picture. */
   onDrawn: () => void;
 }
@@ -72,6 +81,14 @@ const drop = () => {
 
 /** As far as the air stays clear, and from there to nothing, over a field. */
 const CLEAR = 900, HAZE = 3500;
+/** Where each look-only view looks from (three.js's space) and what is up in it: from above, north (-z) is up, as in
+ *  `above`; the front is the south, where a map is first seen from; the side is the east. */
+const FROM: Record<Exclude<ViewKind, "main">, { from: [number, number, number]; up: [number, number, number] }> = {
+  above: { from: [0, 1, 0], up: [0, 0, -1] }, front: { from: [0, 0, 1], up: [0, 1, 0] }, side: { from: [1, 0, 0], up: [0, 1, 0] },
+};
+/** The least height the look-only views count with (the fly camera's), and the least the edited camera is taken to look
+ *  down by: flatter than that, what it looks at would be at the horizon. */
+const NEAREST = 8, FLATTEST = 0.5;
 /** `b` as a three.js box; null for none. */
 const boxOf = (b: { min: [number, number, number]; max: [number, number, number] } | null) => b && new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max));
 
@@ -110,20 +127,50 @@ function makeStage(): Stage {
   camera.rotation.order = "YXZ";
   scene.add(lights);
   let frame = 0, before = 0;
+  const flat = new THREE.OrthographicCamera(), canvasSize = new THREE.Vector2(), mainView = new THREE.Vector4(0, 0, 1, 1), info = { frame: 0, calls: 0, triangles: 0 };
 
   const height = () => {
     const { x, y, z } = camera.position;
     return y - (stage.map?.floor(x, -z, y) ?? Math.min(box.min.y, y));
   };
+  /** A look-only view's camera: straight at the point the edited camera looks at on level ground (as far ahead as it is
+   *  high; the flatter it looks the further, to twice), showing as much as the edited camera sees at that distance. */
+  const lookFrom = (kind: Exclude<ViewKind, "main">, aspect: number) => {
+    const ahead = camera.getWorldDirection(new THREE.Vector3()), reach = Math.max(NEAREST, height()) / Math.max(-ahead.y, FLATTEST);
+    const focus = ahead.multiplyScalar(reach).add(camera.position), half = reach * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), { from, up } = FROM[kind];
+    [flat.top, flat.bottom, flat.right, flat.left] = [half, -half, half * aspect, -half * aspect];
+    [flat.near, flat.far] = [1, 2 * camera.far]; // it stands beyond the map, and sees to beyond it
+    flat.up.set(...up);
+    flat.position.set(...from).multiplyScalar(camera.far).add(focus);
+    flat.lookAt(focus);
+    flat.updateProjectionMatrix();
+    return flat;
+  };
   const render = () => {
     const ratio = Math.min(devicePixelRatio, 2);
     if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
+    const split: Split = stage.mode === "game" ? "one" : stage.split; // the game's own picture has one view
+    const { x: width, y: high } = renderer.getSize(canvasSize), views = viewRects(split, width, high), main = views[0]!;
+    if (canvas.dataset.split !== split) canvas.dataset.split = split; // pointers are measured by it (splitViews.ts), with the camera of the same picture
+    mainView.set(main.x, high - main.y - main.height, main.width, main.height);
+    camera.aspect = main.width / main.height;
     const up = Math.max(0, height());
     camera.near = THREE.MathUtils.clamp(up / 50, 0.3, 30);
     camera.updateProjectionMatrix();
     if (scene.fog instanceof THREE.Fog) [scene.fog.near, scene.fog.far] = stage.mapFog ?? [CLEAR + 2 * up, CLEAR + 2 * up + HAZE]; // from above, all is clear
     const undo = stage.mode === "game" ? gameOnly(renderer, scene, stage.map) : null;
-    renderer.render(scene, camera);
+    renderer.setScissorTest(views.length > 1);
+    info.calls = info.triangles = 0;
+    for (const v of views) {
+      const eye = v.kind === "main" ? camera : lookFrom(v.kind, v.width / v.height), low = high - v.y - v.height;
+      if (eye === flat && scene.fog instanceof THREE.Fog) [scene.fog.near, scene.fog.far] = [flat.far, 2 * flat.far]; // from that far the air would hide the map
+      renderer.setViewport(v.x, low, v.width, v.height);
+      renderer.setScissor(v.x, low, v.width, v.height);
+      renderer.render(scene, eye);
+      info.calls += renderer.info.render.calls;
+      info.triangles += renderer.info.render.triangles;
+    }
+    info.frame++;
     undo?.();
     stage.onDrawn();
   };
@@ -167,11 +214,16 @@ function makeStage(): Stage {
   };
 
   const stage: Stage = {
-    scene, camera, canvas, draw, renderer: named,
+    scene, camera, canvas, draw, renderer: named, info, mainView, split: "one",
     map: null, number: null, source: null, side: 0, lost: false, onLost: () => undefined, stop: new AbortController(), mode: "studio", mapFog: null, onDrawn: () => undefined,
     setMode: (mode) => {
       if (stage.mode === mode) return;
       stage.mode = mode;
+      draw();
+    },
+    setSplit: (split) => {
+      if (stage.split === split) return;
+      stage.split = split;
       draw();
     },
     goTo: (x, y, z, size) => {
@@ -207,8 +259,7 @@ function makeStage(): Stage {
     resize: (width, high) => {
       if (!width || !high) return;
       renderer.setSize(width, high, false);
-      camera.aspect = width / high;
-      render(); // at once: the new size wiped the canvas
+      render(); // at once: the new size wiped the canvas; the camera's shape is its view's, set there
     },
     dispose: () => {
       stage.lost = true; // it says so itself below, and nothing is drawn any more
@@ -221,7 +272,7 @@ function makeStage(): Stage {
       renderer.forceContextLoss();
     },
   };
-  const fly = flyCamera(canvas, camera, height, draw);
+  const fly = flyCamera(canvas, camera, height, draw, () => mainView.w);
   canvas.addEventListener("webglcontextlost", () => {
     stage.lost = true;
     stage.onLost();
@@ -235,8 +286,8 @@ export interface MapSource { id: string; load: (stop: AbortSignal) => Promise<Cl
 /** `onMap`: the map once it is there, and null when it is gone. `loaded`: it was not kept, so the camera shows the whole of
  *  it. `handle` is set before that. `box`: this 3D box, and `view` the game view in it (useGameView, MapPage's);
  *  `onStudio`: [Studio view] once the game view stopped. `side`: the map's size as the page knows it, framed until the map
- *  is there. */
-export default function MapStage({ number, handle, onMap, source, box, view, onStudio, side }: { number: number; handle: RefObject<StageHandle | null>; onMap: (map: ClientMap | null, loaded?: boolean) => void; source: MapSource; box: RefObject<HTMLDivElement | null>; view: GameView; onStudio: () => void; side: number }) {
+ *  is there. `split`: the views the studio's picture is shown in (splitViews.ts). */
+export default function MapStage({ number, handle, onMap, source, box, view, onStudio, side, split = "one" }: { number: number; handle: RefObject<StageHandle | null>; onMap: (map: ClientMap | null, loaded?: boolean) => void; source: MapSource; box: RefObject<HTMLDivElement | null>; view: GameView; onStudio: () => void; side: number; split?: Split }) {
   const stage = useRef<Stage | null>(null), tell = useRef(onMap);
   tell.current = onMap;
   const drawn = useRef(view.drawn);
@@ -279,6 +330,7 @@ export default function MapStage({ number, handle, onMap, source, box, view, onS
     };
   }, [again, handle, box]);
   useEffect(() => stage.current?.setMode(view.look), [view.look, again]);
+  useEffect(() => stage.current?.setSplit(split), [split, again]);
 
   useEffect(() => {
     const mine = stage.current;
@@ -329,6 +381,17 @@ export default function MapStage({ number, handle, onMap, source, box, view, onS
   const chip = "rounded-md bg-bg-0/90 px-2 py-1 text-xs text-text-1", says = view.seen;
   return (
     <div ref={box} data-game-box className="relative min-h-0 flex-1 overflow-hidden bg-bg-0">
+      {/* The look-only views: each lies over its part of the canvas and takes the pointer there, so the canvas, its camera
+          and the page's tools hear nothing of it. */}
+      {viewRects(view.look === "game" ? "one" : split, 100, 100).map((v) => v.kind !== "main" && (
+        <div
+          key={v.kind} title={`${VIEW_NAMES[v.kind]}: this view only shows the map. Choose and edit in the view at the top left.`}
+          className={`absolute cursor-default border-line ${v.x ? "border-l" : ""} ${v.y ? "border-t" : ""}`} style={{ left: `${v.x}%`, top: `${v.y}%`, width: `${v.width}%`, height: `${v.height}%` }}
+          onClick={(x) => x.stopPropagation()} onContextMenu={(x) => x.preventDefault()}
+        >
+          <span className="absolute top-1 left-1 bg-bg-0/90 px-1.5 py-0.5 text-xs text-text-1">{VIEW_NAMES[v.kind]}</span>
+        </div>
+      ))}
       {problem && problemCovers(says) ? (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-bg-0/90 p-6 text-center text-sm text-text-1" role="alert">
           <p className="max-w-xl">{problem}</p>

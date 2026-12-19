@@ -1,11 +1,13 @@
-// Flying through a map: the right button looks around, W A S D and Q E fly while it is held, and the wheel sets the speed;
-// without it the wheel goes forward. The middle button slides. Every step grows with the height over the floor.
+// Flying through a map: the right button looks around, the fly keys (W A S D and Q E, unless the user changed them:
+// lib/keyBindings.ts) fly while it is held, and the wheel sets the speed; without it the wheel goes forward. The middle
+// button slides. Every step grows with the height over the floor.
 
 import * as THREE from "three";
+import { matches, type CommandId } from "../../lib/keyBindings.ts";
 
-const KEYS: Record<string, [right: number, up: number, forward: number]> = {
-  KeyW: [0, 0, 1], KeyS: [0, 0, -1], KeyA: [-1, 0, 0], KeyD: [1, 0, 0], KeyE: [0, 1, 0], KeyQ: [0, -1, 0],
-};
+const KEYS: [CommandId, right: number, up: number, forward: number][] = [
+  ["flyForward", 0, 0, 1], ["flyBack", 0, 0, -1], ["flyLeft", -1, 0, 0], ["flyRight", 1, 0, 0], ["flyUp", 0, 1, 0], ["flyDown", 0, -1, 0],
+];
 /** Turned for each pixel the mouse moves. */
 const TURN = 0.003;
 /** Heights flown in a second, and gone forward by a notch of the wheel. */
@@ -20,9 +22,11 @@ interface FlyCamera {
   dispose: () => void;
 }
 
-/** `height`: the camera's, over the floor. `moved`: called after every change, and when a key goes down. */
-export function flyCamera(canvas: HTMLCanvasElement, camera: THREE.PerspectiveCamera, height: () => number, moved: () => void): FlyCamera {
-  const held = new Set<string>(), off = new AbortController();
+/** `height`: the camera's, over the floor. `moved`: called after every change, and when a key goes down. `high`: how high
+ *  the camera's picture is in CSS pixels, where it is not the whole canvas (servermap/splitViews.ts). */
+export function flyCamera(canvas: HTMLCanvasElement, camera: THREE.PerspectiveCamera, height: () => number, moved: () => void, high: () => number = () => canvas.clientHeight): FlyCamera {
+  /** The ways of the fly keys held, by the key's place. */
+  const held = new Map<string, (typeof KEYS)[number]>(), off = new AbortController();
   let button: number | null = null, speed = 1, x = 0, y = 0;
   const reach = () => Math.max(LOWEST, height());
   const go = (right: number, up: number, forward: number) => {
@@ -63,7 +67,7 @@ export function flyCamera(canvas: HTMLCanvasElement, camera: THREE.PerspectiveCa
       camera.rotation.y -= across * TURN;
       camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x - down * TURN, -STEEPEST, STEEPEST);
     } else {
-      const pixel = (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * reach()) / canvas.clientHeight;
+      const pixel = (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * reach()) / high();
       camera.position.add(new THREE.Vector3(-across * pixel, down * pixel, 0).applyQuaternion(camera.quaternion));
     }
     moved();
@@ -75,8 +79,9 @@ export function flyCamera(canvas: HTMLCanvasElement, camera: THREE.PerspectiveCa
     // While a button is held no key is the page's: an arrow would move what is selected, Ctrl+Z take an edit back.
     e.preventDefault();
     e.stopPropagation();
-    if (button !== 2 || !KEYS[e.code] || e.ctrlKey || e.altKey || e.metaKey) return;
-    held.add(e.code);
+    const way = KEYS.find(([id]) => matches(e, id));
+    if (button !== 2 || !way || e.ctrlKey || e.altKey || e.metaKey) return;
+    held.set(e.code, way);
     moved();
   });
   listen("keyup", (e) => void held.delete(e.code));
@@ -91,10 +96,7 @@ export function flyCamera(canvas: HTMLCanvasElement, camera: THREE.PerspectiveCa
   return {
     step: (seconds) => {
       const step = seconds * speed * FLY * reach();
-      for (const key of held) {
-        const [right, up, forward] = KEYS[key]!;
-        go(right * step, up * step, forward * step);
-      }
+      for (const [, right, up, forward] of held.values()) go(right * step, up * step, forward * step);
       return held.size > 0;
     },
     dispose: () => off.abort(),

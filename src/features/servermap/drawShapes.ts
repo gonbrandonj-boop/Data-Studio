@@ -122,12 +122,13 @@ class Drawn {
   }
   /** The blocks an area is resized by, seen through everything. */
   corners(box: Box, map: Floor) {
-    const shape = new THREE.BoxGeometry(), white = new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, fog: false }), canvas = new THREE.Vector2();
+    const shape = new THREE.BoxGeometry(), white = new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, fog: false }), view = new THREE.Vector4();
     for (const [x, y, z] of cornersOf(map, box)) {
       const block = new THREE.Mesh(shape, white);
       block.position.set(x, y, -z);
       block.onBeforeRender = (renderer, _scene, camera) => {
-        const pixel = pixelOf(camera as THREE.PerspectiveCamera, renderer.getSize(canvas).y);
+        if (!(camera instanceof THREE.PerspectiveCamera)) return; // a look-only view (splitViews.ts) draws it as the edited view sized it
+        const pixel = pixelOf(camera, renderer.getViewport(view).w); // the height of the view being drawn, not of the canvas
         block.scale.setScalar(blockSize(box, camera.position.distanceTo(block.position), pixel));
         block.updateMatrixWorld();
       };

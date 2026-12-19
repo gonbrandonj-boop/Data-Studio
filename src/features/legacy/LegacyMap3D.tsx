@@ -29,6 +29,7 @@ import type { MapSel, WorldDoc } from "../world/mapModel";
 import { placedBy, shownIn } from "./shown3d";
 import { fieldHeight, type Floor } from "./move3d";
 import { useMove3D } from "./useMove3D";
+import { shown } from "../../lib/keyBindings";
 
 const TerrainPanel = lazy(() => import("../servermap/terrain/TerrainPanel"));
 const PlacePanel = lazy(() => import("../servermap/library/PlacePanel"));
@@ -195,10 +196,10 @@ export default function LegacyMap3D({ archiveId, entry, side, file, unread, tabK
       <GameViewSwitch game={game} why={why} onGame={setChosen} />
       {editable && tabKey && (
         <>
-          <Button icon={Undo2} disabled={!mv.edits || mv.busy} onClick={mv.undo} title="Takes the last edit back (Ctrl+Z)">
+          <Button icon={Undo2} disabled={!mv.edits || mv.busy} onClick={mv.undo} title={`Takes the last edit back (${shown("undo")})`}>
             Undo
           </Button>
-          {mv.redos > 0 && <Button icon={Redo2} disabled={mv.busy} onClick={mv.redo} title="Makes the edit Undo took back again (Ctrl+Y)">Redo</Button>}
+          {mv.redos > 0 && <Button icon={Redo2} disabled={mv.busy} onClick={mv.redo} title={`Makes the edit Undo took back again (${shown("redo")})`}>Redo</Button>}
           <span className="text-2xs text-text-2" role="status">
             {mv.edits ? `${formatCount(mv.edits)} edit${mv.edits === 1 ? "" : "s"}, not saved: Save is in the Edit view` : "No edits"}
           </span>

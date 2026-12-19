@@ -10,6 +10,8 @@ import type { MapDraft, MapOp } from "../../lib/legacy/mapEditApi";
 import { objectBox, objectFileRow, objectPoint, objectShownRow, withoutObjectRow, yawDegrees, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel.ts";
 import { withEffect, withNamedBox } from "../servermap/library/added.ts";
 import { atmosphereOf } from "../servermap/atmosphere/atmosphere.ts";
+import { arrowWay } from "../servermap/steps.ts";
+import { matches, type CommandId } from "../../lib/keyBindings.ts";
 
 /** A box's list and its cells (layout.rs `boxed!`), by the 3D view's layer. */
 export const BOX_LISTS: Record<string, string> = { portals: "portals", soundZones: "soundZones", music: "music", labels: "areas", boxes: "areas" };
@@ -286,24 +288,24 @@ export function boxShift(file: WorldDoc, read: string, row: number, by: V3, list
   };
 }
 
-const ARROWS: Record<string, [right: number, forward: number]> = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowRight: [1, 0], ArrowLeft: [-1, 0] };
 const DEGREE = Math.PI / 180;
 
-/** What a key does to the selected place: the arrows step one in the direction
- *  the camera looks, rounded to a quarter turn (`right`: the camera's right in client x and z); PageUp and PageDown its
+/** What a key does to the selected place, by the keys in force (lib/keyBindings.ts; said here by the studio's own): the
+ *  arrows step one in the direction the camera looks, rounded to a quarter turn (`right`: the camera's right in client x and z); PageUp and PageDown its
  *  height; `]` and `[` (by their place on the keyboard) turn it one degree clockwise and anticlockwise. Shift: ten.
  *  Ctrl: the step ends on whole steps, and the turn is 15 degrees. */
 export function nudgeOf(x: { code: string; key: string; shiftKey: boolean; ctrlKey?: boolean }, right: { x: number; z: number }): Change | null {
   const by = x.shiftKey ? 10 : 1, none: Change = { dx: 0, dy: 0, dz: 0, turn: 0, ...(x.ctrlKey && { snap: true }) };
-  if (x.ctrlKey && (x.code === "BracketRight" || x.code === "BracketLeft")) return { ...none, turn: x.code === "BracketRight" ? TURN_STEP : -TURN_STEP };
-  const way = ARROWS[x.key];
+  const is = (id: CommandId) => matches(x, id), turns = is("turnRight") ? 1 : is("turnLeft") ? -1 : 0;
+  if (x.ctrlKey && turns) return { ...none, turn: turns * TURN_STEP };
+  const way = arrowWay(x.code);
   if (way) {
     const [rx, rz] = Math.abs(right.x) >= Math.abs(right.z) ? [Math.sign(right.x), 0] : [0, Math.sign(right.z)];
     // Forward is right turned a quarter anticlockwise seen from above (client x right, z up).
     return { ...none, dx: by * (way[0] * rx - way[1] * rz) + 0, dz: by * (way[0] * rz + way[1] * rx) + 0 };
   }
-  if (x.code === "PageUp" || x.code === "PageDown") return { ...none, dy: x.code === "PageUp" ? by : -by };
-  if (x.code === "BracketRight" || x.code === "BracketLeft") return { ...none, turn: (x.code === "BracketRight" ? by : -by) * DEGREE };
+  if (is("up") || is("down")) return { ...none, dy: is("up") ? by : -by };
+  if (turns) return { ...none, turn: turns * by * DEGREE };
   return null;
 }
 

@@ -85,7 +85,7 @@ test("the client's models and effects are counted where they stand", () => {
 test("the proof tools are on the map tab, lazy, and the Maps page shows the walked mark", () => {
   const page = read("src/features/servermap/MapPage.tsx");
   assert.match(page, /const ProofTools = lazy\(\(\) => import\("\.\/proof\/ProofTools"\)\)/);
-  assert.match(page, /<ProofTools map=\{worldMap\}/);
+  assert.match(page, /<ProofTools tool=\{key\("proof"\)\} map=\{worldMap\}/);
   const tools = read("src/features/servermap/proof/ProofTools.tsx");
   for (const panel of ["HeatPanel", "LoadPanel", "DiffPanel", "SpotsPanel"]) assert.match(tools, new RegExp(`const ${panel} = lazy\\(`));
   assert.match(tools, /I walked it/);

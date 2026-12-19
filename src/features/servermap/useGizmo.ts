@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { floorAt, npcTurned, TURN_STEP, type V3 } from "./steps.ts";
+import { matches } from "../../lib/keyBindings.ts";
 import type { Change, Kind } from "./shapes.ts";
 import type { StageHandle } from "./MapStage";
 
@@ -33,7 +34,7 @@ interface Gizmo {
 }
 
 /** The ring on `canvas`, drawn into `scene` by `camera`; `calls` hears its drags. */
-export function gizmoOn(scene: THREE.Scene, camera: THREE.Camera, canvas: HTMLElement, draw: () => void, calls: () => GizmoCalls): Gizmo {
+export function gizmoOn(scene: THREE.Scene, camera: THREE.Camera, canvas: HTMLElement, draw: () => void, calls: () => GizmoCalls, /** The Snap switch: as Ctrl held. */ snap: () => boolean = () => false): Gizmo {
   const off = new AbortController(), stand = new THREE.Object3D();
   let place: THREE.Vector3 | null = null, owner: string | undefined, ctrl = false, pressed = false, up = false;
   let held: { turn: THREE.Quaternion; off: AbortController } | null = null;
@@ -70,7 +71,7 @@ export function gizmoOn(scene: THREE.Scene, camera: THREE.Camera, canvas: HTMLEl
     back();
     then(turn);
   };
-  const snaps = () => controls.setRotationSnap(ctrl ? TURN_STEP : null);
+  const snapping = () => ctrl || snap(), snaps = () => controls.setRotationSnap(snapping() ? TURN_STEP : null);
   window.addEventListener("keydown", (k) => k.key === "Control" && ((ctrl = true), snaps()), { signal: off.signal });
   window.addEventListener("keyup", (k) => k.key === "Control" && ((ctrl = false), snaps()), { signal: off.signal });
   window.addEventListener("blur", () => ((ctrl = false), snaps()), { signal: off.signal });
@@ -78,6 +79,7 @@ export function gizmoOn(scene: THREE.Scene, camera: THREE.Camera, canvas: HTMLEl
   controls.addEventListener("change", draw);
   controls.addEventListener("mouseDown", () => {
     pressed = true;
+    snaps(); // the Snap switch may have been turned since the last key
     const mine = new AbortController(), cancel = () => stop(() => calls().back());
     held = { turn: stand.quaternion.clone(), off: mine };
     calls().start();
@@ -95,7 +97,7 @@ export function gizmoOn(scene: THREE.Scene, camera: THREE.Camera, canvas: HTMLEl
     if (!h) return;
     held = null;
     h.off.abort();
-    calls().done(turned(h), ctrl);
+    calls().done(turned(h), snapping());
   });
 
   return {
@@ -190,16 +192,20 @@ export class Turner implements GizmoCalls {
     this.get().say(`${name} was not turned: ${reason}, so nothing was written. Do it again.`);
   }
 
-  /** E and W show and hide the ring; End puts the thing chosen on the ground. A key it takes is not the page's: true. */
+  /** KeyE and KeyW show and hide the ring: the tool row's message (MapPage's `ring`), whatever the tools' keys are; the
+   *  keyboard's keys go to `ground`. */
   key(x: KeyLike): boolean {
-    if (x.ctrlKey || x.altKey || x.metaKey) return false;
+    if ((x.code !== "KeyW" && x.code !== "KeyE") || x.ctrlKey || x.altKey || x.metaKey) return this.ground(x);
+    x.preventDefault();
+    this.get().setTurning(x.code === "KeyE");
+    return true;
+  }
+
+  /** The key that puts the thing chosen on the ground (lib/keyBindings.ts; End unless the user changed it). A key it
+   *  takes is not the page's: true. */
+  ground(x: KeyLike): boolean {
     const a = this.get();
-    if (x.code === "KeyW" || x.code === "KeyE") {
-      x.preventDefault();
-      a.setTurning(x.code === "KeyE");
-      return true;
-    }
-    if (x.key !== "End" || !a.server?.at) return false;
+    if (!matches(x, "ground") || !a.server?.at) return false;
     x.preventDefault();
     this.toGround(a.server);
     return true;
@@ -221,19 +227,24 @@ export class Turner implements GizmoCalls {
 interface GizmoArgs extends Omit<TurnerArgs, "setTurning" | "reset"> {
   handle: RefObject<StageHandle | null>;
   canvas: () => HTMLCanvasElement | null | undefined;
+  /** The Snap switch: a turn is whole steps, as with Ctrl held. */
+  snap?: boolean;
 }
 
 export function useGizmo(a: GizmoArgs) {
   const [turning, setTurning] = useState(false);
   const gizmo = useRef<Gizmo | null>(null), latest = useRef<TurnerArgs | null>(null);
   latest.current = { ...a, setTurning, reset: () => gizmo.current?.reset() };
+  const snap = useRef(false);
+  snap.current = !!a.snap;
   const turner = useRef<Turner | null>(null);
   turner.current ??= new Turner(() => latest.current!);
   const { map, handle, canvas } = a;
   useEffect(() => {
     const stage = handle.current, on = canvas();
     if (!stage || !on || !map) return;
-    const g = gizmoOn(stage.scene, stage.camera, on, () => stage.draw(), () => turner.current!);
+    const g = gizmoOn(stage.scene, stage.camera, on, () => stage.draw(), () => turner.current!, () => snap.current);
+    g.controls.viewport = stage.mainView; // the ring's pointer is measured in the edited view (splitViews.ts)
     gizmo.current = g;
     return () => ((gizmo.current = null), g.dispose());
   }, [map, handle, canvas]);
@@ -245,6 +256,7 @@ export function useGizmo(a: GizmoArgs) {
   const t = turner.current;
   return {
     onKey: (x: KeyLike) => t.key(x),
+    onGround: (x: KeyLike) => t.ground(x),
     dragging: () => gizmo.current?.dragging() ?? false,
     pressed: () => gizmo.current?.pressed() ?? false,
   };

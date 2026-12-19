@@ -1,19 +1,45 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ListTree, Settings2, type LucideIcon } from "lucide-react";
+import { ListTree, Search, Settings2, type LucideIcon } from "lucide-react";
+import { settingMatches } from "./settingsSearch";
+
+/** Hide the panels (groups) the query leaves nothing of. A panel's own words, group name included, are
+ *  its heading and text; rows marked `data-setting` are filtered one by one instead. Returns the shown ones. */
+function filterPanels(body: HTMLElement, query: string): HTMLElement[] {
+  const shown: HTMLElement[] = [];
+  for (const panel of body.querySelectorAll<HTMLElement>(":scope > [data-panel]")) {
+    const group = panel.dataset.panel;
+    const rows = Array.from(panel.querySelectorAll<HTMLElement>("[data-setting]"));
+    const groupHit = settingMatches(query, group);
+    let any = groupHit || (rows.length === 0 && settingMatches(query, group, panel.textContent));
+    for (const row of rows) {
+      const hit = groupHit || settingMatches(query, group, row.textContent);
+      row.style.display = hit ? "" : "none";
+      any ||= hit;
+    }
+    panel.hidden = !any;
+    if (any) shown.push(panel);
+  }
+  return shown;
+}
 
 /** Index the rendered panels, so the page lists only the sections it shows. */
 export function SettingsPage({ title, subtitle, children, actions, icon: Icon = Settings2 }: { title: string; subtitle: string; children: ReactNode; actions?: ReactNode; icon?: LucideIcon }) {
   const content = useRef<HTMLDivElement>(null);
   const [sections, setSections] = useState<HTMLElement[]>([]);
   const [active, setActive] = useState(0);
+  const [query, setQuery] = useState("");
   useLayoutEffect(() => {
     const body = content.current!;
-    const read = () => setSections(Array.from(body.querySelectorAll<HTMLElement>(":scope > [data-panel]")));
+    // Only content changes re-filter; the filter itself changes attributes, so it cannot loop.
+    const read = () => {
+      const shown = filterPanels(body, query);
+      setSections((old) => (old.length === shown.length && old.every((p, i) => p === shown[i]) ? old : shown));
+    };
     const changes = new MutationObserver(read);
     read();
-    changes.observe(body, { childList: true });
+    changes.observe(body, { childList: true, subtree: true, characterData: true });
     return () => changes.disconnect();
-  }, []);
+  }, [query]);
 
   useLayoutEffect(() => {
     const box = content.current!.parentElement!;
@@ -64,6 +90,16 @@ export function SettingsPage({ title, subtitle, children, actions, icon: Icon = 
           ))}
         </nav>
         <div className="min-w-0 flex-1 overflow-auto scroll-pt-5">
+          <div className="mx-auto max-w-[990px] px-5 pt-5">
+            <label className="flex h-9 items-center gap-2 rounded-sm border border-line-strong bg-bg-2 px-2.5 text-text-2 focus-within:border-gold/70">
+              <Search size={15} aria-hidden />
+              <input type="search" aria-label="Search settings" placeholder="Search settings" value={query} autoComplete="off"
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Escape" && query) { e.preventDefault(); e.stopPropagation(); setQuery(""); } }}
+                className="min-w-0 flex-1 bg-transparent text-sm text-text-0 placeholder:text-text-3 focus:outline-none" />
+            </label>
+            {query.trim() && sections.length === 0 && <p role="status" className="pt-4 text-sm text-text-2">No settings match &ldquo;{query.trim()}&rdquo;.</p>}
+          </div>
           <div ref={content} className="mx-auto flex max-w-[990px] flex-col gap-4 px-5 py-5">{children}</div>
         </div>
       </div>

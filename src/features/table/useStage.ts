@@ -29,6 +29,11 @@ export interface StageProps {
   typing: (on: boolean) => void;
   /** Saves the file, as Ctrl+S does. */
   save: () => void;
+  /** One step of the table back and again, as Ctrl+Z and Ctrl+Y: with the other half of a gesture of both. */
+  undo: () => void;
+  redo: () => void;
+  /** Shows the list of keys. */
+  shortcuts: () => void;
 }
 
 export function useStage(a: {
@@ -105,6 +110,6 @@ export function useStage(a: {
     restore: (list: string, row: number) => setSpot((s) => s ?? { list, row }),
     /** Where a click on a problem goes. */
     goTo: on ? (f: TableFocus) => goTo(String(f.path[0]), typeof f.path[1] === "number" ? f.path[1] : f.row) : a.setFocus,
-    body: (save: () => void) => (on && stage ? stage.body({ path, row: rowOf(path), asked, revision: a.revision, busy: change.busy, run, show, typing: setTyping, save }) : null),
+    body: (does: Pick<StageProps, "save" | "undo" | "redo" | "shortcuts">) => (on && stage ? stage.body({ path, row: rowOf(path), asked, revision: a.revision, busy: change.busy, run, show, typing: setTyping, ...does }) : null),
   };
 }

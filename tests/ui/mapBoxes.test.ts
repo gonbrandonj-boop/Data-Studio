@@ -118,8 +118,8 @@ test("add_sound_zone and add_named_box are commands, checked at the boundary and
 
 test("the tool row draws both on the ground, with the names typed beside it", () => {
   const row = read("src/features/servermap/tools/ToolRow.tsx"), gestures = read("src/features/servermap/tools/gestures.ts"), tools = read("src/features/servermap/tools/useMapTools.ts");
-  assert.match(row, /\["soundZone", "New sound zone"/);
-  assert.match(row, /\["namedBox", "New named box"/);
+  assert.match(row, /\["soundZone", "Sound zone"/);
+  assert.match(row, /\["namedBox", "Named box"/);
   assert.match(row, /t\.setBoxText\(e\.target\.value\)/);
   assert.match(gestures, /soundZone: "soundZones", namedBox: "areas"/);
   assert.match(tools, /boxAdded\(list, box, y/);

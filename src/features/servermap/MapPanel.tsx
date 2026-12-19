@@ -14,6 +14,7 @@ import { typedSet } from "../table/useCellEdit";
 import { runningChange, WAIT } from "../table/useChange";
 import type { StageProps } from "../table/useStage";
 import type { Refusal, Save } from "./draft";
+import { RowRefs } from "./InspectSections";
 import { MapField, type Drafts } from "./MapField";
 import { beside, type Kind, type Layer, type Shape } from "./shapes";
 
@@ -104,7 +105,7 @@ export function MapPanel(p: PanelProps & { list: Kind }) {
     e.save();
   };
   return (
-    <aside aria-label="Selected in the map" onKeyDown={(x) => void onKey(x)} className="flex w-[25%] min-w-[300px] shrink-0 flex-col overflow-y-auto border-l border-line bg-bg-0">
+    <aside aria-label="Selected in the map" onKeyDown={(x) => void onKey(x)} className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-bg-0">
       {e.row === null ? <Overview {...p} /> : <Selected key={`${list}|${e.row}`} {...p} row={e.row} />}
     </aside>
   );
@@ -361,6 +362,7 @@ function Selected(p: PanelProps & { list: Kind; row: number }) {
         </section>
       )}
       {why && <p className={`${GROUP} text-xs text-text-2`}>{why}</p>}
+      <RowRefs view={view} list={list} row={row} />
       {picking && inner && (
         <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading the monsters" />}>
           <RefPicker

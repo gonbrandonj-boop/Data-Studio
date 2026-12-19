@@ -84,6 +84,27 @@
     --soft-border: color-mix(in srgb, var(--color-line-strong) 62%, var(--color-line));
     --raised-edge: inset 0 1px var(--edge-light), 0 1px 2px var(--edge-shadow);
   }
+  /* The world editor's workspace: graphite with a quiet blue where the rest of the studio is gold. The accent's names
+     stay (text-gold, bg-gold, border-gold): only what they stand for changes inside it. */
+  .workspace {
+    --text-color-gold: #8fbaf5;
+    --text-color-gold-strong: #a9cbfa;
+    --background-color-gold: #4c8fe6;
+    --background-color-gold-strong: #6aa5f0;
+    --color-gold: #4c8fe6;
+    --color-gold-strong: #8fbaf5;
+    --color-gold-ink: #04101f;
+    --tint: color-mix(in srgb, var(--color-gold) 10%, var(--color-bg-0));
+  }
+  :root.light .workspace {
+    --text-color-gold: #1b56b0;
+    --text-color-gold-strong: #1b56b0;
+    --background-color-gold: #3f86e8;
+    --background-color-gold-strong: #5a9bf0;
+    --color-gold: #2f74d6;
+    --color-gold-strong: #1b56b0;
+    --color-gold-ink: #ffffff;
+  }
   :root.light {
     color-scheme: light;
     --edge-light: rgb(255 255 255 / 85%);

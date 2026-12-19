@@ -51,7 +51,7 @@ function drawMarks(markers: TerrainMarkers[], lines: TerrainLines[]) {
 
 /** `archiveId`: the page's client (null: none open); `ground`: what its ground was read from, read again when it
  *  changes; `ready`: the stage shows the map; `floor`: the ground or floor under a place, for End. */
-export function useClientPlaces({ tableId, archiveId, number, ground, handle, ready, floor }: { tableId: number; archiveId: number | null; number: number | null; ground: string; handle: RefObject<StageHandle | null>; ready: boolean; floor?: Floor }) {
+export function useClientPlaces({ tableId, archiveId, number, ground, handle, ready, floor, snap }: { snap?: boolean; tableId: number; archiveId: number | null; number: number | null; ground: string; handle: RefObject<StageHandle | null>; ready: boolean; floor?: Floor }) {
   const [read, setRead] = useState<{ entry: number; file: LegacyMap } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -95,7 +95,7 @@ export function useClientPlaces({ tableId, archiveId, number, ground, handle, re
     archiveId: archiveId ?? 0, entry: read?.entry ?? 0, tabKey, editable: !!file, read: read?.file.sha256 ?? "",
     file: file ?? NOTHING, doc: doc ?? NOTHING, layers, visible, selection: sel, stage: handle,
     onSelect: (s) => ((chosen.current = s), setSel(s)),
-    floor,
+    snap, floor,
   });
 
   const marks = useMemo(() => {

@@ -3,6 +3,7 @@
 // clicked cells, the pockets of ground the map's main ground does not join, and the row values drawn on the map.
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
+import { ndcAt } from "../splitViews.ts";
 import { errorMessage, type MapBox, type ServerMapView } from "../../../lib/api";
 import { formatCount } from "../../../lib/format";
 import { useKept } from "../../../lib/useKept";
@@ -10,6 +11,8 @@ import { useApp } from "../../../stores/app";
 import { Button, cx } from "../../../components/ui/primitives";
 import { MapSwitch } from "../../gameview/MapSwitch";
 import type { StageHandle } from "../MapStage";
+import { Float } from "../../workspace/Floating";
+import { useShared } from "../../workspace/shared";
 import { onLevel, type Floor } from "../shapes";
 import { applied, brushLine, cellAt, MOST_RADIUS, strokeOf, type Cell } from "./cells.ts";
 import { drawCircles, drawLabels, drawReach, drawWalls, type WallSheet } from "./overlay.ts";
@@ -32,15 +35,18 @@ interface Props {
   box: RefObject<HTMLDivElement | null>;
   values: RowValues | null;
   valuesProblem: string | null;
+  /** The key the workspace's menus open it by: the block is then a floating window, shown only while it is open. */
+  tool?: string;
 }
 
 /** Where the pointer meets the ground (a field's, else the dungeon's level `ground`), in the game's x and z. */
 function groundAt(handle: StageHandle, map: Floor, e: PointerEvent | MouseEvent, ground: number): [number, number] | null {
   const canvas = e.target;
   if (!(canvas instanceof HTMLCanvasElement)) return null;
-  const box = canvas.getBoundingClientRect(), caster = new THREE.Raycaster();
+  const ndc = ndcAt(canvas, e), caster = new THREE.Raycaster();
+  if (!ndc) return null; // on a look-only view
   handle.camera.updateMatrixWorld();
-  caster.setFromCamera(new THREE.Vector2(((e.clientX - box.left) / box.width) * 2 - 1, 1 - ((e.clientY - box.top) / box.height) * 2), handle.camera);
+  caster.setFromCamera(new THREE.Vector2(...ndc), handle.camera);
   const { origin: o, direction: d } = caster.ray, ray = { from: [o.x, o.y, -o.z] as const, way: [d.x, d.y, -d.z] as const };
   if (!map.field) return onLevel(ray, ground);
   // Down the ray until it is under the ground, then halved back to it.
@@ -62,7 +68,7 @@ function groundAt(handle: StageHandle, map: Floor, e: PointerEvent | MouseEvent,
   return null;
 }
 
-export default function WallsTools({ tableId, view, map, walls, setWalls, handle, box, values, valuesProblem }: Props) {
+export default function WallsTools({ tableId, view, map, walls, setWalls, handle, box, values, valuesProblem, tool }: Props) {
   const toast = useApp((s) => s.toast), editable = useApp((s) => !!s.tables[tableId]?.editable);
   const size = view.size;
   const [shown, setShown] = useKept("server-maps:walls", false);
@@ -70,6 +76,9 @@ export default function WallsTools({ tableId, view, map, walls, setWalls, handle
   const [valuesOn, setValuesOn] = useKept("server-maps:row-values", false);
   const [players, setPlayers] = useState<Uint8Array | null>(null);
   const [mode, setMode] = useState<Mode>("look");
+  const [open] = useShared(tool, false);
+  // Its window closed, no brush holds the left button; what is switched on stays drawn.
+  useEffect(() => void (tool && !open && setMode("look")), [tool, open]);
   const [radius, setRadius] = useState(2);
   const [busy, setBusyNow] = useState(false);
   // A stroke's call is on its way: a ref, so that a second stroke cannot start before the button's render.
@@ -254,57 +263,60 @@ export default function WallsTools({ tableId, view, map, walls, setWalls, handle
     ["reach", "Can they get there?", "Click two cells: a line of sight, a monster's chase and a walk"],
   ];
 
+  if (tool && !open) return null;
   return (
-    <div role="group" aria-label="Walls" className="flex max-w-xl flex-col gap-1.5 rounded-md border border-line bg-bg-0/90 px-2 py-1.5 text-xs text-text-1">
-      <div className="flex flex-wrap items-center gap-1">
-        <MapSwitch on={shown} name="Walls" colour="#eb4034" title={shown ? "Hide the walls" : "Show the server's walls on the ground: red both, orange monsters only, blue players only"} turn={() => setShown(!shown)} />
-        {players && players.length > 0 && <MapSwitch on={playersOn} name="Players' walls" colour="#4696ff" title="The players' walls of the linked server's PlayerWalls folder" turn={() => setPlayersOn(!playersOn)} />}
-        <MapSwitch on={valuesOn} name="Row values" colour="#ffcf5a" title={values?.from.join("\n") ?? valuesProblem ?? "Reading the values"} turn={() => setValuesOn(!valuesOn)} />
-      </div>
-      <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="What a click does">
-        {modes.map(([m, name, title]) => (
-          <button
-            key={m} type="button" role="radio" aria-checked={mode === m} title={title} disabled={(m === "wall" || m === "open") && (!editable || !walls)}
-            onClick={() => (setMode(m), m === "reach" && setReach(null), (m === "wall" || m === "open") && setShown(true))}
-            className={cx("h-7 rounded-sm px-2 hover:bg-bg-3 disabled:opacity-40", mode === m && "bg-gold/15 text-text-0")}
-          >
-            {name}
-          </button>
-        ))}
-        {(mode === "wall" || mode === "open") && (
-          <label className="flex items-center gap-1 text-2xs text-text-2">
-            Brush
-            <input type="range" min={0} max={MOST_RADIUS} value={radius} onChange={(e) => setRadius(Number(e.target.value))} aria-label="Brush radius in cells" />
-            <span className="w-6 tabular">{radius}</span>
-          </label>
+    <Float tool={tool} title="Walls">
+      <div role="group" aria-label="Walls" className={tool ? "flex max-w-xl flex-col gap-1.5 px-2 py-1.5 text-xs text-text-1" : "flex max-w-xl flex-col gap-1.5 rounded-md border border-line bg-bg-0/90 px-2 py-1.5 text-xs text-text-1"}>
+        <div className="flex flex-wrap items-center gap-1">
+          <MapSwitch on={shown} name="Walls" colour="#eb4034" title={shown ? "Hide the walls" : "Show the server's walls on the ground: red both, orange monsters only, blue players only"} turn={() => setShown(!shown)} />
+          {players && players.length > 0 && <MapSwitch on={playersOn} name="Players' walls" colour="#4696ff" title="The players' walls of the linked server's PlayerWalls folder" turn={() => setPlayersOn(!playersOn)} />}
+          <MapSwitch on={valuesOn} name="Row values" colour="#ffcf5a" title={values?.from.join("\n") ?? valuesProblem ?? "Reading the values"} turn={() => setValuesOn(!valuesOn)} />
+        </div>
+        <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="What a click does">
+          {modes.map(([m, name, title]) => (
+            <button
+              key={m} type="button" role="radio" aria-checked={mode === m} title={title} disabled={(m === "wall" || m === "open") && (!editable || !walls)}
+              onClick={() => (setMode(m), m === "reach" && setReach(null), (m === "wall" || m === "open") && setShown(true))}
+              className={cx("h-7 rounded-sm px-2 hover:bg-bg-3 disabled:opacity-40", mode === m && "bg-gold/15 text-text-0")}
+            >
+              {name}
+            </button>
+          ))}
+          {(mode === "wall" || mode === "open") && (
+            <label className="flex items-center gap-1 text-2xs text-text-2">
+              Brush
+              <input type="range" min={0} max={MOST_RADIUS} value={radius} onChange={(e) => setRadius(Number(e.target.value))} aria-label="Brush radius in cells" />
+              <span className="w-6 tabular">{radius}</span>
+            </label>
+          )}
+        </div>
+        {strokes > 0 && <p className="text-2xs text-text-2" role="status">{formatCount(strokes)} stroke{strokes === 1 ? "" : "s"} painted here: the table's Undo takes each back, and Save writes the walls with the map</p>}
+        {mode === "reach" && (
+          <p className="text-2xs" role="status">
+            {!reach ? "Click where one stands." : !reach.to ? `From ${reach.from[0]}, ${reach.from[1]}: click where to.` : !answer ? "Working it out" : (
+              <>
+                {answer.sees ? "Sees it" : `Sight stops at ${answer.last[0]}, ${answer.last[1]}`}; {answer.chases ? "a monster there chases it" : "a monster there does not chase it"};{" "}
+                {answer.path ? `a walk of ${formatCount(answer.path.length - 1)} steps` : "no walk joins them"}. No heights: a bridge reads as open or as a wall.
+              </>
+            )}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button disabled={busy || !walls} onClick={findPockets} title="Lists the open ground the map's main ground does not join">Find pockets</Button>
+          {pockets && <span className="text-2xs text-text-2">{formatCount(pockets.pieces)} pieces of open ground; the main one has {formatCount(pockets.main)} cells; {formatCount(pockets.pockets.length)} cut off</span>}
+        </div>
+        {pockets && pockets.pockets.length > 0 && (
+          <ul className="max-h-40 overflow-y-auto" aria-label="Cut-off pockets">
+            {pockets.pockets.slice(0, LISTED).map((p) => (
+              <li key={`${p.at[0]},${p.at[1]}`}>
+                <button type="button" className="w-full rounded-sm px-1 text-left hover:bg-bg-3" onClick={() => goTo(p.low, p.high)}>
+                  {formatCount(p.cells)} cells at {p.at[0]}, {p.at[1]}
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
-      {strokes > 0 && <p className="text-2xs text-text-2" role="status">{formatCount(strokes)} stroke{strokes === 1 ? "" : "s"} painted here: the table's Undo takes each back, and Save writes the walls with the map</p>}
-      {mode === "reach" && (
-        <p className="text-2xs" role="status">
-          {!reach ? "Click where one stands." : !reach.to ? `From ${reach.from[0]}, ${reach.from[1]}: click where to.` : !answer ? "Working it out" : (
-            <>
-              {answer.sees ? "Sees it" : `Sight stops at ${answer.last[0]}, ${answer.last[1]}`}; {answer.chases ? "a monster there chases it" : "a monster there does not chase it"};{" "}
-              {answer.path ? `a walk of ${formatCount(answer.path.length - 1)} steps` : "no walk joins them"}. No heights: a bridge reads as open or as a wall.
-            </>
-          )}
-        </p>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={busy || !walls} onClick={findPockets} title="Lists the open ground the map's main ground does not join">Find pockets</Button>
-        {pockets && <span className="text-2xs text-text-2">{formatCount(pockets.pieces)} pieces of open ground; the main one has {formatCount(pockets.main)} cells; {formatCount(pockets.pockets.length)} cut off</span>}
-      </div>
-      {pockets && pockets.pockets.length > 0 && (
-        <ul className="max-h-40 overflow-y-auto" aria-label="Cut-off pockets">
-          {pockets.pockets.slice(0, LISTED).map((p) => (
-            <li key={`${p.at[0]},${p.at[1]}`}>
-              <button type="button" className="w-full rounded-sm px-1 text-left hover:bg-bg-3" onClick={() => goTo(p.low, p.high)}>
-                {formatCount(p.cells)} cells at {p.at[0]}, {p.at[1]}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    </Float>
   );
 }

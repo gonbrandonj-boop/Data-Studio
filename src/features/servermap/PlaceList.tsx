@@ -21,6 +21,8 @@ const LINE = 26;
 const side = (k: PlaceKind) => (k.client ? "client" : "server");
 
 export default function PlaceList({ client, server, chosen, onPick, onClose }: {
+  /** Without it the list fills the dock it is in, which has its own name and close. */
+  onClose?: () => void;
   /** The page's own layers: the client's places (useClientPlaces) and the server's rows. */
   client: readonly LayerDef[];
   server: readonly Layer[];
@@ -28,7 +30,6 @@ export default function PlaceList({ client, server, chosen, onPick, onClose }: {
   chosen: { key: string; row: number } | null;
   /** A row clicked: chosen as a click in the picture chooses it; `look`: looked at too. */
   onPick: (kind: PlaceKind, row: number, look: boolean) => void;
-  onClose: () => void;
 }) {
   const kinds = useMemo(() => placeKinds(client, server, (list) => TITLES[list as Kind][1], (list) => COLOURS[list as Kind]), [client, server]);
   const [typed, setTyped] = useState(""), [only, setOnly] = useState("");
@@ -76,18 +77,20 @@ export default function PlaceList({ client, server, chosen, onPick, onClose }: {
   };
 
   return (
-    <aside aria-label="Placed on the map" className="flex w-72 shrink-0 flex-col border-r border-line bg-bg-0 text-xs">
+    <aside aria-label="Placed on the map" className={cx("flex flex-col bg-bg-0 text-xs", onClose ? "w-72 shrink-0 border-r border-line" : "min-h-0 flex-1")}>
       <header className="flex flex-col gap-1.5 border-b border-line p-2">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-text-0">Placed on the map</h2>
-          <IconButton icon={X} label="Close the list" onClick={onClose} />
-        </div>
+        {onClose && (
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-text-0">Placed on the map</h2>
+            <IconButton icon={X} label="Close the list" onClick={onClose} />
+          </div>
+        )}
         <TextInput type="search" aria-label="Filter by name or file" placeholder="Name or file" value={typed} onChange={(e) => setTyped(e.target.value)} />
         <select
-          aria-label="Kind" value={kind ?? ""} onChange={(e) => setOnly(e.target.value)}
+          aria-label="Category" value={kind ?? ""} onChange={(e) => setOnly(e.target.value)}
           className="h-7 rounded-sm border border-line-strong bg-bg-2 px-2 text-sm text-text-0 focus:border-gold/70 focus:outline-none"
         >
-          <option value="">Every kind</option>
+          <option value="">Every category</option>
           {kinds.map((k) => <option key={kindKey(k)} value={kindKey(k)}>{`${k.name} (${side(k)}): ${formatCount(k.rows.length)}`}</option>)}
         </select>
         <p role="status" className="text-2xs text-text-2">{left === all ? `${formatCount(all)} placed` : `${formatCount(left)} of ${formatCount(all)} placed`}</p>

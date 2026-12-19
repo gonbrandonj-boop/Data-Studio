@@ -24,6 +24,7 @@ import { boxAdded } from "../library/added.ts";
 import { anchorOf, clientEdits, landed, landedServer, serverParts, unpairedStamp } from "../stamps/stampRows.ts";
 import { clientCounts } from "../stamps/clientValues.ts";
 import type { Box, Command, Thing } from "./registry.ts";
+import { shown } from "../../../lib/keyBindings.ts";
 
 /** The map as the tools see it now. `doc`: the client's map with the tab's edits; `file`: as read; `revision`: the
  *  table's that `view` shows; `found`: whether a server row has a value at a path, null while that is looked up. */
@@ -151,7 +152,7 @@ function resize(c: Ctx, things: Thing[], box: Box): Compiled {
   }
   const was = BOX_LISTS[p.layer] && c.doc ? objectBox(c.doc, p) : null;
   if (!was) return refused("Only portals, sound zones, music zones and named boxes of the client's map are resized", marks);
-  if (was.angle) return refused("A turned box is resized by hand on the map, with Size (R)", marks);
+  if (was.angle) return refused(`A turned box is resized by hand on the map, with Size (${shown("size")})`, marks);
   const op = resizedBox(p.layer, p.row, was, { x: box.x0, z: box.z0 }, { x: box.x1, z: box.z1 });
   return rows(c, [], op && withOps(c.read, [op]), marks, `${p.layer} ${p.row} resized`);
 }

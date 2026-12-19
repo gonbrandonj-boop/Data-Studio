@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
+import { ndcAt } from "../splitViews.ts";
 import type { MapDraft, MapOp } from "../../../lib/legacy/mapEditApi";
 import type { MapSel, WorldDoc } from "../../world/mapModel";
 import type { GameStage } from "../../gameview/useGameView";
@@ -16,6 +17,9 @@ export const DRAG_TYPE = "application/x-studio-library";
 let dragged: { kind: Kind; item: Item } | null = null;
 export const startDrag = (kind: Kind, item: Item) => void (dragged = { kind, item });
 export const endDrag = () => void (dragged = null);
+/** The panel whose item is chosen. The docked panels each have their hands on the same view: one item is chosen at a
+ *  time, whichever panel chose it, so a click on the ground places one thing. */
+let chosenIn: ((none: null) => void) | null = null;
 
 export interface PlaceArgs {
   handle: RefObject<GameStage | null>;
@@ -36,15 +40,20 @@ export interface PlaceArgs {
 
 /** Where the pointer at (`clientX`, `clientY`) meets the ground, in the client's space (the scene's z is negated). */
 function spotAt(camera: THREE.Camera, canvas: HTMLCanvasElement, at: { clientX: number; clientY: number }, floor: NonNullable<PlaceArgs["floor"]>): Spot | null {
-  const box = canvas.getBoundingClientRect(), caster = new THREE.Raycaster();
+  const ndc = ndcAt(canvas, at), caster = new THREE.Raycaster();
+  if (!ndc) return null; // on a look-only view
   camera.updateMatrixWorld();
-  caster.setFromCamera(new THREE.Vector2(((at.clientX - box.left) / box.width) * 2 - 1, 1 - ((at.clientY - box.top) / box.height) * 2), camera);
+  caster.setFromCamera(new THREE.Vector2(...ndc), camera);
   const { origin: o, direction: d } = caster.ray;
   return groundUnder({ ray: { from: [o.x, o.y, -o.z], way: [d.x, d.y, -d.z] }, pixel: 0 }, { floor });
 }
 
 export function usePlace(p: PlaceArgs) {
-  const [armed, arm] = useState<{ kind: Kind; item: Item } | null>(null);
+  const [armed, choose] = useState<{ kind: Kind; item: Item } | null>(null);
+  const arm = useCallback((next: { kind: Kind; item: Item } | null) => {
+    if (next && chosenIn !== choose) (chosenIn?.(null), (chosenIn = choose));
+    choose(next);
+  }, []);
   const now = useRef(p);
   now.current = p;
 

@@ -20,6 +20,7 @@ export type Drawn = (typeof DRAWN)[keyof typeof DRAWN];
 import { groundUnder } from "./groundHit";
 import { portalHeld } from "./portals";
 import { checkDraft } from "../../legacy/move3d";
+import { modalOpen } from "../../workspace/commands";
 
 /** How near a thing's place the pointer has to be to hold it, in pixels. */
 const NEAR = 14;
@@ -68,7 +69,8 @@ export function useGestures(a: GestureArgs) {
       canvas.addEventListener("lostpointercapture", () => (end(), lost()), on);
     }
     window.addEventListener("pointermove", (m) => (m.buttons & 1 ? move(m) : (end(), lost())), on);
-    window.addEventListener("pointerup", (m) => (end(), done(m)), on);
+    // A dialog opened by a key while the button was held: the gesture is let go, not made under it.
+    window.addEventListener("pointerup", (m) => (end(), modalOpen() ? lost() : done(m)), on);
     window.addEventListener("blur", () => (end(), lost()), on);
     window.addEventListener("keydown", (k) => {
       if (k.key !== "Escape") return;
@@ -98,7 +100,9 @@ export function useGestures(a: GestureArgs) {
       const list = DRAWN[a.mode as keyof typeof DRAWN];
       let last: ReturnType<typeof groundBox> = null;
       const move = (m: globalThis.PointerEvent) => {
-        const now = l.aim(m), to = now && onLevel(now.ray, start.y);
+        const now = l.aim(m);
+        if (!now) return; // over a view that only shows the map: the box stays as it was, like every other drag
+        const to = onLevel(now.ray, start.y);
         last = to && groundBox(start, { x: to[0], z: to[1] }, l.view?.size ?? 0);
         setBox(last && { ...last, y: start.y });
       };

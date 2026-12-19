@@ -14,6 +14,9 @@ import type { ClientMap } from "../legacyGround";
 import type { Layer } from "../shapes";
 import type { Aimed } from "../useDrag";
 import type { StageHandle } from "../MapStage";
+import { mainBox } from "../splitViews.ts";
+import { Float } from "../../workspace/Floating";
+import { useShared } from "../../workspace/shared";
 import { groundUnder } from "../tools/groundHit";
 import { LINK_RULE, type OwnChange } from "./linkedRows";
 import { stampPicture } from "./stampPicture";
@@ -37,6 +40,8 @@ export interface StampsPanelProps {
   tools: Pick<StampArgs, "picks" | "choose" | "ready" | "write">;
   say: (words: string) => void;
   announce: (words: string) => void;
+  /** The key the workspace's menus open it by: its body is then a floating window, and its own button is not drawn. */
+  tool?: string;
 }
 
 /** What is put down next: a stamp, or a model just imported. */
@@ -73,7 +78,7 @@ function Copy({ copy, stamp, s }: { copy: LinkedCopy; stamp: Stamp | undefined; 
 }
 
 export default function StampsPanel(p: StampsPanelProps) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useShared(p.tool, false);
   const [name, setName] = useState("");
   const [anyMonster, setAnyMonster] = useState(false);
   const [held, setHeld] = useState<Held | null>(null);
@@ -101,7 +106,7 @@ export default function StampsPanel(p: StampsPanelProps) {
     return aimed && p.ground ? groundUnder(aimed, p.ground) : null;
   };
   const inMiddle = () => {
-    const r = p.canvas()?.getBoundingClientRect();
+    const c = p.canvas(), r = c && mainBox(c);
     const at = r && groundAt({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 });
     if (!at) return p.say("The middle of the view is not on the ground: look at the ground first");
     putDown(at);
@@ -133,112 +138,118 @@ export default function StampsPanel(p: StampsPanelProps) {
     if (body && row) setHeld({ stamp: null, body, name: row.name });
   };
 
+  // Opened by the workspace's menus, it is the window alone: closed, nothing.
   if (!open)
-    return (
+    return p.tool ? null : (
       <Button icon={Boxes} onClick={() => setOpen(true)} title="Save what is chosen as a stamp of both halves, put stamps down, and import a model">
         {s.behind.length ? `Stamps (${s.behind.length} behind)` : "Stamps"}
       </Button>
     );
   return (
-    <section aria-label="Stamps" className="flex max-h-[70vh] w-80 flex-col gap-2 overflow-y-auto rounded-md border border-line bg-bg-0/95 p-2 text-xs text-text-1">
-      <header className="flex items-center justify-between">
-        <h2 className="text-sm font-medium text-text-0">Stamps</h2>
-        <IconButton icon={X} label="Close the stamps" onClick={() => setOpen(false)} />
-      </header>
+    <Float tool={p.tool} title="Stamps">
+      {/* A window scrolls and is closed by its own bar. */}
+      <section aria-label="Stamps" className={p.tool ? "flex w-80 flex-col gap-2 p-2 text-xs text-text-1" : "flex max-h-[70vh] w-80 flex-col gap-2 overflow-y-auto rounded-md border border-line bg-bg-0/95 p-2 text-xs text-text-1"}>
+        {!p.tool && (
+          <header className="flex items-center justify-between">
+            <h2 className="text-sm font-medium text-text-0">Stamps</h2>
+            <IconButton icon={X} label="Close the stamps" onClick={() => setOpen(false)} />
+          </header>
+        )}
 
-      <div className="flex flex-col gap-1" role="group" aria-label="Save what is chosen">
-        <TextInput value={name} onChange={(x) => setName(x.target.value)} placeholder="The stamp's name" maxLength={80} aria-label="The stamp's name" />
-        <Switch on={anyMonster} onChange={setAnyMonster} title="Each time it is put down, a monster area gets one of its own monsters, chosen at random, with all of their count">
-          Random monster of the area's kinds
-        </Switch>
-        <div className="flex flex-wrap gap-1">
-          <Button tone="primary" onClick={() => save(null)} title={`Saves the ${p.tools.picks.length} things chosen, with their other halves, as a new stamp`}>
-            Save as stamp ({p.tools.picks.length})
-          </Button>
-          {held?.stamp && (
-            <Button onClick={() => save(held.stamp!.id)} title="What is chosen becomes the stamp's next version: its linked copies follow it">
-              Save over "{held.stamp.name}"
+        <div className="flex flex-col gap-1" role="group" aria-label="Save what is chosen">
+          <TextInput value={name} onChange={(x) => setName(x.target.value)} placeholder="The stamp's name" maxLength={80} aria-label="The stamp's name" />
+          <Switch on={anyMonster} onChange={setAnyMonster} title="Each time it is put down, a monster area gets one of its own monsters, chosen at random, with all of their count">
+            Random monster of the area's kinds
+          </Switch>
+          <div className="flex flex-wrap gap-1">
+            <Button tone="primary" onClick={() => save(null)} title={`Saves the ${p.tools.picks.length} things chosen, with their other halves, as a new stamp`}>
+              Save as stamp ({p.tools.picks.length})
             </Button>
-          )}
-        </div>
-      </div>
-
-      <ul aria-label="The client's stamps" className="grid grid-cols-3 gap-1">
-        {s.stamps.map((t) => (
-          <li key={t.id}>
-            <button
-              type="button"
-              draggable
-              onDragStart={(x) => x.dataTransfer.setData(DRAGGED, String(t.id))}
-              onClick={() => {
-                const body = s.newest(t);
-                if (body) setHeld({ stamp: t, body });
-              }}
-              aria-pressed={held?.stamp?.id === t.id}
-              title={`${t.name}, version ${t.version}: click to choose it, or drag it onto the map`}
-              className={`flex w-full flex-col items-center gap-0.5 rounded-sm border p-1 ${held?.stamp?.id === t.id ? "border-gold" : "border-line"}`}
-            >
-              {t.picture ? <img src={t.picture} alt="" className="h-16 w-16" /> : <Boxes className="h-16 w-16 text-text-3" aria-hidden />}
-              <span className="w-full truncate text-center">{t.name}</span>
-            </button>
-          </li>
-        ))}
-        {s.stamps.length === 0 && <li className="col-span-3 text-text-2">No stamps yet: choose things on the map and save them.</li>}
-      </ul>
-
-      {held && (
-        <div className="flex flex-col gap-1 rounded-sm border border-line p-1" role="group" aria-label="Put it down">
-          <span className="text-text-0">{held.stamp ? held.stamp.name : held.name}</span>
-          <div className="flex flex-wrap items-center gap-1">
-            <Button icon={RotateCw} onClick={() => setTurn((turn + 1) % 4)} title="Turns it a quarter, clockwise seen from above">
-              {turn * 90}°
-            </Button>
-            {held.stamp && (
-              <Switch on={linked} onChange={setLinked} title="A linked copy follows the stamp when it is saved again, but for its own changes">
-                <Link2 className="inline h-3 w-3" aria-hidden /> Linked
-              </Switch>
-            )}
-            <Button onClick={inMiddle} title="Puts it down on the ground in the middle of the view; a stamp can also be dragged onto the map">
-              Put down in the middle
-            </Button>
-            {held.stamp && (
-              <IconButton
-                icon={Trash2}
-                label="Take this stamp out of the client's stamps"
-                onClick={() => window.confirm(`Take the stamp "${held.stamp!.name}" out? It cannot be brought back. Copies on the maps stay, no longer following it.`) && void s.remove(held.stamp!).then(() => setHeld(null))}
-              />
+            {held?.stamp && (
+              <Button onClick={() => save(held.stamp!.id)} title="What is chosen becomes the stamp's next version: its linked copies follow it">
+                Save over "{held.stamp.name}"
+              </Button>
             )}
           </div>
         </div>
-      )}
 
-      <div className="flex flex-col gap-1" role="group" aria-label="Linked copies on this map">
-        <h3 className="font-medium text-text-0">Linked copies here</h3>
-        <p className="text-2xs text-text-2">{LINK_RULE}</p>
-        {s.behind.length > 0 && <Button onClick={() => void s.followAll()}>Bring {s.behind.length} up to their stamp</Button>}
-        <ul>
-          {s.copies.map((c) => (
-            <Copy key={c.id} copy={c} stamp={s.stamps.find((t) => t.id === c.stamp)} s={s} />
+        <ul aria-label="The client's stamps" className="grid grid-cols-3 gap-1">
+          {s.stamps.map((t) => (
+            <li key={t.id}>
+              <button
+                type="button"
+                draggable
+                onDragStart={(x) => x.dataTransfer.setData(DRAGGED, String(t.id))}
+                onClick={() => {
+                  const body = s.newest(t);
+                  if (body) setHeld({ stamp: t, body });
+                }}
+                aria-pressed={held?.stamp?.id === t.id}
+                title={`${t.name}, version ${t.version}: click to choose it, or drag it onto the map`}
+                className={`flex w-full flex-col items-center gap-0.5 rounded-sm border p-1 ${held?.stamp?.id === t.id ? "border-gold" : "border-line"}`}
+              >
+                {t.picture ? <img src={t.picture} alt="" className="h-16 w-16" /> : <Boxes className="h-16 w-16 text-text-3" aria-hidden />}
+                <span className="w-full truncate text-center">{t.name}</span>
+              </button>
+            </li>
           ))}
-          {s.copies.length === 0 && <li className="text-text-2">None on this map.</li>}
+          {s.stamps.length === 0 && <li className="col-span-3 text-text-2">No stamps yet: choose things on the map and save them.</li>}
         </ul>
-      </div>
 
-      <div className="flex flex-col gap-1" role="group" aria-label="Import a model">
-        <h3 className="font-medium text-text-0">A model onto the map</h3>
-        <p className="text-2xs text-text-2">
-          A .glb, or an .obj with its .mtl and pictures beside it: its parts become one mesh and their pictures one, packed side by side (a picture
-          tiled up to 4 times each way is repeated into it). Read by the studio's importer and checked against the game's limits. It becomes a .smod and a .dds in the client's change list, ready to put down.
-        </p>
-        <div className="flex flex-wrap items-center gap-1">
-          <select value={list} onChange={(x) => setList(Number(x.target.value))} aria-label="The placement list" className="h-7 rounded-sm border border-line-strong bg-bg-2 px-1 text-text-0">
-            {LISTS.map((l, i) => (
-              <option key={l} value={i}>{l}</option>
+        {held && (
+          <div className="flex flex-col gap-1 rounded-sm border border-line p-1" role="group" aria-label="Put it down">
+            <span className="text-text-0">{held.stamp ? held.stamp.name : held.name}</span>
+            <div className="flex flex-wrap items-center gap-1">
+              <Button icon={RotateCw} onClick={() => setTurn((turn + 1) % 4)} title="Turns it a quarter, clockwise seen from above">
+                {turn * 90}°
+              </Button>
+              {held.stamp && (
+                <Switch on={linked} onChange={setLinked} title="A linked copy follows the stamp when it is saved again, but for its own changes">
+                  <Link2 className="inline h-3 w-3" aria-hidden /> Linked
+                </Switch>
+              )}
+              <Button onClick={inMiddle} title="Puts it down on the ground in the middle of the view; a stamp can also be dragged onto the map">
+                Put down in the middle
+              </Button>
+              {held.stamp && (
+                <IconButton
+                  icon={Trash2}
+                  label="Take this stamp out of the client's stamps"
+                  onClick={() => window.confirm(`Take the stamp "${held.stamp!.name}" out? It cannot be brought back. Copies on the maps stay, no longer following it.`) && void s.remove(held.stamp!).then(() => setHeld(null))}
+                />
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-col gap-1" role="group" aria-label="Linked copies on this map">
+          <h3 className="font-medium text-text-0">Linked copies here</h3>
+          <p className="text-2xs text-text-2">{LINK_RULE}</p>
+          {s.behind.length > 0 && <Button onClick={() => void s.followAll()}>Bring {s.behind.length} up to their stamp</Button>}
+          <ul>
+            {s.copies.map((c) => (
+              <Copy key={c.id} copy={c} stamp={s.stamps.find((t) => t.id === c.stamp)} s={s} />
             ))}
-          </select>
-          <Button icon={Upload} onClick={() => void importModel()}>Import a .glb or .obj</Button>
+            {s.copies.length === 0 && <li className="text-text-2">None on this map.</li>}
+          </ul>
         </div>
-      </div>
-    </section>
+
+        <div className="flex flex-col gap-1" role="group" aria-label="Import a model">
+          <h3 className="font-medium text-text-0">A model onto the map</h3>
+          <p className="text-2xs text-text-2">
+            A .glb, or an .obj with its .mtl and pictures beside it: its parts become one mesh and their pictures one, packed side by side (a picture
+            tiled up to 4 times each way is repeated into it). Read by the studio's importer and checked against the game's limits. It becomes a .smod and a .dds in the client's change list, ready to put down.
+          </p>
+          <div className="flex flex-wrap items-center gap-1">
+            <select value={list} onChange={(x) => setList(Number(x.target.value))} aria-label="The placement list" className="h-7 rounded-sm border border-line-strong bg-bg-2 px-1 text-text-0">
+              {LISTS.map((l, i) => (
+                <option key={l} value={i}>{l}</option>
+              ))}
+            </select>
+            <Button icon={Upload} onClick={() => void importModel()}>Import a .glb or .obj</Button>
+          </div>
+        </div>
+      </section>
+    </Float>
   );
 }

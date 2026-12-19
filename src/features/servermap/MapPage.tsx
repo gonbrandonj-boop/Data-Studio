@@ -5,10 +5,10 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import * as THREE from "three";
-import { CloudFog, ListTree, Redo2, Undo2 } from "lucide-react";
 import { api, errorMessage, type ServerMapView } from "../../lib/api";
 import { formatCount } from "../../lib/format";
 import { useKept } from "../../lib/useKept";
+import { clientKey } from "../../lib/drafts";
 import { useApp } from "../../stores/app";
 import { Button, cx } from "../../components/ui/primitives";
 import { Loading } from "../AssetTab";
@@ -44,6 +44,22 @@ import { useMapTools } from "./tools/useMapTools";
 import { useRowValues } from "./walls/useRowValues";
 import { hoverWords } from "./walls/values";
 import { useAtmosphere } from "./atmosphere/useAtmosphere";
+import { groundUnder } from "./tools/groundHit";
+import { logOf } from "./tools/gestureLog";
+import type { Mode as ToolMode } from "./tools/useMapTools";
+import { ContextMenu } from "../workspace/ContextMenu";
+import { modalOpen } from "../workspace/commands";
+import { Floating } from "../workspace/Floating";
+import { setShared, sharedValue, useSharedVersion } from "../workspace/shared";
+import { useWorkspace, Workspace, type PanelView } from "../workspace/Workspace";
+import type { PanelDef } from "../workspace/layout";
+import { MapToolbar } from "./MapToolbar";
+import { MapStatus } from "./MapStatus";
+import { MapKeysDialog } from "./MapKeysDialog";
+import { matches, shown as keyOf } from "../../lib/keyBindings";
+import { mapMenus, type Act } from "./workspaceMenus";
+import { mainBox, ndcAt, ONE_VIEW_ONLY, SPLITS, storedSplit, storeSplit } from "./splitViews.ts";
+import { clientLayer } from "./worldWords";
 
 const ClientCard = lazy(() => import("./ClientCard"));
 const PlaceList = lazy(() => import("./PlaceList"));
@@ -58,6 +74,24 @@ const PlacePanel = lazy(() => import("./library/PlacePanel"));
 const DungeonPanel = lazy(() => import("./dungeon/DungeonPanel"));
 const StampsPanel = lazy(() => import("./stamps/StampsPanel"));
 const ProposalsPanel = lazy(() => import("./commands/ProposalsPanel"));
+const HistoryPanel = lazy(() => import("./HistoryPanel"));
+const SessionPanel = lazy(() => import("../../components/jobs/SessionPanel"));
+const ProblemsDialog = lazy(() => import("./ProblemsDialog"));
+
+/** The workspace's panels, each where the first layout has it. */
+const PANELS: PanelDef[] = [
+  { id: "outliner", name: "World Outliner", home: "left" },
+  { id: "details", name: "Details", home: "right" },
+  { id: "content", name: "Content Browser", home: "bottom" },
+  { id: "assets", name: "Assets", home: "bottom" },
+  { id: "favorites", name: "Favorites", home: "bottom" },
+  { id: "history", name: "History", home: "bottom" },
+  { id: "validation", name: "Validation", home: "bottom" },
+  { id: "output", name: "Output", home: "bottom" },
+];
+const NOTHING_CHOSEN = "Nothing is chosen";
+const WRITING = "A change is being written";
+const NO_GROUND = "no ground";
 
 /** The named areas lie over everything else, so they are off at first. */
 const FIRST: Kind[] = ["monster_areas", "npcs", "portals", "respawn_areas", "ladders"];
@@ -73,7 +107,11 @@ interface Click extends Aimed { after: Spot | null }
 
 /** `archiveId`: the old client whose ground the map stands on; null for a map of a linked server folder whose client is not
  *  open. */
-export default function MapPage({ tableId, archiveId, e, tools, onRefused, game, onStudio }: { tableId: number; archiveId: number | null; e: StageProps; tools: ReactNode; onRefused: (why: string) => void; game: boolean; onStudio: () => void }) {
+export default function MapPage({ tableId, archiveId, e, tools, views, onRefused, game, onStudio }: {
+  tableId: number; archiveId: number | null; e: StageProps; tools: ReactNode; onRefused: (why: string) => void; game: boolean; onStudio: () => void;
+  /** The tab's other ways to show the map, for the menus: `modes` but 3D, the game's picture or the studio's, and why the game's cannot be shown. */
+  views: { modes: readonly string[]; pick: (mode: string) => void; setGame: (on: boolean) => void; gameWhy: string | null };
+}) {
   const tables = useApp((s) => s.tablesRevision);
   const [read, setRead] = useState<{ view: ServerMapView; revision: number } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -117,7 +155,9 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
     view && number === null ? "No 3D view: the file's name does not start with a map's number"
     : view && map?.field && map.extent !== size ? `No 3D view: this file is ${formatCount(size)} steps wide and your client's map ${number} is ${formatCount(map.extent)}`
     : null;
-  const cp = useClientPlaces({ tableId, archiveId, number, ground, handle, ready: !!map && !refused, floor: map?.floor });
+  const [snap, setSnap] = useKept("server-maps:snap", false);
+  const [split, setSplit] = useState(storedSplit); // the picture's views, kept when the studio closes
+  const cp = useClientPlaces({ tableId, archiveId, number, ground, handle, ready: !!map && !refused, floor: map?.floor, snap });
   // Game draws the client's own world\<n>.wld: without one there is nothing for it to open.
   const gameFile = useMemo(() => (cp.read && archiveId !== null ? { archiveId, entry: cp.read.entry } : undefined), [cp.read, archiveId]);
   // The game draws the client half's edits of this tab too, as Save would stage them.
@@ -222,9 +262,10 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
   const aim = (x: { clientX: number; clientY: number; target: EventTarget | null }): Aimed | null => {
     const camera = handle.current?.camera, canvas = x.target;
     if (!camera || !map || !(canvas instanceof HTMLCanvasElement)) return null;
-    const box = canvas.getBoundingClientRect(), caster = new THREE.Raycaster();
+    const box = mainBox(canvas), ndc = ndcAt(canvas, x), caster = new THREE.Raycaster();
+    if (!ndc) return null; // on a look-only view
     camera.updateMatrixWorld();
-    caster.setFromCamera(new THREE.Vector2(((x.clientX - box.left) / box.width) * 2 - 1, 1 - ((x.clientY - box.top) / box.height) * 2), camera);
+    caster.setFromCamera(new THREE.Vector2(...ndc), camera);
     const { origin: o, direction: d } = caster.ray;
     return { ray: { from: [o.x, o.y, -o.z], way: [d.x, d.y, -d.z] }, pixel: pixelOf(camera, box.height) };
   };
@@ -280,7 +321,7 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
   const g = useGizmo({
     map, handle, canvas, typing: () => open.current.size > 0, refuse, lockedServer: locked, write,
     server: selected && shape && view ? { ...selected, at: shape.at, angle: list === "npcs" ? (view.npcs[selected.row]?.angle ?? null) : null, free: drag.free && editable, name } : null,
-    say: (words) => toast("warn", words),
+    say: (words) => toast("warn", words), snap,
   });
   // The tool row: Select, Move, Turn, Size, many things chosen, copy and paste, new areas (tools/useMapTools.ts).
   const t = useMapTools({
@@ -304,7 +345,6 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
   }, [e.asked, e.row, shape, map, fresh]);
 
   // ---- the list of everything placed (PlaceList) ----
-  const [listed, setListed] = useKept("server-maps:place-list", false);
   /** A row of the list: chosen as a click in the picture chooses it, of either half; `look`: looked at too, as the card's "Look at it". */
   const pickPlace = async (kind: PlaceKind, row: number, look: boolean) => {
     if (!(await settled())) return;
@@ -383,6 +423,7 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
   };
 
   // ---- pointing ----
+  const coords = useRef<HTMLSpanElement>(null);
   const [hover, setHover] = useState<{ x: number; y: number; right: boolean; /** The pointer would move the selected shape. */ holds: boolean; text: string | null } | null>(null);
   const frame = useRef(0);
   const leave = () => {
@@ -399,6 +440,8 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
     if (x.buttons || !(x.target instanceof HTMLCanvasElement)) return leave();
     frame.current = requestAnimationFrame(() => {
       const aimed = aim(at), hit = aimed && map && under(hitsOf(aimed.ray, layers, map, aimed.pixel));
+      const on = aimed && map ? groundUnder(aimed, map) : null;
+      if (coords.current) coords.current.textContent = on ? `${on.x.toFixed(1)}, ${on.y.toFixed(1)}, ${on.z.toFixed(1)}` : NO_GROUND;
       const text = shapeAt(hit)?.text, holds = !!aimed && drag.holds(aimed);
       // The game names and outlines only what no studio thing or gesture has: a server thing or client place is the studio's.
       const drawing = t.mode === "area" || t.mode === "respawn" || t.mode === "soundZone" || t.mode === "namedBox";
@@ -409,19 +452,34 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
     });
   };
   const onKey = (x: KeyboardEvent<HTMLDivElement>) => {
+    // A dialog over the page has the keys: the map keeps the focus behind it, and nothing there is stepped or deleted.
+    if (modalOpen()) return;
+    // Undo and Redo on the map are the toolbar's: one step of the half changed last. The key stops here, because the
+    // table editor's own listener on the window would step the server map as well as the client's.
+    const verb = matches(x, "undo") ? "Undo" : matches(x, "redo") || matches(x, "redoAlso") ? "Redo" : null;
+    if (verb && (x.target instanceof HTMLCanvasElement || x.target === x.currentTarget)) {
+      x.preventDefault();
+      x.stopPropagation();
+      if (!(verb === "Undo" ? undoWhy : redoWhy)) step(verb, verb === "Undo" ? undoHalf : redoHalf)();
+      return;
+    }
     if (t.onKey(x)) return;
     // A client place selected takes the keys as on the .wld page: arrows, Page Up and Down, [ and ], Ctrl+Z.
     if (cp.sel) cp.mv.pointer.onKeyDown(x);
     if (x.defaultPrevented) return;
-    if (!(x.target instanceof HTMLCanvasElement) || g.onKey(x)) return;
+    // The keys are those in force (lib/keyBindings.ts). Of the gizmo's, the keyboard has the one that puts the thing on
+    // the ground; `g.onKey` is the tool row's message (`ring`).
+    if (!(x.target instanceof HTMLCanvasElement) || g.onGround(x)) return;
     drag.onKey(x);
-    if (x.code !== "KeyF" || x.ctrlKey || x.altKey || x.metaKey || x.shiftKey) return;
+    if (!matches(x, "look")) return;
     x.preventDefault();
     lookAt(shape);
   };
 
   // ---- history, versions, problems and notes (WorldTools) ----
   const worldMap = useMemo(() => ({ tableId, archiveId, entry: cp.read?.entry ?? null }), [tableId, archiveId, cp.read?.entry]);
+  const showServer = (to: string, row: number) => (e.show(to as Kind, row), lookAt(shapeAt({ list: to as Kind, row })));
+  const namedTypes = cp.doc?.namedBoxes.map((b) => b.type) ?? [];
   const here = () => {
     const b = shape?.boxes[0], c = cp.sel && cp.doc && lookOf(cp.doc, cp.sel);
     return shape?.at ? { x: shape.at[0], z: shape.at[2] } : b ? { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2 } : c ? { x: c.at.x, z: c.at.z } : null;
@@ -430,6 +488,19 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
   /** What the pointer is on: a server thing (the studio's), else the game's placement. */
   const named = hover && (hover.text ?? hoverLabel(gv.hit, ga.known(gv.hit)));
   const focusMap = useCallback(() => canvas()?.focus({ preventScroll: true }), [canvas]);
+
+  // ---- the workspace: menus, toolbar, docks and status bar (features/workspace) ----
+  const ws = useWorkspace("data-studio:world-workspace", PANELS, settled);
+  const hasProject = useApp((s) => !!s.project);
+  useSharedVersion(); // a tool's window opened or closed: the menus' marks
+  const state = useApp((s) => s.tables[tableId]?.state), clientPending = useApp((s) => !!s.pending[clientKey(tableId)]);
+  const [keysOpen, setKeysOpen] = useState(false);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const closeMenu = useCallback(() => (setMenuAt(null), focusMap()), [focusMap]);
+  // Undo and Redo step the half that changed last; a gesture of both halves steps whole (t.step).
+  const clientMark = `${cp.mv.edits}:${cp.mv.redos}`;
+  const [changed, setChanged] = useState({ half: "server" as "server" | "client", client: clientMark, server: e.revision });
+  if (changed.client !== clientMark || changed.server !== e.revision) setChanged({ half: changed.client !== clientMark ? "client" : "server", client: clientMark, server: e.revision });
   if (!view)
     return (
       <div className="relative min-h-0 flex-1">
@@ -437,13 +508,193 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
         {problem ? <p role="alert" className="p-16 text-center text-sm text-err">{problem}</p> : <Loading />}
       </div>
     );
+
+  const drawn = !!map && !refused, none = t.count === 0;
+  const key = (tool: string) => `map:${tableId}:${tool}`;
+  const shown = (tool: string, value: string | true = true) => sharedValue<unknown>(key(tool), false) === value;
+  /** A tool's window, opened and closed by its menu item. `value`: which of a tool's windows. */
+  const win = (name: string, tool: string, value: string | true = true): Act => ({ name, on: shown(tool, value), run: () => setShared(key(tool), shown(tool, value) ? false : value) });
+  const tool = (name: string, mode: ToolMode, keys?: string): Act => ({ name, keys, on: t.mode === mode, run: () => t.setMode(keys || t.mode !== mode ? mode : "move") });
+  const halfOf = (client: boolean, server: boolean) => (client && (changed.half === "client" || !server) ? "client" : server ? "server" : null);
+  const undoHalf = halfOf(cp.mv.edits > 0, !!state?.canUndo), redoHalf = halfOf(cp.mv.redos > 0, !!state?.canRedo);
+  const stepClient = (verb: "Undo" | "Redo") => t.step(verb).then((both) => both || (verb === "Undo" ? cp.mv.undo() : cp.mv.redo()));
+  const step = (verb: "Undo" | "Redo", half: "client" | "server" | null) => () => void (half === "server" ? (verb === "Undo" ? e.undo() : e.redo()) : stepClient(verb));
+  const stepping = cp.mv.busy || e.busy;
+  const undoWhy = stepping ? WRITING : undoHalf ? null : "Nothing to undo", redoWhy = stepping ? WRITING : redoHalf || t.canRedo() ? null : "Nothing to redo";
+  const halfWords = (half: "client" | "server" | null) => (half === "server" ? "change of the server map" : "edit of the client's map");
+  const undoTitle = `Takes back the last ${halfWords(undoHalf)} (${keyOf("undo")})`, redoTitle = `Makes the last ${halfWords(redoHalf)} that was taken back again (${keyOf("redo")})`;
+  const notSaved = [state?.dirty && "the server map", (clientPending || cp.mv.edits > 0) && `${formatCount(cp.mv.edits)} edit${cp.mv.edits === 1 ? "" : "s"} of the client's map`].filter(Boolean).join(" and ");
+  const lookChosen = () => (cp.sel ? cp.look() : lookAt(shape));
+  const flip = (l: (typeof layers)[number]) => setKinds((now) => (l.on ? now.filter((k) => k !== l.list) : [...now, l.list]));
+  const chosenWhy = none ? NOTHING_CHOSEN : null;
+
+  const menus = mapMenus({
+    file: [
+      { name: "Save", keys: "Ctrl+S", run: e.save },
+      game && number !== null && { name: "Save the game's picture…", run: gv.save, why: gv.look === "game" ? null : NOT_SHOWN },
+      ...views.modes.map((m): Act => ({ name: m === "Table" ? "Show the map as a table" : m === "Client map" ? "Show the client's map file" : `Show the map as ${m}`, run: () => views.pick(m) })),
+    ],
+    edit: [
+      { name: "Undo", keys: keyOf("undo"), why: undoWhy, run: step("Undo", undoHalf) },
+      { name: "Redo", keys: keyOf("redo"), why: redoWhy, run: step("Redo", redoHalf) },
+      drawn && { name: "Copy", keys: keyOf("copy"), why: chosenWhy, run: t.copy },
+      drawn && { name: "Paste under the pointer", keys: keyOf("paste"), why: t.canPaste() ? null : "Nothing was copied", run: t.paste },
+      drawn && { name: "Duplicate", keys: keyOf("duplicate"), why: chosenWhy, run: t.duplicate },
+      drawn && { name: "Delete", keys: keyOf("remove"), why: chosenWhy, run: t.remove },
+      drawn && { name: "Choose all like this", why: chosenWhy, run: t.selectLike },
+      drawn && { name: "Let go of what is chosen", keys: "Escape", why: t.many.length ? null : "Not more than one thing is chosen", run: t.clear },
+      { name: "Snap", on: snap, run: () => setSnap(!snap) },
+      { name: "Settings…", why: hasProject ? null : "Settings are kept with a project: on Home, keep this client as a project first", run: () => useApp.getState().openScreen("settings", "Settings") },
+    ],
+    view: [
+      { name: "The game's picture", on: game, why: views.gameWhy, run: () => views.setGame(true) },
+      { name: "The studio's picture", on: !game, run: () => views.setGame(false) },
+      game && number !== null && win("The game picture's light, time and season", "picture"),
+      { name: "Look at what is chosen", keys: keyOf("look"), why: shape || cp.sel ? null : NOTHING_CHOSEN, run: lookChosen },
+      { name: "From above", run: () => handle.current?.above() },
+      ...SPLITS.map((c): Act => ({ name: c.name, on: split === c.split, why: gv.look === "game" ? ONE_VIEW_ONLY : null, run: () => (storeSplit(c.split), setSplit(c.split)) })),
+    ],
+    layers: [
+      cp.read && { name: "Show the client's places", on: cp.on, run: cp.turn },
+      ...cp.switches.map((k): Act => ({ name: `Show the client's ${k.name}`, on: k.on, run: () => cp.flip(k.id) })),
+      ...layers.map((l): Act => ({ name: `Show ${TITLES[l.list][1]}`, on: l.on, run: () => flip(l) })),
+      map && { name: "Show the grass", on: grassOn, run: () => setGrassOn(!grassOn) },
+      archiveId !== null && { name: "Draw monsters and NPCs with their models", on: modelsOn, run: () => setModelsOn(!modelsOn) },
+      cp.read && { name: "Hear the map", on: air.hear, run: () => (air.turnHear(), handle.current?.draw()) },
+    ],
+    tools: drawn ? [tool("Select", "select", keyOf("select")), tool("Move", "move", keyOf("move")), tool("Rotate", "turn", keyOf("turn")), tool("Size", "size", keyOf("size")), tool("Draw a new monster area", "area"), tool("Draw a new respawn area", "respawn"), tool("Draw a new sound zone", "soundZone"), tool("Draw a new named box", "namedBox")] : [],
+    windows: [
+      cp.read && cp.file && archiveId !== null && map?.terrain && !refused && win("Terrain", "terrain"),
+      number !== null && drawn && win("Stamps", "stamps"),
+      cp.doc && !cp.doc.field && !!cp.doc.layout && archiveId !== null && win("Dungeon builder", "dungeon"),
+      number !== null && win("Walls", "walls"),
+    ],
+    world: [
+      cp.read && cp.file && archiveId !== null && number !== null && { name: "Atmosphere and sound", on: air.open, run: air.toggle },
+      number !== null && win("Notes", "world", "notes"),
+      number !== null && win("History of the saves", "world", "history"),
+      number !== null && win("Versions", "world", "versions"),
+      number !== null && drawn && win("Proposals", "proposals"),
+    ],
+    build: number !== null ? [win("Check the map for problems", "world", "problems"), win("Heat", "proof", "heat"), win("Load", "proof", "load"), win("Changes between two versions", "proof", "diff"), win("Camera spots", "proof", "spots"), win("Say the map was walked in the game", "proof", "walked")] : [],
+    window: ws.windowItems,
+    help: [{ name: "Keys of the 3D map", run: () => setKeysOpen(true) }, { name: "Keys of the table and the editor", keys: "F1", run: e.shortcuts }],
+  });
+
+  const library = (dock: "all" | "here" | "favorites") =>
+    cp.read && cp.file && archiveId !== null && map && !refused ? (
+      <Suspense fallback={null}>
+        <PlacePanel
+          dock={dock} archiveId={archiveId} entry={cp.read.entry} handle={handle} canvas={canvas} floor={map.floor} doc={cp.doc} read={cp.read.file.sha256} edit={cp.mv.edit}
+          select={(s) => (cp.choose(s), e.show(list, null))} say={(words) => toast("warn", words)} ladder={t.placeLadder}
+        />
+      </Suspense>
+    ) : (
+      <p className="p-3 text-xs text-text-2">Nothing can be placed here: the client's file of this map is not open, or the map is not drawn.</p>
+    );
+  const bodies: Record<string, ReactNode> = {
+    outliner: (
+      <div className="flex min-h-0 flex-1 flex-col text-xs">
+        <details open className="max-h-[40%] shrink-0 overflow-y-auto border-b border-line">
+          <summary className="cursor-pointer px-2 py-1 text-2xs font-medium tracking-wide text-text-2 uppercase select-none">Layers</summary>
+          <div role="group" aria-label="Shown in the map" className="flex flex-col px-1 pb-1 [&>*]:shrink-0">
+            {cp.read && <MapSwitch on={cp.on} name="Client's places" more={formatCount(cp.count)} title={cp.on ? "Hide the places of the client's map" : "Show the places of the client's map"} turn={cp.turn} />}
+            {cp.switches.map((k) => (
+              <MapSwitch key={`client:${k.id}`} on={k.on} name={k.name} colour={k.colour} more={formatCount(k.count)} title={k.on ? "Hide them" : "Show them"} turn={() => cp.flip(k.id)} />
+            ))}
+            {layers.map((l) => (
+              <MapSwitch key={l.list} on={l.on} name={TITLES[l.list][1]} colour={COLOURS[l.list]} more={formatCount(l.count)} title={l.on ? "Hide them" : "Show them"} turn={() => flip(l)} />
+            ))}
+            {cp.read && <MapSwitch on={air.hear} name="Hear the map" more={air.missing.length ? `${formatCount(air.missing.length)} missing` : undefined} title={air.missing.length ? `Not in the client: ${air.missing.join(", ")}` : air.hear ? "Stop the map's music and sounds" : "Play the music and nearby sounds of the client's map where the camera flies"} turn={() => (air.turnHear(), handle.current?.draw())} />}
+            {map && <MapSwitch on={grassOn} name="Grass" title={grassOn ? "Hide the grass" : "Show the grass"} turn={() => setGrassOn(!grassOn)} />}
+            {archiveId !== null && (
+              <MapSwitch
+                on={modelsOn}
+                name="Monster models"
+                more={crowdSaid && crowdSaid.total > 0 ? `${formatCount(crowdSaid.found)} of ${formatCount(crowdSaid.total)}` : undefined}
+                title={crowdSaid?.problems.length ? crowdSaid.problems.slice(0, 12).join("\n") : modelsOn ? "Draw the monsters and NPCs as dots and pins only" : "Draw the monsters and NPCs with their models"}
+                turn={() => setModelsOn(!modelsOn)}
+              />
+            )}
+            {areasOn && monsters.wanted > monsters.all.length && <p className="px-2 py-1 text-xs text-warn">Only {formatCount(monsters.all.length)} of {formatCount(monsters.wanted)} monsters are drawn</p>}
+          </div>
+        </details>
+        {drawn ? (
+          <Suspense fallback={null}>
+            <PlaceList client={cp.layers} server={layers} chosen={placed} onPick={(kind, row, look) => void pickPlace(kind, row, look)} />
+          </Suspense>
+        ) : (
+          <p className="p-3 text-text-2">The map is not drawn, so what is placed on it is not listed.</p>
+        )}
+      </div>
+    ),
+    details: (
+      <div className="flex min-h-0 flex-1 flex-col">
+        {cp.read && (cp.sel || cp.mv.edits > 0) && (
+          <div className="flex max-h-[60%] shrink-0 flex-col gap-1 overflow-y-auto border-b border-line text-xs text-text-1" role="group" aria-label="The client's place">
+            {cp.card && (
+              <Suspense fallback={null}>
+                <ClientCard card={cp.card} place={cp.place} onMove={cp.mv.move} onLook={cp.look} onClose={cp.deselect} inspect={cp.sel && archiveId !== null ? { archiveId, doc: cp.doc, sel: cp.sel, picks: t.picks, onAll: drawn ? t.selectLike : undefined } : null} />
+              </Suspense>
+            )}
+            <p className="px-3 pb-2 text-2xs text-text-2" role="status">
+              {cp.mv.edits ? `${formatCount(cp.mv.edits)} edit${cp.mv.edits === 1 ? "" : "s"} of the client's map, not saved: Save keeps them with the server map` : "No edits of the client's map"}
+            </p>
+            {cp.mv.why && <p className="px-3 pb-2 text-2xs text-text-2" role="note">{cp.mv.why}</p>}
+          </div>
+        )}
+        <MapPanel
+          tableId={tableId} e={e} list={list} view={view} layers={layers} fresh={fresh} drafts={drafts} settled={settled} focusMap={focusMap} below={shape && map && list === "npcs" ? sunk(map, shape) : 0}
+          goTo={(to, row) => (e.show(to, row), lookAt(shapeAt({ list: to, row })))}
+        />
+      </div>
+    ),
+    content: library("all"),
+    assets: library("here"),
+    favorites: library("favorites"),
+    history: (
+      <Suspense fallback={null}>
+        <HistoryPanel draft={cp.draft ?? null} log={logOf(tableId)} revision={state?.revision ?? e.revision} server={state ?? null} busy={stepping} onUndo={() => stepClient("Undo")} onRedo={() => stepClient("Redo")} />
+      </Suspense>
+    ),
+    validation: (
+      <Suspense fallback={null}>
+        <ProblemsDialog
+          docked map={worldMap} draft={cp.draft ?? null} stamp={e.revision}
+          onGo={(p) => {
+            if (p.half === "server") return showServer(p.list, p.row);
+            const layer = clientLayer(p, namedTypes);
+            if (layer) cp.select({ layer, row: p.row });
+          }}
+        />
+      </Suspense>
+    ),
+    output: (
+      <Suspense fallback={null}>
+        <SessionPanel tab="logs" />
+      </Suspense>
+    ),
+  };
+  const panels: PanelView[] = PANELS.map((p) => ({ ...p, body: bodies[p.id] }));
+  const objects = cp.switches.reduce((n, k) => n + k.count, 0) + layers.reduce((n, l) => n + l.count, 0); // as the outliner counts them
+
   return (
-    <div className="flex min-h-0 flex-1">
-      {listed && map && !refused && (
-        <Suspense fallback={null}>
-          <PlaceList client={cp.layers} server={layers} chosen={placed} onPick={(kind, row, look) => void pickPlace(kind, row, look)} onClose={() => setListed(false)} />
-        </Suspense>
-      )}
+    <Workspace
+      ws={ws} menus={menus} panels={panels} focusBack={focusMap}
+      toolbar={
+        <MapToolbar
+          save={e.save} dirty={notSaved !== ""} saveTitle={notSaved ? `Not saved: ${notSaved}. Saves both (Ctrl+S)` : "Everything is saved (Ctrl+S)"}
+          undo={step("Undo", undoHalf)} undoWhy={undoWhy} undoTitle={undoTitle} redo={step("Redo", redoHalf)} redoWhy={redoWhy} redoTitle={redoTitle}
+          snap={snap} setSnap={setSnap} views={tools}
+          tools={drawn && (
+            <Suspense fallback={null}>
+              <ToolRow t={t} focusMap={focusMap} />
+            </Suspense>
+          )}
+        />
+      }
+      status={<MapStatus handle={handle} on={drawn} objects={objects} coords={coords} saved={notSaved ? `Not saved: ${notSaved}` : ""} />}
+    >
       <div
         ref={box}
         className={cx("relative flex min-w-0 flex-1 flex-col", t.mode === "area" || t.mode === "respawn" ? "cursor-crosshair" : drag.moving || hover?.holds || cp.mv.pointer.moving ? "cursor-move" : named && "cursor-pointer")}
@@ -453,158 +704,100 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
         onPointerLeave={leave}
         onWheel={leave}
         onClick={(x) => void onClick(x)}
+        // The right button let go where it went down (the camera was not turned; its menu event is the fly camera's):
+        // what is under it is chosen as a click chooses it, and its menu opens.
+        onPointerUp={(x) => x.button === 2 && x.target instanceof HTMLCanvasElement && still(down.current, x) && (void onClick(x), setMenuAt({ x: x.clientX, y: x.clientY }))}
         onKeyDown={onKey}
       >
-        {number !== null && source && <MapStage number={number} handle={handle} onMap={onMap} source={source} box={stageBox} view={stageView} onStudio={onStudio} side={size} />}
-        {/* right-72: the switches beside it are that wide with the client's kinds, and the tool row wraps short of them. */}
-        <div className="pointer-events-none absolute top-3 right-72 left-3 flex flex-col items-start gap-2 rounded-md *:pointer-events-auto">
-          {tools}
-          {map && !refused && (
+        {number !== null && source && <MapStage number={number} handle={handle} onMap={onMap} source={source} box={stageBox} view={stageView} onStudio={onStudio} side={size} split={split} />}
+        {/* What the picture itself says: a placement clicked, a note, an offer. The tools are the menus' and the toolbar's. */}
+        <div className="pointer-events-none absolute top-2 right-2 left-2 flex flex-col items-start gap-2 *:pointer-events-auto">
+          {gv.card && <PlacementCard hit={gv.card} onClose={gv.closeCard} at={actorChosen === CATCHING_UP ? null : ga.known(gv.card)} words={actorChosen === CATCHING_UP ? CATCHING_UP : null} />}
+          {gv.note && <p role="note" className="max-w-xl rounded-sm bg-bg-0/90 px-2 py-1 text-xs text-text-1">{gv.note}</p>}
+          {cp.problem && <p role="note" className="max-w-xl rounded-sm bg-bg-0/90 px-2 py-1 text-xs text-warn">{cp.problem}</p>}
+          {halves.offer && (
+            <div role="group" aria-label="Both halves" className="flex max-w-xl flex-wrap items-center gap-2 rounded-sm border border-line bg-bg-0/90 px-2 py-1.5 text-xs text-text-1">
+              <span>{halves.offer.words}</span>
+              <Button onClick={() => void halves.apply()}>Move it too</Button>
+            </div>
+          )}
+          {air.hear && cp.doc && archiveId !== null && (
             <Suspense fallback={null}>
-              <ToolRow t={t} focusMap={focusMap} />
+              <HearTheMap archiveId={archiveId} doc={cp.doc} listen={heard} missing={air.miss} />
             </Suspense>
           )}
-          {map && !refused && (
-            <Button icon={ListTree} aria-pressed={listed} onClick={() => setListed(!listed)} title="Everything placed on the map, by kind, with its row and its name or file: filter it, choose a row, look at it">
-              Placed on the map
-            </Button>
-          )}
+        </div>
+        {/* The tools' windows, each opened by its menu item (its `tool` key) and floating over the picture. */}
+        <div className="pointer-events-none absolute inset-0">
           {number !== null && (
             <Suspense fallback={null}>
               <WorldTools
-                map={worldMap} handle={handle} floor={map?.floor} draft={cp.draft ?? null} here={here} showClient={cp.select} namedTypes={cp.doc?.namedBoxes.map((b) => b.type) ?? []}
-                showServer={(to, row) => (e.show(to as Kind, row), lookAt(shapeAt({ list: to as Kind, row })))}
+                tool={key("world")} map={worldMap} handle={handle} floor={map?.floor} draft={cp.draft ?? null} here={here} showClient={cp.select} namedTypes={namedTypes}
+                showServer={showServer}
               />
             </Suspense>
           )}
           {number !== null && (
             <Suspense fallback={null}>
-              <WallsTools tableId={tableId} view={view} map={map} walls={walls} setWalls={setWalls} handle={handle} box={box} values={rows.values} valuesProblem={rows.problem} />
+              <WallsTools tool={key("walls")} tableId={tableId} view={view} map={map} walls={walls} setWalls={setWalls} handle={handle} box={box} values={rows.values} valuesProblem={rows.problem} />
             </Suspense>
           )}
           {number !== null && map && !refused && (
             <Suspense fallback={null}>
               <StampsPanel
-                map={worldMap} view={view} layers={layers} ground={map} doc={cp.doc ?? null} read={cp.read?.file.sha256 ?? ""} handle={handle} canvas={canvas} aim={aim}
+                tool={key("stamps")} map={worldMap} view={view} layers={layers} ground={map} doc={cp.doc ?? null} read={cp.read?.file.sha256 ?? ""} handle={handle} canvas={canvas} aim={aim}
                 tools={t} say={(words) => toast("warn", words)} announce={announce}
               />
             </Suspense>
           )}
           {number !== null && (
             <Suspense fallback={null}>
-              <ProofTools map={worldMap} view={view} floor={map} handle={handle} values={rows.values} doc={cp.doc ?? null} />
+              <ProofTools tool={key("proof")} map={worldMap} view={view} floor={map} handle={handle} values={rows.values} doc={cp.doc ?? null} />
             </Suspense>
           )}
           {number !== null && map && !refused && (
             <Suspense fallback={null}>
               <ProposalsPanel
-                map={worldMap} view={view} ground={map} doc={cp.doc ?? null} file={cp.file ?? null} read={cp.read?.file.sha256 ?? ""} draft={cp.draft ?? null} walls={walls} revision={read?.revision ?? -1} fresh={fresh} handle={handle}
+                tool={key("proposals")} map={worldMap} view={view} ground={map} doc={cp.doc ?? null} file={cp.file ?? null} read={cp.read?.file.sha256 ?? ""} draft={cp.draft ?? null} walls={walls} revision={read?.revision ?? -1} fresh={fresh} handle={handle}
                 tools={t} say={(words) => toast("warn", words)} announce={announce}
               />
             </Suspense>
           )}
-          {cp.read && cp.file && archiveId !== null && number !== null && (
-            <>
-              <Button icon={CloudFog} onClick={air.toggle} title="The map's fog and sky, its music zones and ambient sounds, and its time of day">
-                Atmosphere and sound
-              </Button>
-              {air.open && (
-                <Suspense fallback={null}>
-                  <AtmospherePanel tableId={tableId} archiveId={archiveId} number={number} entry={cp.read.entry} read={cp.read.file.sha256} file={cp.file} draft={cp.draft ?? null} handle={handle} select={cp.select} onClose={air.close} />
-                </Suspense>
-              )}
-            </>
+          {cp.read && cp.file && archiveId !== null && number !== null && air.open && (
+            <Suspense fallback={null}>
+              <AtmospherePanel tableId={tableId} archiveId={archiveId} number={number} entry={cp.read.entry} read={cp.read.file.sha256} file={cp.file} draft={cp.draft ?? null} handle={handle} select={cp.select} onClose={air.close} />
+            </Suspense>
           )}
           {cp.read && cp.file && archiveId !== null && map?.terrain && !refused && (
             <Suspense fallback={null}>
               <TerrainPanel
-                map={map} handle={handle} canvas={canvas} archiveId={archiveId} entry={cp.read.entry} read={cp.read.file.sha256} draft={cp.draft ?? null} edit={cp.mv.edit} deselect={cp.deselect}
+                tool={key("terrain")} map={map} handle={handle} canvas={canvas} archiveId={archiveId} entry={cp.read.entry} read={cp.read.file.sha256} draft={cp.draft ?? null} edit={cp.mv.edit} deselect={cp.deselect}
                 doc={cp.file} lists={cp.read.file.view.placementLists} undo={cp.mv.undo} edits={cp.mv.edits} redo={cp.mv.redo} redos={cp.mv.redos}
               />
             </Suspense>
           )}
           {cp.doc && !cp.doc.field && cp.doc.layout && archiveId !== null && (
             <Suspense fallback={null}>
-              <DungeonPanel archiveId={archiveId} layout={cp.doc.layout} handle={handle} />
+              <DungeonPanel tool={key("dungeon")} archiveId={archiveId} layout={cp.doc.layout} handle={handle} />
             </Suspense>
           )}
-          {cp.read && cp.file && archiveId !== null && map && !refused && (
-            <Suspense fallback={null}>
-              <PlacePanel
-                archiveId={archiveId} entry={cp.read.entry} handle={handle} canvas={canvas} floor={map.floor} doc={cp.doc} read={cp.read.file.sha256} edit={cp.mv.edit}
-                select={(s) => (cp.choose(s), e.show(list, null))} say={(words) => toast("warn", words)} ladder={t.placeLadder}
-              />
-            </Suspense>
+          {game && number !== null && shown("picture") && (
+            <Floating id={key("picture")} title="The game's picture" onClose={() => setShared(key("picture"), false)}>
+              <GameViewBar look={gv.picture} onLook={gv.setPicture} onSave={gv.save} saveWhy={gv.look === "game" ? null : NOT_SHOWN} actors={ga} />
+            </Floating>
           )}
-          {game && number !== null && <GameViewBar look={gv.picture} onLook={gv.setPicture} onSave={gv.save} saveWhy={gv.look === "game" ? null : NOT_SHOWN} actors={ga} />}
-          {gv.card && <PlacementCard hit={gv.card} onClose={gv.closeCard} at={actorChosen === CATCHING_UP ? null : ga.known(gv.card)} words={actorChosen === CATCHING_UP ? CATCHING_UP : null} />}
-          {gv.note && <p role="note" className="max-w-xl rounded-md bg-bg-0/90 px-2 py-1 text-xs text-text-1">{gv.note}</p>}
-          {cp.problem && <p role="note" className="max-w-xl rounded-md bg-bg-0/90 px-2 py-1 text-xs text-warn">{cp.problem}</p>}
-          {halves.offer && (
-            <div role="group" aria-label="Both halves" className="flex max-w-xl flex-wrap items-center gap-2 rounded-md border border-line bg-bg-0/90 px-2 py-1.5 text-xs text-text-1">
-              <span>{halves.offer.words}</span>
-              <Button onClick={() => void halves.apply()}>Move it too</Button>
-            </div>
-          )}
-          {cp.read && (cp.sel || cp.mv.edits > 0) && (
-            <div className="flex max-w-xl flex-col gap-1 rounded-md border border-line bg-bg-0/90 px-2 py-1.5 text-xs text-text-1" role="group" aria-label="The client's place">
-              {cp.card && (
-                <Suspense fallback={null}>
-                  <ClientCard card={cp.card} place={cp.place} onMove={cp.mv.move} onLook={cp.look} onClose={cp.deselect} />
-                </Suspense>
-              )}
-              <div className="flex flex-wrap items-center gap-2">
-                <Button icon={Undo2} disabled={!cp.mv.edits || cp.mv.busy} onClick={() => void t.step("Undo").then((both) => both || cp.mv.undo())} title="Takes the last edit of the client's map back, with the server's half of a gesture of both (Ctrl+Z)">
-                  Undo
-                </Button>
-                {(t.canRedo() || cp.mv.redos > 0) && <Button icon={Redo2} disabled={cp.mv.busy} onClick={() => void t.step("Redo").then((both) => both || cp.mv.redo())} title="Makes the edit Undo took back again, with the server's half of a gesture of both (Ctrl+Y)">Redo</Button>}
-                <span className="text-2xs text-text-2" role="status">
-                  {cp.mv.edits ? `${formatCount(cp.mv.edits)} edit${cp.mv.edits === 1 ? "" : "s"} of the client's map, not saved: Save keeps them with the server map` : "No edits of the client's map"}
-                </span>
-              </div>
-              {cp.mv.why && <p className="text-2xs text-text-2" role="note">{cp.mv.why}</p>}
-            </div>
-          )}
-        </div>
-        <div className="absolute top-3 right-3 flex max-h-[calc(100%-5rem)] flex-col overflow-y-auto rounded-md border border-line bg-bg-0/90 p-1 [&>*]:shrink-0" role="group" aria-label="Shown in the map">
-          {cp.read && <MapSwitch on={cp.on} name="Client's places" more={formatCount(cp.count)} title={cp.on ? "Hide the places of the client's map" : "Show the places of the client's map"} turn={cp.turn} />}
-          {cp.switches.map((k) => (
-            <MapSwitch key={`client:${k.id}`} on={k.on} name={k.name} colour={k.colour} more={formatCount(k.count)} title={k.on ? "Hide them" : "Show them"} turn={() => cp.flip(k.id)} />
-          ))}
-          {layers.map((l) => (
-            <MapSwitch key={l.list} on={l.on} name={TITLES[l.list][1]} colour={COLOURS[l.list]} more={formatCount(l.count)} title={l.on ? "Hide them" : "Show them"} turn={() => setKinds((now) => (l.on ? now.filter((k) => k !== l.list) : [...now, l.list]))} />
-          ))}
-          {cp.read && <MapSwitch on={air.hear} name="Hear the map" more={air.missing.length ? `${formatCount(air.missing.length)} missing` : undefined} title={air.missing.length ? `Not in the client: ${air.missing.join(", ")}` : air.hear ? "Stop the map's music and sounds" : "Play the music and nearby sounds of the client's map where the camera flies"} turn={() => (air.turnHear(), handle.current?.draw())} />}
-          {air.hear && cp.doc && archiveId !== null && (
-            <Suspense fallback={null}>
-              <HearTheMap archiveId={archiveId} doc={cp.doc} listen={heard} missing={air.miss} />
-            </Suspense>
-          )}
-          {map && <MapSwitch on={grassOn} name="Grass" title={grassOn ? "Hide the grass" : "Show the grass"} turn={() => setGrassOn(!grassOn)} />}
-          {archiveId !== null && (
-            <MapSwitch
-              on={modelsOn}
-              name="Monster models"
-              more={crowdSaid && crowdSaid.total > 0 ? `${formatCount(crowdSaid.found)} of ${formatCount(crowdSaid.total)}` : undefined}
-              title={crowdSaid?.problems.length ? crowdSaid.problems.slice(0, 12).join("\n") : modelsOn ? "Draw the monsters and NPCs as dots and pins only" : "Draw the monsters and NPCs with their models"}
-              turn={() => setModelsOn(!modelsOn)}
-            />
-          )}
-          {areasOn && monsters.wanted > monsters.all.length && <p className="max-w-44 px-2 py-1 text-xs text-warn">Only {formatCount(monsters.all.length)} of {formatCount(monsters.wanted)} monsters are drawn</p>}
         </div>
         {t.rect && box.current && (
           <div aria-hidden className="pointer-events-none absolute z-10 border border-gold bg-gold/10" style={{ left: t.rect.x0 - box.current.getBoundingClientRect().left, top: t.rect.y0 - box.current.getBoundingClientRect().top, width: t.rect.x1 - t.rect.x0, height: t.rect.y1 - t.rect.y0 }} />
         )}
         {hover && named && (
-          <p className="pointer-events-none absolute z-10 max-w-[70%] truncate rounded-md border border-line bg-bg-0/95 px-2 py-1 text-xs text-text-0" style={{ left: hover.x, top: hover.y, transform: `translate(${hover.right ? "calc(-100% - 12px)" : "14px"}, 14px)` }}>
+          <p className="pointer-events-none absolute z-10 max-w-[70%] truncate rounded-sm border border-line bg-bg-0/95 px-2 py-1 text-xs text-text-0" style={{ left: hover.x, top: hover.y, transform: `translate(${hover.right ? "calc(-100% - 12px)" : "14px"}, 14px)` }}>
             {named}
           </p>
         )}
       </div>
-      <MapPanel
-        tableId={tableId} e={e} list={list} view={view} layers={layers} fresh={fresh} drafts={drafts} settled={settled} focusMap={focusMap} below={shape && map && list === "npcs" ? sunk(map, shape) : 0}
-        goTo={(to, row) => (e.show(to, row), lookAt(shapeAt({ list: to, row })))}
-      />
-    </div>
+      {menuAt && <ContextMenu at={menuAt} onClose={closeMenu} items={[...(menus[1]?.items ?? []).filter((c) => c === null || !/^(Undo|Redo|Snap)$/.test(c.name)), null, ...(menus[2]?.items ?? []).filter((c) => c !== null && /^(Look at what is chosen|From above)$/.test(c.name))]} />}
+      {keysOpen && <MapKeysDialog onClose={() => setKeysOpen(false)} />}
+    </Workspace>
   );
 }

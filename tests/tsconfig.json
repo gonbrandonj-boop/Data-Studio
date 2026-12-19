@@ -1,5 +1,5 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": { "types": [] },
-  "include": ["node-shim.d.ts", "ui/shortcuts.test.ts", "ui/keys.test.ts"]
+  "include": ["node-shim.d.ts", "ui/shortcuts.test.ts", "ui/keys.test.ts", "ui/keyBindings.test.ts", "ui/settingsSearch.test.ts", "ui/splitViews.test.ts"]
 }

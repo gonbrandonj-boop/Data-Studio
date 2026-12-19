@@ -280,7 +280,8 @@ test("the page and the 3D view: the page's own selection, the tab's own edit lis
   // As in useDrag, no key moves a place while a press is on.
   assert.match(hook, /if \(!n \|\| !selection\) return false;\n\s+x\.preventDefault\(\);\n\s+if \(dragging\.current\) return true;/);
   // The focus stop that takes the keys has a name that says them.
-  assert.match(hook, /role: "application", "aria-label": `3D view of the map\. With a place selected: the arrows move it, Page Up and Page Down set its height, \[ and \] turn it\$\{floor \? ", End puts it on the ground" : ""\}; with Ctrl the steps are whole and the turns 15 degrees\. Ctrl\+Z takes the last edit back`/);
+  assert.match(hook, /role: "application", "aria-label": `3D view of the map\. With a place selected: \$\{keysWords\(!!floor\)\}`/);
+  assert.match(hook, /\$\{shown\("up"\)\} and \$\{shown\("down"\)\} set its height, .*\$\{floor \? `, \$\{shown\("ground"\)\} puts it on the ground` : ""\}; with Ctrl the steps are whole and the turns 15 degrees\. \$\{shown\("undo"\)\} takes the last edit back`/);
   assert.match(read("src/features/world/map3d.tsx"), /"tabIndex" \| "role" \| "aria-label" \| "className"/);
 });
 

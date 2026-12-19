@@ -5,7 +5,7 @@
 // view edits it. What no reader names is shown, not edited, and listed. Loaded when it opens (MapPage).
 
 import { useEffect, useMemo, useState, type RefObject } from "react";
-import { Eye, X } from "lucide-react";
+import { Eye } from "lucide-react";
 import { errorMessage } from "../../../lib/api";
 import { editInTurn, markOf, NO_DRAFT, mapEditApi, type MapDraft, type MapOp } from "../../../lib/legacy/mapEditApi";
 import { mapsApi } from "../../../lib/legacy/mapsApi";
@@ -15,6 +15,7 @@ import { Button, IconButton, Switch, TextInput } from "../../../components/ui/pr
 import type { MapSel, WorldDoc } from "../../world/mapModel";
 import { showWorldTab } from "../../legacy/openMap";
 import type { StageHandle } from "../MapStage";
+import { Floating } from "../../workspace/Floating";
 import { atmosphereOf, fogWhy, NO_MUSIC, setOp, skyOp, HEARD_TIMES } from "./atmosphere";
 
 const SKY = ["Dome", "Lower cloud", "Upper cloud"];
@@ -130,11 +131,8 @@ export default function AtmospherePanel({ tableId, archiveId, number, entry, rea
   );
 
   return (
-    <div role="dialog" aria-label="Atmosphere and sound" className="flex max-h-[70vh] w-96 flex-col gap-2 overflow-y-auto rounded-md border border-line bg-bg-0/95 p-2 text-xs text-text-1">
-      <header className="flex items-center justify-between">
-        <h2 className="text-xs font-semibold text-text-0">Atmosphere and sound · world\{number}.wld</h2>
-        <IconButton icon={X} label="Close" onClick={onClose} />
-      </header>
+    <Floating id={`air:${tableId}`} title={`Atmosphere and sound · world\\${number}.wld`} onClose={onClose}>
+    <div className="flex w-96 flex-col gap-2 p-2 text-xs text-text-1">
       {stale && <p role="note" className="text-warn">The tab's edits began on another reading of this file: nothing is edited here until they are saved or taken back.</p>}
 
       <Section title="Fog">
@@ -234,5 +232,6 @@ export default function AtmospherePanel({ tableId, archiveId, number, entry, rea
         </ul>
       </Section>
     </div>
+    </Floating>
   );
 }

@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { arrowStep, floorAt, npcTurned, TURN_STEP } from "../../src/features/servermap/steps.ts";
+import { rebind, reset } from "../../src/lib/keyBindings.ts";
 import { gizmoOn, Turner, type TurnerArgs } from "../../src/features/servermap/useGizmo.ts";
 import { tableWrite, useDrag } from "../../src/features/servermap/useDrag.ts";
 import { layersOf, type Change, type Shape } from "../../src/features/servermap/shapes.ts";
@@ -123,4 +124,17 @@ test("an area's drag moves it and its corner resizes it, each through the grid's
     [{ path: ["x0"], text: "15" }, { path: ["x1"], text: "35" }, { path: ["z0"], text: "12" }, { path: ["z1"], text: "32" }],
     [{ path: ["x0"], text: "6" }, { path: ["z0"], text: "4" }],
   ]);
+});
+
+test("the key that puts a thing on the ground is the one in force; the ring's message is no key of the keyboard's", () => {
+  const a = page(npc({ list: "portals", row: 1, at: [4, 9, 4], angle: null }));
+  assert.equal(rebind("ground", { code: "KeyG", ctrl: true, shift: false, alt: false }), null);
+  assert.equal(a.turner.ground(key("End")), false);
+  assert.equal(a.turner.ground(key("KeyG")), false, "not without Ctrl");
+  assert.equal(a.turner.ground(key("KeyE")), false, "the ring's message is `key`'s");
+  assert.deepEqual(a.writes, []);
+  assert.equal(a.turner.ground({ ...key("KeyG"), ctrlKey: true }), true);
+  assert.deepEqual(a.writes, [{ row: ["portals", 1], edits: [{ path: ["y"], text: "3" }] }]);
+  reset();
+  assert.equal(a.turner.ground(key("End")), true);
 });

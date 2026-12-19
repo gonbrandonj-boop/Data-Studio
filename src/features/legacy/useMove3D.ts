@@ -11,12 +11,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from "react";
 import * as THREE from "three";
+import { mainBox } from "../servermap/splitViews.ts";
 import { errorMessage } from "../../lib/api";
 import { NO_DRAFT, editInTurn, mapEditApi, markOf, redoStep, undoStep, type MapDraft, type MapOp } from "../../lib/legacy/mapEditApi";
 import { useApp } from "../../stores/app";
 import { moveWithLadder, pairTableOf, redoBoth, redoesBoth, undoBoth, useRevision, type Halves } from "./ladderPair";
 import { moveWithPortal } from "./portalPair";
 import { still } from "../gameview/gameView";
+import { matches, shown } from "../../lib/keyBindings";
+import { modalOpen } from "../workspace/commands";
 import type { GameStage } from "../gameview/useGameView";
 import { AREA_LAYERS, objectBox, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel";
 import { HEARD_TIMES } from "../servermap/atmosphere/atmosphere";
@@ -46,6 +49,8 @@ interface Move3DProps {
   floor?: Floor;
   /** Boxes move and are sized too, and sounds sized: the .wld page's own views, not a server map's (its portals go in pairs). */
   boxes?: boolean;
+  /** The Snap switch: every move and turn ends on whole steps, as with Ctrl held. */
+  snap?: boolean;
 }
 
 /** What the Size dots and ring of the selected row are (clientRows.ts `sizeOf`). */
@@ -68,7 +73,7 @@ function sizeAt(at: { x: number; y: number }, sized: Sized, screen: Screen): Siz
 function viewOf(stage: RefObject<GameStage | null>, el: Element) {
   const cam = stage.current?.camera;
   if (!cam) return null;
-  const r = el.getBoundingClientRect();
+  const r = mainBox(el); // the edited view, where the canvas shows more than one
   cam.updateMatrixWorld();
   const screen: Screen = (p) => {
     const v = new THREE.Vector3(p.x, p.y, -p.z).applyMatrix4(cam.matrixWorldInverse);
@@ -99,6 +104,10 @@ function dragged(grip: "height" | "ground" | "turn", a: Ray, b: Ray, at: V3): Ch
   const p = angleOn(a, at), q = angleOn(b, at);
   return p !== null && q !== null ? { ...none, turn: q - p } : null;
 }
+
+/** What the keys in force (lib/keyBindings.ts) do to the selected place, for the view's name. */
+const keysWords = (floor: boolean) =>
+  `${shown("stepForward")}, ${shown("stepBack")}, ${shown("stepLeft")} and ${shown("stepRight")} move it, ${shown("up")} and ${shown("down")} set its height, ${shown("turnLeft")} and ${shown("turnRight")} turn it${floor ? `, ${shown("ground")} puts it on the ground` : ""}; with Ctrl the steps are whole and the turns 15 degrees. ${shown("undo")} takes the last edit back`;
 
 /** The handles of a place: unit sized, at the place, in client space; the ring and the facing line where it turns; the
  *  corners of a box and the ring of a sound, where they are sized, at their own size. */
@@ -144,7 +153,9 @@ function handlesOf(p: Place, turns: boolean, sized: Sized | null) {
   return { root, at };
 }
 
-export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc, layers, visible, selection, onSelect, stage, floor, boxes = false }: Move3DProps) {
+export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc, layers, visible, selection, onSelect, stage, floor, boxes = false, snap = false }: Move3DProps) {
+  const snapNow = useRef(snap);
+  snapNow.current = snap;
   const toast = useApp((s) => s.toast);
   const draft = useApp((s) => (tabKey ? (s.drafts[tabKey] as MapDraft | undefined) : undefined)) ?? NO_DRAFT;
   // The tab's edit list, the one the Edit view keeps (LegacyMapEdit).
@@ -306,7 +317,7 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
         if (typeof grip !== "string") shownOp = sizedOp(sel, grip, ray) ?? shownOp;
         else {
           const d = dragged(grip, from, ray, was.position);
-          change = d ? { ...d, ...(e.ctrlKey && { snap: true }) } : change;
+          change = d ? { ...d, ...((e.ctrlKey || snapNow.current) && { snap: true }) } : change;
           shownOp = change && (moveInTurn(doc, read, sel, change)(NO_DRAFT).ops[0] ?? null);
         }
         setGhost(shownOp);
@@ -366,12 +377,14 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     const r = c ? new THREE.Vector3().setFromMatrixColumn(c.matrixWorld, 0) : new THREE.Vector3(1, 0, 0);
     return { x: r.x, z: -r.z };
   };
-  /** A key of the view: Ctrl+Z, End, and the steps of the selected place. Whether it took the key. */
+  /** A key of the view, by the keys in force (lib/keyBindings.ts): Undo, Redo, to the ground, and the steps of the
+   *  selected place. Whether it took the key. */
   const key = (x: KeyboardEvent<Element>): boolean => {
-    if ((x.ctrlKey || x.metaKey) && !x.shiftKey && !x.altKey && x.code === "KeyZ") return (x.preventDefault(), undo(), true);
-    if ((x.ctrlKey || x.metaKey) && !x.altKey && (x.code === "KeyY" || (x.shiftKey && x.code === "KeyZ"))) return (x.preventDefault(), redo(), true);
-    if (x.key === "End" && floor && selection && !x.ctrlKey && !x.metaKey && !x.altKey) return (toGround(x, selection, floor), true);
-    const n = selection && !x.metaKey && !x.altKey ? nudgeOf(x, camRight()) : null;
+    // The key stops here: the table editor that shows this page listens on the window and would step its table too.
+    if (matches(x, "undo")) return (x.preventDefault(), x.stopPropagation(), undo(), true);
+    if (matches(x, "redo") || matches(x, "redoAlso")) return (x.preventDefault(), x.stopPropagation(), redo(), true);
+    if (matches(x, "ground") && floor && selection) return (toGround(x, selection, floor), true);
+    const n = selection && !x.metaKey && !x.altKey ? nudgeOf(snapNow.current ? { code: x.code, key: x.key, shiftKey: x.shiftKey, ctrlKey: true } : x, camRight()) : null;
     if (!n || !selection) return false;
     x.preventDefault();
     if (dragging.current) return true;
@@ -383,6 +396,7 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     return true;
   };
   const onKeyDown = (x: KeyboardEvent<HTMLDivElement>) => {
+    if (modalOpen()) return; // a dialog over the page has the keys: nothing behind it is stepped or undone
     if (x.target !== x.currentTarget && !(x.target instanceof HTMLCanvasElement)) return; // the canvas has the focus while a button is down
     key(x);
   };
@@ -427,7 +441,7 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
       onKeyDown,
       tabIndex: 0,
       // A focus stop that takes keys: its name says them.
-      role: "application", "aria-label": `3D view of the map. With a place selected: the arrows move it, Page Up and Page Down set its height, [ and ] turn it${floor ? ", End puts it on the ground" : ""}; with Ctrl the steps are whole and the turns 15 degrees. Ctrl+Z takes the last edit back`,
+      role: "application", "aria-label": `3D view of the map. With a place selected: ${keysWords(!!floor)}`,
       moving: over || ghost !== null,
     },
   };

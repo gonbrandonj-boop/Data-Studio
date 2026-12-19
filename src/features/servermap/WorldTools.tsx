@@ -10,6 +10,7 @@ import type { MapDraft } from "../../lib/legacy/mapEditApi";
 import { worldApi, type BroughtBack, type MapRef, type Note, type Problem } from "../../lib/legacy/worldApi";
 import { useApp } from "../../stores/app";
 import { Button } from "../../components/ui/primitives";
+import { useShared } from "../workspace/shared";
 import type { MapSel } from "../world/mapModel";
 import type { StageHandle } from "./MapStage";
 import { clientLayer } from "./worldWords";
@@ -38,6 +39,8 @@ export interface WorldToolsProps {
   showClient: (s: MapSel) => void;
   /** The type of each of the client's named boxes. */
   namedTypes: number[];
+  /** The key the workspace's menus open a dialog by ("history", "versions", "problems" or "notes"): the buttons are then not drawn. */
+  tool?: string;
 }
 
 /** The notes as pins: a line up from the ground, gold while open. In the scene, z is the map's -z. */
@@ -61,7 +64,7 @@ function drawPins(notes: Note[], floor: WorldToolsProps["floor"]) {
 
 export default function WorldTools(p: WorldToolsProps) {
   const { map, handle, floor } = p;
-  const [open, setOpen] = useState<Open>(null);
+  const [open, setOpen] = useShared<Open>(p.tool, null);
   const [notes, setNotes] = useState<Note[]>([]);
   const toast = useApp((s) => s.toast);
   const { tableId, archiveId, entry } = map;
@@ -97,18 +100,23 @@ export default function WorldTools(p: WorldToolsProps) {
       {name}
     </Button>
   );
+  const dialogs = (
+    <Suspense fallback={null}>
+      {open === "history" && <HistoryDialog map={map} clientHeld={clientHeld} onBack={back} onClose={close} />}
+      {open === "versions" && <VersionsDialog map={map} clientHeld={clientHeld} onBack={back} onClose={close} />}
+      {open === "problems" && <ProblemsDialog map={map} draft={p.draft} onGo={go} onClose={close} />}
+      {open === "notes" && <NotesDialog map={map} notes={notes} onNotes={setNotes} here={p.here} onLook={look} onClose={close} />}
+    </Suspense>
+  );
+  // Opened by the workspace's menus, it is the dialogs alone; the pins are drawn above either way.
+  if (p.tool) return dialogs;
   return (
     <div role="group" aria-label="The map's history and notes" className="flex flex-wrap items-center gap-1 rounded-md border border-line bg-bg-0/90 p-1">
       {button("history", "History", History, "What each Save changed in the server map and the client's map, and taking one back")}
       {button("versions", "Versions", Layers, "The saved copies of the map: compare one with now, or bring it back")}
       {button("problems", "Problems", AlertTriangle, "Checks of both halves of the map")}
       {button("notes", notes.length ? `Notes (${notes.filter((n) => !n.done).length})` : "Notes", StickyNote, "Short notes pinned to places on the map")}
-      <Suspense fallback={null}>
-        {open === "history" && <HistoryDialog map={map} clientHeld={clientHeld} onBack={back} onClose={close} />}
-        {open === "versions" && <VersionsDialog map={map} clientHeld={clientHeld} onBack={back} onClose={close} />}
-        {open === "problems" && <ProblemsDialog map={map} draft={p.draft} onGo={go} onClose={close} />}
-        {open === "notes" && <NotesDialog map={map} notes={notes} onNotes={setNotes} here={p.here} onLook={look} onClose={close} />}
-      </Suspense>
+      {dialogs}
     </div>
   );
 }

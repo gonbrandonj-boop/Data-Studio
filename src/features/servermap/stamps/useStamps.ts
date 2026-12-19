@@ -16,6 +16,7 @@ import { clientCounts, clientRow, notStamped } from "./clientValues";
 import { joinedFrom } from "../tools/clientRows";
 import { brokenLink, clientSeen, copyPicks, followedBy, ownChanges, relocated, serverSeen, type CopyRows, type NowRows, type Reader } from "./linkedRows";
 import { listRecs, serverRow, serverRows } from "./stampRead";
+import { shown } from "../../../lib/keyBindings";
 import { clientEdits, landed, landedServer, layerOf, relative, serverParts, unlanded, unpairedStamp, type Body, type ClientRow, type Floor, type ServerRow, type Spot } from "./stampRows";
 
 export interface StampArgs {
@@ -88,7 +89,7 @@ export function useStamps(a: StampArgs) {
   /** What is chosen, with the other halves of its portals, NPCs and ladders, as a stamp's rows. */
   const bodyOfPicks = async (): Promise<Body | string> => {
     const l = latest.current;
-    if (!l.view || l.picks.length === 0) return "Choose what goes in the stamp first: click things, or mark a box with Select (Q)";
+    if (!l.view || l.picks.length === 0) return `Choose what goes in the stamp first: click things, or mark a box with Select (${shown("select")})`;
     const all = l.doc ? withHalves(l.picks, l.view, l.doc) : l.picks;
     const middle = boundsOf(all.map((p) => spotOf(p, l.layers, l.doc)));
     if (!middle) return "What is chosen has no place on the map";
