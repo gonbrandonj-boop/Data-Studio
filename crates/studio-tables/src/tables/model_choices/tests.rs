@@ -115,8 +115,19 @@ fn each_item_type_picks_the_catalog_its_route_draws() {
     assert!(mount.note.clone().unwrap().contains("Human"));
     assert_eq!(file(mount), r"Vehicle\Vehicle_Hu_01.MON");
     assert!(pick(7).unwrap_err().contains("byte 122"));
-    // A wing draws the monster of its Wing model; a ring draws nothing: no catalog, in words.
-    assert!(pick(8).unwrap_err().contains("Wing model"));
+    // A wing picks the monster template its Wing model (record bytes 114-115) names; a ring draws nothing: no catalog,
+    // in words.
+    let wing = pick(8).unwrap();
+    assert_eq!(
+        (
+            wing.group.clone(),
+            wing.source.clone(),
+            wing.records,
+            wing.model
+        ),
+        (Group::WingItem, Source::Monsters, Records::Templates, 9)
+    );
+    assert!(wing.note.unwrap().contains("bytes 114-115"));
     assert_eq!(pick(9).unwrap_err(), NO_OWN_MODEL);
     // The newer client's weapon skin picks from its weapon type's catalog, its model kept in its DBWeaponSkinData row;
     // a sigil has no model.
@@ -298,6 +309,19 @@ fn each_catalog_names_its_records_by_number() {
         read(Records::Pets, pets),
         [(0, Some(4000), "Cat".into()), (1, Some(4001), "Owl".into())]
     );
+    // A wing's templates: every one, by its number.
+    let all = vec![
+        vec![("display_name", Bytes(b"Bat"))],
+        vec![("display_name", Bytes(b"Wings of Angels"))],
+    ];
+    let templates = doc(vec![("monsters", Tables(all))]);
+    assert_eq!(
+        read(Records::Templates, templates),
+        [
+            (0, Some(0), "Bat".into()),
+            (1, Some(1), "Wings of Angels".into())
+        ]
+    );
     // A costume is found by its index, not its place. DLCL rows have no names of their own: the command names them by
     // the item that wears each (`labels::costume_names`), as the costume table does; one no item names, by its part rows.
     let parts = [12, 0, 12, 0, 13, 0, 14, 0, 0, 0, 1, 1];
@@ -354,7 +378,8 @@ fn each_catalog_names_its_records_by_number() {
             Records::Mapping,
             Records::Pets,
             Records::Costumes,
-            Records::Cloaks
+            Records::Cloaks,
+            Records::Templates
         ]
         .map(Records::list),
         [
@@ -362,7 +387,8 @@ fn each_catalog_names_its_records_by_number() {
             Some("entries"),
             Some("monsters"),
             Some("records"),
-            None
+            None,
+            Some("monsters")
         ]
     );
 }

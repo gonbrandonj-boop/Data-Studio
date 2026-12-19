@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import type { FieldEdit, Step } from "../../src/lib/api.ts";
-import { put, writeField, type Get, type Write } from "../../src/features/record/form.ts";
+import { placeKeys, put, writeField, type Get, type Write } from "../../src/features/record/form.ts";
 import { formOf } from "../../src/features/record/forms.ts";
 import {
   askKey, askedEdits, caughtUp, comboKey, listStart, marked, modelLabel, moveActive, notInCatalog, openable, peekEdits, searchModels, shownChoices, skinTyped, skinWhere, usedBy,
@@ -93,6 +93,17 @@ test("a model looked at is drawn as a draft that changes nothing: the window's d
   assert.equal(draft.size, 1);
   assert.deepEqual(edits, [{ path: ["icon"], text: "3" }]);
   assert.deepEqual(peekEdits(peek, writes(12)), [{ path: ["icon"], text: "3" }, { path: ["model"], text: "12" }, { path: ["fixed_record", 2], text: "12" }]);
+});
+
+test("a wing picks its Wing model (record bytes 114-115), both bytes written, and choosing asks for no other catalog", () => {
+  const get: Get = (p) => (p[0] === "key" ? String(121 << 8) : p[0] === "fixed_record" ? (p[1] === 0 ? "121" : p[1] === 114 ? "44" : p[1] === 115 ? "1" : "0") : "0");
+  const field = fieldOf("Item", get)!;
+  assert.equal(field.label, "Wing model");
+  const writes = writeField(field, get, "300").map(({ path, text }) => ({ path, text }));
+  assert.deepEqual(writes, [{ path: ["fixed_record", 114], text: "44" }, { path: ["fixed_record", 115], text: "1" }]);
+  const model = field.at.flatMap(placeKeys);
+  assert.deepEqual(model, ['["fixed_record",114]', '["fixed_record",115]']);
+  assert.deepEqual(askedEdits(writes, model), []);
 });
 
 test("a chosen model stays on the stage until the draft with it is seen; put back, the stage is the draft again", () => {

@@ -53,6 +53,8 @@ export interface Write {
 
 export const keyOf = (path: Step[]): string => JSON.stringify(path);
 const isBytes = (p: Place): p is Exclude<Place, Step[]> => !Array.isArray(p);
+/** The places (`keyOf`) a field's place writes: each byte of a number in a byte list. */
+export const placeKeys = (p: Place): string[] => (isBytes(p) ? Array.from({ length: p.size }, (_, i) => keyOf([p.list, p.byte + i])) : [keyOf(p)]);
 const BYTE_TYPE = { 1: "ubyte", 2: "ushort", 4: "uint" } as const;
 
 export function cellAt(columns: ColumnView[], cells: CellView[], views: ReadonlyMap<string, GridView>, path: Step[]): CellView | undefined {

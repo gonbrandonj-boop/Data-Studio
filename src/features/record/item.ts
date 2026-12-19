@@ -187,6 +187,7 @@ function byKind(get: Get) {
 export function itemForm(get: Get): Group[] {
   const k = byKind(get);
   const gem = k.lapis || k.lapisia;
+  const wing = [121, 221].includes(itemCategory(itemType(get)));
   const req: Place[][] = [both("required_level", 4, 2), both("family", 6), ...CLASSES.map((_, i) => nth("jobs", i, 7 + i)), both("mode", 13), both("record16", 16, 2)];
   const stat = (label: string, byte: number): Field => ({ label, at: [rec(byte, 2)] });
   const vital = (label: string, i: number): Field => ({ label, at: nth("restore", i, 50 + 2 * i, 2) });
@@ -197,7 +198,8 @@ export function itemForm(get: Get): Group[] {
         { label: "Name", at: [["name"], ["name_text"]] },
         { label: "Description", at: [["description"]], control: "long", material: ["record20"] },
         { label: "Icon", at: both("icon", 3), control: "icon" },
-        { label: "Model", at: both("model", 2), control: "model" },
+        // A wing draws the monster template its Wing model names (looks.rs `item_look`): the picker is that field's.
+        wing ? { label: "Model", at: both("model", 2), hint: "A wing's look is its Wing model below" } : { label: "Model", at: both("model", 2), control: "model" },
         { label: "Name color", at: [["record18"], ["stroke"], rec(18, 2)], control: "color" },
       ],
     },
@@ -293,7 +295,7 @@ export function itemForm(get: Get): Group[] {
             { label: "Size", at: [rec(92)], options: ["100%", "20%", "40%", "60%", "80%", "50%", "120%", "140%", "160%", "180%", "150%"].map((n, i): Option => [i, n]) },
             ...(k.type === 42 ? [k.effect, k.record1c] : []),
           ]
-        : [{ label: "Wing model", at: [rec(114, 2)], hint: "A monster id" }],
+        : [{ label: "Wing model", at: [rec(114, 2)], control: "model", hint: "A monster template: a wing of level 1000, or any monster" }],
     });
   if (k.kind === "Weapon skin")
     groups.push({

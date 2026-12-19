@@ -19,10 +19,10 @@ import { useOwnNames } from "../table/ownTypes";
 import { useNpcAsk } from "../table/npcAsk";
 import { typedSet } from "../table/useCellEdit";
 import { WAIT, type Run } from "../table/useChange";
-import { cellAt, checkField, fixedLength, columnAt, keyOf, normal, placesOf, put, readField, typeAt, writeField, type Field, type Get, type Write } from "./form.ts";
+import { cellAt, checkField, fixedLength, columnAt, keyOf, normal, placeKeys, placesOf, put, readField, typeAt, writeField, type Field, type Get, type Write } from "./form.ts";
 import { subtitleOf } from "./forms.ts";
 import { Shop } from "./GameTooltip";
-import { FieldSearch, Groups, idOf, lockReason, pathOf, rowGroups, type Form } from "./FormFields";
+import { FieldSearch, Groups, idOf, lockReason, rowGroups, type Form } from "./FormFields";
 import { NpcLists } from "./MerchantGoods";
 import { rowKey } from "../table/common";
 import { isMerchant, newSlot, type Item } from "./goods.ts";
@@ -259,7 +259,7 @@ export default function RecordEditor(p: RecordEditorProps) {
   const groups = rec && source ? placed(all, rec.head.columns, source.from?.others) : all;
   const modelField = groups.flatMap((g) => g.fields).find((f) => f.control === "model");
   const leaveFor = (go: () => void) => request(() => (go(), p.onClose()));
-  const modelAt = rec && modelField ? { tableId, list, row: rec.row.index, model: modelField.at.map((x) => keyOf(pathOf(x))), client: info.archiveId !== 0 } : null;
+  const modelAt = rec && modelField ? { tableId, list, row: rec.row.index, model: modelField.at.flatMap(placeKeys), client: info.archiveId !== 0 } : null;
   const models = useModelPick(modelAt, edits, seen?.edits, revision, leaveFor);
   const form: Form | null = rec && {
     tableId: info.tableId, row: rec.row.index, head: rec.head, views, failed, editable: info.editable, get, stored, cell, typed, load, query: query.trim(), models,

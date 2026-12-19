@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use super::icons::item_category;
 use super::looks::{
     Body, CONTROL, FIRST_PET, ItemLook, PARTS, catalog_names, cloak_paths, item_row_look,
     wing_catalog,
@@ -42,6 +43,8 @@ pub enum Records {
     Pets,
     /// The costume records, by their `index`.
     Costumes,
+    /// Every monster template, by its name: a wing's model is a template's number.
+    Templates,
     /// A cloak profile's control records, by their cloth mesh.
     Cloaks,
 }
@@ -52,7 +55,7 @@ impl Records {
         match self {
             Self::Entities | Self::Costumes => Some("records"),
             Self::Mapping => Some("entries"),
-            Self::Pets => Some("monsters"),
+            Self::Pets | Self::Templates => Some("monsters"),
             Self::Cloaks => None,
         }
     }
@@ -72,6 +75,8 @@ pub enum Group {
     Monster,
     /// Monster templates of level 1000.
     Wing,
+    /// Wing items: their model is a monster template (record bytes 114-115).
+    WingItem,
     Npc,
     /// Weapon skin items drawn on one `Item\NN.ITM`: their model is their [`WEAPON_SKINS`] row's, not this field.
     Skin(String),
@@ -99,9 +104,9 @@ pub struct Record {
     pub name: String,
 }
 
-/// A wing's Model field: the game draws the monster of its Wing model instead.
-const WING: &str = "A wing draws the monster its Wing model names (record bytes 114-117), not this \
-                    field: pick the wing's look there";
+/// A wing item's picker: the monster template its record names.
+const WING: &str = "The monster template this wing draws (its Wing model, record bytes 114-115): a template of \
+                    level 1000 is a wing of the wings' Wing.MON, any other a monster of Monster.MON.";
 
 /// The newer Episode 8 client's weapon skins: a row of `skin` and `type` gives the model each faction sees.
 pub const WEAPON_SKINS: &str = r"BinarySData\DBWeaponSkinData.SData";
@@ -203,6 +208,17 @@ pub fn records(records: Records, schema: &Schema, root: &Table) -> Result<Vec<Re
                 })
                 .collect::<Result<_>>()?
         }
+        Records::Templates => tables(schema, root, "monsters")?
+            .iter()
+            .enumerate()
+            .map(|(row, m)| {
+                Ok(Record {
+                    model: row,
+                    row: Some(row),
+                    name: display_name(schema, m)?,
+                })
+            })
+            .collect::<Result<_>>()?,
         // `FindDualLayerClothes` finds a costume by its index; one below 0 is never found.
         // DLCL rows have no names of their own: the command names each by the item that wears it
         // (`labels::costume_names`); these, its six part rows, name one that no item names.
@@ -348,6 +364,25 @@ fn item_pick(
     if item_type == 140 {
         return Err(SIGIL.to_owned());
     }
+    // `item_look` draws a wing's template from the low word of bytes 114-117; one of 0 is still picked from.
+    if matches!(item_category(u32::from(item_type)), 121 | 221) {
+        let read = || -> Result<usize> {
+            let item = tables(schema, root, "items")?
+                .get(row)
+                .ok_or_else(|| FormatError::invalid(format!("row {row} is not in the list")))?;
+            let fixed = bytes(schema, item, "fixed_record")?;
+            Ok(fixed
+                .get(114..116)
+                .map_or(0, |b| usize::from(u16::from_le_bytes([b[0], b[1]]))))
+        };
+        return Ok(Pick {
+            group: Group::WingItem,
+            source: Source::Monsters,
+            records: Records::Templates,
+            model: read().map_err(|e| e.to_string())?,
+            note: Some(WING.to_owned()),
+        });
+    }
     let (look, body) = item_row_look(schema, root, row, item_type, model)?;
     let who = wearer(&body);
     let own = |path: &str| {
@@ -413,7 +448,6 @@ fn item_pick(
             );
             entity(Group::Mount, path, model, Some(note))
         }
-        ItemLook::Wing { .. } => return Err(WING.to_owned()),
         _ => return Err(NO_OWN_MODEL.to_owned()),
     })
 }
