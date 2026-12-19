@@ -83,6 +83,23 @@ opened by hand in the Proposals panel): `{ "title", "plan", "commands": [{ "name
 draws each command's result on the map as a pending change, and applies nothing until it is approved: per command or all
 at once, each as one undo step. A command the studio would refuse shows why and cannot be approved.
 
+## Checking a client's maps
+
+One start reads every `.wld` of a client, of a folder (and the folders below it) or one file, and prints JSON:
+
+```
+data-studio.exe --map-check <data.sah | data.spk | folder | file.wld> [ep6 | ep8] > maps.json
+```
+
+Each map is read by its client's own rules: field or dungeon, its size, its water layout or `.dg`, and how many rows
+each list holds. A map that reads is then tried on a copy in memory: its first place is moved and moved back, and 400
+buildings of a new file are added, read again and taken out. Both must leave the copy byte for byte as the file.
+Nothing is written anywhere. The exit code is 1 when a map is refused or a trial fails, 2 for a wrong start.
+In a folder, a link is not followed and a folder more than 64 deep is not walked: each is listed as refused.
+
+A `data.sah` tells its episode. Loose files do not, and most read by both rules, so name it: `ep6` for Episodes 4 to
+6, `ep8` for Episode 8.
+
 ## Contributing
 
 Bug reports and pull requests are welcome. Please keep changes small and include a test.

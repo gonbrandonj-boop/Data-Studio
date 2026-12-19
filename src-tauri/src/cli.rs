@@ -10,8 +10,8 @@ use crate::commands::legacy_open::{KEY_FILE_REFUSED, is_key_file};
 pub const EXIT_USAGE: i32 = 2;
 
 const EXE: &str = "data-studio";
-const USAGE: &str =
-    "data-studio.exe [<data.sah> | <file.patch>] | --map-commands | --map-read <client> <map>";
+const USAGE: &str = "data-studio.exe [<data.sah> | <file.patch>] | --map-commands | --map-read <client> <map> | \
+                     --map-check <client | folder | file.wld> [ep6 | ep8]";
 
 /// Runs what `args` (the exe's name first) ask for and gives its exit code; `None` starts the window.
 ///
@@ -73,6 +73,15 @@ fn command(args: Vec<OsString>) -> Option<i32> {
         }
         None => {}
     }
+    // Every map of a client or a folder, read and tried in memory (map_check.rs): 1 when one is refused or fails.
+    match map_check::run(&args) {
+        Some(Ok((text, failed))) => return Some(print_out(&text).max(i32::from(failed))),
+        Some(Err(words)) => {
+            let _ = writeln!(std::io::stderr(), "{EXE}: {words}");
+            return Some(EXIT_USAGE);
+        }
+        None => {}
+    }
     match launch_file(&args) {
         Some(Ok(_)) => return None,
         Some(Err(words)) => {
@@ -126,6 +135,7 @@ fn launchable(text: &str) -> Result<PathBuf, String> {
     }
 }
 
+mod map_check;
 mod map_cli;
 
 #[cfg(test)]

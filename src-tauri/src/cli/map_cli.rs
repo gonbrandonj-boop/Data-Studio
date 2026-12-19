@@ -19,7 +19,7 @@ pub const USAGE: &str =
 /// The command list: the one the map tab checks proposals against.
 const CATALOG: &str = include_str!("../../../src/features/servermap/commands/catalog.json");
 /// The largest map file read, either half.
-const MOST_MAP_BYTES: u64 = 64 * 1024 * 1024;
+pub(super) const MOST_MAP_BYTES: u64 = 64 * 1024 * 1024;
 
 /// What a start with `args` prints and its exit code; `None` when it is not one of these.
 pub fn run(args: &[std::ffi::OsString]) -> Option<Result<String, String>> {
@@ -32,7 +32,7 @@ pub fn run(args: &[std::ffi::OsString]) -> Option<Result<String, String>> {
     }
 }
 
-fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
+pub(super) fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
     let file =
         std::fs::File::open(path).map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
     let mut bytes = Vec::new();
@@ -80,10 +80,10 @@ fn lists_json(lists: Vec<List>) -> Value {
     )
 }
 
-/// The client's `world\<number>.wld`, read from its archive.
-fn client_world(sah: &Path, number: u32) -> Result<Vec<u8>, String> {
+/// The client `sah` (a `data.sah` or `data.spk`), opened to read.
+pub(super) fn open(sah: &Path) -> Result<ClientArchive, String> {
     let profile = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    let pack = if crate::legacy::places::is_spk(sah) {
+    if crate::legacy::places::is_spk(sah) {
         let keys = studio_formats::archive::spk::SpkKeys::built_in();
         let known = profile
             .as_deref()
@@ -97,7 +97,12 @@ fn client_world(sah: &Path, number: u32) -> Result<Vec<u8>, String> {
             &crate::commands::prefs::sah_keys(),
         )
     }
-    .map_err(|e| format!("{} cannot be opened: {e}", sah.display()))?;
+    .map_err(|e| format!("{} cannot be opened: {e}", sah.display()))
+}
+
+/// The client's `world\<number>.wld`, read from its archive.
+fn client_world(sah: &Path, number: u32) -> Result<Vec<u8>, String> {
+    let pack = open(sah)?;
     let want = format!("world\\{number}.wld");
     let entry = (0..pack.entries().len())
         .find(|&i| {
