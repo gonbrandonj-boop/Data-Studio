@@ -2,6 +2,8 @@
 //! ([`crate::commands::legacy_models`], [`crate::commands::legacy_stage`]), its frames, textures and poses. Read-only.
 //! Models are converted once to three.js's right-handed space; mesh buffers go to the window as binary.
 
+use std::sync::Arc;
+
 use serde::Serialize;
 use studio_formats::effect::{self, EffectMesh, EffectSummary, EntryLookup, ThreeDeFile};
 use studio_formats::model::{self, Animation, PreviewMesh, PreviewModel, anim};
@@ -10,6 +12,7 @@ use studio_formats::texture::ktx2::level_size;
 use tauri::State;
 use tauri::ipc::Response;
 
+use crate::commands::legacy_stage::kept::{Kept, Key};
 use crate::commands::textures::load;
 use crate::error::{CommandError, CommandResult};
 use crate::state::{AppState, OpenArchive};
@@ -473,7 +476,18 @@ pub(crate) async fn texture_level(
 pub(crate) async fn located_level(state: &AppState, located: Located) -> CommandResult<Vec<u8>> {
     let archive = state.archive(located.archive_id)?;
     let staged = state.staged_replacement(located.archive_id, located.entry);
-    tauri::async_runtime::spawn_blocking(move || -> CommandResult<Vec<u8>> {
+    // A body's textures are asked again at each look of a pick: each is decoded once while the client is the same.
+    let key = Key::of(
+        state,
+        &archive,
+        located.archive_id,
+        located.entry,
+        String::new(),
+    );
+    if let Some(kept) = key.as_ref().and_then(|k| TEXTURES.get(k)) {
+        return Ok(Vec::clone(&kept));
+    }
+    let level = tauri::async_runtime::spawn_blocking(move || -> CommandResult<Vec<u8>> {
         let bytes = read_bytes(&archive, located.entry, staged)?;
         let name = archive.pack.display_name(located.entry);
         let (_, t) = load(&bytes, &name)?;
@@ -489,8 +503,15 @@ pub(crate) async fn located_level(state: &AppState, located: Located) -> Command
         Ok(texture_bytes(w, h, &rgba))
     })
     .await
-    .map_err(|e| CommandError::new("internal", format!("texture task failed: {e}")))?
+    .map_err(|e| CommandError::new("internal", format!("texture task failed: {e}")))??;
+    if let Some(key) = key {
+        TEXTURES.keep(key, Arc::new(level.clone()));
+    }
+    Ok(level)
 }
+
+/// Decoded textures kept: a few bodies' worth.
+static TEXTURES: Kept<Vec<u8>> = Kept::new(48);
 
 /// An animation's skeleton at `seconds` (sampled as the client samples, 30 frames a second, mirrored to right-handed):
 /// u32 joint count, then i32 parent per joint (-1 for a root), then f32 xyz of each joint's global position.

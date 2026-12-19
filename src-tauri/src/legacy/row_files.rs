@@ -187,24 +187,29 @@ pub(crate) fn row_files(state: &AppState, table_id: u64, row: usize) -> CommandR
 
 /// [`entry_of`] with the change list as it is now; one that does not read renames nothing.
 pub(crate) fn entry_now(state: &AppState, archive: &OpenArchive, path: &str) -> Option<usize> {
-    let list = changes::work_of(state, archive).and_then(|w| list_now(archive, &w));
+    let list = change_list(state, archive);
     let staged = list.as_ref().map_or(&[][..], |l| &l.changes);
     entry_of(&archive.pack, staged, path)
 }
 
-/// A list read, with its file's time and size and the client's index then.
-type Kept = ((SystemTime, u64, [u8; 32]), Arc<ChangeList>);
+/// The client's change list as it is now, the same `Arc` until its file or the client's index changes: what is
+/// read from the client is the same while it is; `None` when there is none to read.
+pub(crate) fn change_list(state: &AppState, archive: &OpenArchive) -> Option<Arc<ChangeList>> {
+    changes::work_of(state, archive)
+        .and_then(|w| list_now(archive, &w))
+        .ok()
+}
+
+/// A list read, with its file's time and size (`None`: there was no file) and the client's index then.
+type Kept = ((Option<(SystemTime, u64)>, [u8; 32]), Arc<ChangeList>);
 
 /// By work folder: a model asks for its files at every frame of a clip, and the list can be long.
 static KEPT: LazyLock<Mutex<HashMap<PathBuf, Kept>>> = LazyLock::new(Mutex::default);
 
-/// [`changes::looked_at`], read again only once the list's file or the client's index is another.
+/// [`changes::looked_at`], read again only once the list's file (made, changed or gone) or the client's index is
+/// another. No file is kept too: a row asks for hundreds of files, and reading "none" each time cost milliseconds each.
 pub(super) fn list_now(archive: &OpenArchive, work: &Path) -> CommandResult<Arc<ChangeList>> {
-    let stamp = changes::stamp(work).map(|s| (s, *archive.pack.client().index_sha256()));
-    let Some(((time, size), index)) = stamp else {
-        return Ok(Arc::new(changes::looked_at(archive, work)?));
-    };
-    let stamp = (time, size, index);
+    let stamp = (changes::stamp(work), *archive.pack.client().index_sha256());
     let kept = || KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((at, list)) = kept().get(work)
         && *at == stamp

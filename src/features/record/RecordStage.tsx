@@ -17,7 +17,7 @@ const BOTH_SIDES: ViewOptions = { ...OPTIONS, doubleSided: true };
 /** Closes a model document: each one here is this stage's own. */
 const drop = (id: number) => void api.modelClose(id).catch(() => undefined);
 
-/** Rows gone past with a held arrow key open nothing. */
+/** Rows gone past with a held arrow key open nothing: a look comes at once, and another this soon after waits. */
 const REST = 80;
 const NO_MODEL = "Only the items, monsters and NPCs of an open client have a model here.";
 /** A blade's broad side, a body from the front, a cape's wearer from behind; each a little turned. */
@@ -36,6 +36,8 @@ export default function RecordStage(p: { tableId: number; list: Step[]; index: n
   const [body, setBody] = useState<LookBody | null>(null);
   const [shown, setShown] = useState<{ info: ModelInfo; buffers: MeshBuffers[]; target: ClientTarget } | null>(null);
   const doc = useRef<number | null>(null);
+  /** When the stage last asked for its model. */
+  const asked = useRef(0);
   // An item, monster or NPC table, or a .MON, .ITM or .MLT, draws from the client it is of.
   const client = useApp((s) => { const t = s.tables[tableId]; return Boolean(t && /^(ITEM|MONS|NPCQ|MON_|ITM_|MLT_)$/.test(t.schemaId) && s.archives[t.archiveId]?.client); });
 
@@ -45,11 +47,12 @@ export default function RecordStage(p: { tableId: number; list: Step[]; index: n
     if (!client) return void (setTarget(null), setNoModel(NO_MODEL));
     let live = true;
     const timer = setTimeout(() => {
+      asked.current = performance.now();
       stageApi.target(tableId, list, index, edits, body ?? undefined, skinModel).then(
         (t) => live && (setNoModel(null), setTarget((old) => (!own && JSON.stringify(old) === JSON.stringify(t) ? old : t))),
         (e: unknown) => live && (setNoModel(errorMessage(e)), setTarget(null)),
       );
-    }, REST);
+    }, Math.max(0, REST - (performance.now() - asked.current)));
     return () => (live = false, clearTimeout(timer));
   }, [tableId, list, index, edits, own, revision, client, body, skinModel]);
 

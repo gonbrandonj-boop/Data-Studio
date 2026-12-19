@@ -12,7 +12,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use studio_formats::legacy::looks::{self, Part};
 use studio_formats::legacy::uses::in_ani6;
-use studio_formats::legacy::{Reader, ani, mesh, reader_of};
+use studio_formats::legacy::{self, Reader, ani, mesh, reader_of};
 use studio_formats::model::{
     AssemblyPart, PreviewModel, assemble, asset_ref, sample, to_right_handed,
 };
@@ -25,6 +25,7 @@ use tauri::ipc::Response;
 use crate::commands::legacy_models::{describe, locate, read};
 use crate::commands::models::{Decoded, ModelDoc, ModelInfo, model_info, read_bytes};
 use crate::commands::table_assets::{atlas_paths, first_atlas_png};
+use crate::commands::tables::code_page;
 use crate::commands::tables::with_doc;
 use crate::error::{CommandError, CommandResult};
 use crate::legacy::ani6;
@@ -32,6 +33,7 @@ use crate::legacy::row_files::entry_now;
 use crate::state::on_state;
 use crate::state::{AppState, OpenArchive};
 
+pub(crate) mod kept;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -156,10 +158,25 @@ pub(crate) fn client_table(
     let Some(entry) = entry_now(state, archive, path) else {
         return Ok(None);
     };
-    table_at(state, archive, archive_id, entry)
-        .map(|doc| Some(Arc::new(doc)))
+    let open = state
+        .tables()
+        .values()
+        .any(|d| d.archive_id == archive_id && d.entry == entry);
+    // An open table is read as it is now; any other is the same while the client and its change list are.
+    let page = format!("{:?}", code_page(state));
+    let key = (!open)
+        .then(|| kept::Key::of(state, archive, archive_id, entry, page))
+        .flatten();
+    TABLES
+        .or_read(key, || table_at(state, archive, archive_id, entry))
+        .map(Some)
         .map_err(|e| format!("{path} does not read: {e}"))
 }
+
+/// The client tables kept once read: a body's lists, a costume table and a monster table, for a few clients.
+static TABLES: kept::Kept<TableDocument> = kept::Kept::new(32);
+/// The meshes kept once read: a few bodies' parts.
+static MESHES: kept::Kept<legacy::Opened> = kept::Kept::new(64);
 
 /// [`client_table`] of the entry `entry`.
 pub(crate) fn table_at(
@@ -546,7 +563,7 @@ struct ReadParts {
 /// `parts` read from the client `archive`, as the client reads each.
 fn read_parts(
     state: &AppState,
-    archive: &OpenArchive,
+    archive: &Arc<OpenArchive>,
     archive_id: u64,
     parts: &[Part],
 ) -> CommandResult<ReadParts> {
@@ -567,8 +584,11 @@ fn read_parts(
         let entry = entry_now(state, archive, &part.mesh)
             .ok_or_else(|| not_drawn(format!("{} is not in this client", part.mesh)))?;
         first.get_or_insert((entry, reader));
-        let opened = read(state, archive, archive_id, entry, reader, 0)
+        let key = kept::Key::of(state, archive, archive_id, entry, format!("{reader:?}"));
+        let opened = MESHES
+            .or_read(key, || read(state, archive, archive_id, entry, reader, 0))
             .map_err(|e| not_drawn(format!("{}: {}", part.mesh, e.message)))?;
+        let opened = legacy::Opened::clone(&opened);
         alphas.extend(std::iter::repeat_n(part.alpha, opened.model.meshes.len()));
         layouts.push(opened.layout);
         assembly.push(AssemblyPart {

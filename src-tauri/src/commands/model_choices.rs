@@ -357,4 +357,6 @@ fn ask(
 const NO_PICKER: &str = "The model picker serves the Model of items, monsters and NPC bodies";
 
 #[cfg(test)]
+mod perf_tests;
+#[cfg(test)]
 mod tests;

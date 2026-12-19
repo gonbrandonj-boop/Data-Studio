@@ -18,7 +18,8 @@ export function useTextures(info: ModelInfo | null): { of: ModelInfo | null; tex
     const slots = [...new Set(info.meshes.map((m) => m.texture).filter((t): t is number => t !== null && info.textures[t]?.resolved != null))];
     void (async () => {
       const out: Textures = {};
-      for (const slot of slots) {
+      // Asked all at once: a body's ten textures one after another kept its model bare for longer.
+      await Promise.all(slots.map(async (slot) => {
         try {
           out[slot] = await api.modelTexture(info.modelId, slot);
         } catch (e) {
@@ -26,9 +27,8 @@ export function useTextures(info: ModelInfo | null): { of: ModelInfo | null; tex
           out[slot] = null;
           toast("warn", `Texture ${info.textures[slot]?.name}: ${errorMessage(e)}`);
         }
-        if (cancelled) return;
-      }
-      setLoaded({ of: info, textures: out });
+      }));
+      if (!cancelled) setLoaded({ of: info, textures: out });
     })();
     return () => {
       cancelled = true;
