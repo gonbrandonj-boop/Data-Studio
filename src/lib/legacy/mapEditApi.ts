@@ -99,6 +99,10 @@ export const mapEditApi = {
   /** To the client's change list when `target` is null, else as a new file. */
   save: (archiveId: number, entry: number, name: string, seen: string, base: string, ops: MapOp[], target: string | null) =>
     invoke<MapSaved>("legacy_map_save", { archiveId, entry, name, seen, base, ops, target }),
+  /** Refused, in words, when the world file `target`, or a label file its save would write beside it, is there
+   *  already: asked before a map is saved as new files into a folder the user chose. */
+  targetFree: (archiveId: number, entry: number, name: string, base: string, ops: MapOp[], target: string) =>
+    invoke<null>("legacy_map_target_free", { archiveId, entry, name, base, ops, target }),
   heightsOut: (archiveId: number, entry: number, name: string, base: string, ops: MapOp[], target: string) =>
     invoke<string>("legacy_map_heights_out", { archiveId, entry, name, base, ops, target }),
   /** What a save of the file left when the program stopped before it ended, or null; with `forget`, it is removed. */

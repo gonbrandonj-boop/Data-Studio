@@ -11,6 +11,7 @@ import { floorAt, npcTurned, TURN_STEP, type V3 } from "./steps.ts";
 import { matches } from "../../lib/keyBindings.ts";
 import type { Change, Kind } from "./shapes.ts";
 import type { StageHandle } from "./MapStage";
+import { awayAt } from "./cameraViews.ts";
 
 type Lost = "read" | "chosen";
 /** What hears the ring's drags; a turn is in radians about three.js's +y. */
@@ -32,6 +33,9 @@ interface Gizmo {
   reset: () => void;
   dispose: () => void;
 }
+
+/** Less than this in a camera's matrix is a float's leftover of a zero. */
+const EXACT = 1e-9;
 
 /** The ring on `canvas`, drawn into `scene` by `camera`; `calls` hears its drags. */
 export function gizmoOn(scene: THREE.Scene, camera: THREE.Camera, canvas: HTMLElement, draw: () => void, calls: () => GizmoCalls, /** The Snap switch: as Ctrl held. */ snap: () => boolean = () => false): Gizmo {
@@ -243,10 +247,28 @@ export function useGizmo(a: GizmoArgs) {
   useEffect(() => {
     const stage = handle.current, on = canvas();
     if (!stage || !on || !map) return;
-    const g = gizmoOn(stage.scene, stage.camera, on, () => stage.draw(), () => turner.current!, () => snap.current);
+    const g = gizmoOn(stage.scene, stage.eye, on, () => stage.draw(), () => turner.current!, () => snap.current);
     g.controls.viewport = stage.mainView; // the ring's pointer is measured in the edited view (splitViews.ts)
     gizmo.current = g;
-    return () => ((gizmo.current = null), g.dispose());
+    // The ring is sized and dragged with the camera of the picture. three turns it by the drag over the camera's
+    // distance (TransformControls.js `ROTATION_SPEED`), and an orthographic camera stands far behind what it shows: the
+    // ring gets one of the same picture that stands as far from the ring as a perspective camera would.
+    const flat = new THREE.OrthographicCamera(), way = new THREE.Vector3();
+    const follow = stage.watch(() => {
+      const eye = stage.eye, at = g.controls.object?.position;
+      if (eye instanceof THREE.PerspectiveCamera || !at) return void (g.controls.camera = eye);
+      flat.copy(eye);
+      const depth = eye.getWorldDirection(way).dot(at) - way.dot(eye.position);
+      flat.position.addScaledVector(way, depth - awayAt(stage.lens.half, stage.camera.fov));
+      // Seen along its axis three turns the ring by the angle the pointer goes round it, and takes "along" as exactly
+      // so: a quarter turn's cosine is 6e-17 in floats, which the camera's own matrix is cleared of here.
+      flat.matrixAutoUpdate = false;
+      flat.updateMatrix();
+      flat.matrix.fromArray(flat.matrix.elements.map((n) => (Math.abs(n) < EXACT ? 0 : n)));
+      flat.updateMatrixWorld(true);
+      g.controls.camera = flat;
+    });
+    return () => ((gizmo.current = null), follow(), g.dispose());
   }, [map, handle, canvas]);
   const aim = turning ? turner.current.aim() : null, where = aim && `${aim.who} ${aim.at.join()}`;
   useEffect(() => {
@@ -259,5 +281,7 @@ export function useGizmo(a: GizmoArgs) {
     onGround: (x: KeyLike) => t.ground(x),
     dragging: () => gizmo.current?.dragging() ?? false,
     pressed: () => gizmo.current?.pressed() ?? false,
+    /** The pointer is on the ring: a press there turns, with Alt too (it is not the camera's). */
+    hot: () => !!gizmo.current?.controls.axis,
   };
 }

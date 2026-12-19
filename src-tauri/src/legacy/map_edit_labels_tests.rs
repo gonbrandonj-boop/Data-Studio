@@ -166,6 +166,33 @@ fn save_as_writes_the_re_pointed_label_files_beside_the_copy() {
     save(&state, id, at, &view.seen, &view.base, ops(), Some(&target)).unwrap();
 }
 
+#[test]
+fn a_copy_into_a_chosen_folder_is_refused_when_a_label_file_of_its_name_is_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let labels = vec![("0.txt", utf16("0\tGate\r\n1\tHill\r\n2\tLake\r\n"))];
+    let (state, id, at) = opened(dir.path(), labels);
+    let view = edit_view(&state, id, at, None, Vec::new(), None).unwrap();
+    let into = dir.path().join("out");
+    std::fs::create_dir(&into).unwrap();
+    let target = into.join("copy.wld");
+    let free = |ops: Vec<Op>| super::target_free(&state, id, (at, WLD), &view.base, ops, &target);
+    free(vec![out(1)]).unwrap();
+    // A label file an earlier copy left: a save would take its place, so the copy is refused before any write.
+    let old = utf16("0\tGate\r\n");
+    std::fs::write(into.join("copy.txt"), &old).unwrap();
+    let e = free(vec![out(1)]).unwrap_err();
+    assert!(
+        e.message.contains("copy.txt") && e.message.contains("is there already"),
+        "{}",
+        e.message
+    );
+    // With no edit that moves a label nothing is written beside the map, and the old file is in no one's way.
+    free(Vec::new()).unwrap();
+    std::fs::write(&target, b"an older map").unwrap();
+    assert!(free(Vec::new()).unwrap_err().message.contains("copy.wld"));
+    assert_eq!(std::fs::read(into.join("copy.txt")).unwrap(), old);
+}
+
 /// Windows refuses a rename over a file another program has open.
 #[cfg(windows)]
 #[test]

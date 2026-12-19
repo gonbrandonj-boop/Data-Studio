@@ -29,6 +29,7 @@ import { copiedMany, joinedFrom, movedMany, removedMany, type By } from "./clien
 import { editRows } from "./rowsApi";
 import { drawPicks } from "./drawPicks";
 import { useGestures, type Drawn } from "./gestures";
+import { copyLinks, type Copied } from "./altCopy";
 import { boxAdded, soundNames } from "../library/added";
 import { withOp } from "../library/library";
 import { groundUnder } from "./groundHit";
@@ -128,7 +129,7 @@ export function useMapTools(a: ToolArgs) {
 
   // ---- the screen ----
   const screenOf = () => {
-    const camera = a.handle.current?.camera, canvas = a.handle.current && (pointer.current?.target as HTMLCanvasElement | null);
+    const camera = a.handle.current?.eye, canvas = a.handle.current && (pointer.current?.target as HTMLCanvasElement | null);
     if (!camera || !(canvas instanceof HTMLCanvasElement)) return null;
     const r = mainBox(canvas);
     camera.updateMatrixWorld();
@@ -327,15 +328,16 @@ export function useMapTools(a: ToolArgs) {
     clip = { tableId: l.tableId, picks: all, at, keys: all.map((p) => keyOf(p, view, doc)), rows };
     l.announce(`${all.length} thing${all.length === 1 ? "" : "s"} copied, with their other halves`);
   };
-  const pasteBy = (by: By, from: { picks: Picked[] }) => {
+  /** The server's copies, which are chosen when more than one; null: refused (and said), nothing changed. */
+  const pasteBy = async (by: By, from: { picks: Picked[] }): Promise<Picked[] | null> => {
     const l = latest.current, c = l.client;
-    if (!ready() || !l.view || !l.map) return;
+    if (!ready() || !l.view || !l.map) return null;
     if (c.doc) {
       const why = unpaired(from.picks, l.view, c.doc);
-      if (why) return void l.say(why);
+      if (why) return (l.say(why), null);
     }
     const parts = copiedRows(l.view, serverRows(from.picks), by.x, by.z, l.map);
-    if (typeof parts === "string") return void l.say(parts);
+    if (typeof parts === "string") return (l.say(parts), null);
     const sels = clientSels(from.picks), view = l.view;
     const next = sels.length && c.file && c.doc ? copiedMany(c.file, c.read, c.doc, sels, by, l.map.floor) : null;
     // The copies are chosen once they are there: after the last rows of their lists.
@@ -345,8 +347,29 @@ export function useMapTools(a: ToolArgs) {
       counts.set(r.list, n + 1);
       return serverPick(r.list, n);
     });
-    void both(parts, next, `${from.picks.length} thing${from.picks.length === 1 ? "" : "s"} added`).then((ok) => ok && setMany(chosen.length > 1 ? chosen : []));
+    if (!(await both(parts, next, `${from.picks.length} thing${from.picks.length === 1 ? "" : "s"} added`))) return null;
+    setMany(chosen.length > 1 ? chosen : []);
+    // One copy is the selected row then, as several are the chosen ones: the next key or drag is the copy's.
+    const [one] = chosen;
+    if (chosen.length === 1 && one?.half === "server") l.show(one.list, one.row);
+    return chosen;
   };
+  /** Alt with a move drag ("duplicate and move", altCopy.ts): copies of `all`, with their other halves, by the drag's
+   *  step, written as Duplicate writes them, and `all` stay where they are: one undo step of each half. The copy of the
+   *  server's map is chosen. What was made; false: refused and said, or the drag ended where it began. */
+  const copyAll = async (dx: number, dz: number, all: readonly Picked[] = picks): Promise<Copied> => {
+    const l = latest.current;
+    if ((!dx && !dz) || !l.view) return false;
+    const made = await pasteBy({ x: dx, y: 0, z: dz }, { picks: l.client.doc ? withHalves(all, l.view, l.client.doc) : [...all] });
+    return made ? (made.length ? "server" : "client") : false;
+  };
+  // A client place dragged with Alt by its own handles (useMove3D) is copied here, with its server half.
+  useEffect(() => {
+    const id = a.tableId;
+    copyLinks.set(id, (dx, dz, all) => copyAll(dx, dz, all));
+    return () => void copyLinks.delete(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [a.tableId]);
   const paste = () => {
     const l = latest.current;
     if (!clip) return void l.say(`Nothing is copied yet: select something and press ${shown("copy")}.`);
@@ -355,7 +378,7 @@ export function useMapTools(a: ToolArgs) {
     if (clip.tableId !== l.tableId) return pasteOther(clip.rows, ground);
     const { view, client } = l, kept = clip;
     if (!view || kept.picks.some((p, i) => keyOf(p, view, client.doc) !== kept.keys[i])) return void l.say("What was copied was changed, moved or taken out since: copy it again.");
-    pasteBy({ x: Math.round(ground.x - clip.at.x), y: 0, z: Math.round(ground.z - clip.at.z) }, clip);
+    void pasteBy({ x: Math.round(ground.x - clip.at.x), y: 0, z: Math.round(ground.z - clip.at.z) }, clip);
   };
   /** Where a paste goes: the ground under the pointer, else where the camera looks. */
   const groundSpot = () => {
@@ -395,7 +418,7 @@ export function useMapTools(a: ToolArgs) {
     const l = latest.current, at = middle(picks);
     if (!l.view || !at) return void l.say("Select something to duplicate first.");
     const all = l.client.doc ? withHalves(picks, l.view, l.client.doc) : picks;
-    pasteBy({ x: Math.max(2, Math.ceil(at.size) + 2), y: 0, z: 0 }, { picks: all });
+    void pasteBy({ x: Math.max(2, Math.ceil(at.size) + 2), y: 0, z: 0 }, { picks: all });
   };
   const remove = () => {
     const l = latest.current, c = l.client;
@@ -468,7 +491,7 @@ export function useMapTools(a: ToolArgs) {
     void both([], withOp(c.read, op), list === "areas" ? `A new named box "${text}" added` : "A new sound zone added").then((ok) => ok && setModeNow("move"));
   };
 
-  const g = useGestures({ latest, mode, picks, many, alone: alonePick, setMany, pointer, screenOf, pickUnder, clientShown, moveAll, drawn });
+  const g = useGestures({ latest, mode, picks, many, alone: alonePick, setMany, pointer, screenOf, pickUnder, clientShown, moveAll, copyAll: (dx, dz) => void copyAll(dx, dz), drawn });
 
   // ---- drawing what is chosen ----
   const shownPicks = many.length > 0 || g.by ? picks : [];
@@ -524,6 +547,8 @@ export function useMapTools(a: ToolArgs) {
     mode, setMode, many, picks, count: picks.length,
     onKey, onClick,
     onPointerDownCapture: g.onPointerDownCapture,
+    /** Whether a press there is a handle's of what is chosen (gestures.ts `handleAt`): with Alt it is not the camera's. */
+    holds: g.holds,
     onMove: (x: PointerEvent<HTMLDivElement>) => void (pointer.current = { clientX: x.clientX, clientY: x.clientY, target: x.target }),
     /** The box being drawn on the screen, relative to the page. */
     rect: g.rect as Rect | null,

@@ -193,7 +193,7 @@ export function useTerrain(p: TerrainProps) {
     if (!canvas || !host || !tool || !view) return;
     const t = view.terrain, field: Field = t, floor = view.floor;
     const hitOf = (e: PointerEvent | MouseEvent) => {
-      const camera = handle.current?.camera;
+      const camera = handle.current?.eye;
       return camera ? groundHit(camera, canvas, e, floor) : null;
     };
     const stop = (e: Event) => (e.stopPropagation(), e.preventDefault());

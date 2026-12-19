@@ -45,8 +45,7 @@ function groundAt(handle: StageHandle, map: Floor, e: PointerEvent | MouseEvent,
   if (!(canvas instanceof HTMLCanvasElement)) return null;
   const ndc = ndcAt(canvas, e), caster = new THREE.Raycaster();
   if (!ndc) return null; // on a look-only view
-  handle.camera.updateMatrixWorld();
-  caster.setFromCamera(new THREE.Vector2(...ndc), handle.camera);
+  caster.setFromCamera(new THREE.Vector2(...ndc), handle.eye);
   const { origin: o, direction: d } = caster.ray, ray = { from: [o.x, o.y, -o.z] as const, way: [d.x, d.y, -d.z] as const };
   if (!map.field) return onLevel(ray, ground);
   // Down the ray until it is under the ground, then halved back to it.

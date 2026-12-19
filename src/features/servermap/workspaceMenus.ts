@@ -12,6 +12,8 @@ export interface MapActs {
   file: Group;
   edit: Group;
   view: Group;
+  /** How the edited view is seen and moved in. */
+  camera: Group;
   /** What is shown in the map: one switch a kind. */
   layers: Group;
   tools: Group;
@@ -37,7 +39,7 @@ const items = (menu: string, ...groups: Group[]): (Command | null)[] => {
 export const mapMenus = (a: MapActs): Menu[] => [
   { name: "File", items: items("file", a.file) },
   { name: "Edit", items: items("edit", a.edit) },
-  { name: "View", items: items("view", a.view, a.layers) },
+  { name: "View", items: items("view", a.view, a.camera, a.layers) },
   { name: "Tools", items: items("tools", a.tools, a.windows) },
   { name: "World", items: items("world", a.world) },
   { name: "Build", items: items("build", a.build) },

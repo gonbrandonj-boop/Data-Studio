@@ -33,6 +33,10 @@ export default function SpotsPanel(p: ProofProps) {
   const go = (s: Spot) => {
     const stage = handle.current;
     if (!stage) return;
+    // A spot is a place and a direction: it is shown as it was kept, in perspective and not walking (the size of an
+    // orthographic picture is not kept, and walking would put the eyes back on the ground).
+    stage.setWalk(false);
+    stage.setProjection("perspective");
     stage.camera.position.set(s.at[0], s.at[1], -s.at[2]);
     stage.camera.quaternion.set(...s.turn).normalize();
     stage.camera.updateMatrixWorld();

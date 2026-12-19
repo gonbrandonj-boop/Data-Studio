@@ -54,6 +54,9 @@ export type GameView = ReturnType<typeof useGameView>;
 export interface GameStage {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
+  /** The camera the picture is drawn with, where that can be another than `camera` (MapStage's orthographic views):
+   *  rays and points on the screen are counted with it. */
+  eye?: THREE.PerspectiveCamera | THREE.OrthographicCamera;
   draw: () => void;
 }
 

@@ -408,3 +408,14 @@ fn a_save_the_program_did_not_end_leaves_its_edits_and_the_next_start_offers_the
     again.unwrap();
     assert!(names(&saves).is_empty());
 }
+
+#[test]
+fn a_copy_into_a_chosen_folder_never_takes_a_files_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("18.wld");
+    assert!(super::refuse_taken(&target).is_ok());
+    std::fs::write(&target, b"kept").unwrap();
+    let why = super::refuse_taken(&target).unwrap_err();
+    assert!(why.message.contains("is there already"), "{}", why.message);
+    assert_eq!(std::fs::read(&target).unwrap(), b"kept");
+}

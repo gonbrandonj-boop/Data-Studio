@@ -199,6 +199,10 @@ test("a click picks the nearest marker shown; a press finds the handle under it"
   const at = v(0, 0, 0);
   assert.equal(gripAt({ x: 0, y: -100 }, at, 10, true, slant), "height");
   assert.equal(gripAt({ x: 2, y: 1 }, at, 10, true, slant), "ground");
+  // Seen from straight above the vertical handle lies on the place: the press moves the place over the ground.
+  const above = (p: V3) => ({ x: 10 * p.x, y: 10 * p.z });
+  assert.equal(gripAt({ x: 1, y: 1 }, at, 10, true, above), "ground");
+  assert.equal(gripAt({ x: 60, y: 0 }, at, 10, true, above), "turn");
   assert.equal(gripAt({ x: 60, y: 0 }, at, 10, true, slant), "turn");
   assert.equal(gripAt({ x: 60, y: 0 }, at, 10, false, slant), null, "no ring without a facing");
   assert.equal(gripAt({ x: 20, y: 5 }, at, 10, true, slant), null);

@@ -7,10 +7,11 @@ import { useMemo, useRef, useState, type MutableRefObject, type PointerEvent } f
 import { STILL } from "../../gameview/gameView";
 import type { MapSel, V3 } from "../../world/mapModel";
 import { objectBox } from "../../world/mapModel";
-import { onLevel } from "../shapes";
+import { gripOf, onLevel, shapeOf, type Ray } from "../shapes";
 import { groundBox } from "./serverRows";
 import { cornerTo, radiusSet, resizedBox, sizeOf } from "./clientRows";
 import { grabbable, inRect, rectOf, samePick, spotOf, type Picked, type Rect, type Spot } from "./picked";
+import { movesWhole } from "./altCopy";
 import type { Mode, ToolArgs } from "./useMapTools";
 
 /** The lists a box drawn on the ground adds a row to, by the tool: the server's areas, the client's sound zones and
@@ -27,6 +28,9 @@ const NEAR = 14;
 /** How many times its radius a sound is heard within (marks3d.ts). */
 const HEARD = 20;
 
+/** A handle under the pointer (`handleAt`). */
+type Handle = { move: Spot; ray: Ray } | { corner: { at: [0 | 1, 0 | 1] } } | { ring: { center: V3; radius: number } } | { grip: true };
+
 interface GestureArgs {
   latest: MutableRefObject<ToolArgs>;
   mode: Mode;
@@ -40,6 +44,8 @@ interface GestureArgs {
   pickUnder: (x: { clientX: number; clientY: number; target: EventTarget | null }) => Picked | null;
   clientShown: () => { doc: NonNullable<ToolArgs["client"]["doc"]>; layers: ToolArgs["client"]["layers"] } | null;
   moveAll: (dx: number, dz: number) => void;
+  /** Copies of what is chosen by this step, and what is chosen stays (useMapTools `copyAll`). */
+  copyAll: (dx: number, dz: number) => void;
   drawn: (box: { x0: number; z0: number; x1: number; z1: number }, list: Drawn) => void;
 }
 
@@ -81,6 +87,35 @@ export function useGestures(a: GestureArgs) {
     }, { signal: off.signal, capture: true });
   };
 
+  /** The handle of what is chosen under the pointer, as a press there takes it: `move`, a thing held to move what is chosen
+   *  (with Alt it stays and copies go); `corner` or `ring`, the Size tool's; `grip`, the server shape's own, which
+   *  useDrag takes. null: none, or a box is being drawn. */
+  const handleAt = (x: { clientX: number; clientY: number; target: EventTarget | null; altKey: boolean }): Handle | null => {
+    const l = a.latest.current, aimed = l.map && l.view && !(a.mode in DRAWN) ? l.aim(x) : null, screen = aimed && a.screenOf();
+    if (!aimed || !screen || !l.map || !l.view) return null;
+    const near = (s: Spot | null) => {
+      const p = s && screen(s);
+      return !!p && Math.hypot(p.x - x.clientX, p.y - x.clientY) <= NEAR;
+    };
+    // Many things moved together, by the one that is held.
+    // A client portal box chosen alone is held anywhere inside it.
+    const inBox = (p: Picked) => p.half === "client" && p.layer === "portals" && !!l.client.doc && a.alone && portalHeld(l.client.doc, p.row, aimed.ray);
+    const held = a.mode === "move" ? grabbable(a.many, a.picks, a.alone).flatMap((p) => { const s = spotOf(p, l.layers, l.client.doc); return s && (near(s) || inBox(p)) ? [s] : []; })[0] : undefined;
+    if (held) return { move: held, ray: aimed.ray };
+    // The server shape chosen, where useDrag moves or resizes it. With Alt, where a drag moves it whole, it is held
+    // here: what is chosen stays and a copy goes with the pointer.
+    const s = a.mode === "select" ? null : l.server, shape = s && shapeOf(l.layers.find((y) => y.list === s.list)?.shapes ?? [], s.row);
+    const grip = shape ? gripOf(aimed.ray, shape, l.map, aimed.pixel, l.view.editable.includes(shape.list)) : null;
+    if (s && grip && x.altKey && movesWhole(grip)) return { move: { x: grip.at[0], y: grip.at[1], z: grip.at[2] }, ray: aimed.ray };
+    // The Size tool on a client box or sound.
+    if (sizing && handles && doc) {
+      const corner = handles.corners.find((c) => near(c.spot)), ring = handles.ring;
+      if (corner) return { corner };
+      if (ring && Array.from({ length: 48 }, (_, k) => (k / 48) * 2 * Math.PI).some((t) => near({ x: ring.center.x + Math.sin(t) * ring.radius * HEARD, y: ring.center.y, z: ring.center.z + Math.cos(t) * ring.radius * HEARD }))) return { ring };
+    }
+    return grip ? { grip: true } : null;
+  };
+
   const onPointerDownCapture = (x: PointerEvent<HTMLDivElement>) => {
     const l = a.latest.current;
     took.current = false;
@@ -88,10 +123,6 @@ export function useGestures(a: GestureArgs) {
     a.pointer.current = { clientX: x.clientX, clientY: x.clientY, target: x.target };
     const aimed = l.aim(x), screen = a.screenOf();
     if (!aimed || !screen) return;
-    const near = (s: Spot | null) => {
-      const p = s && screen(s);
-      return !!p && Math.hypot(p.x - x.clientX, p.y - x.clientY) <= NEAR;
-    };
 
     // A new area, sound zone or named box: a box on the ground.
     if (a.mode in DRAWN) {
@@ -109,13 +140,12 @@ export function useGestures(a: GestureArgs) {
       return follow(x, move, () => (setBox(null), last ? a.drawn(last, list) : l.say("Draw the area with the left button held: it is too small.")), () => setBox(null));
     }
 
-    // Many things moved together, by the one that is held.
-    // A client portal box chosen alone is held anywhere inside it.
-    const inBox = (p: Picked) => p.half === "client" && p.layer === "portals" && !!l.client.doc && a.alone && portalHeld(l.client.doc, p.row, aimed.ray);
-    const held = a.mode === "move" ? grabbable(a.many, a.picks, a.alone).flatMap((p) => { const s = spotOf(p, l.layers, l.client.doc); return s && (near(s) || inBox(p)) ? [s] : []; })[0] : undefined;
-    if (held) {
+    const at = handleAt(x);
+    if (at && "move" in at) {
+      // With Alt what is held stays, and copies go by the step (useMapTools `copyAll`).
+      const held = at.move, copies = x.altKey;
       let step: { x: number; z: number } | null = null;
-      const from = onLevel(aimed.ray, held.y);
+      const from = onLevel(at.ray, held.y);
       if (!from) return;
       const move = (m: globalThis.PointerEvent) => {
         const now = l.aim(m), to = now && onLevel(now.ray, held.y);
@@ -123,17 +153,10 @@ export function useGestures(a: GestureArgs) {
         step = { x: Math.round(to[0] - from[0]), z: Math.round(to[1] - from[1]) };
         setBy(step);
       };
-      return follow(x, move, () => (setBy(null), step && a.moveAll(step.x, step.z)), () => setBy(null));
+      return follow(x, move, () => (setBy(null), step && (copies ? a.copyAll(step.x, step.z) : a.moveAll(step.x, step.z))), () => setBy(null));
     }
-
-    // The Size tool on a client box or sound.
-    if (sizing && handles && doc) {
-      const corner = handles.corners.find((c) => near(c.spot));
-      const ring = handles.ring;
-      const onRing = ring && Array.from({ length: 48 }, (_, k) => (k / 48) * 2 * Math.PI).some((t) => near({ x: ring.center.x + Math.sin(t) * ring.radius * HEARD, y: ring.center.y, z: ring.center.z + Math.cos(t) * ring.radius * HEARD }));
-      if (corner) return sizeCorner(x, sizing, corner);
-      if (ring && onRing) return sizeRing(x, sizing, ring);
-    }
+    if (at && "corner" in at && sizing) return sizeCorner(x, sizing, at.corner);
+    if (at && "ring" in at && sizing) return sizeRing(x, sizing, at.ring);
 
     // A box drawn over empty ground selects what is in it.
     if (a.pickUnder(x)) return;
@@ -194,5 +217,11 @@ export function useGestures(a: GestureArgs) {
     follow(x, move, done, () => setDragged(null));
   };
 
-  return { onPointerDownCapture, rect, by, box, corners, took: () => took.current };
+  /** Whether a press at `x` is a handle's of what is chosen, not the camera's or a pick. */
+  const holds = (x: { clientX: number; clientY: number; target: EventTarget | null; altKey: boolean }) => {
+    a.pointer.current = { clientX: x.clientX, clientY: x.clientY, target: x.target }; // the screen is measured on its canvas
+    return handleAt(x) !== null;
+  };
+
+  return { onPointerDownCapture, holds, rect, by, box, corners, took: () => took.current };
 }

@@ -1087,6 +1087,73 @@ pub async fn legacy_map_edit(
     .await
 }
 
+/// Refused when a file is at `target` already: a copy made into a folder the user chose (no file dialog asked about
+/// the name) never takes the place of a file.
+pub(crate) fn refuse_taken(target: &Path) -> CommandResult<()> {
+    match target.try_exists() {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(refuse(format!(
+            "{} is there already: nothing was written. Choose another folder.",
+            target.display()
+        ))),
+        Err(e) => Err(refuse(format!(
+            "{} could not be looked for ({e}): nothing was written.",
+            target.display()
+        ))),
+    }
+}
+
+/// [`legacy_map_target_free`] on the app state: `target`, and every label file a save of the edits `ops` would write
+/// beside it, checked with [`refuse_taken`].
+pub(crate) fn target_free(
+    state: &AppState,
+    id: u64,
+    (entry, name): (usize, &str),
+    base: &str,
+    mut ops: Vec<Op>,
+    target: &Path,
+) -> CommandResult<()> {
+    // Every refusal the save itself would make before it writes (`save_of`), so that none of them comes after the
+    // other file of the copy is written.
+    let allowed = |path: &Path| {
+        super::import::refuse_key(path)
+            .map_err(|_| refuse("A place holding key material was chosen: nothing was written."))?;
+        crate::project::refuse_export_into(state, path, "The file")?;
+        refuse_taken(path)
+    };
+    allowed(target)?;
+    let e = edit(state, id, (entry, Some(name)), Some(base), &mut ops, false)?;
+    reads(e.form, &e.bytes).map_err(|why| {
+        refuse(format!(
+            "{} with these edits does not read as the file it is ({why}). Nothing was written, and the edits are \
+             still here.",
+            e.title
+        ))
+    })?;
+    let before = bytes_now(state, id, entry)?;
+    let labels = labels::label_parts(state, id, (e.form, &e.title), &before, &ops)?;
+    let files = labels::beside(target, &e.title, labels)?;
+    files.iter().try_for_each(|(path, _)| allowed(path))
+}
+
+/// Asked before a map is saved as new files into a folder the user chose: refused when the world file `target`, or a
+/// label file its save would write beside it, is there already, so nothing is written.
+#[tauri::command]
+pub async fn legacy_map_target_free(
+    app: AppHandle,
+    archive_id: u64,
+    entry: usize,
+    name: String,
+    base: String,
+    ops: Vec<Op>,
+    target: PathBuf,
+) -> CommandResult<()> {
+    crate::state::on_state(&app, move |state| {
+        target_free(state, archive_id, (entry, &name), &base, ops, &target)
+    })
+    .await
+}
+
 /// Saves the world file `entry` with the edits `ops`: to the client's change list, or as the new file `target`.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // a Tauri command's arguments are the page's call

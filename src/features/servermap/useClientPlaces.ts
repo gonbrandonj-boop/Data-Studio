@@ -152,6 +152,8 @@ export function useClientPlaces({ tableId, archiveId, number, ground, handle, re
       const at = sel && doc && lookOf(doc, sel);
       if (at) handle.current?.goTo(at.at.x, at.at.y, at.at.z, at.size);
     },
+    /** Where the selected place is, in the game's steps; null with none. */
+    at: () => (sel && doc && lookOf(doc, sel)?.at) || null,
     mv,
     /** A click: true when it selected a client place (the server's row is then let go). `boxes`: the client's boxes under
      *  it (portals, zones, named boxes) are taken too; the page says so only where no server shape is under it, since the

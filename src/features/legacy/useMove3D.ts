@@ -23,7 +23,8 @@ import { modalOpen } from "../workspace/commands";
 import type { GameStage } from "../gameview/useGameView";
 import { AREA_LAYERS, objectBox, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel";
 import { HEARD_TIMES } from "../servermap/atmosphere/atmosphere";
-import { cornerTo, radiusSet, resizedBox, sizeOf } from "../servermap/tools/clientRows";
+import { cornerTo, radiusSet, resizedBox, sizeOf, type By } from "../servermap/tools/clientRows";
+import { copyLinks, copyRow, copyStep, copyWhy, pairs, placeCopied } from "../servermap/tools/altCopy";
 import { angleOn, BOX_LISTS, boxPlace, gripAt, groundChange, heightOn, hitsAt, movedList, moveInTurn, NO_FACING, NO_GROUND, nextHit, nudgeOf, onLevel, PICK, placeOf, RING, sizeBase, sizedInTurn, whyNot, withBoxes, type Change, type Floor, type Place, type Ray, type Screen } from "./move3d";
 
 /** The handles' size, as a part of their distance from the camera. */
@@ -71,7 +72,7 @@ function sizeAt(at: { x: number; y: number }, sized: Sized, screen: Screen): Siz
 
 /** The camera's screen and the pointer's ray in client space (the scene's client group is scaled 1, 1, -1). */
 function viewOf(stage: RefObject<GameStage | null>, el: Element) {
-  const cam = stage.current?.camera;
+  const cam = stage.current?.eye ?? stage.current?.camera;
   if (!cam) return null;
   const r = mainBox(el); // the edited view, where the canvas shows more than one
   cam.updateMatrixWorld();
@@ -183,6 +184,8 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
 
   // A drag's row as it would be: drawn at once, and until the edit it makes is kept.
   const [ghost, setGhost] = useState<MapOp | null>(null);
+  // The ghost of a drag begun with Alt is the copy's: the row stays, and its handles with it.
+  const [copied, setCopied] = useState<MapOp | null>(null), stays = ghost !== null && ghost === copied;
   const shown = useMemo(() => (ghost ? withBoxes(doc, [ghost]) : doc), [doc, ghost]);
   const [busy, setBusy] = useState(0);
   const why = selection && whyNot(selection.layer, { editable: editable && !!tabKey, refused: refused ?? null, base: draft.base, read, ops: draft.ops, boxes });
@@ -191,7 +194,7 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
   const boxList = boxes && layer !== null ? BOX_LISTS[layer] : undefined;
   const moved = layer !== null && why === null && refused !== undefined ? (movedList(layer) ?? (boxList ? { list: boxList, turns: false } : null)) : null;
   const turns = moved?.turns ?? false, movable = moved !== null;
-  const place = useMemo(() => (movable && layer !== null && row !== null ? (boxList ? boxPlace : placeOf)(shown, { layer, row }) : null), [movable, boxList, layer, row, shown]);
+  const place = useMemo(() => (movable && layer !== null && row !== null ? (boxList ? boxPlace : placeOf)(stays ? doc : shown, { layer, row }) : null), [movable, boxList, layer, row, shown, stays, doc]);
   const sized = useMemo(() => (boxes && movable && layer !== null && row !== null ? sizeOf(shown, { layer, row }) : null), [boxes, movable, layer, row, shown]);
   const size = useRef(0);
   const handles = useRef<ReturnType<typeof handlesOf> | null>(null);
@@ -214,12 +217,13 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     };
   }, [stage, place, turns, sized]);
 
-  /** After each picture: the handles keep their size on the screen. */
+  /** After each picture: the handles keep their size on the screen. `far`: the distance to count them at instead of the
+   *  camera's own, for an orthographic picture, where things are as large at every distance. */
   const follow = useCallback(
-    (camera: V3) => {
+    (camera: V3, far?: number | null) => {
       const h = handles.current;
       if (!h) return;
-      const p = h.at.position, next = SIZE * Math.hypot(camera.x - p.x, camera.y - p.y, camera.z + p.z);
+      const p = h.at.position, next = SIZE * (far ?? Math.hypot(camera.x - p.x, camera.y - p.y, camera.z + p.z));
       if (Math.abs(next - size.current) <= 0.005 * next) return;
       size.current = next;
       h.at.scale.setScalar(next);
@@ -238,7 +242,7 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
   };
   const edit = (next: (d: MapDraft) => MapDraft, about: string) => (tabKey ? run(editInTurn(tabKey, store, next, call), about) : Promise.resolve(false));
   // The server map whose client half this tab is: a ladder's object moves with its server ladder, one Undo takes both.
-  const pairTable = boxes ? pairTableOf(tabKey ?? null) : null;
+  const mapTable = pairTableOf(tabKey ?? null), pairTable = boxes ? mapTable : null;
   useRevision(pairTable);
   const halves = (): Halves | null => (pairTable !== null ? { tableId: pairTable, file, draft: store.get, edit, say: (w) => toast("warn", w, "message") } : null);
   /** One edit of the selected row: `change` made to its place as the tab's edits leave it, in turn after the others. */
@@ -259,6 +263,21 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     void (async () => (h && (await redoBoth(h))) || (!!store.get().undone?.length && (await edit(redoStep, "The edit was not made again: "))))();
   };
   const pair = halves();
+
+  /** On a server map's tab (its 3D page, its Client map view) these rows are one thing with a row of the server's map. */
+  const halved = (layer: string) => mapTable !== null && pairs(layer);
+  /** Why a drag begun with Alt makes no copy of `sel` here; null when it makes one. */
+  const noCopy = (sel: MapSel) => copyWhy(doc, read, sel, halved(sel.layer) && !copyLinks.has(mapTable!));
+  /** A drag of the place begun with Alt ("duplicate and move", altCopy.ts): `sel` stays, and a copy of it goes by `by`
+   *  and is selected. One edit of the tab's list, so one Undo; a thing that is one with a server row is copied with it by
+   *  that map's tool row, as one step of both halves. Refused in words, and nothing changes, when no copy can be made. */
+  const copy = async (sel: MapSel, by: By): Promise<boolean> => {
+    const why = noCopy(sel), link = halved(sel.layer) ? copyLinks.get(mapTable!) : undefined;
+    if (why) return (toast("warn", `No copy was made: ${why}`, "message"), false);
+    const made = link ? await link(by.x, by.z, [{ half: "client", ...sel }]) : (await edit(placeCopied(file, read, sel, by), "No copy was made: ")) && "client";
+    if (made === "client") onSelect({ layer: sel.layer, row: copyRow(withBoxes(file, store.get().ops), sel.layer) });
+    return made !== false;
+  };
 
   // The press on a handle, which OrbitControls must not see; a click after it is not a pick. `dragging`: until it ends.
   const grabbed = useRef(false), dragging = useRef(false);
@@ -293,6 +312,8 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     const box = x.currentTarget, under = x.button === 0 && x.target instanceof HTMLCanvasElement ? gripUnder(x, x.target) : null;
     if (!under?.grip || !place || !selection) return;
     const { v, grip } = under, sel = selection, was = place, sizedFrom = sizeBase(doc, sel), from = v.ray(x.clientX, x.clientY), down = { x: x.clientX, y: x.clientY };
+    // Alt on the place itself: the row stays and a copy of it goes where the drag ends (`copy`).
+    const copies = x.altKey && grip === "ground";
     x.stopPropagation();
     x.preventDefault();
     box.focus({ preventScroll: true });
@@ -305,7 +326,7 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
       dragging.current = false;
       if (box.hasPointerCapture(x.pointerId)) box.releasePointerCapture(x.pointerId);
       // A size is the cells the drag shows; a move is worked out again on the row when its turn comes.
-      const kept = shownOp, job = !keep || !kept ? null : typeof grip !== "string" ? sizeKept(sel, sizedFrom, kept) : change ? send(sel, change) : null;
+      const kept = shownOp, job = !keep || !kept ? null : typeof grip !== "string" ? sizeKept(sel, sizedFrom, kept) : !change ? null : copies ? copy(sel, copyStep(was, change)) : send(sel, change);
       if (!job) return setGhost(null);
       void job.finally(() => setGhost((g) => (g === kept ? null : g)));
     };
@@ -313,6 +334,9 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
       "pointermove",
       (e: globalThis.PointerEvent) => {
         if (!shownOp && still(down, e)) return;
+        // A copy that cannot be made is refused as the drag begins: nothing is drawn moving.
+        const why = copies && !shownOp ? noCopy(sel) : null;
+        if (why) return (toast("warn", `No copy was made: ${why}`, "message"), end(false));
         const ray = v.ray(e.clientX, e.clientY);
         if (typeof grip !== "string") shownOp = sizedOp(sel, grip, ray) ?? shownOp;
         else {
@@ -321,6 +345,7 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
           shownOp = change && (moveInTurn(doc, read, sel, change)(NO_DRAFT).ops[0] ?? null);
         }
         setGhost(shownOp);
+        if (copies) setCopied(shownOp);
       },
       on,
     );
@@ -417,6 +442,9 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     pick,
     hover,
     under,
+    /** Whether a handle of the selected place is under the pointer: a press there is the handle's, with Alt too (on the
+     *  place itself a copy's drag then). */
+    holds: (x: { clientX: number; clientY: number; target: EventTarget | null }) => x.target instanceof HTMLCanvasElement && !!gripUnder(x, x.target)?.grip,
     undo,
     redo,
     /** How many gestures Undo took back that Redo can make again. */

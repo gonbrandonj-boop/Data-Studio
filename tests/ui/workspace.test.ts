@@ -88,12 +88,12 @@ test("the command search finds by every word typed, in the menu's name too", () 
 
 test("the map's menus are the eight of the workspace, in order, each item one of the page's actions", () => {
   const act = (name: string) => ({ name, run });
-  const acts: MapActs = { file: [act("Save")], edit: [act("Undo"), null, false && act("Never"), act("Redo")], view: [act("From above")], layers: [act("Buildings")], tools: [act("Select")], windows: [act("Terrain")], world: [], build: [act("Check the map for problems")], window: [{ id: "panel:details", name: "Details", run }], help: [act("Keys of the 3D map")] };
+  const acts: MapActs = { file: [act("Save")], edit: [act("Undo"), null, false && act("Never"), act("Redo")], view: [act("From above")], camera: [act("Top view")], layers: [act("Buildings")], tools: [act("Select")], windows: [act("Terrain")], world: [], build: [act("Check the map for problems")], window: [{ id: "panel:details", name: "Details", run }], help: [act("Keys of the 3D map")] };
   const menus = mapMenus(acts);
   assert.deepEqual(menus.map((m) => m.name), ["File", "Edit", "View", "Tools", "World", "Build", "Window", "Help"]);
   const names = (n: number) => menus[n]!.items.map((c) => c?.name ?? "—");
   assert.deepEqual(names(1), ["Undo", "Redo"], "an action left out leaves no gap");
-  assert.deepEqual(names(2), ["From above", "—", "Buildings"], "a line parts the groups of one menu");
+  assert.deepEqual(names(2), ["From above", "—", "Top view", "—", "Buildings"], "a line parts the groups of one menu");
   assert.deepEqual(names(4), [], "a menu with nothing for this map is empty, not made up");
   const ids = menus.flatMap((m) => m.items).filter((c) => c !== null).map((c) => c.id);
   assert.equal(new Set(ids).size, ids.length, "every command has its own id");

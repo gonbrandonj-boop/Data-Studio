@@ -4,8 +4,9 @@
 
 use serde::Deserialize;
 
+use super::super::path::{At, Step, resolve_container};
 use super::draft::FieldEdit;
-use super::{Edit, Path, Result, Session};
+use super::{Edit, Path, Result, Session, refuse};
 
 /// One part of a gesture.
 #[derive(Debug, Clone, Deserialize)]
@@ -28,6 +29,14 @@ pub enum RowsEdit {
 }
 
 impl Session {
+    /// How many rows the list at `list` has.
+    fn rows_in(&self, list: &[Step]) -> Result<usize> {
+        match resolve_container(&self.doc.schema, &self.doc.root, list)? {
+            At::Vector(v) => Ok(v.len(self.vector_struct_size(v))),
+            _ => Err(refuse("not a list")),
+        }
+    }
+
     /// Makes every part of `parts`, in order, as one undo step, or none of them. The rows that `Add` parts got, in order.
     pub fn edit_rows(&mut self, parts: &[RowsEdit]) -> Result<Vec<usize>> {
         self.require_editable()?;
@@ -45,7 +54,10 @@ impl Session {
                     duplicate,
                     edits,
                 } => self
-                    .insert_with(list, None, *duplicate, edits)
+                    // At the end, also for a copy: without a place the session puts one under the row it copies
+                    // (the table's "Duplicate row"), and every row after it would be another row to the gesture.
+                    .rows_in(list)
+                    .and_then(|end| self.insert_with(list, Some(end), *duplicate, edits))
                     .map(|at| added.push(at)),
                 RowsEdit::Remove { list, rows } => self.remove_rows(list, rows).map(drop),
             };

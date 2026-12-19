@@ -397,7 +397,10 @@ export function gripAt(at: { x: number; y: number }, place: V3, size: number, tu
     const s = screen(p);
     return s ? Math.hypot(s.x - at.x, s.y - at.y) : Infinity;
   };
-  if (near({ ...place, y: place.y + size }) <= PICK) return "height";
+  // Seen from straight above or below, the vertical handle lies on the place and a drag along the view says no height:
+  // the press is the place's.
+  const top = screen({ ...place, y: place.y + size }), foot = screen(place), endOn = !!top && !!foot && Math.hypot(top.x - foot.x, top.y - foot.y) <= PICK;
+  if (!endOn && near({ ...place, y: place.y + size }) <= PICK) return "height";
   if (near(place) <= PICK) return "ground";
   if (!turns) return null;
   const ring = (i: number) => screen({ x: place.x + Math.sin(i) * RING * size, y: place.y, z: place.z + Math.cos(i) * RING * size });

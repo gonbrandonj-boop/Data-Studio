@@ -15,7 +15,7 @@ import { Loading } from "../AssetTab";
 import { useAnnounce } from "../table/Announcer";
 import { WAIT } from "../table/useChange";
 import type { StageProps } from "../table/useStage";
-import { COLOURS, drawLayers, drawMonsters, drawSelected, pixelOf } from "./drawShapes";
+import { COLOURS, drawLayers, drawMonsters, drawSelected } from "./drawShapes";
 import { GameViewBar } from "../gameview/GameViewBar";
 import { gameHovers, hoverLabel, NOT_SHOWN, still } from "../gameview/gameView";
 import type { Drafts } from "./MapField";
@@ -23,6 +23,7 @@ import { legacyGround, type ClientMap } from "./legacyGround";
 import { groundId } from "../../lib/legacy/mapsApi";
 import { useChanges } from "../../lib/legacy/editApi";
 import { lockOf, MapPanel, TITLES } from "./MapPanel";
+import { saveMapAs } from "./saveAs";
 import MapStage, { type MapSource, type StageHandle } from "./MapStage";
 import { PlacementCard } from "../gameview/PlacementCard";
 import { footOf, hitsOf, layersOf, monstersOf, shapeOf, standing as standingIn, standsAt, sunk, under, type Change, type Hit, type Kind, type Shape } from "./shapes";
@@ -55,6 +56,12 @@ import { useWorkspace, Workspace, type PanelView } from "../workspace/Workspace"
 import type { PanelDef } from "../workspace/layout";
 import { MapToolbar } from "./MapToolbar";
 import { MapStatus } from "./MapStatus";
+import { useLens } from "./useLens";
+import { Minimap } from "./overlays/Minimap.tsx";
+import { MINIMAP_SIZE } from "./overlays/minimapSpace.ts";
+import AxisWidget from "./overlays/AxisWidget";
+import { useGrid } from "./overlays/useGrid";
+import { awayAt, SPEED, VIEW_NAMES as AXIS_VIEWS, VIEW_WORDS } from "./cameraViews.ts";
 import { MapKeysDialog } from "./MapKeysDialog";
 import { matches, shown as keyOf } from "../../lib/keyBindings";
 import { mapMenus, type Act } from "./workspaceMenus";
@@ -66,6 +73,7 @@ const PlaceList = lazy(() => import("./PlaceList"));
 const WorldTools = lazy(() => import("./WorldTools"));
 const ToolRow = lazy(() => import("./tools/ToolRow"));
 const WallsTools = lazy(() => import("./walls/WallsTools"));
+const MeasureTool = lazy(() => import("./measure/MeasureTool"));
 const ProofTools = lazy(() => import("./proof/ProofTools"));
 const AtmospherePanel = lazy(() => import("./atmosphere/AtmospherePanel"));
 const HearTheMap = lazy(() => import("./atmosphere/HearTheMap"));
@@ -90,6 +98,10 @@ const PANELS: PanelDef[] = [
   { id: "output", name: "Output", home: "bottom" },
 ];
 const NOTHING_CHOSEN = "Nothing is chosen";
+/** The distance a perspective picture as large as the stage's orthographic one is taken from; null for a perspective one. */
+const flatAway = (s: StageHandle | null) => (s && s.lens.projection === "orthographic" ? awayAt(s.lens.half, s.camera.fov) : null);
+const NO_WALK = "Only a field has ground to walk on";
+const FLAT_IN_STUDIO = "The game's own picture is a perspective one: choose the studio's picture for this view";
 const WRITING = "A change is being written";
 const NO_GROUND = "no ground";
 
@@ -157,6 +169,7 @@ export default function MapPage({ tableId, archiveId, e, tools, views, onRefused
     : null;
   const [snap, setSnap] = useKept("server-maps:snap", false);
   const [split, setSplit] = useState(storedSplit); // the picture's views, kept when the studio closes
+  const lens = useLens(handle, !!map); // how the edited view is seen: the View menu and the status bar say it
   const cp = useClientPlaces({ tableId, archiveId, number, ground, handle, ready: !!map && !refused, floor: map?.floor, snap });
   // Game draws the client's own world\<n>.wld: without one there is nothing for it to open.
   const gameFile = useMemo(() => (cp.read && archiveId !== null ? { archiveId, entry: cp.read.entry } : undefined), [cp.read, archiveId]);
@@ -177,7 +190,7 @@ export default function MapPage({ tableId, archiveId, e, tools, views, onRefused
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [e.row]);
   const air = useAtmosphere(), heard = air.heard;
-  const stageView = useMemo(() => ({ ...gv, drawn: (...at: Parameters<typeof gv.drawn>) => (gv.drawn(...at), cp.mv.follow(at[0]), heard.current?.(at[0])) }), [gv, cp.mv.follow, heard]);
+  const stageView = useMemo(() => ({ ...gv, drawn: (...at: Parameters<typeof gv.drawn>) => (gv.drawn(...at), cp.mv.follow(at[0], flatAway(handle.current)), heard.current?.(at[0])) }), [gv, cp.mv.follow, heard]);
 
   // ---- what is drawn ----
   const layers = useMemo(() => (view ? layersOf(view, new Set(kinds)) : []), [view, kinds]);
@@ -186,6 +199,9 @@ export default function MapPage({ tableId, archiveId, e, tools, views, onRefused
   const monsters = useMemo(() => (view && map && walls ? monstersOf(view, { size: view.size, bits: walls }, map) : { all: [], wanted: 0 }), [view, map, walls]);
   const areasOn = kinds.includes("monster_areas"), npcsOn = kinds.includes("npcs");
   const [grassOn, setGrassOn] = useKept("server-maps:grass", true);
+  const [minimapOn, setMinimapOn] = useKept("server-maps:minimap", true);
+  const [gridOn, setGridOn] = useKept("server-maps:grid", false);
+  const [axesOn, setAxesOn] = useKept("server-maps:axes", true);
   const [modelsOn, setModelsOn] = useKept("server-maps:creature-models", true);
   const [crowdSaid, setCrowdSaid] = useState<{ found: number; total: number; problems: string[] } | null>(null);
   useEffect(() => {
@@ -260,14 +276,14 @@ export default function MapPage({ tableId, archiveId, e, tools, views, onRefused
 
   // ---- moving ----
   const aim = (x: { clientX: number; clientY: number; target: EventTarget | null }): Aimed | null => {
-    const camera = handle.current?.camera, canvas = x.target;
-    if (!camera || !map || !(canvas instanceof HTMLCanvasElement)) return null;
+    const stage = handle.current, camera = stage?.eye, canvas = x.target;
+    if (!stage || !camera || !map || !(canvas instanceof HTMLCanvasElement)) return null;
     const box = mainBox(canvas), ndc = ndcAt(canvas, x), caster = new THREE.Raycaster();
     if (!ndc) return null; // on a look-only view
     camera.updateMatrixWorld();
     caster.setFromCamera(new THREE.Vector2(...ndc), camera);
     const { origin: o, direction: d } = caster.ray;
-    return { ray: { from: [o.x, o.y, -o.z], way: [d.x, d.y, -d.z] }, pixel: pixelOf(camera, box.height) };
+    return { ray: { from: [o.x, o.y, -o.z], way: [d.x, d.y, -d.z] }, pixel: stage.pixel(box.height) };
   };
   const toast = useApp((s) => s.toast), announce = useAnnounce();
   const name = `${TITLES[list]?.[0]} ${e.row}`;
@@ -309,12 +325,17 @@ export default function MapPage({ tableId, archiveId, e, tools, views, onRefused
   }, [drawnShape, map, free, refused]);
 
   // ---- selecting and looking ----
-  const lookAt = (s: Shape | null) => {
-    if (!s || !map) return;
+  /** The middle of a shape on the ground, and how wide it is. */
+  const spotOf = (s: Shape | null) => {
+    if (!s || !map) return null;
     const foot = s.at && footOf(map, s.at, s.guard), boxes = foot ? [foot, ...s.path].map(([x, , z]) => ({ x0: x, x1: x, y0: foot[1], z0: z, z1: z })) : s.boxes;
     const low = (k: "x0" | "y0" | "z0") => boxes.reduce((n, b) => Math.min(n, b[k]), Infinity), high = (k: "x1" | "z1") => boxes.reduce((n, b) => Math.max(n, b[k]), -Infinity);
     const x = (low("x0") + high("x1")) / 2, z = (low("z0") + high("z1")) / 2;
-    handle.current?.goTo(x, (map.field && !s.at ? map.floor(x, z, Infinity) : null) ?? low("y0"), z, Math.max(NEAR, high("x1") - low("x0"), high("z1") - low("z0")));
+    return { x, y: (map.field && !s.at ? map.floor(x, z, Infinity) : null) ?? low("y0"), z, size: Math.max(NEAR, high("x1") - low("x0"), high("z1") - low("z0")) };
+  };
+  const lookAt = (s: Shape | null) => {
+    const at = spotOf(s);
+    if (at) handle.current?.goTo(at.x, at.y, at.z, at.size);
   };
   const box = useRef<HTMLDivElement>(null), editable = useApp((s) => !!s.tables[tableId]?.editable);
   const canvas = useCallback(() => box.current?.querySelector("canvas"), []);
@@ -391,6 +412,20 @@ export default function MapPage({ tableId, archiveId, e, tools, views, onRefused
     const s = aim(x);
     return !!s && !!map && !!under(hitsOf(s.ray, layers, map, s.pixel));
   };
+  /** Alt and the left button turn the camera about what is chosen, else about what it looks at. The press is the
+   *  camera's: no tool or pick takes it. On a handle of what is chosen it is the handle's, and is left alone: where a
+   *  drag moves the thing, it stays with Alt and a copy of it goes (tools/altCopy.ts); a turn or a size is as without Alt. */
+  const orbit = (x: PointerEvent<HTMLDivElement>) => {
+    const stage = handle.current;
+    if (!stage || x.button !== 0 || !x.altKey || !(x.target instanceof HTMLCanvasElement)) return false;
+    if (g.hot() || cp.mv.holds(x) || t.holds(x)) return false;
+    x.stopPropagation();
+    x.preventDefault();
+    down.current = { x: x.clientX, y: x.clientY }; // the click after a turn is no pick; one where it was pressed still is
+    const at = cp.sel ? cp.at() : spotOf(shape);
+    stage.orbit(x.nativeEvent, at && new THREE.Vector3(at.x, at.y, -at.z));
+    return true;
+  };
   const onClick = async (x: MouseEvent<HTMLDivElement>) => {
     if (t.onClick(x, down.current)) return;
     if (x.buttons || drag.dragged.current || g.pressed() || !still(down.current, x)) return;
@@ -451,13 +486,24 @@ export default function MapPage({ tableId, archiveId, e, tools, views, onRefused
       setHover(hit || holds || gv.look === "game" ? { x: at.clientX - box.left, y: at.clientY - box.top, right: at.clientX > box.left + box.width / 2, holds, text: said } : null);
     });
   };
+  /** The map as new files in a chosen folder; a value still being typed on the panel is written first, or it stops. */
+  const saveAs = () => void settled().then((ok) => (ok ? saveMapAs(tableId) : undefined));
   const onKey = (x: KeyboardEvent<HTMLDivElement>) => {
     // A dialog over the page has the keys: the map keeps the focus behind it, and nothing there is stepped or deleted.
     if (modalOpen()) return;
     // Undo and Redo on the map are the toolbar's: one step of the half changed last. The key stops here, because the
     // table editor's own listener on the window would step the server map as well as the client's.
+    const onMap = x.target instanceof HTMLCanvasElement || x.target === x.currentTarget;
+    // Ctrl+Shift+S with the keys on the map is the map's Save as; anywhere else it stays the studio's Save all, whose
+    // listener on the window this key does not reach.
+    if (onMap && (x.ctrlKey || x.metaKey) && x.shiftKey && !x.altKey && x.code === "KeyS") {
+      x.preventDefault();
+      x.stopPropagation();
+      if (!x.repeat) saveAs();
+      return;
+    }
     const verb = matches(x, "undo") ? "Undo" : matches(x, "redo") || matches(x, "redoAlso") ? "Redo" : null;
-    if (verb && (x.target instanceof HTMLCanvasElement || x.target === x.currentTarget)) {
+    if (verb && onMap) {
       x.preventDefault();
       x.stopPropagation();
       if (!(verb === "Undo" ? undoWhy : redoWhy)) step(verb, verb === "Undo" ? undoHalf : redoHalf)();
@@ -499,6 +545,7 @@ export default function MapPage({ tableId, archiveId, e, tools, views, onRefused
   const closeMenu = useCallback(() => (setMenuAt(null), focusMap()), [focusMap]);
   // Undo and Redo step the half that changed last; a gesture of both halves steps whole (t.step).
   const clientMark = `${cp.mv.edits}:${cp.mv.redos}`;
+  useGrid(handle, map, !!map && !refused && gridOn, size);
   const [changed, setChanged] = useState({ half: "server" as "server" | "client", client: clientMark, server: e.revision });
   if (changed.client !== clientMark || changed.server !== e.revision) setChanged({ half: changed.client !== clientMark ? "client" : "server", client: clientMark, server: e.revision });
   if (!view)
@@ -528,9 +575,11 @@ export default function MapPage({ tableId, archiveId, e, tools, views, onRefused
   const flip = (l: (typeof layers)[number]) => setKinds((now) => (l.on ? now.filter((k) => k !== l.list) : [...now, l.list]));
   const chosenWhy = none ? NOTHING_CHOSEN : null;
 
+  const flatWhy = gv.look === "game" ? FLAT_IN_STUDIO : null;
   const menus = mapMenus({
     file: [
       { name: "Save", keys: "Ctrl+S", run: e.save },
+      { name: "Save as…", keys: "Ctrl+Shift+S", run: saveAs },
       game && number !== null && { name: "Save the game's picture…", run: gv.save, why: gv.look === "game" ? null : NOT_SHOWN },
       ...views.modes.map((m): Act => ({ name: m === "Table" ? "Show the map as a table" : m === "Client map" ? "Show the client's map file" : `Show the map as ${m}`, run: () => views.pick(m) })),
     ],
@@ -554,6 +603,19 @@ export default function MapPage({ tableId, archiveId, e, tools, views, onRefused
       { name: "From above", run: () => handle.current?.above() },
       ...SPLITS.map((c): Act => ({ name: c.name, on: split === c.split, why: gv.look === "game" ? ONE_VIEW_ONLY : null, run: () => (storeSplit(c.split), setSplit(c.split)) })),
     ],
+    camera: lens ? [
+      { name: "Perspective", on: lens.projection === "perspective" && !lens.walk, run: () => (handle.current?.setWalk(false), handle.current?.setProjection("perspective")) },
+      { name: "Orthographic", on: lens.projection === "orthographic" && !lens.view, why: flatWhy, run: () => handle.current?.setProjection("orthographic") },
+      ...AXIS_VIEWS.map((v): Act => ({ name: `${VIEW_WORDS[v]} view`, on: lens.view === v, why: flatWhy, run: () => handle.current?.setView(v) })),
+      { name: "Walk on the ground", on: lens.walk, why: map?.field ? null : NO_WALK, run: () => handle.current?.setWalk(!lens.walk) },
+      { name: "Camera faster", why: lens.speed >= SPEED.most ? "It is as fast as it goes" : null, run: () => handle.current?.setSpeed(lens.speed * SPEED.step) },
+      { name: "Camera slower", why: lens.speed <= SPEED.least ? "It is as slow as it goes" : null, run: () => handle.current?.setSpeed(lens.speed / SPEED.step) },
+      { name: "Camera speed as at first", why: lens.speed === 1 ? "It is" : null, run: () => handle.current?.setSpeed(1) },
+      number !== null && win("Camera bookmarks", "proof", "spots"),
+      { name: "Show the small map", on: minimapOn, run: () => setMinimapOn(!minimapOn) },
+      { name: "Show the ground grid", on: gridOn, run: () => setGridOn(!gridOn) },
+      { name: "Show the axes", on: axesOn, run: () => setAxesOn(!axesOn) },
+    ] : [],
     layers: [
       cp.read && { name: "Show the client's places", on: cp.on, run: cp.turn },
       ...cp.switches.map((k): Act => ({ name: `Show the client's ${k.name}`, on: k.on, run: () => cp.flip(k.id) })),
@@ -568,6 +630,7 @@ export default function MapPage({ tableId, archiveId, e, tools, views, onRefused
       number !== null && drawn && win("Stamps", "stamps"),
       cp.doc && !cp.doc.field && !!cp.doc.layout && archiveId !== null && win("Dungeon builder", "dungeon"),
       number !== null && win("Walls", "walls"),
+      number !== null && win("Measure distance", "measure"),
     ],
     world: [
       cp.read && cp.file && archiveId !== null && number !== null && { name: "Atmosphere and sound", on: air.open, run: air.toggle },
@@ -693,12 +756,12 @@ export default function MapPage({ tableId, archiveId, e, tools, views, onRefused
           )}
         />
       }
-      status={<MapStatus handle={handle} on={drawn} objects={objects} coords={coords} saved={notSaved ? `Not saved: ${notSaved}` : ""} />}
+      status={<MapStatus handle={handle} on={drawn} objects={objects} coords={coords} saved={notSaved ? `Not saved: ${notSaved}` : ""} lens={lens} />}
     >
       <div
         ref={box}
         className={cx("relative flex min-w-0 flex-1 flex-col", t.mode === "area" || t.mode === "respawn" ? "cursor-crosshair" : drag.moving || hover?.holds || cp.mv.pointer.moving ? "cursor-move" : named && "cursor-pointer")}
-        onPointerDownCapture={(x) => (cp.mv.pointer.onPointerDownCapture(x), x.isPropagationStopped() || t.onPointerDownCapture(x))}
+        onPointerDownCapture={(x) => orbit(x) || (cp.mv.pointer.onPointerDownCapture(x), x.isPropagationStopped() || t.onPointerDownCapture(x))}
         onPointerDown={(x) => ((down.current = { x: x.clientX, y: x.clientY }), leave(), g.dragging() || t.mode === "select" || drag.onDown(x))}
         onPointerMove={onMove}
         onPointerLeave={leave}
@@ -710,6 +773,8 @@ export default function MapPage({ tableId, archiveId, e, tools, views, onRefused
         onKeyDown={onKey}
       >
         {number !== null && source && <MapStage number={number} handle={handle} onMap={onMap} source={source} box={stageBox} view={stageView} onStudio={onStudio} side={size} split={split} />}
+        <Minimap handle={handle} map={map} side={size} on={drawn && minimapOn} />
+        <AxisWidget handle={handle} on={drawn && axesOn} top={minimapOn ? MINIMAP_SIZE + 20 : undefined} />
         {/* What the picture itself says: a placement clicked, a note, an offer. The tools are the menus' and the toolbar's. */}
         <div className="pointer-events-none absolute top-2 right-2 left-2 flex flex-col items-start gap-2 *:pointer-events-auto">
           {gv.card && <PlacementCard hit={gv.card} onClose={gv.closeCard} at={actorChosen === CATCHING_UP ? null : ga.known(gv.card)} words={actorChosen === CATCHING_UP ? CATCHING_UP : null} />}
@@ -735,6 +800,11 @@ export default function MapPage({ tableId, archiveId, e, tools, views, onRefused
                 tool={key("world")} map={worldMap} handle={handle} floor={map?.floor} draft={cp.draft ?? null} here={here} showClient={cp.select} namedTypes={namedTypes}
                 showServer={showServer}
               />
+            </Suspense>
+          )}
+          {number !== null && (
+            <Suspense fallback={null}>
+              <MeasureTool tool={key("measure")} handle={handle} box={box} map={map} />
             </Suspense>
           )}
           {number !== null && (

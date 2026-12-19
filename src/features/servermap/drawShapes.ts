@@ -26,6 +26,8 @@ type Point = [number, number, number];
 
 /** The size of a pixel one step from the camera, on a canvas this high. */
 export const pixelOf = (camera: THREE.PerspectiveCamera, high: number) => (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / high;
+/** The size of a pixel of an orthographic picture this high: the same at every distance. */
+export const flatPixelOf = (camera: THREE.OrthographicCamera, high: number) => (camera.top - camera.bottom) / high;
 
 /** One side of a fence: the ground under it, with only the places where it bends. */
 function along(map: Floor, from: readonly [number, number], to: readonly [number, number], y: number): Point[] {
@@ -127,9 +129,11 @@ class Drawn {
       const block = new THREE.Mesh(shape, white);
       block.position.set(x, y, -z);
       block.onBeforeRender = (renderer, _scene, camera) => {
-        if (!(camera instanceof THREE.PerspectiveCamera)) return; // a look-only view (splitViews.ts) draws it as the edited view sized it
-        const pixel = pixelOf(camera, renderer.getViewport(view).w); // the height of the view being drawn, not of the canvas
-        block.scale.setScalar(blockSize(box, camera.position.distanceTo(block.position), pixel));
+        const high = renderer.getViewport(view).w; // the height of the view being drawn, not of the canvas
+        // In an orthographic view a block is as many pixels at every distance: one step away, a pixel of that size.
+        if (camera instanceof THREE.OrthographicCamera) block.scale.setScalar(blockSize(box, 1, flatPixelOf(camera, high)));
+        else if (camera instanceof THREE.PerspectiveCamera) block.scale.setScalar(blockSize(box, camera.position.distanceTo(block.position), pixelOf(camera, high)));
+        else return;
         block.updateMatrixWorld();
       };
       this.put(block, ORDER + 3);

@@ -17,6 +17,7 @@ import type { Refusal, Save } from "./draft";
 import { RowRefs } from "./InspectSections";
 import { MapField, type Drafts } from "./MapField";
 import { beside, type Kind, type Layer, type Shape } from "./shapes";
+import { countOf } from "./tools/serverRows";
 
 const RefPicker = lazy(() => import("../table/RefPicker"));
 
@@ -106,7 +107,8 @@ export function MapPanel(p: PanelProps & { list: Kind }) {
   };
   return (
     <aside aria-label="Selected in the map" onKeyDown={(x) => void onKey(x)} className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-bg-0">
-      {e.row === null ? <Overview {...p} /> : <Selected key={`${list}|${e.row}`} {...p} row={e.row} />}
+      {/* A row an undo took out (the copy just made) is no row: its old values are not shown as if it were there. */}
+      {e.row === null || (p.fresh && e.row >= countOf(p.view, list)) ? <Overview {...p} /> : <Selected key={`${list}|${e.row}`} {...p} row={e.row} />}
     </aside>
   );
 }

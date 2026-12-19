@@ -102,6 +102,26 @@ fn rows_added_at_the_end_and_taken_out_come_back_byte_for_byte() {
 }
 
 #[test]
+fn a_copy_goes_after_the_last_row_not_after_the_row_it_copies() {
+    // The map's gestures count on it: the copy is the list's last row, and the rows before it keep their numbers.
+    let (mut s, _) = opened();
+    let copy = |x0: &str| RowsEdit::Add {
+        list: path("monster_areas"),
+        duplicate: Some(0),
+        edits: vec![FieldEdit {
+            path: path("x0"),
+            text: x0.to_owned(),
+        }],
+    };
+    assert_eq!(s.edit_rows(&[copy("3")]).unwrap(), [1]);
+    assert_eq!(s.edit_rows(&[copy("7"), copy("9")]).unwrap(), [2, 3]);
+    let bytes = svmap::write(&sample());
+    let grown = svmap::read(&write(&s.doc, &bytes).unwrap()).unwrap();
+    let firsts: Vec<f32> = grown.areas.iter().map(|a| a.corners[0]).collect();
+    assert_eq!(firsts[1..], [3.0, 7.0, 9.0]);
+}
+
+#[test]
 fn a_refused_part_takes_the_parts_before_it_back() {
     let (mut s, bytes) = opened();
     let parts = [

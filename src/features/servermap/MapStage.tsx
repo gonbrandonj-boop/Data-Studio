@@ -11,7 +11,9 @@ import { missingText } from "./clientScene";
 import { flyCamera } from "../gameview/flyCamera";
 import { fieldBounds, problemCovers, VIEW_FOV } from "../gameview/gameView";
 import { rendererNote } from "./renderer";
+import { pixelOf } from "./drawShapes";
 import { viewRects, VIEW_NAMES, type Split, type ViewKind } from "./splitViews.ts";
+import { VIEW_TURNS, awayAt, halfAt, viewOf, type Lens, type Projection, type ViewName } from "./cameraViews.ts";
 import type { GameStage, GameView } from "../gameview/useGameView";
 import { FlyHint, GameViewWords } from "../gameview/GameViewWords";
 
@@ -33,6 +35,33 @@ export interface StageHandle extends GameStage {
   mainView: THREE.Vector4;
   /** `frame`, the pictures drawn so far; `calls` and `triangles`, the last one's, summed over its views (useStageStats). */
   info: Readonly<Pick<THREE.WebGLInfo["render"], "frame" | "calls" | "triangles">>;
+  /** The camera the edited view is drawn with: `camera` itself, or the orthographic one that stands where it does and
+   *  looks the same way. Rays, handles and sizes on the screen are counted with it, so they agree with the picture.
+   *  Read it when it is used: it is brought up to date then. */
+  readonly eye: THREE.PerspectiveCamera | THREE.OrthographicCamera;
+  /** How the edited view is seen and moved in, as it is now. */
+  readonly lens: Lens;
+  /** The game's own picture is a perspective one: an orthographic one is not taken while it is shown. */
+  setProjection: (to: Projection) => void;
+  /** One of the six views along an axis, orthographic, of what the camera looks at now. */
+  setView: (to: ViewName) => void;
+  /** On foot: the camera stands at a person's height on the ground and the fly keys walk. */
+  setWalk: (on: boolean) => void;
+  setSpeed: (to: number) => void;
+  /** Slides the camera, turned and as high as it is, until it looks at the ground at `x`, `z` (the game's): a click on
+   *  a small map goes there. */
+  moveOver: (x: number, z: number) => void;
+  /** Where the camera looks at the ground, in the game's steps: what a small map marks. */
+  lookedAt: () => { x: number; y: number; z: number };
+  /** Turns the camera about `about` (else what it looks at) while the left button of `down` stays held. */
+  orbit: (down: PointerEvent, about?: THREE.Vector3 | null) => void;
+  /** The size of a pixel one step along a ray from `eye`, in a view `high` pixels high: what is picked counts a pixel
+   *  as that times its distance. shortcut: an orthographic pixel is as large at every distance, so this is exact where
+   *  the camera looks and off by the depth before or behind it over the distance to there (a tenth, at most a fifth,
+   *  of the picking's reach); give the picking a size of its own if that ever shows. */
+  pixel: (high: number) => number;
+  /** `run` after every picture, so what follows the camera is told of each move. The answer stops it. */
+  watch: (run: () => void) => () => void;
 }
 
 interface Stage extends StageHandle {
@@ -89,6 +118,12 @@ const FROM: Record<Exclude<ViewKind, "main">, { from: [number, number, number]; 
 /** The least height the look-only views count with (the fly camera's), and the least the edited camera is taken to look
  *  down by: flatter than that, what it looks at would be at the horizon. */
 const NEAREST = 8, FLATTEST = 0.5;
+/** How high the eyes are over the floor on foot, in steps. No evidence of the game's own was looked for: a ruling. */
+const EYE_HEIGHT = 1.7;
+/** How far behind `camera` an orthographic view's own camera stands, in steps: more than any map is across, so what is
+ *  beside and behind the place looked at is in the picture, and near enough for a ray to reach the ground
+ *  (tools/groundHit.ts looks 12,000 steps along one). */
+const BACK = 4000;
 /** `b` as a three.js box; null for none. */
 const boxOf = (b: { min: [number, number, number]; max: [number, number, number] } | null) => b && new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max));
 
@@ -128,6 +163,9 @@ function makeStage(): Stage {
   scene.add(lights);
   let frame = 0, before = 0;
   const flat = new THREE.OrthographicCamera(), canvasSize = new THREE.Vector2(), mainView = new THREE.Vector4(0, 0, 1, 1), info = { frame: 0, calls: 0, triangles: 0 };
+  // The edited view as an orthographic one: `camera` stays where it is and is what flies; this one is set from it.
+  // `away`: how far ahead `camera` looks at what the picture is of: where a perspective picture of `half` is taken from.
+  const ortho = new THREE.OrthographicCamera(), seen = { projection: "perspective" as Projection, half: 100, away: 100, walk: false }, watchers = new Set<() => void>();
 
   const height = () => {
     const { x, y, z } = camera.position;
@@ -135,9 +173,26 @@ function makeStage(): Stage {
   };
   /** A look-only view's camera: straight at the point the edited camera looks at on level ground (as far ahead as it is
    *  high; the flatter it looks the further, to twice), showing as much as the edited camera sees at that distance. */
+  const ahead = () => camera.getWorldDirection(new THREE.Vector3());
+  /** How far ahead the camera looks at something: where its view meets level ground (as far as it is high; the flatter
+   *  it looks the further, to twice), or what an orthographic picture was last set to. */
+  const reach = () => (seen.projection === "orthographic" ? seen.away : Math.max(NEAREST, height()) / Math.max(-ahead().y, FLATTEST));
+  const focus = () => ahead().multiplyScalar(reach()).add(camera.position);
+  /** The edited view's camera, up to date. An orthographic one stands `BACK` behind `camera`. */
+  const eye = () => {
+    if (seen.projection === "perspective") return camera;
+    const aspect = mainView.z / mainView.w;
+    [ortho.top, ortho.bottom, ortho.right, ortho.left] = [seen.half, -seen.half, seen.half * aspect, -seen.half * aspect];
+    [ortho.near, ortho.far] = [1, BACK + camera.far];
+    ortho.quaternion.copy(camera.quaternion);
+    ortho.position.copy(camera.position).addScaledVector(ahead(), -BACK);
+    ortho.updateProjectionMatrix();
+    ortho.updateMatrixWorld();
+    return ortho;
+  };
   const lookFrom = (kind: Exclude<ViewKind, "main">, aspect: number) => {
-    const ahead = camera.getWorldDirection(new THREE.Vector3()), reach = Math.max(NEAREST, height()) / Math.max(-ahead.y, FLATTEST);
-    const focus = ahead.multiplyScalar(reach).add(camera.position), half = reach * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), { from, up } = FROM[kind];
+    const away = reach(), half = seen.projection === "orthographic" ? seen.half : halfAt(away, camera.fov), { from, up } = FROM[kind];
+    const focus = ahead().multiplyScalar(away).add(camera.position);
     [flat.top, flat.bottom, flat.right, flat.left] = [half, -half, half * aspect, -half * aspect];
     [flat.near, flat.far] = [1, 2 * camera.far]; // it stands beyond the map, and sees to beyond it
     flat.up.set(...up);
@@ -162,17 +217,18 @@ function makeStage(): Stage {
     renderer.setScissorTest(views.length > 1);
     info.calls = info.triangles = 0;
     for (const v of views) {
-      const eye = v.kind === "main" ? camera : lookFrom(v.kind, v.width / v.height), low = high - v.y - v.height;
-      if (eye === flat && scene.fog instanceof THREE.Fog) [scene.fog.near, scene.fog.far] = [flat.far, 2 * flat.far]; // from that far the air would hide the map
+      const from = v.kind === "main" ? eye() : lookFrom(v.kind, v.width / v.height), low = high - v.y - v.height;
+      if (from !== camera && scene.fog instanceof THREE.Fog) [scene.fog.near, scene.fog.far] = [from.far, 2 * from.far]; // from that far the air would hide the map
       renderer.setViewport(v.x, low, v.width, v.height);
       renderer.setScissor(v.x, low, v.width, v.height);
-      renderer.render(scene, eye);
+      renderer.render(scene, from);
       info.calls += renderer.info.render.calls;
       info.triangles += renderer.info.render.triangles;
     }
     info.frame++;
     undo?.();
     stage.onDrawn();
+    for (const run of [...watchers]) run();
   };
   const tick = (now: number) => {
     frame = 0;
@@ -187,6 +243,17 @@ function makeStage(): Stage {
   const look = (at: THREE.Vector3, away: number, down: number, turn: number) => {
     camera.rotation.set(-down, turn, 0);
     camera.position.copy(at).add(new THREE.Vector3(0, 0, away).applyEuler(camera.rotation));
+    // An orthographic picture shows as much of it as a perspective one from there would.
+    if (seen.projection === "orthographic") [seen.away, seen.half] = [away, halfAt(away, camera.fov)];
+    draw();
+  };
+  const setProjection = (to: Projection) => {
+    if (seen.projection === to || (to === "orthographic" && stage.mode === "game")) return;
+    if (to === "orthographic") {
+      [seen.away, seen.walk] = [reach(), false];
+      seen.half = halfAt(seen.away, camera.fov);
+    } // back: `camera` already stands where a perspective picture shows as much (`zoom`)
+    seen.projection = to;
     draw();
   };
   /** How far away something this wide and high fills the canvas. */
@@ -215,9 +282,56 @@ function makeStage(): Stage {
 
   const stage: Stage = {
     scene, camera, canvas, draw, renderer: named, info, mainView, split: "one",
+    get eye() {
+      return eye();
+    },
+    get lens() {
+      const flat = seen.projection === "orthographic";
+      return { projection: seen.projection, view: flat ? viewOf(-camera.rotation.x, camera.rotation.y) : null, half: seen.half, walk: seen.walk, speed: fly.speed() };
+    },
+    setProjection,
+    setView: (to) => {
+      if (stage.mode === "game") return;
+      const at = focus(), { down, round } = VIEW_TURNS[to];
+      setProjection("orthographic");
+      // Not `look`: the picture stays as large as it was made.
+      camera.rotation.set(-down, round, 0);
+      camera.position.copy(at).add(new THREE.Vector3(0, 0, seen.away).applyEuler(camera.rotation));
+      draw();
+    },
+    setWalk: (on) => {
+      if (seen.walk === on) return;
+      if (on) setProjection("perspective");
+      seen.walk = on;
+      const y = on ? feet(camera.position) : null;
+      if (y !== null) camera.position.y = y;
+      if (on) camera.rotation.x = 0; // on foot one looks ahead, not at the ground the camera was over
+      draw();
+    },
+    pixel: (high) => (seen.projection === "orthographic" ? (2 * seen.half) / high / (BACK + seen.away) : pixelOf(camera, high)),
+    setSpeed: (to) => fly.setSpeed(to),
+    orbit: (down, about) => fly.orbit(down, about ?? focus()),
+    moveOver: (x, z) => {
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+      // How far ahead the camera looks goes by the ground under it, which is another after the slide: a few times.
+      for (let i = 0; i < 3; i++) {
+        const at = focus();
+        camera.position.x += x - at.x;
+        camera.position.z += -z - at.z;
+      }
+      const y = seen.walk ? feet(camera.position) : null;
+      if (y !== null) camera.position.y = y;
+      draw();
+    },
+    lookedAt: () => {
+      const at = focus();
+      return { x: at.x, y: at.y, z: -at.z };
+    },
+    watch: (run) => (watchers.add(run), () => void watchers.delete(run)),
     map: null, number: null, source: null, side: 0, lost: false, onLost: () => undefined, stop: new AbortController(), mode: "studio", mapFog: null, onDrawn: () => undefined,
     setMode: (mode) => {
       if (stage.mode === mode) return;
+      if (mode === "game") setProjection("perspective"); // the game draws a perspective picture only
       stage.mode = mode;
       draw();
     },
@@ -228,7 +342,8 @@ function makeStage(): Stage {
     },
     goTo: (x, y, z, size) => {
       if (![x, y, z, size].every(Number.isFinite)) return;
-      look(new THREE.Vector3(x, y, -z), distance(size, size) * 1.6, THREE.MathUtils.clamp(-camera.rotation.x, 0.35, 1), camera.rotation.y);
+      // An orthographic view keeps the axis it looks along; a perspective one comes down to see the thing from its side.
+      look(new THREE.Vector3(x, y, -z), distance(size, size) * 1.6, seen.projection === "orthographic" ? -camera.rotation.x : THREE.MathUtils.clamp(-camera.rotation.x, 0.35, 1), camera.rotation.y);
     },
     above: () => {
       const b = bounds();
@@ -272,7 +387,22 @@ function makeStage(): Stage {
       renderer.forceContextLoss();
     },
   };
-  const fly = flyCamera(canvas, camera, height, draw, () => mainView.w);
+  /** Where the eyes are on foot over `at`; null where the map has no floor. */
+  const feet = (at: THREE.Vector3) => {
+    const floor = stage.map?.floor(at.x, -at.z, at.y) ?? null;
+    return floor === null ? null : floor + EYE_HEIGHT;
+  };
+  const fly = flyCamera(canvas, camera, height, draw, () => mainView.w, {
+    half: () => (seen.projection === "orthographic" ? seen.half : null),
+    // `camera` goes as near as a perspective picture of that much is taken from, so what follows it (the game's
+    // picture, the monsters drawn near it, the way back to a perspective view) is of what is seen.
+    zoom: (by) => {
+      const half = THREE.MathUtils.clamp(seen.half * by, 1, camera.far), away = awayAt(half, camera.fov);
+      camera.position.addScaledVector(ahead(), seen.away - away);
+      [seen.half, seen.away] = [half, away];
+    },
+    feet: () => (seen.walk ? feet : null),
+  });
   canvas.addEventListener("webglcontextlost", () => {
     stage.lost = true;
     stage.onLost();

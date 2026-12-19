@@ -59,7 +59,7 @@ export function usePlace(p: PlaceArgs) {
 
   const place = useCallback(async (kind: Kind, item: Item, at: { clientX: number; clientY: number }) => {
     const { handle, canvas, floor, doc, read, edit, select, say, ladder } = now.current;
-    const camera = handle.current?.camera, c = canvas();
+    const camera = handle.current?.eye, c = canvas();
     if (!camera || !c || !doc) return false;
     if (!floor) return say("This view has no ground to place on: open the map from its map tab, or a field's .wld."), false;
     const spot = spotAt(camera, c, at, floor);
