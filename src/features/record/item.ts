@@ -198,8 +198,10 @@ export function itemForm(get: Get): Group[] {
         { label: "Name", at: [["name"], ["name_text"]] },
         { label: "Description", at: [["description"]], control: "long", material: ["record20"] },
         { label: "Icon", at: both("icon", 3), control: "icon" },
-        // A wing draws the monster template its Wing model names (looks.rs `item_look`): the picker is that field's.
-        wing ? { label: "Model", at: both("model", 2), hint: "A wing's look is its Wing model below" } : { label: "Model", at: both("model", 2), control: "model" },
+        // A wing draws the monster template of record bytes 114-115 (looks.rs `item_look`), so its Model picker is those bytes.
+        wing
+          ? { label: "Model", at: [rec(114, 2)], control: "model", hint: "A monster template: a wing of level 1000, or any monster" }
+          : { label: "Model", at: both("model", 2), control: "model" },
         { label: "Name color", at: [["record18"], ["stroke"], rec(18, 2)], control: "color" },
       ],
     },
@@ -295,7 +297,7 @@ export function itemForm(get: Get): Group[] {
             { label: "Size", at: [rec(92)], options: ["100%", "20%", "40%", "60%", "80%", "50%", "120%", "140%", "160%", "180%", "150%"].map((n, i): Option => [i, n]) },
             ...(k.type === 42 ? [k.effect, k.record1c] : []),
           ]
-        : [{ label: "Wing model", at: [rec(114, 2)], control: "model", hint: "A monster template: a wing of level 1000, or any monster" }],
+        : [{ label: "Model number", at: both("model", 2), hint: "Not read by the game for a wing: its look is the Model above" }],
     });
   if (k.kind === "Weapon skin")
     groups.push({

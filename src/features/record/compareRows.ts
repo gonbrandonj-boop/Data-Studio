@@ -31,7 +31,7 @@ export interface CompareRow {
 
 /** Numbers that name something: how far apart two of them are says nothing. */
 export const NAMES_A_THING = [
-  "Model", "Icon", "Item set", "Drop group", "Skill it casts", "Wing model", "Glow effect", "Rider bone", "Passenger bone", "Type byte", "Id byte",
+  "Model", "Icon", "Item set", "Drop group", "Skill it casts", "Model number", "Glow effect", "Rider bone", "Passenger bone", "Type byte", "Id byte",
   "Monster group", "Box contents", "Resurrection kind", "Cape cloth", "Seat row",
 ];
 const FORM_ENDS = ["Other values", "Values"]; // columns no form names: what their numbers mean is not known

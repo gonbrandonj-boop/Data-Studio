@@ -95,10 +95,10 @@ test("a model looked at is drawn as a draft that changes nothing: the window's d
   assert.deepEqual(peekEdits(peek, writes(12)), [{ path: ["icon"], text: "3" }, { path: ["model"], text: "12" }, { path: ["fixed_record", 2], text: "12" }]);
 });
 
-test("a wing picks its Wing model (record bytes 114-115), both bytes written, and choosing asks for no other catalog", () => {
+test("a wing's Model picks its template (record bytes 114-115), both bytes written, and choosing asks for no other catalog", () => {
   const get: Get = (p) => (p[0] === "key" ? String(121 << 8) : p[0] === "fixed_record" ? (p[1] === 0 ? "121" : p[1] === 114 ? "44" : p[1] === 115 ? "1" : "0") : "0");
   const field = fieldOf("Item", get)!;
-  assert.equal(field.label, "Wing model");
+  assert.equal(field.label, "Model");
   const writes = writeField(field, get, "300").map(({ path, text }) => ({ path, text }));
   assert.deepEqual(writes, [{ path: ["fixed_record", 114], text: "44" }, { path: ["fixed_record", 115], text: "1" }]);
   const model = field.at.flatMap(placeKeys);
