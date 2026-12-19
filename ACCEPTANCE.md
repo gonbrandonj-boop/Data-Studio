@@ -21,7 +21,7 @@ The first milestone's list (section 24), as run on 2026-12-18:
 | Opening a real WLD file when supplied | Yes | 421 maps of four clients read; a saved copy opened from a folder. |
 | Field and dungeon detection | Yes | Map 18 reads as "FLD field", map 3 as "DUN dungeon"; 144 fields and 275 dungeons by `--map-check`. |
 | Terrain rendering where supported | Yes | A field's ground is drawn with its textures. A dungeon has no ground: its placed models are drawn, its layout file is not (`ROADMAP.md`, gap 28). |
-| A searchable object list | **No** | Built on the branch `claude/magical-matsumoto-c280a9`, which is not in this build and was not run here. |
+| A searchable object list | Yes | The list of everything placed is in this build (merge `2c628e7`) and is the workspace's World Outliner: map 18's 8,875 placed things filtered by category and by name, a row chosen and looked at. |
 | Object selection | Yes | A client NPC and a building chosen by a click. |
 | A working transform inspector | Yes | X, Y, Z and yaw typed in the card. |
 | Moving and rotating a supported placement | Yes | A building moved and turned by typed values; a ladder object moved, turned and lifted by a drag of each handle, each undone and made again. |
@@ -30,8 +30,66 @@ The first milestone's list (section 24), as run on 2026-12-18:
 | Safe saving to a scratch copy | Yes | Save as… to a scratch file; the client's own files unchanged. |
 | Reopening and verifying saved changes | Yes | The save opens its new file again and checks it before it takes a file's place; the file opened in the editor shows the move, the turn and the copy. |
 
-Ten of the fourteen are met, two in part, two not. Every other requirement of the specification counts as not met
+Eleven of the fourteen are met, two in part, one not. Every other requirement of the specification counts as not met
 until it has a run of its own here.
+
+The safe save (section 6's save steps), as run on 2026-12-18 for both ways a client's map is saved: **Save as…** to
+a file, and **Save** into the client's change list. "Tests" are the Rust tests named in `TEST_RESULTS.md`; "program"
+is the run of the program on an Episode 6 client there.
+
+| The save must | Save as… | Into the change list | The run |
+|---|---|---|---|
+| Check the edited map in memory before anything is written | Yes | Yes | Tests; program |
+| Write a temporary file beside the target, and flush it | Yes | Yes | Tests; program (the file `18.wld.<random>.saving` seen on the disk) |
+| Open the temporary file again: the saved bytes, and a map the readers take | Yes, before a backup is touched | Yes | Tests (a copy that fails is removed, nothing staged, no backup moved) |
+| Keep the first file as `.orig`, once, never written over | Yes | Yes, in the studio's work folder for the client | Tests; program (three saves each way) |
+| Keep the file before each save as `.bak` | Yes | Yes, there too | Tests; program |
+| Put the new file in place in one step | Yes | Yes | Tests; program |
+| Try again when the file is held or the step fails, then say so in words | Yes | Yes | Tests (a file really held by another handle; a step made to fail 2 times, then pass) |
+| Open the file in its place again and check it | Yes | Yes, read back through the list | Tests |
+| On a failure leave the file as it was, nothing beside it, the edits in the tab | Yes, the map and the label files written with it | Yes: the list is written as it was again, and a staged save it would have replaced stays | Tests (a file held, a label file held, a copy that fails through the list) |
+| After a stop between steps: the old file or the new one, never half | Yes | Yes | Program (stopped for real during a Save as); tests |
+| Offer the edits of that save at the next start | Yes | Yes, by test only | Program (Save as: offered, brought back, saved); tests (both) |
+
+What these lines do not cover: "save the client" (the change list written into `data.saf` or a folder client) keeps
+its own steps and was not part of this; a map put back from its kept versions is staged through the same checked
+write but keeps no `.orig` or `.bak`; the edits of a tab are kept on the disk only while a save runs, so a program
+that stops while a map is being edited, not saved, loses them; a label file written with a map is read again and
+compared, with its own `.orig` and `.bak`, but no reader of label files opens it; a Save as stopped after its label
+files and before its map leaves the new label files (each with its `.bak`) beside the old map, and the offer does
+not name them; a save into the change list that is stopped leaves its temporary file in the studio's work folder,
+where nothing removes it. The choices made on the way are in `QUESTIONS.md`, question 3.
+
+The workspace (section 7), as run on 2026-12-18 on the program with an Episode 6 client, map 18 (the runs are in
+`TEST_RESULTS.md`). It is on the server map's 3D page. A map that has no `.svmap` opens on the `.wld` page, which has
+no workspace: that holds for every "Yes" below.
+
+| The workspace must provide | Met? | The run, or what is missing |
+|---|---|---|
+| Dark graphite theme, restrained blue accents | Yes | Seen in both themes; the workspace's accent is blue, the rest of the studio keeps its gold. |
+| The viewport dominating the workspace | Yes | Docks around it, resized; alone on the page with F11. |
+| Menu bar: File, Edit, View, Tools, World, Build, Window, Help, Search | Yes | Every item listed and run, each one that cannot run now saying why. |
+| Toolbar: Save, Undo, Redo, Select, Move, Rotate, Snap, view modes | Yes | Save into the change list, Undo and Redo of both halves, Snap (743.72 stepped to 745), 3D / Table / Client map and Studio / Game. |
+| World Outliner on the left: search, layers, categories | Yes | 8,875 rows by category and name; a layer switched from it and from the View menu. |
+| Details on the right: Transform, Properties, Materials, References | In part | All four for a place of the client's map (37 textures of a building, each found in the client; "in 8 maps"). A server row has no Materials. |
+| Bottom dock: Content Browser, Assets, Favorites, History, Output | Yes | Each opened; an asset starred, found under Favorites, placed from there and undone. |
+| Status bar: FPS, Objects, Triangles, Coordinates, Save status | In part | All five in the Studio picture. The Game picture reports no frame or triangle numbers and the bar says so. |
+| Dockable and resizable panels | Yes | A tab dragged to another dock, onto another dock's tabs and over the viewport; an edge dragged and stepped by keys. |
+| Floating windows | In part | A panel or a tool floats over the viewport and is dragged there. It is not a window of its own outside the studio's. |
+| Saved workspace layouts, reset layout | Yes | Saved by name, used again, kept across a reload, reset. |
+| Fullscreen viewport | Yes | F11 and the Window menu; what was typed in a panel is still there after. |
+| Multiple viewport configurations | In part | One, two or four views in the Studio picture (perspective, from above, front, side). Only the perspective view is edited; the Game picture has one view. |
+| Context menus | In part | A right click on the map chooses what is under it and opens its menu (Duplicate run from it and undone). None on the outliner's rows or the assets. |
+| Command palette | Yes | Ctrl+Shift+P, "walls" typed, Enter: the Walls window opened. |
+| Searchable settings | Yes | "font" left one group of six. The settings page needs a project; the Edit menu opens it or says so. |
+| Configurable keyboard shortcuts | Yes | The Move tool given G and used on the map, a taken key and a studio key refused by name, Escape keeping the old key, one key and all put back. The studio's own keys (Ctrl+S, F11 and others) cannot be changed. |
+| Tooltips, progress indicators, output console | Yes | Titles on every control read in the runs; the Output tab with the session's lines. |
+| Recent projects | Yes | The client opened again from Home's recent list; kept as a project there. |
+| Asset favorites | Yes | See the bottom dock. |
+| Clear error messages | In part | Every refusal met in the runs was in words. No run went through the errors one by one. |
+| Undo history panel | In part | The client map's steps are listed by name and walked to by a click. The server map's steps are counted, not named. |
+| Validation panel | Yes | Six warnings for map 18; a click went to the row. |
+| No rounded cards, oversized controls or dashboards | Not judged | A matter of taste the owner decides. The screenshots of the runs were looked at and not kept. |
 
 ## How to read it
 
@@ -62,8 +120,8 @@ rows say which.
 | 3. Shaiya file format support | 15 | 6 | 0 | 0 |
 | 4. Shaiya data directory | 5 | 7 | 3 | 0 |
 | 5. Verified WLD format knowledge | 30 | 12 | 0 | 0 |
-| 6. Lossless binary serialization | 17 | 18 | 2 | 1 |
-| 7. Unreal-style professional user interface | 7 | 10 | 11 | 3 |
+| 6. Lossless binary serialization | 25 | 12 | 1 | 0 |
+| 7. Unreal-style professional user interface | 21 | 7 | 0 | 3 |
 | 8. Camera and viewport | 18 | 8 | 15 | 0 |
 | 9. Object manipulation and gizmos | 8 | 16 | 17 | 0 |
 | 10. World outliner and details panel | 4 | 26 | 6 | 0 |
@@ -77,10 +135,10 @@ rows say which.
 | 18. Advanced editor features | 7 | 9 | 8 | 0 |
 | 19. Rendering and performance | 4 | 12 | 16 | 4 |
 | 20. Undo, redo, and document history | 10 | 8 | 4 | 1 |
-| 21. Quality assurance and regression testing | 5 | 13 | 8 | 1 |
-| 23. Development rules | 4 | 7 | 2 | 4 |
-| 24. First milestone | 11 | 5 | 0 | 1 |
-| **All 664 rows** | **215** | **237** | **196** | **16** |
+| 21. Quality assurance and regression testing | 9 | 9 | 8 | 1 |
+| 23. Development rules | 6 | 7 | 0 | 4 |
+| 24. First milestone | 14 | 2 | 0 | 1 |
+| **All 664 rows** | **246** | **221** | **182** | **15** |
 
 The list of placed things (section 10, and "a searchable object list" in section 24) is being built on its own
 branch and is not counted here.
@@ -261,58 +319,60 @@ sections below, so they have no rows of their own:
 | Prove reconstruction before structural writes | PARTIAL | Headless in-memory trial exists; not a gate before writing. `src-tauri/src/cli/map_check.rs:1` |
 | Unsafe layout opens read-only with reason | PARTIAL | Only one broken-spawn case opens; others refused whole. `crates/studio-art/src/legacy/world.rs:141` |
 | Step 1 capture document revision | FOUND | SHA-256 of bytes compared with the edit's base. `src-tauri/src/legacy/map_edit.rs:516` |
-| Step 2 serialize into staging file | PARTIAL | Temp file beside target, or staged in change list. `crates/studio-sah/src/archive/extract.rs:256` |
-| Step 3 flush staging file | FOUND | `sync_all` before rename. `crates/studio-sah/src/archive/extract.rs:272` |
-| Step 4 reopen via independent read path | PARTIAL | Edit re-read in memory by the reader, not the staged file. `crates/studio-art/src/legacy/world_write.rs:217` |
+| Step 2 serialize into staging file | FOUND | Both saves write `<file>.<random>.saving` beside the target (`written`), the change list's as `<n>.part`. `crates/studio-sah/src/archive/extract.rs` |
+| Step 3 flush staging file | FOUND | `sync_all` before rename (`written`). `crates/studio-sah/src/archive/extract.rs` |
+| Step 4 reopen via independent read path | FOUND | The temporary file is read from the disk, compared with the edited bytes and read by the studio's and the client's reader (`staged` in `write_checked`, `map_edit::reads`), before any backup is touched. `crates/studio-sah/src/archive/extract.rs` |
 | Step 5 validate counts and asset refs | PARTIAL | Reader checks counts; missing models only a warning. `src-tauri/src/legacy/map_edit.rs:595` |
 | Step 6 verify edited values vs intended | PARTIAL | Archive write checks edited files against caller's bytes only. `crates/studio-sah/src/sah/edit_verify.rs:1` |
 | Step 7 verify untouched records/unknown bytes | PARTIAL | Other archive files hashed before/after; not records of the .wld. `crates/studio-sah/src/sah/edit_verify.rs:1` |
-| Step 8 create/preserve original backup | PARTIAL | Old index kept as `.before-<time>`; folder saves keep old files; no `.orig`. `crates/studio-sah/src/sah/edit.rs:284` |
-| Step 9 replace destination safely | FOUND | Rename-into-place; index via `data.sah.new`. `crates/studio-sah/src/sah/edit.rs:2` |
-| Step 10 reopen and verify published result | PARTIAL | Index read back with moved files; saved .wld not reopened (gap 9). `ROADMAP.md:50` |
-| Step 11 update saved revision | UNKNOWN | Tab's revision update after save not read. `src-tauri/src/legacy/map_edit.rs:762` |
-| Keep .orig pristine backup | NOT FOUND | Searched `.orig`; none. `crates/studio-world/src/store.rs:195` |
-| Keep .bak of previous version | PARTIAL | `.bak` only for table files (incl. .svmap), not .wld. `src-tauri/src/commands/table_files.rs:598` |
-| Separate crash-recovery data | PARTIAL | Change list survives restart; save journal; no map-edit recovery. `src-tauri/src/legacy/changes.rs:1` |
+| Step 8 create/preserve original backup | FOUND | A map save keeps `.orig` once and `.bak` each time (`keep_backups`); "save the client" as before: old index kept as `.before-<time>`. `crates/studio-sah/src/archive/extract.rs` |
+| Step 9 replace destination safely | FOUND | Rename-into-place, tried 5 times (`persist`, `retried`); index via `data.sah.new`. `crates/studio-sah/src/archive/extract.rs` |
+| Step 10 reopen and verify published result | FOUND | A saved map is read again in its place and checked; one staged is read back through the list, which is written as it was again when that fails (`put`, `stage_held`, `changes::commit_read`). `src-tauri/src/legacy/map_edit.rs` |
+| Step 11 update saved revision | FOUND | After a save into the list the tab reads the file anew and its edits begin on that reading (`afterSave`, then `load`); seen in the run: the next save's base was the staged copy's SHA-256. `src/features/legacy/LegacyMapEdit.tsx` |
+| Keep .orig pristine backup | FOUND | `<file>.orig`, written only when none is there (`keep_backups`). For a .wld save only. `crates/studio-sah/src/archive/extract.rs` |
+| Keep .bak of previous version | FOUND | `<file>.bak` for a .wld save (`keep_backups`), put back when the save fails; table files (incl. .svmap) as before. `crates/studio-sah/src/archive/extract.rs` |
+| Separate crash-recovery data | PARTIAL | Change list survives restart; save journal; a map save keeps its edits while it runs and offers them after a stop. Edits not being saved are not kept. `src-tauri/src/legacy/map_edit_left.rs` |
 | Visible changes summary | FOUND | Each save says row by row what changed. `crates/studio-world/src/store.rs:276` |
-| Handle Windows locks, replace failures | PARTIAL | Holds files shared-read; no retry loop. `crates/studio-sah/src/archive/client.rs:223` |
+| Handle Windows locks, replace failures | FOUND | A rename or a read that fails is tried 5 times, 150 ms apart, then said in words (`retried`). `crates/studio-sah/src/archive/extract.rs` |
 | Failed save keeps file and pending changes | FOUND | Save cuts back; refused save changes nothing, edits kept. `crates/studio-sah/src/sah/edit.rs:2` |
 | Multi-file staging, rollback, recovery | FOUND | All-or-none folder write; save journal. `crates/studio-sah/src/archive/folder_write.rs:1` |
 | No destructive repair on map open | FOUND | Reader only reads; a stopped save's journal is finished on open. `crates/studio-art/src/legacy/world.rs:4` |
 
 ## 7. Unreal-style professional user interface
 
+Read again on 2026-12-18 after the workspace was built; what was run is in the table at the top of this paper.
+
 | Requirement | State | Evidence |
 |---|---|---|
-| Dark graphite theme, restrained blue accents | PARTIAL | Dark theme exists; accent is gold, not blue. `src/features/servermap/tools/ToolRow.tsx:41` |
+| Dark graphite theme, restrained blue accents | FOUND | The workspace overrides the accent with blue. `src/styles/index.css` (`.workspace`) |
 | Clean typography, clear hierarchy | UNKNOWN | Visual quality cannot be judged from code alone |
-| Professional icons | FOUND | lucide-react icons in the card. `src/features/servermap/ClientCard.tsx:7` |
-| High-DPI support | FOUND | Studio pixel ratio set; Game box sized in device pixels. `src/features/servermap/MapStage.tsx:119`; `src/features/gameview/gameView.ts:37` |
-| Viewport must dominate the workspace | PARTIAL | Map canvas takes the flex space; tool panels float over it. `src/features/servermap/MapPage.tsx:422` |
-| Menu bar (File Edit View … Search) | NOT FOUND | Searched menubar, MenuBar. Only app tabs and a title bar: `src/components/Shell.tsx` |
-| Toolbar: Save Undo Redo, Select Move Rotate, Snap, View Modes | PARTIAL | Select/Move/Turn/Size and per-tab Undo/Redo exist; no Snap or View Modes toolbar. `src/features/servermap/tools/ToolRow.tsx:41` |
-| Left World Outliner (search, layers, categories) | NOT FOUND | Only on/off switches per kind, no list. `src/features/servermap/MapPage.tsx:538` |
-| Right Details/Inspector (Transform, Properties, Materials, References) | PARTIAL | Server-row panel plus a client-place card; no Materials or References sections. `src/features/servermap/MapPanel.tsx:1` |
-| Bottom dock: Content Browser, Assets, Favorites, History, Output | PARTIAL | Only Output and Jobs tabs. `src/components/Shell.tsx:408` |
-| Status bar: FPS, Objects, Triangles, Coordinates, Save Status | PARTIAL | Line shows open-document count and unsaved info; no FPS, triangles or coordinates (ROADMAP gap 10). `src/components/Shell.tsx:408` |
-| Dockable and resizable panels | NOT FOUND | Searched dock, resizable, splitter, col-resize. Only fixed panels. `src/features/servermap/MapPage.tsx:573` |
-| Floating windows | NOT FOUND | Searched floating, popout. Modal dialogs only. `src/components/Modal.tsx` |
-| Saved workspace layouts | NOT FOUND | Searched workspace, saveLayout. ROADMAP lists it as not started. `ROADMAP.md:60` |
-| Reset layout | NOT FOUND | Searched resetLayout; no layout to reset |
-| Fullscreen viewport | NOT FOUND | Searched fullscreen, requestFullscreen |
-| Multiple viewport configurations | NOT FOUND | One viewport; Studio/Game switch only. `src/features/gameview/GameViewSwitch.tsx:1` |
-| Context menus | PARTIAL | Exists for data-table rows; no right-click menu on the map (RMB flies). `src/features/table/ContextMenu.tsx:1` |
-| Command palette | NOT FOUND | Searched CommandPalette, cmdk. Proposal commands are not a palette. `src/features/servermap/commands/registry.ts:1` |
-| Searchable settings | NOT FOUND | No search or filter in settings pages. `src/components/ui/SettingsPage.tsx:1` |
-| Configurable keyboard shortcuts | PARTIAL | Shortcut list is a fixed table for display, not rebindable. `src/features/table/shortcuts.ts:27` |
+| Professional icons | FOUND | lucide-react icons. `src/features/servermap/MapToolbar.tsx` |
+| High-DPI support | FOUND | Studio pixel ratio set; Game box sized in device pixels. `src/features/servermap/MapStage.tsx`; `src/features/gameview/gameView.ts:37` |
+| Viewport must dominate the workspace | FOUND | The viewport is the middle of the workspace and never leaves its place. `src/features/workspace/Workspace.tsx` |
+| Menu bar (File Edit View … Search) | FOUND | `src/features/workspace/MenuBar.tsx`; the map's menus in `src/features/servermap/workspaceMenus.ts` |
+| Toolbar: Save Undo Redo, Select Move Rotate, Snap, View Modes | FOUND | `src/features/servermap/MapToolbar.tsx`, `tools/ToolRow.tsx` |
+| Left World Outliner (search, layers, categories) | FOUND | The `outliner` panel of `src/features/servermap/MapPage.tsx` over `PlaceList.tsx` |
+| Right Details/Inspector (Transform, Properties, Materials, References) | PARTIAL | `ClientCard.tsx`, `MapPanel.tsx`, `InspectSections.tsx`; a server row has References and no Materials |
+| Bottom dock: Content Browser, Assets, Favorites, History, Output | FOUND | `PANELS` in `src/features/servermap/MapPage.tsx`; `library/PlacePanel.tsx`, `HistoryPanel.tsx` |
+| Status bar: FPS, Objects, Triangles, Coordinates, Save Status | PARTIAL | `src/features/servermap/MapStatus.tsx`, `useStageStats.ts`; the Game picture reports no FPS or triangles |
+| Dockable and resizable panels | FOUND | `Dock` in `src/features/workspace/Workspace.tsx`; the rules in `layout.ts` |
+| Floating windows | PARTIAL | Inside the viewport only. `src/features/workspace/Floating.tsx` |
+| Saved workspace layouts | FOUND | Kept in the browser store, saved by name. `src/features/workspace/layout.ts` |
+| Reset layout | FOUND | Window menu. `src/features/workspace/Workspace.tsx` |
+| Fullscreen viewport | FOUND | F11. `src/features/workspace/Workspace.tsx` |
+| Multiple viewport configurations | PARTIAL | One, two or four views of the Studio picture; the others are look-only. `src/features/servermap/splitViews.ts`, `MapStage.tsx` |
+| Context menus | PARTIAL | On the map. `src/features/workspace/ContextMenu.tsx`; none on outliner rows or assets |
+| Command palette | FOUND | The command search of `src/features/workspace/MenuBar.tsx` (Ctrl+Shift+P) |
+| Searchable settings | FOUND | `src/components/ui/SettingsPage.tsx`, `settingsSearch.ts` |
+| Configurable keyboard shortcuts | FOUND | 27 commands of the 3D map. `src/lib/keyBindings.ts`, `src/features/servermap/MapKeysDialog.tsx`; the table editor's keys are fixed |
 | Tooltips | FOUND | `title` tooltips on buttons and tools. `src/components/ui/primitives.tsx:107` |
 | Recent projects | FOUND | Recent projects and places lists on the welcome page. `src/features/Welcome.tsx:40` |
-| Asset favorites | NOT FOUND | Searched favorite, Favorite |
-| Progress indicators | FOUND | Jobs panel with "running" count. `src/components/Shell.tsx:440` |
-| Clear error messages | PARTIAL | Refusals are written in words (e.g. NO_FACING); no uniform error system checked. `src/features/legacy/move3d.ts:312` |
-| Undo history panel | PARTIAL | History lists saves with Take back, not the undo steps. `src/features/servermap/HistoryDialog.tsx:1` |
-| Validation panel | FOUND | Problems dialog checks both halves, click goes to row. `src/features/servermap/ProblemsDialog.tsx:1` |
-| Output console | FOUND | App-wide Output panel with error count. `src/components/Shell.tsx:440` |
+| Asset favorites | FOUND | `src/features/workspace/favorites.ts`, `library/PlacePanel.tsx` |
+| Progress indicators | FOUND | Jobs panel with "running" count. `src/components/Shell.tsx` |
+| Clear error messages | PARTIAL | Refusals are written in words; no uniform error system checked. `src/features/legacy/move3d.ts` |
+| Undo history panel | PARTIAL | Client steps by name; server steps counted only. `src/features/servermap/HistoryPanel.tsx`, `historySteps.ts` |
+| Validation panel | FOUND | Docked list, checked again after edits, click goes to the row. `src/features/servermap/ProblemsDialog.tsx` |
+| Output console | FOUND | The Output tab of the bottom dock, and the app-wide Output panel. `src/components/jobs/SessionPanel` |
 | Avoid excess rounded cards, oversized controls, dashboards | UNKNOWN | Style judgement; not checkable by reading code |
 | Serious professional desktop software | UNKNOWN | Subjective |
 

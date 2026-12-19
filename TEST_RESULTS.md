@@ -279,3 +279,205 @@ The suites after this change:
 Not run: the list beside the Game picture (the picture is drawn behind the window and is not in a screenshot of the
 page; that it keeps its place when the list opens is read from the code), a screen reader, a list on a map with no
 `.svmap`, which opens on the `.wld` page and has no list, and `cargo test`.
+
+## 2026-12-18: the workspace (the program, run for real)
+
+Section 7 of the specification. The debug build of the studio with a scratch profile, an Episode 6 client, map 18
+(8,875 placed things), the Studio picture unless a row says the Game picture. The client's folder was listed before
+the first save and after the last: the same, file for file. What is met and what is not is in `ACCEPTANCE.md`.
+
+| Done | Seen |
+|---|---|
+| Every item of File, Edit, View, Tools, World, Build, Window and Help listed and run | each ran, or was off with its reason in words |
+| Ctrl+Shift+P, "walls", Enter | the Walls window opened, the focus back on the map; "undo" with nothing to undo: "No command that can be run now has these words." |
+| Toolbar Save with one client edit; Ctrl+S with one server edit | `world\18.wld` and `18.svmap` saved into the change list, "All saved" |
+| Snap off, Arrow right on a building at x 743.72; Snap on, Arrow right | 744.72; then 745; each undone |
+| A star on two assets, the Favorites tab, one placed with a click on the ground, Undo | "2 of 545"; Objects 8,876 and the step named in History; 8,875 |
+| History: "Before these edits" clicked, then the step | the place back at 187.6, then at 188.6 again |
+| The pointer over the map | Coordinates follow it ("512.0, -1.6, 398.0") |
+| A right click on empty ground; on an NPC, then Duplicate from its menu, Undo | every edit item off; the NPC chosen, NPCs 48 to 49, then 48 |
+| The Game picture, the right dock made wider | the native picture exactly inside the viewport, following the dock; "FPS not reported" |
+| The History tab dragged over the viewport's right part, Output onto the left dock's tabs, Favorites to the middle | docked right, docked left, floating; a click without a pull still chooses the tab |
+| A dock's edge dragged; the layout saved as "Wide outliner", reset, used again; the page loaded again | sizes and places as left; the saved layout still offered |
+| "712.5" typed in Details without Enter, then F11 and back | the text still there, saved when the field was left |
+| "71x" typed, then Window, Details (to close it) | refused, the panel stays with "is not a number" |
+| "713.25" typed, then "Float over the viewport" | saved first, then the panel floated; two Undos, "All saved" |
+| The Validation tab; a click on a warning | "6 warnings"; "NPC type 7 id 927" chosen in Details |
+| The layer "Buildings" switched from the outliner and from View | both ways, in both places |
+| Edit, Settings…; "font" typed; "fontzzz"; Escape | one group of six; "No settings match…"; all six again |
+| A building chosen: Materials and References | 37 textures, each "in the client"; "in 8 maps"; a tree: 3 textures, "7 rows", "in 5 maps" |
+| "Choose all that are shown" for that tree, its layer hidden, then shown | 1 chosen; 7 chosen |
+| Help, "Keys of the 3D map": Change on the Move tool, G | the row shows G; Tools menu "Move  G"; on the map W does nothing, G chooses Move |
+| Change on the Rotate tool, G; then Escape; then Change, F11 | "G is the key of “The Move tool”…"; the old key kept; "F11 is the studio's key for…", no fullscreen |
+| Change on Copy, Ctrl+Shift+K; "Back to W"; "Reset all" | the Edit menu shows it; W moves again; the store empty |
+| View, "Two views"; an NPC looked at; a click on it in the edited view, a click in the view from above | the perspective beside "From above"; chosen by the first click, unchanged by the second |
+| Arrow right with two views, Undo; "Four views"; a click on the NPC | 709.958 to 710.958 and back; "From above", "Front", "Side" drawn; the NPC chosen |
+| The Game picture with the View menu open | "Two views" off: "The game's own picture has one view only…" |
+| A monster area stepped and saved, the workspace with no window open | the red mark "Not walked since monster areas changed", gone after "I walked it" |
+
+Two rounds of review were made of the whole, and a third of the fixes. The first found one fault of weight: a panel
+taken off the page (F11, a close, a move, another tab) lost what was typed in it. Panels now stay on the page behind
+their dock's other tabs, and a change that takes one away saves what is typed first, or is refused. The same review
+pointed out that the window keeps the browser's own drag for dropped files, so a tab is now dragged by the pointer.
+The second found one: with a dialog open, the keys still acted on the map behind it. Seen in the program first (the
+keys dialog open, Arrow right: the chosen NPC went from 709.958 to 710.958), put right, and run again: Arrow right,
+Delete and Ctrl+Z with the dialog open changed nothing; with it closed the arrow stepped again. Its smaller points
+that were taken and run: a layout change made after a wait starts from the layout as it is then, a tab's drag ends
+when the system takes it away or the window loses the keys, a floating window is put back inside its box, the
+focus goes back to the map after a window closes and after F11, the dock's menu button closes its own menu, one
+stored key that cannot be had costs that key and not the others, a box being drawn stays when the pointer crosses a
+view that only shows.
+
+The third, of those fixes, found the same missing check in the key handler of the older `.wld` 3D page; it is added
+there by reading only, since no dialog was found that opens over that page while its map has the keys. Taken from
+it as well and run: a gesture whose button is let go under a dialog is let go and not made, a layout change asked
+for by an older picture of the page starts from the layout as it is, the docked validation list says "Checking
+again…" and cannot be clicked until the new check answers. Three rounds is where the reviews stop; what the third
+named and was left is under "Known and left".
+
+One fault was found by the runs and not by a review. With a client place chosen and steps in both halves' histories,
+one Ctrl+Z on the map took back the client's edit and a step of the server map as well: the table editor that shows
+the page listens for the same key on the window. Seen in the program (a building stepped from 744.72 to 745.72,
+Ctrl+Z: 744.72 again, and the saved server map "Not saved" with one step taken back). Ctrl+Z and Ctrl+Y on the map
+are now the toolbar's Undo and Redo, one step of the half changed last, and the key stops there. Run again: the
+building stepped, Ctrl+Z, Ctrl+Y, Ctrl+Z, with the server map "All saved" throughout; an NPC of the server map
+stepped, Ctrl+Z, Ctrl+Y, Ctrl+Z, with the client's history unchanged throughout; a monster area drawn by a drag (84
+to 85) and taken back by Ctrl+Z (84, "All saved"). This fault was older than the workspace.
+
+| Run | Result |
+|---|---|
+| `npm run test:ui` | 1,287 passed, 0 failed (42 in eight new files: the layout's rules and store, the command search, the menus, the keys and their store, the views' boxes, the inspector's lists, favourites, the history's steps, the settings search, the picture's numbers) |
+| `npm run typecheck`, `npm run build` | clean |
+
+Not run: a drag of a tab by a real mouse (the pointer was driven through the debugging port); touch or pen; a
+screen reader; the workspace with two maps open at once; a brush stroke that crosses a view that only shows; the
+Rust suites (no Rust was changed for this). Known and left: with numbers lock off the number pad's arrows no
+longer step a place; Shift held with Delete or with Ctrl+C no longer acts; monsters far from the edited camera are
+missing in the other views; panels behind a tab keep working while hidden; the studio's dialogs do not take the
+focus or hold the Tab key inside them, so Enter on a button behind one still presses it; with two maps open, each
+keeps its own picture of the layout and the one changed last is the one kept; a floating window pushed inside its
+box stays where it was pushed when the box grows again.
+
+## 2026-12-18: the safe save of a client's map, both ways of saving
+
+Every save of an old client's `.wld` now goes through the specification's save steps (section 6), for **Save as…**
+to a file and for **Save** into the client's change list: `ACCEPTANCE.md`, "The safe save", has the steps one by one.
+Before this work the change list's copy was not opened again, no `.orig` or `.bak` was kept, a held file was not
+tried again, and a stopped save offered nothing.
+
+### The failures of the specification's test case H, as Rust tests
+
+Each asserts that the file holds the bytes it held and that nothing is left beside it.
+
+| The failure | The test | Where |
+|---|---|---|
+| The target is held by another program | `a_file_another_program_holds_is_left_as_it_is_and_saved_once_it_is_let_go` (a real handle, two ways of holding); `a_save_as_over_a_file_another_program_holds_changes_nothing_and_says_so` | `extract.rs`; `map_edit_save_tests.rs` |
+| The replacement fails | `a_replacement_that_fails_every_try_leaves_the_file_and_no_backup`; `a_file_that_fails_in_its_place_gives_the_place_back`; `a_save_into_the_change_list_that_stages_nothing_takes_its_backups_back` | `extract.rs`; `map_edit_save_tests.rs` |
+| The staged data is not a map | `a_new_file_that_fails_its_check_takes_no_files_place_and_leaves_nothing`; `a_new_file_that_does_not_pass_never_reaches_the_backups`; `a_staged_copy_that_fails_its_check_stages_nothing_and_leaves_nothing`; `a_staged_copy_that_fails_read_through_the_list_leaves_the_list_as_it_was` (an earlier staged save of the map stays the list's) | `extract.rs`; `map_edit_save_tests.rs` |
+| The save is interrupted, its temporary file there at the next start | `what_a_stopped_save_left_is_found_and_removed_and_the_file_is_whole`; `a_save_the_program_did_not_end_leaves_its_edits_and_the_next_start_offers_them` (both ways; not while a save runs) | `extract.rs`; `map_edit_save_tests.rs` |
+| A retry that succeeds | `a_replacement_that_passes_on_a_later_try_saves_the_file` (the third try) | `extract.rs` |
+
+Beside them: `a_kept_save_makes_the_orig_once_and_the_bak_each_time`, `a_kept_save_is_taken_back_with_its_backups`,
+`a_failure_no_other_try_gets_past_is_said_at_once_and_as_it_is` (`extract.rs`);
+`a_save_as_over_a_file_keeps_the_orig_once_and_the_bak_each_time`,
+`a_save_into_the_change_list_keeps_the_orig_and_the_bak_in_the_work_folder` (`map_edit_save_tests.rs`);
+`save_as_with_a_label_file_that_cannot_be_written_leaves_every_file_as_it_was` (`map_edit_labels_tests.rs`: each of
+two label files held in turn, the map never touched); and on the page, the kept edits brought back as the tab's own
+and never over a tab's edits (`tests/ui/legacyMapEdit.test.ts`).
+
+The stopped save in the Rust tests is made by hand (the kept edits left on the disk, half a file under the temporary
+name). A save stopped for real is in the program run below.
+
+### The program, run for real
+
+The debug build of the final code, a copy of it started with a profile of its own, on the Episode 6 sample client,
+map 18 (`world\18.wld`), **Client map → Edit**, building row 0. Every file written was in a scratch folder or in
+that profile. The real buttons and the Windows save dialog were used.
+
+**Save as…**
+
+| Step | What was done | What was there after |
+|---|---|---|
+| 1 | X 270.09695 → 271.5, Save as to a new file `18.wld` | `18.wld` (SHA-256 `9c33499a…`), nothing beside it |
+| 2 | Y 16.769999 → 17.25, Save as over it (the replace question answered Yes) | `18.wld` `d481da6e…`; `18.wld.orig` and `18.wld.bak` both `9c33499a…`; the message names both, the `.orig` "(made now)" |
+| | `data-studio.exe --test-all <the file> ep6` | 1 map, the add, move and save trials ok, 0 refused, exit code 0 |
+| 3 | Z 237.12646 → 238.75, Save as over it again | `18.wld` `791542ec…`; `.orig` still `9c33499a…`; `.bak` `d481da6e…` (the save before) |
+| | `--test-all` again | 0 refused |
+
+**Save (into the change list)**
+
+| Step | What was done | What was there after, in the profile's folder for the client |
+|---|---|---|
+| 4 | Save | `changes\0.copy` `791542ec…`; `map-backups\af5353ac-18.wld.orig` and `.bak` both `e35b49b3…` (the client's own file); `map-saves` empty; the message says the copy was opened again before the list named it and once more through the list, and names both backups |
+| 5 | X 271.5 → 272.25, Save | `changes\1.copy` `83bc55f0…` (the first copy gone); `.orig` still `e35b49b3…`; `.bak` `791542ec…` (the save before); the message says the `.orig` was "made by an earlier save, and left as it is" |
+
+**A Save as stopped for real**
+
+| Step | What was done | What was there after |
+|---|---|---|
+| 6 | Y 17.25 → 18.5. Another handle held `18.wld` open, so the new file could not take its place; Save as over it; the program's process was ended when the save's temporary file was on the disk | `18.wld` whole and old (`791542ec…`); `18.wld.1MFhyP.saving` (1,187,147 bytes); `.orig` `9c33499a…`; `.bak` `791542ec…` (moved on to the file as it is, `QUESTIONS.md` question 3); in the profile, `map-saves\af5353ac-18.wld.json` with the one edit |
+| 7 | The program started again, map 18, Edit | No error. The view says a save of `world\18.wld` did not end well, that the file "does not hold the saved map: that save put nothing in its place", that "the unfinished file the save left beside it was removed", and that the 1 edit was kept, with **Bring the edits back** and **Drop them**. The temporary file was gone |
+| 8 | Bring the edits back | "1 edit, not saved"; row 0 shows 272.25, 18.5, 238.75; `map-saves` empty |
+| 9 | Save as over the file | `18.wld` `bc365993…`; `.bak` `791542ec…`; `.orig` `9c33499a…`; `--test-all`: 0 refused |
+
+The real client before and after the run: `data.sah` SHA-256 `253e0c9c2eda260cf649aec4fbf4e27f4de20b4ac049b12e5466176ae7fba867`
+both times; `data.saf` 4,604,836,912 bytes, changed 2026-12-15 06:43:24, both times.
+
+An earlier run of the same steps, on the build before the reviews, gave the same files and showed one fault: the
+view asked twice at once what the stopped save had left, both removed the same temporary file, and the one that
+came second showed an error. It was fixed (a file already gone is no failure) and did not show in the run above.
+
+### The reviews
+
+Two rounds, each by a fresh Rust reviewer and a fresh reviewer of silent failures, on the diff.
+
+Round 1 found four faults of weight, all fixed with a test each:
+
+- what a stopped save left could be asked while a save was running, and would have removed that save's temporary
+  file (now nothing is said or removed while a save runs for the client);
+- **Bring the edits back** looked at the tab's edits when drawn, not when it acted (now in turn, and a tab with
+  edits of its own keeps them);
+- a save into the change list whose last look through the list failed left the change staged (now the list is
+  written as it was again, a staged save it would have replaced stays, and the backups are taken back);
+- a Save as wrote its label files after the map, unchecked and with no way back (now first, each as the map is, and
+  put back when a later file of the save fails).
+
+Its smaller points taken with them: the new file is written and checked before the `.bak` moves on; a file that
+could not be put right keeps the save's edits on the disk; kept edits that could not be removed are said in the
+save's message; a temporary file is known by its exact shape; only a held file is tried again.
+
+Round 2, on the new diff, found nothing critical or high from either reviewer. Five of its smaller points were taken
+afterwards and were not reviewed again: the words of a file that is refused five times name a read-only file too;
+the kept edits are offered also when the folder of the save cannot be looked through; backups stay when the list
+could not be written back; the offer's words cover each way a save can leave its edits; the same edits take the
+kept ones over only for the same target.
+
+Left as they are, from round 2: a Save as stopped after its label files and before its map leaves new label files
+beside the old map (each with its `.bak`), and the offer does not name them; a stopped save into the change list
+leaves its temporary file in the studio's work folder; a failed save that cannot remove its kept edits only logs it
+(the next save says so and the Edit view offers them); bringing kept edits back clears the tab's Redo.
+
+### The suites, on the final code
+
+| Run | Result |
+|---|---|
+| `cargo test --workspace --no-fail-fast` with the four real clients (`STUDIO_LEGACY_SAMPLES`, `STUDIO_REQUIRE_REAL_DATA=1`) | 45 suites: 2,768 passed, 6 failed, 65 ignored. The crate the checked write is in: 449 passed, 0 failed. The program's own tests: 1,039 passed, 3 failed |
+| `cargo test -p data-studio --lib -- map_edit refresh_follow` | 60 passed, 0 failed |
+| `cargo test -p studio-sah --lib archive::extract` | 11 passed, 0 failed |
+| `cargo clippy --workspace --all-targets`, `cargo fmt --all --check` | clean |
+| `npm run test:ui` | 1,287 passed, 0 failed |
+| `npm run typecheck`, `npm run build` | clean |
+
+The six that failed all compare the sample clients' own files with what is written into the tests, and none is in
+code this work changed. Three are the program's, the same three as in "The suites" above (Episode 6's index count,
+its item rows, no extracted folder beside Episode 8). Three are in the crates for models and tables, which were not
+run on the real clients before: two stop at one mesh of the samples (`Character\Elf\3DC\elmr_constan_upper.3dc`),
+one does not find a weapon list it expects in a sample. Whether those three failed before this day was not checked.
+
+Three source-text assertions that named the old save call were moved to the new one
+(`tests/ui/legacyGameView.test.ts`, `tests/ui/legacyMapEdit.test.ts`, `refresh_follow_tests.rs`).
+
+Not run: a save into the change list stopped for real in the program (its offer is proven by the Rust test only,
+since no file of that save can be held from outside to stop it at a known step); a failure of the look through the
+list in the program (the Rust test makes it); the case where a file can be neither replaced nor put back (no test
+makes a disk fail twice); a disk that is full in the program; "save the client" after these saves.

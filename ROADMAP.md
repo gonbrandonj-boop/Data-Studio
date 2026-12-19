@@ -60,16 +60,19 @@ files. The editor is extended where it is; a new dependency is added only when o
 4. **Picking in the Studio picture is by box**, by triangle only in the Game picture. Multi-select and the select box
    work for server rows only.
 5. **Handles:** ground move, height grip and turn ring. No handle per axis or plane, no local or world switch.
-6. **Camera:** no true orthographic views, no four-view layout.
+6. **Camera:** two and four views of the Studio picture were built on 2026-12-18 (the perspective view beside views
+   from above, the front and the side). Still open: only the perspective view is edited in, and the Game picture has
+   one view.
 7. **Terrain painting writes the slot of each sample.** The coverage textures of a field
    (`world\Field\<map>\..._A<slot>.dds`) are not read or painted, so blends are not shown as the game shows them.
 8. **Water:** a `.wtr` is read, not written; a private copy per map is not made.
-9. **A save into the client's change list is not opened again as a whole** and compared with the edit. Bytes are
-   read back inside the archive write only. (A save to a new file is: the new file is read again and checked before
-   it takes a file's place, since 2026-12-18.)
-10. **Numbers on the screen:** no frame time, draw calls, triangles or memory.
-11. **Not started:** spline tools beyond roads and rivers, generated worlds, editor-only layers, docked and saved panel
-    layouts, a screenshot start for the Studio picture, placement counts beyond the client's 100,000.
+9. **Closed on 2026-12-18:** a save into the client's change list is opened again as a whole, before the list names
+   its copy and once more through the list, and the list is put back as it was when that fails. Still open beside it:
+   "save the client" (the list written into `data.saf`) keeps its own steps, which were not gone through.
+10. **Numbers on the screen:** the status bar shows frames a second, triangles, the placed things and the pointer's
+    place for the Studio picture (2026-12-18). Still none: frame time, draw calls, memory, and any of them for the
+    Game picture.
+11. **Not started:** spline tools beyond roads and rivers, generated worlds, editor-only layers, a screenshot start for the Studio picture, placement counts beyond the client's 100,000.
 
 ## What the requirement-by-requirement check added
 
@@ -78,8 +81,10 @@ requirement at a time: of 664, the code holds 215, holds part of 237, and 196 we
 reading). Its rows are the full list; these are the larger gaps it showed that are not named above, safest saving
 first:
 
-12. **Saving a `.wld`:** no `.orig` of the first file and no `.bak` of the last; the staged file is not opened again
-    by a second read before it replaces the old one; a locked file is not tried again.
+12. **Saving a `.wld`: closed on 2026-12-18** for both ways of saving (`ACCEPTANCE.md`, "The safe save"): `.orig`
+    once, `.bak` each time, the new file opened again before and after it takes its place, a held file tried five
+    times, the edits of a stopped save offered at the next start. Left: a map put back from its kept versions keeps
+    no `.orig` or `.bak`; a tab's edits are on the disk only while a save runs, so a stop while editing loses them.
 13. **A client edit's steps are not listed by name**, and there are fewer than the 200 the specification asks to
     be shown. (Redo exists since 2026-12-18, beside every Undo and on Ctrl+Y.)
 14. **A row is known by its list and its index**, not by an identity of its own that outlives an insert or a delete.
@@ -88,11 +93,19 @@ first:
 16. **Turning:** about the vertical only. No pitch or roll, no chosen step, no repair of a bad basis as an action.
 17. **Selecting:** no range, lasso, radius or inverse; nothing chosen can be hidden, shown alone or locked; no pivots,
     no align or distribute.
-18. **The asset list:** no grid of pictures, favourites, recent files or larger preview; no list of the places that
+18. **The asset list:** favourites were built on 2026-12-18. Still none: a grid of pictures, recent files or a larger preview; no list of the places that
     use a file, no replacing one file by another; what is copied between maps is lost when the program closes.
 19. **Terrain:** no exact height, noise, erosion, terrace or plateau; round brush only, its falloff fixed; a layer
     cannot be added, replaced or removed.
-20. **The interface:** no menu bar, no command palette, keys cannot be set, Ctrl+S does nothing on the map page.
+20. **The interface:** the workspace was built on 2026-12-18 (menu bar, command search, docks, saved layouts, the
+    map's keys set by the user, Ctrl+S saving on the map page; `ACCEPTANCE.md` has what was run). Still open:
+    - a map with no `.svmap` opens on the `.wld` page, which has no workspace;
+    - a floating panel stays inside the studio's window;
+    - the history panel names the client map's steps and only counts the server map's;
+    - no right-click menu on the outliner's rows or on the assets;
+    - a server row shows no Materials;
+    - the table editor's own keys cannot be set;
+    - the settings page opens only with a project.
 21. **Finding files:** the Game picture takes a file of the same name from anywhere in the client when the path is
     not found, which the specification forbids for terrain textures; names found twice are not reported.
 22. **Effects and moving parts:** an effect placed on a map cannot be deleted; windmills and other moving buildings
