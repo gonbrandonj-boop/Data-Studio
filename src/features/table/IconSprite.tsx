@@ -13,8 +13,9 @@ let client: number | null = null;
 /** Why a table without a client of its own has no icons. */
 const NO_CLIENT = "Open this table from its client to see icons";
 
-// One fetch per atlas file (and fallback) while the editor is mounted; a failure is kept with its
-// reason until archives open or close, the project changes, or a picker opens, so it costs one call, not one per row.
+// One fetch per atlas file (and fallback) while the client they come from stays the same (across tab switches); a failure
+// is kept with its reason until archives open or close, the project changes, or a picker opens, so it costs one call, not
+// one per row.
 const atlases = atlasCache({
   load: (file, fallback) =>
     client !== null ? invoke<ArrayBuffer>("legacy_icon_atlas", { archiveId: client, file, fallback }) : Promise.reject(new Error(NO_CLIENT)),
@@ -22,26 +23,29 @@ const atlases = atlasCache({
   revoke: (url) => URL.revokeObjectURL(url),
 });
 
-/** Revokes the cached atlas images; the next sprite fetches again. Called when an editor mounts. */
-function clearIconAtlases(): void {
-  atlases.clear();
-}
+// The client and its index the cached atlases were read from: a save gives the client a new index, so maybe new atlases.
+let source: string | null = null;
 
 /** Failed atlases are fetched again (and their sprites redrawn): a picker that opens asks once more. */
 export function retryIconAtlases(): void {
   atlases.retryFailed();
 }
 
-/** An editor's atlases: fresh when it mounts, and when the old client its table came from changes; failed ones asked
- *  again when archives open or close or the project (its keys, its layouts folder) changes. */
+/** An editor's atlases: kept while its table's old client and that client's index stay the same, so a tab shown again
+ *  draws at once; failed ones asked again when the editor mounts, archives open or close or the project (its keys, its
+ *  layouts folder) changes. Each editor tells its first failure once. */
 export function useIconAtlases(tableId: number): void {
   const archives = useApp((s) => s.archives);
   const project = useApp((s) => s.project);
   const from = useApp((s) => { const t = s.tables[tableId]; return t && s.archives[t.archiveId]?.client ? t.archiveId : null; });
+  const sha = useApp((s) => (from === null ? "" : (s.archives[from]?.client?.indexSha256 ?? "")));
   useEffect(() => {
     client = from;
-    clearIconAtlases();
-  }, [from]);
+    const next = `${from}|${sha}`;
+    if (next === source) return atlases.rearm();
+    source = next;
+    atlases.clear();
+  }, [from, sha]);
   useEffect(retryIconAtlases, [archives, project]);
 }
 

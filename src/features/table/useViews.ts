@@ -3,6 +3,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { api, errorMessage, type ColumnView, type SortKey, type Step, type TableInfo, type ViewsOf } from "../../lib/api";
+import { keyedCache } from "../../lib/keyedCache";
+import { useApp } from "../../stores/app";
 import { combineFilter, withKeys, type Chip } from "./filters";
 import type { ColumnLayout, Density } from "./layout";
 import { ownSearch, useOwn } from "./ownShown";
@@ -19,6 +21,12 @@ interface ViewsArgs {
 }
 
 const BUILTIN_ALL = "builtin:all";
+// The saved views per list, read once per project (the views file is the project's, and only these writes change it).
+const savedViews = keyedCache<ViewsOf>();
+const projectVersion = () => {
+  const s = useApp.getState();
+  return `${s.projectRun}|${s.project?.dir ?? ""}`;
+};
 const update = <T>(v: SetStateAction<T>, old: T): T => (typeof v === "function" ? (v as (o: T) => T)(old) : v);
 
 export function useViews(a: ViewsArgs) {
@@ -36,7 +44,7 @@ export function useViews(a: ViewsArgs) {
   // The saved views of this schema and path.
   useEffect(() => {
     let live = true;
-    api.tableViews(key).then(
+    savedViews.get("views", projectVersion(), key, () => api.tableViews(key)).then(
       (of) => live && setStored({ key, of }),
       (e) => {
         if (!live) return;
@@ -125,7 +133,9 @@ export function useViews(a: ViewsArgs) {
   const write = async (fn: () => Promise<ViewsOf>, then?: () => void) => {
     if (locked) return;
     try {
-      setStored({ key, of: await fn() });
+      const of = await fn();
+      savedViews.set("views", projectVersion(), key, of);
+      setStored({ key, of });
       then?.();
     } catch (e) {
       toast("error", errorMessage(e));

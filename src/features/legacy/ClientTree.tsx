@@ -11,6 +11,7 @@ import { formatBytes, formatCount } from "../../lib/format";
 import { useApp } from "../../stores/app";
 import { copyKey, dragRow, prepareEntries, type Prepare } from "../../lib/dragOut";
 import { changed } from "../../lib/held";
+import { keyedCache } from "../../lib/keyedCache";
 import { newTurn } from "../../lib/turn";
 import { useHeld, useKeptScroll } from "../../lib/useKept";
 import { Badge, Button, cx, IconButton } from "../../components/ui/primitives";
@@ -266,6 +267,11 @@ function TilesView({ nodes, totals, items, sel, onClick, onOpen, take, scroll, w
   );
 }
 
+// A folder's files, read once per client index: a folder clicked again, a find's second pass or a tab shown again asks
+// nothing. A save gives the client a new index, and with it new listings.
+const folders = keyedCache<ClientRow[]>();
+const folderOf = (archiveId: number, sha: string, folder: number) => folders.get(String(archiveId), sha, String(folder), () => legacyApi.folder(archiveId, folder));
+
 export default function ClientTree({ archiveId }: { archiveId: number }) {
   const archive = useApp((s) => s.archives[archiveId]);
   const setInspector = useApp((s) => s.setInspector);
@@ -336,7 +342,7 @@ export default function ClientTree({ archiveId }: { archiveId: number }) {
       if (!reveal.current) setInspector(null);
       scroll.current?.scrollTo({ top: 0 });
     }
-    legacyApi.folder(archiveId, folder).then(
+    folderOf(archiveId, sha, folder).then(
       (rows) => {
         if (!live) return;
         setListed({ folder, rows, sha });
@@ -351,7 +357,7 @@ export default function ClientTree({ archiveId }: { archiveId: number }) {
   useEffect(() => {
     if (!wanted || !nodes || treeSha !== sha || every?.sha === sha) return;
     let live = true;
-    Promise.all(nodes.map((n, i) => (n.files ? legacyApi.folder(archiveId, i) : []))).then(
+    Promise.all(nodes.map((n, i) => (n.files ? folderOf(archiveId, sha, i) : []))).then(
       (lists) => live && setEvery({ sha, lists }),
       (e: unknown) => live && setError(errorMessage(e)),
     );

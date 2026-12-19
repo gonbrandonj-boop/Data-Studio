@@ -1,4 +1,4 @@
-// The icon atlas images an editor shows: one fetch per atlas file (and fallback) while the editor is mounted. Pure (type imports only), so Node tests it; IconSprite gives it the command and the object URLs.
+// The icon atlas images an editor shows: one fetch per atlas file (and fallback) until cleared. Pure (type imports only), so Node tests it; IconSprite gives it the command and the object URLs.
 import type { IconCell } from "../../lib/api";
 
 /** One atlas: its image's URL once loaded, or why it failed (naming the atlas); the sprites waiting on it. */
@@ -16,8 +16,10 @@ interface AtlasCache {
   clear(): void;
   /** Forgets the failed atlases and wakes their sprites, which fetch again (more archives open, a setting changed). */
   retryFailed(): void;
-  /** True once after each `clear`: the editor tells the first failure, never one per row. */
+  /** True once after each `clear` or `rearm`: the editor tells the first failure, never one per row. */
   reportOnce(): boolean;
+  /** A new editor on the same atlases: its first failure is told again. */
+  rearm(): void;
 }
 
 /** Why a fetch failed: a refused command's message (`{ code, message }`, as Tauri rejects), an Error's, or the text. */
@@ -59,6 +61,9 @@ export function atlasCache(io: AtlasIo): AtlasCache {
         atlases.delete(key);
         a.on.forEach((f) => f());
       });
+    },
+    rearm() {
+      reported = false;
     },
     reportOnce() {
       const first = !reported;
