@@ -170,8 +170,8 @@ fn save_as_writes_the_re_pointed_label_files_beside_the_copy() {
 type Files = Vec<(String, Vec<u8>)>;
 
 /// The top `world` folder's maps and text files of a real client: the folder client `STUDIO_FOLDER_CLIENT` (the folder
-/// holding `data\`), the EP6-era `STUDIO_EP6_DATA` and `STUDIO_NOTORIOUS_DATA` (default `D:\NotoriousCaptureData`),
-/// each holding `data.sah`. A client not there is passed over.
+/// holding `data\`), the EP6-era `STUDIO_EP6_DATA` and `SHAIYA_CORPUS_DIR`, each holding `data.sah`; a variable not
+/// set is passed over. A client not there is passed over.
 fn real_worlds() -> Vec<(&'static str, Files)> {
     use studio_formats::file_name::decode_ansi;
     use studio_formats::sah::{Saf, Sah};
@@ -195,11 +195,8 @@ fn real_worlds() -> Vec<(&'static str, Files)> {
             std::env::var_os("STUDIO_EP6_DATA").map(PathBuf::from),
         ),
         (
-            "notorious",
-            Some(
-                std::env::var_os("STUDIO_NOTORIOUS_DATA")
-                    .map_or_else(|| PathBuf::from(r"D:\NotoriousCaptureData"), PathBuf::from),
-            ),
+            "corpus",
+            std::env::var_os("SHAIYA_CORPUS_DIR").map(PathBuf::from),
         ),
     ];
     for (name, dir) in indexed {

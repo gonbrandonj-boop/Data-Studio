@@ -2,6 +2,7 @@
 
 use crate::commands::project::blocking;
 use crate::error::CommandResult;
+use studio_formats::archive::spk::SpkKeys;
 use studio_formats::sah::SahKey;
 use studio_formats::sah::encryption::doc::RecipeDoc;
 
@@ -58,6 +59,56 @@ pub async fn prefs_set_sah_keys(keys: Vec<SahKeyEntry>) -> CommandResult<PrefsVi
         prefs::update(&prefs::config_dir()?, |p| p.sah_keys = kept).map(PrefsView)
     })
     .await
+}
+
+/// The key file a private server's `data.spk` opens with, or none to forget it: the file is read and checked first,
+/// and one that is not a `data.spk` key file is refused with nothing saved. Only the path is kept.
+#[tauri::command]
+pub async fn prefs_set_spk_key(path: Option<std::path::PathBuf>) -> CommandResult<PrefsView> {
+    blocking(move || {
+        if let Some(path) = &path {
+            // A relative path would be read against wherever the studio runs, not the file checked here.
+            if !path.is_absolute() {
+                return Err(CommandError::new(
+                    "invalid_input",
+                    format!(
+                        "{}: a data.spk key file is named by its full path",
+                        path.display()
+                    ),
+                ));
+            }
+            SpkKeys::read_file(path)?;
+        }
+        prefs::update(&prefs::config_dir()?, |p| p.spk_key = path).map(PrefsView)
+    })
+    .await
+}
+
+/// The key sets a `data.spk` is tried with, in order: the key file saved in the preferences (a private server's), when
+/// one is set, then the official client's built-in keys. A saved file that no longer reads as a key file is refused
+/// with the reader's words, rather than passed over.
+pub(crate) fn spk_key_sets() -> CommandResult<Vec<SpkKeys>> {
+    let prefs = prefs::load(&prefs::config_dir()?)?;
+    spk_key_sets_of(&prefs)
+}
+
+pub(crate) fn spk_key_sets_of(prefs: &Prefs) -> CommandResult<Vec<SpkKeys>> {
+    let mut sets = Vec::with_capacity(2);
+    if let Some(path) = prefs.spk_key.as_deref() {
+        // A hand-edited preferences file is held to the rule the Keys dialog keeps: a full path.
+        if !path.is_absolute() {
+            return Err(CommandError::new(
+                "key",
+                format!(
+                    "{}: the data.spk key file is named by its full path; set it again under Keys",
+                    path.display()
+                ),
+            ));
+        }
+        sets.push(SpkKeys::read_file(path)?);
+    }
+    sets.push(SpkKeys::built_in());
+    Ok(sets)
 }
 
 /// The key of a saved entry: its file read, with the layout the user stated.
@@ -301,6 +352,40 @@ pub async fn sah_help(
 mod tests {
     use super::*;
     use studio_formats::sah::encryption::doc::{Layer, Role, RoleForm};
+
+    /// With no key file set, a data.spk is tried with the built-in keys alone; a set file is tried first, and the path
+    /// (never the keys) goes through the preferences file and back; a set file that no longer reads, or a relative
+    /// path, is refused rather than passed over.
+    #[test]
+    fn a_spk_is_tried_with_the_users_key_file_then_the_built_in_keys() {
+        assert_eq!(spk_key_sets_of(&Prefs::default()).unwrap().len(), 1);
+
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("spk.key");
+        let made_up: Vec<u8> = (0..studio_formats::archive::spk::KEY_FILE_BYTES as u8).collect();
+        std::fs::write(&key, hex::encode(&made_up)).unwrap();
+        let prefs = Prefs {
+            spk_key: Some(key.clone()),
+            ..Prefs::default()
+        };
+        assert_eq!(spk_key_sets_of(&prefs).unwrap().len(), 2);
+        let text = serde_json::to_string(&prefs).unwrap();
+        assert!(text.contains("\"spkKey\""), "{text}");
+        assert!(
+            !text.contains(&hex::encode(&made_up)),
+            "only the path is kept"
+        );
+        let again: Prefs = serde_json::from_str(&text).unwrap();
+        assert_eq!(again.spk_key.as_deref(), Some(key.as_path()));
+
+        std::fs::write(&key, b"not a key").unwrap();
+        assert_eq!(spk_key_sets_of(&prefs).err().unwrap().code, "key");
+        let relative = Prefs {
+            spk_key: Some("spk.key".into()),
+            ..Prefs::default()
+        };
+        assert_eq!(spk_key_sets_of(&relative).err().unwrap().code, "key");
+    }
 
     #[test]
     fn an_exported_recipe_names_a_short_xor_pattern_and_writes_over_recipes_only() {

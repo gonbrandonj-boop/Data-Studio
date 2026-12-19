@@ -256,6 +256,10 @@ pub struct Prefs {
     /// server's own key, and the layout the user stated, if any. Only their paths are kept here, never the keys.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sah_keys: Vec<SahKeyEntry>,
+    /// A private server's `data.spk` key file ([`studio_formats::archive::spk::SpkKeys::read_file`]), tried before
+    /// the official client's built-in keys. Only its path is kept here, never the keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spk_key: Option<std::path::PathBuf>,
     /// The recipe library: recipe files tried on an encrypted data.sah ([`studio_formats::sah::encryption::doc`]).
     #[serde(
         default,
@@ -292,6 +296,7 @@ impl Default for Prefs {
             associate: false,
             live_game_pc: true,
             sah_keys: Vec::new(),
+            spk_key: None,
             sah_recipes: Vec::new(),
             window: None,
             extra: Map::new(),

@@ -25,7 +25,7 @@ its own output before anything is written), **—** = none.
 | `update.sah` / `update.saf` | T1 inside a patch | S | written by `studio-patch` | `studio-patch/src/patch` |
 | `psNNNN.patch` (ZIP) | T2 | S | reads Stored and Deflate, writes Stored only; no deletions; ZIP64 refused | `studio-patch/src/patch/mod.rs` |
 | `UpdateVersion.ini` | T5 | — | not implemented | — |
-| `data.spk` v3 | T3 | S, R (`#[ignore]`) | AES-GCM + zstd, hashed names; built-in keys are an owner decision (AUDIT A2) | `studio-sah/src/archive/spk.rs` |
+| `data.spk` v3 | T3 | S (synthetic `data.spk` files made with the built-in and with made-up keys open with the first set that fits; other keys refused), R (`#[ignore]`, `STUDIO_SPK`, optional `STUDIO_SPK_KEY`) | AES-GCM + zstd, hashed names; opens with the official client's built-in keys, or a private server's key file set under Keys (80 bytes, hex or raw; tried first) | `studio-sah/src/archive/spk.rs` |
 | `data.spk`, other versions | T5 | — | refused | — |
 
 ## `.SData` tables (classic)

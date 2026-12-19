@@ -8,7 +8,8 @@ Rust, Tauri 2 and React.
 
 - **Clients:** open `data.sah`/`data.saf` or an extracted folder; browse, inspect and extract files, drag them out to
   the desktop, and replace, add, rename and remove files. Saves are checked and written through a temporary file, with
-  backups of what they replace. Some encrypted clients open too (see `docs/SAH_RECIPES.md`).
+  backups of what they replace. Some encrypted clients open too (see `docs/SAH_RECIPES.md`), and a `data.spk` opens to
+read: an official client's with the keys built in, a private server's with the key file you set under Keys.
 - **Tables:** the client's `.SData` tables (items, monsters, skills, NPCs, quests, sets, merchants, kill status and
   more, Episodes 4 to 8) in a grid and in forms, with names beside ids, filters, batch edit, find and replace, import
   and export, undo across tables, checks before saving, and comparison with another file or client.
@@ -45,7 +46,10 @@ npm run test:ui
 
 Some tests read real client files and are skipped unless you point them at a copy: `STUDIO_LEGACY_SAMPLES` names a
 folder holding the clients `EP4`, `EP5`, `EP6` and `EP8` (each with its `data.sah` and `data.saf`). Set
-`STUDIO_REQUIRE_REAL_DATA=1` to make a missing sample a failure instead of a skip.
+`STUDIO_REQUIRE_REAL_DATA=1` to make a missing sample a failure instead of a skip. `SHAIYA_CORPUS_DIR` names one more
+local client (a folder holding its `data.sah` and `data.saf`) for the map, model and server-map checks. A real
+`data.spk` check also needs `STUDIO_SPK` (and `STUDIO_SPK_KEY` for a private server's key file). No game files
+are in this repository.
 
 ## Layout
 

@@ -1,5 +1,5 @@
-//! Real: every map of the real clients at hand that has label files (`D:\NotoriousCaptureData` or
-//! `STUDIO_NOTORIOUS_DATA`, the EP6-era client `STUDIO_EP6_DATA`, the folder client `STUDIO_FOLDER_CLIENT`; a variable
+//! Real: every map of the real clients at hand that has label files (`SHAIYA_CORPUS_DIR`, the EP6-era client
+//! `STUDIO_EP6_DATA`, the folder client `STUDIO_FOLDER_CLIENT`; a variable
 //! not set is passed over), read into
 //! memory, edited in memory only. For a labelled box taken out from the middle of every map, whatever its label files'
 //! encoding, the re-pointed files keep every other line in its place and encoding and give every other box the name it
@@ -19,10 +19,6 @@ use crate::world::scene::{NamedBox, WorldKind};
 
 /// Each client's files by path: `.wld` and `.txt` only.
 type Files = BTreeMap<String, Vec<u8>>;
-
-fn env_or(key: &str, or: &str) -> PathBuf {
-    std::env::var_os(key).map_or_else(|| PathBuf::from(or), PathBuf::from)
-}
 
 /// The folder variable `key` names, when it is set.
 fn env_only(key: &str) -> Option<PathBuf> {
@@ -173,8 +169,8 @@ fn run(name: &str, files: &Files, episode8: Option<bool>) -> (Vec<String>, usize
 fn every_real_label_file_is_re_pointed_when_a_named_box_goes() {
     let clients = [
         (
-            "notorious",
-            from_index(&env_or("STUDIO_NOTORIOUS_DATA", r"D:\NotoriousCaptureData")),
+            "corpus",
+            env_only("SHAIYA_CORPUS_DIR").and_then(|d| from_index(&d)),
         ),
         (
             "ep6",

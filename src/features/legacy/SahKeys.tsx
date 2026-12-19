@@ -9,6 +9,7 @@ import { SahLayoutForm } from "./SahLayoutForm";
 import { layoutWords } from "./sahLayout";
 import { SahRecipes } from "./SahRecipes";
 import { SahProfiles } from "./SahProfiles";
+import { SpkKey } from "./SpkKey";
 
 /** The list, with Add, Layout and Remove; each change is saved at once, and a file that is not a key, or a layout
  * that cannot be, is refused. */
@@ -101,6 +102,7 @@ export function SahKeys() {
           {error}
         </p>
       )}
+      <SpkKey />
     </>
   );
 }

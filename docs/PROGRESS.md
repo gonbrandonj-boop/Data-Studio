@@ -31,11 +31,14 @@ The source of truth for the Public Edition program. Re-read it after any context
 
 ## Owner decisions (2026-12-19)
 
-1. **Built-in `data.spk` keys:** removed. Keys are user-supplied by path/profile like every other key; tests use
-   synthetic keys made in code; real-client checks stay behind env vars.
-2. **Owner path in public tests:** the 11 real-data test files look up their corpus from `SHAIYA_CORPUS_DIR` only,
-   with no drive fallback and no private names. A narrow exception allows editing the 7 files inside the
-   world-editor fence, for the corpus-lookup lines only.
+1. **`data.spk` keys (revised the same day):** the official client's four keys stay built in, so a standard client
+   opens out of the box. A private server's keys are only ever user-supplied: a key file set under Keys, kept as a
+   path and tried before the built-in keys. They are never bundled. Tests also use synthetic keys made in code;
+   real-client checks stay behind env vars. The keys are not scrubbed from history.
+2. **Owner path in public tests:** the real-data test files look up their corpus from `SHAIYA_CORPUS_DIR` only,
+   with no drive fallback and no private names. The true count is 9 files, 8 of them inside the world-editor fence
+   (first counted as 11 and 7 by mistake). A narrow exception allows editing the fenced files for the corpus-lookup
+   lines only.
 3. **GLB:** keep the hand-written reader and writer.
 4. **Database passwords:** ask every time (default). Credential Manager would only ever be an opt-in
    "Remember password" toggle (ADR-06).
@@ -56,15 +59,19 @@ The source of truth for the Public Edition program. Re-read it after any context
    proven layout (EP4/EP6/EP8). Each becomes its own layout only when real files prove a difference; until then,
    writes go through the proven layout's byte-exact self-check (ADR-01).
 
-## Before any public release: git history scrub list
+## Git history: already published, needs a scrub
 
-The current tree is being cleaned, but git history still holds these. Scrub them before a public release, either
-with `git filter-repo` or by publishing from a fresh release branch with no history:
+The tree no longer holds the owner's corpus path, but **`origin/main` already does** (checked 2026-12-19): 7 commits
+whose real-data tests (and one ledger) named the owner's local corpus folder, a private-named variable and a private
+test label. The official `data.spk` keys stay, in the tree and in history (decision 1).
 
-- `crates/studio-sah/src/archive/spk_keys.rs`: the four `data.spk` v3 keys, added in commit `858a439`
-  (2026-12-17).
-- The owner's capture-folder path and the private-named corpus variable in the 11 real-data test files. Find them
-  in history with `git log -S CaptureData`.
+Taking the private name back:
+1. Rewrite a separate copy (only the folder path, the variable and the label, in files and commit messages), review
+   it, and rebase this branch onto it. A dry run is in `history-rewrite/` beside this repo (see its `README.md`).
+2. Force-push `main`: only with the owner's yes.
+3. Ask GitHub Support to purge cached views of the old commits.
+
+Forks and clones made before the rewrite keep the old history.
 
 ## Phase 1: file-level targets (vertical slices, in order)
 
@@ -72,9 +79,9 @@ Each slice ships Rust + IPC + typed TS + UI + tests, and ends with the verificat
 
 | # | Slice | Files (existing unless marked new) | Done when |
 |---|---|---|---|
-| 1.1a | Remove built-in `data.spk` keys (approved) | `studio-sah/src/archive/spk_keys.rs` (deleted), `spk.rs`, the `data.spk` open path in `src-tauri` | no key constants in the tree; `data.spk` opens with a user key file/profile; tests use synthetic keys; a clear message when no key is set |
-| 1.1b, 1.1c | Public-boundary cleanup (approved) | the 11 test files from `git grep -n CaptureData`; `studio-formats/src/registry.rs` (stale `ReadOnly` on 3DC/3DO/ANI/EFT/DG); `studio-art/src/legacy/mod.rs:5` doc | no owner path in the repo; registry matches FORMAT_MATRIX; a test asserts that registry levels agree with the writers |
-| 1.2 | Locked-file messages for table saves (A3) | move the `IN_USE` mapping from `studio-sah/src/sah/edit.rs:30` into `studio-base` (new `io_problem.rs`); use it in `src-tauri/src/commands/table_files.rs`, `legacy/server.rs`, `folder_write.rs` | a save onto a file held open without sharing (test opens it with share mode 0) returns "…is open in another program (the game, ps_game or ps_dbAgent?): close it, then save again". The typed edits stay in the session. |
+| 1.1a ✅ | `data.spk` keys: built-in official keys plus a user key file (revised) | `spk.rs` (`read_file`, `from_spk_first`), the `data.spk` open path in `src-tauri`, the Keys dialog | no key constants in the tree; `data.spk` opens with a user key file/profile; tests use synthetic keys; a clear message when no key is set |
+| 1.1b ✅, 1.1c | Public-boundary cleanup (approved) | 1.1b: the 9 real-data test files (done: `SHAIYA_CORPUS_DIR` only). 1.1c: `studio-formats/src/registry.rs` (stale `ReadOnly` on 3DC/3DO/ANI/EFT/DG); `studio-art/src/legacy/mod.rs:5` doc | no owner path in the repo; registry matches FORMAT_MATRIX; a test asserts that registry levels agree with the writers |
+| 1.2 ✅ | Locked-file messages for table saves (A3) | move the `IN_USE` mapping from `studio-sah/src/sah/edit.rs:30` into `studio-base` (new `io_problem.rs`); use it in `src-tauri/src/commands/table_files.rs`, `legacy/server.rs`, `folder_write.rs` | a save onto a file held open without sharing (test opens it with share mode 0) returns "…is open in another program (the game, ps_game or ps_dbAgent?): close it, then save again". The typed edits stay in the session. |
 | 1.3 | Crash-recovery journal (ADR-03, A4) | `studio-tables/src/tables/session.rs` (step hook), new `studio-tables/src/tables/journal.rs`, `src-tauri/src/legacy/places.rs`, `src-tauri/src/commands/tables.rs`, `src/features/table/*` (recover banner) | tests: kill-and-replay, base-hash mismatch kept aside, refused step stops replay, journal removed on save |
 | 1.4 | Named undo history panel (ADR-03) | `session.rs` (labels on `Edit::Group`), `src-tauri/src/undo_group.rs`, new `src/features/history/HistoryPanel.tsx` | labels on every step kind; panel lists cross-table steps; selective revert only when cells are untouched later (test) |
 | 1.5 | Shell: status bar, rail, drawer, keys | `src/components/Shell.tsx`, `src/App.tsx`, `src/features/table/shortcuts.ts`, new `src/components/KeyMap.tsx`, `src/stores/app.ts` | status bar shows client, episode, live lock, DB engine + mode, unsaved count, problems count, jobs; Ctrl+B collapses the rail; Ctrl+J opens Problems; `?` lists every shortcut from the one shortcuts table (`tests/ui/shortcuts.test.ts` extended); the right drawer holds Inspector, Used by, Problems, Diff and History |
@@ -105,7 +112,7 @@ See `AUDIT.md` §3 and §4. Short list:
 
 Phase 0 is complete and the owner green-lit Phase 1 (2026-12-19). Order:
 1. 1.2 (locked-file messages).
-2. 1.1a: remove the built-in `data.spk` keys; synthetic keys in tests.
+2. 1.1a: `data.spk` key file as an optional override; the official keys stay built in.
 3. 1.1b: corpus lookup via `SHAIYA_CORPUS_DIR` only.
 4. 1.1c: registry levels.
 5. Then 1.3 → 1.4 → 1.5 …

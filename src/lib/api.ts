@@ -347,7 +347,7 @@ export interface TableState {
 }
 
 /** `liveGamePc`: this PC runs the live game, so saves into an old server's folder are refused here. */
-export interface Prefs { formatVersion: number; tableAutoSave: boolean; liveGamePc: boolean; sahKeys?: SahKeyEntry[]; sahRecipes?: SahRecipeEntry[]; }
+export interface Prefs { formatVersion: number; tableAutoSave: boolean; liveGamePc: boolean; sahKeys?: SahKeyEntry[]; spkKey?: string | null; sahRecipes?: SahRecipeEntry[]; }
 
 /** A place in an encrypted data.sah: `at` bytes from its start, or (`fromEnd`) before its end. */
 export interface SahPos { at: number; fromEnd?: boolean }
@@ -985,6 +985,8 @@ export const api = {
   prefsSetTableAutoSave: (on: boolean) => invoke<Prefs>("prefs_set_table_auto_save", { on }),
   prefsSetLiveGamePc: (on: boolean) => invoke<Prefs>("prefs_set_live_game_pc", { on }),
   prefsSetSahKeys: (keys: SahKeyEntry[]) => invoke<Prefs>("prefs_set_sah_keys", { keys }),
+  /** A private server's data.spk key file (tried before the built-in keys), or null to forget it; refused, nothing saved, when it is not one. */
+  prefsSetSpkKey: (path: string | null) => invoke<Prefs>("prefs_set_spk_key", { path }),
   prefsSetSahRecipes: (recipes: SahRecipeEntry[]) => invoke<Prefs>("prefs_set_sah_recipes", { recipes }),
   sahRecipeRead: (path: string) => invoke<SahRecipeDoc>("sah_recipe_read", { path }),
   /** Writes the recipe file; gives its export notes (a literal a key or an xor pattern is made from goes out in clear). */
