@@ -117,11 +117,17 @@ fn a_file_is_held_to_the_rules_of_what_it_is_read_for() {
     assert_eq!(m.parts[0].mesh.positions[..3], [1.0, 2.0, -1.0]);
     assert!(m.parts[0].mesh.skin.is_none() && m.bones.is_empty());
 
-    // An item is one primitive; a map's static model takes several.
+    // An item and a map's static model take several primitives (made one mesh later).
     let mut two = item.clone();
     let primitive = two["meshes"][0]["primitives"][0].clone();
     two["meshes"][0]["primitives"] = json!([primitive.clone(), primitive]);
-    assert!(refusal(&two, &bin, GlbKind::Item).contains("one primitive"));
+    assert_eq!(
+        decode(&glb(two.clone(), &bin), GlbKind::Item)
+            .unwrap()
+            .parts
+            .len(),
+        2
+    );
     assert_eq!(
         decode(&glb(two, &bin), GlbKind::Static)
             .unwrap()

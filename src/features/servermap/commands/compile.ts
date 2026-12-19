@@ -8,7 +8,7 @@ import type { ServerMapView, Step } from "../../../lib/api.ts";
 import type { MapDraft, MapOp } from "../../../lib/legacy/mapEditApi.ts";
 import type { GroundOp, GroundSpot } from "../../../lib/legacy/groundApi.ts";
 import type { Stamp } from "../../../lib/legacy/stampsApi.ts";
-import { objectBox, type MapSel, type WorldDoc } from "../../world/mapModel.ts";
+import { objectBox, objectFileRow, type MapSel, type WorldDoc } from "../../world/mapModel.ts";
 import { movedList, moveInTurn, OTHER_READING } from "../../legacy/move3d.ts";
 import { layersOf, resized, type Floor, type Kind } from "../shapes.ts";
 import { npcTurned } from "../steps.ts";
@@ -232,7 +232,9 @@ function setValue(c: Ctx, half: string, list: string, row: number, field: string
     if (!lane) return refused(`"${list}" is not a list the client's set edits: ${Object.keys(CLIENT_SET).join(", ")}`);
     if (row >= lane.rows(c.doc)) return refused(`The client's ${key} have no row ${row}`);
     if (!lane.columns.includes(field)) return refused(`The client's ${key} have no column "${field}": ${lane.columns.join(", ")}`);
-    return rows(c, [], withOps(c.read, [{ op: "set", list: key, row, column: field, value }]), NO_MARKS, about(key));
+    // An object's edit names its file row: the rows the client passes over are not shown.
+    const fileRow = key === "objects" ? objectFileRow(c.doc, row) : row;
+    return rows(c, [], withOps(c.read, [{ op: "set", list: key, row: fileRow, column: field, value }]), NO_MARKS, about(key));
   }
   if (!KINDS.includes(list as Kind)) return refused(`"${list}" is not a list of the server's map: ${KINDS.join(", ")}`);
   if (row >= countOf(c.view, list as Kind)) return refused(`The ${list.replace("_", " ")} have no row ${row}`);

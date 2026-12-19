@@ -2,9 +2,11 @@
 // listed, one chosen and moved by grid steps, turned a quarter, taken out, or copied; a piece of another .DG of the
 // client placed. Each button is one edit the panel keeps (Undo drops the last); the backend applies them to the file as
 // it is now and refuses what the client would not read. Save stages the .DG in the client's change list, with the
-// lightmaps pieces of other dungeons bring. The edits are kept by the client and the .DG (dungeonDraftKey) until Save or
-// Discard: closing the tab or the studio loses none. The view draws the dungeon as saved: a gold box shows where the
-// chosen piece is with the edits.
+// lightmaps pieces of other dungeons bring. The edits are kept on disk by the client and the .DG (dungeonApi.draft,
+// in the studio's world folder) until Save or Discard: closing the tab or the studio loses none. Each keep names the
+// revision it was made on, so a second tab or window on the same .DG never overwrites the other's edits: it is told
+// they changed elsewhere and can load them. The view draws the dungeon as saved: a gold box shows where the chosen
+// piece is with the edits.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
@@ -19,15 +21,14 @@ import { Button, cx, Switch } from "../../../components/ui/primitives";
 import type { StageHandle } from "../MapStage";
 import { kindFiles } from "../library/kindFiles";
 import { KINDS } from "../library/library";
-import { deleteOp, dungeonDraftKey, dungeonDraftText, GRIDS, keepDungeonDraft, moveOp, NO_DUNGEON_DRAFT, pieceLabel, piecesLike, placeOp, readDungeonDraft, selectedAfter, turnOp, undoDungeon, withDungeonOp, type DungeonDraft } from "./dungeon";
+import { deleteOp, dungeonDraftKey, dungeonDraftOf, dungeonDraftValue, forgetOldDungeonDraft, GRIDS, moveOp, NO_DUNGEON_DRAFT, oldDungeonDraft, pieceLabel, piecesLike, placeOp, selectedAfter, turnOp, undoDungeon, withDungeonOp, type DungeonDraft } from "./dungeon";
 
 /** The most pieces listed at once; a search finds the others. */
 const SHOWN = 150;
-/** The edits by their key, while the studio runs: where the browser's storage refuses them, they live here. */
+/** The edits by their key, while the studio runs: where the disk refused the last keep, they live here. */
 const drafts = new Map<string, DungeonDraft>();
-/** The keys whose last keep the browser's storage refused: the edits held here are newer than anything it holds. */
-const unsynced = new Set<string>();
 
+/** The browser's storage, where older studios kept the edits; null where it cannot be reached. */
 function storage(): Storage | null {
   try {
     return localStorage;
@@ -36,24 +37,7 @@ function storage(): Storage | null {
   }
 }
 
-/** The edits kept under `key`, and the stored text they were read from: this run's where the browser's storage is
- *  missing or refused the last keep, else the storage's. A stored draft that is not one is taken out and said (`note`). */
-function keptDraft(key: string): { draft: DungeonDraft; raw: string | null; note: string | null } {
-  const store = storage();
-  if (!store || unsynced.has(key)) return { draft: drafts.get(key) ?? NO_DUNGEON_DRAFT, raw: null, note: null };
-  let note: string | null = null;
-  const draft = readDungeonDraft(store.getItem(key), (why) => {
-    note = `The dungeon's kept edits were dropped: ${why}.`;
-    try {
-      store.removeItem(key);
-    } catch {
-      // Left there: it is dropped again when it is next read.
-    }
-  });
-  return { draft, raw: store.getItem(key), note };
-}
-
-const OTHER_TAB = "Another tab or window changed this dungeon's edits: theirs are shown now, and this edit was not kept. Do it again on them.";
+const ELSEWHERE = "Another tab or window changed this dungeon's edits since this one read them: this edit was not kept. Load theirs to go on.";
 
 export interface DungeonPanelProps {
   archiveId: number;
@@ -74,12 +58,17 @@ function drawBox(p: DungeonPiece) {
 export default function DungeonPanel({ archiveId, layout, handle }: DungeonPanelProps) {
   const toast = useApp((s) => s.toast);
   const clientPath = useApp((s) => s.archives[archiveId]?.path ?? `client ${archiveId}`);
-  const key = dungeonDraftKey(clientPath, `World\\Dungeon\\${layout}`);
+  const dg = `World\\Dungeon\\${layout}`;
+  const key = dungeonDraftKey(clientPath, dg);
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<{ entry: number; name: string } | null | undefined>(undefined);
   const [draft, setDraftState] = useState<DungeonDraft>(() => drafts.get(key) ?? NO_DUNGEON_DRAFT);
-  // The stored text this panel last read or kept: a keep over anything else would overwrite another tab's edits.
-  const seen = useRef<string | null>(null);
+  // The revision of the kept edits this panel last read or kept: a keep on any other is refused by the backend.
+  const revision = useRef(0);
+  // Keeps one after the other, so each names the revision the one before it made.
+  const chain = useRef<Promise<unknown>>(Promise.resolve());
+  // The kept edits changed in another tab or window since this one read them.
+  const [elsewhere, setElsewhere] = useState(false);
   const [view, setView] = useState<DungeonView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -95,56 +84,86 @@ export default function DungeonPanel({ archiveId, layout, handle }: DungeonPanel
   const [quarters, setQuarters] = useState(0);
   const [solid, setSolid] = useState(true);
 
-  const load = useCallback(() => {
-    const got = keptDraft(key);
-    seen.current = got.raw;
-    setDraftState(got.draft);
-    return got.note;
-  }, [key]);
-  /** `d` kept, whether it was: refused when another tab or window kept its edits since (theirs are then shown). */
-  const keep = useCallback(
-    (d: DungeonDraft): boolean => {
-      const store = storage();
-      const kept = store ? keepDungeonDraft(store, key, d, unsynced.has(key) ? store.getItem(key) : seen.current) : "failed";
-      if (kept === "other") {
-        setProblem(load() ?? OTHER_TAB);
-        return false;
+  /** `d` kept on disk on the revision last read, whether it was: refused when another tab or window kept since. */
+  const keepNow = useCallback(
+    async (d: DungeonDraft): Promise<boolean> => {
+      try {
+        const r = await dungeonApi.putDraft(archiveId, dg, revision.current, dungeonDraftValue(d));
+        if (!r.kept) {
+          setElsewhere(true);
+          setProblem(ELSEWHERE);
+          return false;
+        }
+        revision.current = r.draft.revision;
+      } catch (e) {
+        if (d.ops.length) setProblem(`The edits could not be kept on this computer (${errorMessage(e)}): they are lost when the studio closes. Save them first.`);
       }
       if (d.ops.length) drafts.set(key, d);
       else drafts.delete(key);
-      if (kept === "failed") {
-        unsynced.add(key);
-        if (d.ops.length) setProblem("The edits could not be kept on this computer: they are lost when the studio closes. Save them first.");
-      } else unsynced.delete(key);
-      seen.current = store ? store.getItem(key) : dungeonDraftText(d);
       setDraftState(d);
       return true;
     },
-    [key, load],
+    [archiveId, dg, key],
   );
-  useEffect(() => setProblem(load()), [load]);
-  // Another window's keep of the same .DG: shown here, unless this one holds newer edits the storage refused.
+  const keep = useCallback((d: DungeonDraft): Promise<boolean> => {
+    const next = chain.current.then(() => keepNow(d));
+    chain.current = next.catch(() => undefined);
+    return next;
+  }, [keepNow]);
+  /** The kept edits read from disk (the browser's older ones moved there once); words when some were dropped. */
+  const load = useCallback(async (): Promise<string | null> => {
+    let note: string | null = null;
+    const dropped = (why: string) => void (note = `The dungeon's kept edits were dropped: ${why}.`);
+    let got;
+    try {
+      got = await dungeonApi.draft(archiveId, dg);
+    } catch (e) {
+      setDraftState(drafts.get(key) ?? NO_DUNGEON_DRAFT);
+      return `The dungeon's kept edits could not be read (${errorMessage(e)}).`;
+    }
+    revision.current = got.revision;
+    let d = dungeonDraftOf(got.draft, dropped);
+    if (!d.ops.length && got.draft !== null) await keepNow(NO_DUNGEON_DRAFT);
+    const store = storage();
+    const old = oldDungeonDraft(store, key, dropped);
+    if (old.ops.length && !d.ops.length && (await keepNow(old))) d = old;
+    if (old.ops.length) forgetOldDungeonDraft(store, key);
+    setElsewhere(false);
+    setDraftState(d);
+    if (d.ops.length) drafts.set(key, d);
+    return note;
+  }, [archiveId, dg, key, keepNow]);
   useEffect(() => {
-    const changed = (e: StorageEvent) => {
-      if (e.key !== key || e.newValue === seen.current) return;
-      if (unsynced.has(key)) return setProblem("Another window kept other edits of this dungeon: the ones here are not kept on this computer, so Save or Discard here decides.");
-      setProblem(load() ?? "Another window changed this dungeon's edits: theirs are shown now.");
+    let live = true;
+    void load().then((note) => live && setProblem(note));
+    return () => void (live = false);
+  }, [load]);
+  // Back in this window: edits kept meanwhile by another are loaded when none are here, else said.
+  useEffect(() => {
+    const look = () => {
+      dungeonApi.draft(archiveId, dg).then(
+        (got) => {
+          if (got.revision === revision.current) return;
+          if (!drafts.get(key)?.ops.length) void load().then(setProblem);
+          else (setElsewhere(true), setProblem("Another tab or window changed this dungeon's edits: load theirs, or Discard here."));
+        },
+        () => undefined,
+      );
     };
-    window.addEventListener("storage", changed);
-    return () => window.removeEventListener("storage", changed);
-  }, [key, load]);
+    window.addEventListener("focus", look);
+    return () => window.removeEventListener("focus", look);
+  }, [archiveId, dg, key, load]);
 
   // The map's .DG in the client.
   useEffect(() => {
     if (!open || file !== undefined) return;
     let live = true;
-    const name = `World\\Dungeon\\${layout}`;
-    mapsApi.files(archiveId, [name]).then(
-      ([entry]) => live && setFile(entry === null || entry === undefined ? null : { entry, name }),
+    mapsApi.files(archiveId, [dg]).then(
+      ([entry]) => live && setFile(entry === null || entry === undefined ? null : { entry, name: dg }),
       (e: unknown) => live && (setFile(null), setProblem(errorMessage(e))),
     );
     return () => void (live = false);
-  }, [open, file, archiveId, layout]);
+  }, [open, file, archiveId, dg]);
 
   // The dungeon with the edits, read again on each change of them.
   useEffect(() => {
@@ -202,7 +221,7 @@ export default function DungeonPanel({ archiveId, layout, handle }: DungeonPanel
       setBusy(true);
       const v = await dungeonApi.edit(archiveId, file.entry, next.name ?? file.name, next.base, next.ops);
       setProblem(null);
-      if (!keep(next)) return;
+      if (!(await keep(next))) return;
       setView(v);
       setChosen(selectedAfter(op, v.pieces));
     } catch (e) {
@@ -217,7 +236,7 @@ export default function DungeonPanel({ archiveId, layout, handle }: DungeonPanel
       setBusy(true);
       const r = await dungeonApi.save(archiveId, file.entry, draft.name ?? file.name, draft.seen, draft.base, draft.ops);
       if (r.changes) keepChanges({ ...r.changes, replaced: [] });
-      keep(NO_DUNGEON_DRAFT);
+      await keep(NO_DUNGEON_DRAFT);
       toast("ok", `${r.message} The view draws the saved dungeon when the map is opened again.`);
     } catch (e) {
       toast("error", `${file.name} was not saved. Its edits are still here. ${errorMessage(e)}`);
@@ -258,13 +277,13 @@ export default function DungeonPanel({ archiveId, layout, handle }: DungeonPanel
                 ))}
               </select>
             </label>
-            <Button icon={Undo2} disabled={busy || !draft.ops.length} onClick={() => keep(undoDungeon(draft))} title="Takes the last edit back">
+            <Button icon={Undo2} disabled={busy || !draft.ops.length} onClick={() => void keep(undoDungeon(draft))} title="Takes the last edit back">
               Undo
             </Button>
             <Button tone="primary" disabled={busy || !draft.ops.length} onClick={() => void save()} title="Saves the dungeon, and the lightmaps pieces of other dungeons bring, into the client's change list: save the client to write them into data.saf">
               Save
             </Button>
-            <Button icon={Trash2} tone="ghost" disabled={busy || !draft.ops.length} onClick={() => useApp.getState().askConfirm({ title: "Discard the dungeon's edits?", text: `The ${formatCount(draft.ops.length)} unsaved edits of ${file?.name ?? layout} are forgotten. This cannot be undone.`, yes: "Discard", onYes: () => keep(NO_DUNGEON_DRAFT) })} title="Forgets every unsaved edit of this dungeon">
+            <Button icon={Trash2} tone="ghost" disabled={busy || !draft.ops.length} onClick={() => useApp.getState().askConfirm({ title: "Discard the dungeon's edits?", text: `The ${formatCount(draft.ops.length)} unsaved edits of ${file?.name ?? layout} are forgotten. This cannot be undone.`, yes: "Discard", onYes: () => void keep(NO_DUNGEON_DRAFT) })} title="Forgets every unsaved edit of this dungeon">
               Discard
             </Button>
           </div>
@@ -347,6 +366,11 @@ export default function DungeonPanel({ archiveId, layout, handle }: DungeonPanel
               </li>
             ))}
           </ul>
+          {elsewhere && (
+            <Button onClick={() => void load().then(setProblem)} title="Shows the edits the other tab or window kept; the ones here that were not kept are forgotten">
+              Load theirs
+            </Button>
+          )}
           {(problem || busy) && (
             <p role={problem ? "note" : "status"} className={cx("text-2xs", problem ? "text-warn" : "text-text-2")}>
               {problem ?? "Reading the dungeon…"}

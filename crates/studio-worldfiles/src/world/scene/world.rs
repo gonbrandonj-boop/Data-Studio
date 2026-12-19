@@ -150,6 +150,10 @@ pub struct World {
     pub effect_file: Vec<u8>,
     pub effects: Vec<EffectRow>,
     pub objects: Vec<WorldObject>,
+    /// The file rows of the objects list that the client passes over (a model index outside its names), in order:
+    /// `objects` holds the others, so object `i` is file row `i` plus the passed-over rows at or before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_objects: Vec<u32>,
     pub music_assets: Vec<Vec<u8>>,
     pub music_zones: Vec<MusicZone>,
     pub sound_assets: Vec<Vec<u8>>,

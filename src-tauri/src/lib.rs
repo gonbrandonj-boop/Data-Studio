@@ -219,6 +219,8 @@ pub fn run() {
             legacy::map_edit::ground::legacy_map_ground_edit,
             legacy::map_edit_dungeon::legacy_dungeon_edit,
             legacy::map_edit_dungeon::legacy_dungeon_save,
+            legacy::map_edit_dungeon_draft::legacy_dungeon_draft,
+            legacy::map_edit_dungeon_draft::legacy_dungeon_draft_put,
             commands::legacy_stage::legacy_table_model,
             commands::legacy_stage::legacy_model_open_parts,
             commands::legacy_stage::legacy_icon_atlas,

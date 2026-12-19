@@ -85,6 +85,29 @@ export function finite3(p: V3): boolean {
   return Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z);
 }
 
+/** The file row of shown object `shown` (rows the client passes over are not shown). */
+export function objectFileRow(doc: Pick<WorldDoc, "skippedObjects">, shown: number): number {
+  let row = shown;
+  for (const s of doc.skippedObjects ?? []) if (s <= row) row++;
+  return row;
+}
+
+/** The shown object of file row `row`; null when the client passes that row over. */
+export function objectShownRow(doc: Pick<WorldDoc, "skippedObjects">, row: number): number | null {
+  const skipped = doc.skippedObjects ?? [];
+  return skipped.includes(row) ? null : row - skipped.filter((s) => s < row).length;
+}
+
+/** `doc` after file row `row` of its objects is taken out: the passed-over rows after it move up one. */
+export function withoutObjectRow<T extends Pick<WorldDoc, "objects" | "skippedObjects">>(doc: T, row: number): T {
+  const shown = objectShownRow(doc, row), skipped = doc.skippedObjects ?? [];
+  return {
+    ...doc,
+    objects: shown === null ? doc.objects : doc.objects.filter((_, i) => i !== shown),
+    ...(skipped.length ? { skippedObjects: skipped.filter((s) => s !== row).map((s) => (s > row ? s - 1 : s)) } : {}),
+  };
+}
+
 // ---- typed documents -----------------------------------------------------------------------------------------------
 
 export interface WorldDoc {
@@ -100,6 +123,9 @@ export interface WorldDoc {
   effectFile: string;
   effects: { position: V3; forward: V3; up: V3; sequence: number }[];
   objects: { model: string; placement: Placement }[];
+  /** The objects list's file rows the client passes over (a model number outside its names), ascending: `objects`
+   *  holds the others, so a shown object and its file row differ by those before it (`objectFileRow`). */
+  skippedObjects?: number[];
   musicAssets: string[];
   musicZones: { minimum: V3; maximum: V3; angle: number; asset: number; originalValue: number }[];
   soundAssets: string[];
@@ -216,6 +242,7 @@ export function readMapValue(kind: MapKind, value: unknown): MapDoc | null {
           const y = obj(r);
           return { model: text(y.model), placement: placement(y.placement) };
         }),
+        skippedObjects: arr(o.skippedObjects).map(num).filter((r) => Number.isInteger(r) && r >= 0).sort((a, b) => a - b),
         musicAssets: arr(o.musicAssets).map(text),
         musicZones: arr(o.musicZones).map((r) => {
           const y = obj(r);

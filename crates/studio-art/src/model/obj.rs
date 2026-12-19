@@ -1,7 +1,7 @@
 //! Wavefront `.obj` models with their `.mtl` and pictures, taken as a `.glb` item is: each part a static mesh in the
 //! client's space ([`super::glb`]'s conversion: Z turned over, triangles turned back, the picture's top row first).
 //!
-//! Read: `v`, `vt`, `vn`, `f` (polygons fanned into triangles, negative indices from the end), `g`/`o` (a part each),
+//! Read: `v`, `vt`, `vn`, `f` (polygons cut into triangles by their ears, negative indices from the end), `g`/`o` (a part each),
 //! `usemtl`/`mtllib` with `Kd` and `map_Kd` (`Kd` tints the picture). Every other statement is passed over. A statement that is malformed is
 //! refused with its line number. Every count is bounded before it is kept.
 
@@ -105,6 +105,69 @@ fn element(line: usize, word: &str, count: usize, what: &str) -> Result<usize> {
     }
 }
 
+/// `points`, a polygon, as triangles of its corners in its own winding: ears clipped on the plane it lies most along, so
+/// a concave polygon is cut right. A polygon with no area, or one that crosses itself, is fanned from its first corner.
+pub fn ears(points: &[[f32; 3]]) -> Vec<[usize; 3]> {
+    let n = points.len();
+    let fan = || (1..n.saturating_sub(1)).map(|k| [0, k, k + 1]).collect();
+    // Newell's normal: its largest axis is the one the polygon is flattest across.
+    let mut normal = [0.0f64; 3];
+    for (i, p) in points.iter().enumerate() {
+        let q = points[(i + 1) % n];
+        for (k, axis) in normal.iter_mut().enumerate() {
+            let (a, b) = ((k + 1) % 3, (k + 2) % 3);
+            *axis += (f64::from(p[a]) - f64::from(q[a])) * (f64::from(p[b]) + f64::from(q[b]));
+        }
+    }
+    let drop = (0..3).fold(0, |best, k| {
+        if normal[k].abs() > normal[best].abs() {
+            k
+        } else {
+            best
+        }
+    });
+    if n == 3 || normal[drop] == 0.0 {
+        return fan();
+    }
+    let (a, b) = ((drop + 1) % 3, (drop + 2) % 3);
+    let flat: Vec<[f64; 2]> = points
+        .iter()
+        .map(|p| [f64::from(p[a]), f64::from(p[b])])
+        .collect();
+    // The flattened polygon turns the way its normal points: its ears turn that way too.
+    let turn = normal[drop].signum();
+    let cross = |o: [f64; 2], p: [f64; 2], q: [f64; 2]| {
+        (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+    };
+    let mut left: Vec<usize> = (0..n).collect();
+    let mut out = Vec::with_capacity(n - 2);
+    while left.len() > 3 {
+        let m = left.len();
+        // From the second corner on: a convex polygon is cut as a fan from its first corner, as exporters mean it.
+        let ear = (1..=m).map(|k| k % m).find(|&i| {
+            let [p, c, q] = [left[(i + m - 1) % m], left[i], left[(i + 1) % m]];
+            let [p, c, q] = [flat[p], flat[c], flat[q]];
+            cross(p, c, q) * turn > 0.0
+                && left.iter().all(|&o| {
+                    let o = flat[o];
+                    o == p
+                        || o == c
+                        || o == q
+                        || !(cross(p, c, o) * turn >= 0.0
+                            && cross(c, q, o) * turn >= 0.0
+                            && cross(q, p, o) * turn >= 0.0)
+                })
+        });
+        let Some(i) = ear else {
+            return fan();
+        };
+        out.push([left[(i + m - 1) % m], left[i], left[(i + 1) % m]]);
+        left.remove(i);
+    }
+    out.push([left[0], left[1], left[2]]);
+    out
+}
+
 /// The rest of a statement as one name (names may hold spaces), with `\` as `/`.
 fn rest(words: &[&str]) -> String {
     words.join(" ").replace('\\', "/")
@@ -194,6 +257,7 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed> {
                 let p = out.part(line, &group, material.as_ref())?;
                 let part = &mut out.parts[p];
                 let mut corners = Vec::with_capacity(args.len());
+                let mut points = Vec::with_capacity(args.len());
                 for word in args {
                     let mut fields = word.split('/');
                     let pos = element(line, fields.next().unwrap_or_default(), v.len(), "vertex")?;
@@ -231,15 +295,14 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed> {
                         }
                     };
                     corners.push(index);
+                    points.push(v[pos]);
                 }
                 triangles += corners.len() - 2;
                 if triangles > MAX_TOTAL_TRIANGLES {
                     return fail(line, format!("more than {MAX_TOTAL_TRIANGLES} triangles"));
                 }
-                // shortcut: a fan from the first corner, right for convex polygons only (what exporters write).
-                for k in 1..corners.len() - 1 {
-                    part.indices
-                        .extend([corners[0], corners[k], corners[k + 1]]);
+                for [a, b, c] in ears(&points) {
+                    part.indices.extend([corners[a], corners[b], corners[c]]);
                 }
             }
             // Smoothing groups: the normals given, or made from the faces, are used as they are.

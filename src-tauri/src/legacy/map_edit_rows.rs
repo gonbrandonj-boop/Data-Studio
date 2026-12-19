@@ -70,7 +70,8 @@ pub(super) fn append(
 }
 
 /// Row `row` of `list` taken out: a placement, a sound zone or a named box anywhere (the save re-points the label
-/// files, `map_edit_labels.rs`); a portal, NPC or object only when it is the last.
+/// files, `map_edit_labels.rs`); a portal, NPC or object only when it is the last (an object: the last the client
+/// shows, only passed-over rows after it).
 pub(super) fn remove(
     episode8: bool,
     bytes: &mut Vec<u8>,
@@ -90,7 +91,11 @@ pub(super) fn remove(
         return Err(only_rows(rows.label));
     }
     let count = rows.rows.len();
-    if row + 1 != count {
+    // An object followed only by rows the client passes over is the last it shows: taking it out moves no shown row.
+    let shown_last = list == "objects"
+        && row < count
+        && (rows.rows[row + 1..].iter()).all(|&at| passed_over(&map, bytes, at));
+    if row + 1 != count && !shown_last {
         return Err(refuse(format!(
             "Only the last row of {} is taken out, so no other row moves: row {row} is not the last of its {count}",
             rows.label
@@ -103,6 +108,15 @@ pub(super) fn remove(
         _ => drop(rows_npc::remove_last_npc(episode8, bytes).map_err(bad)?),
     };
     Ok(())
+}
+
+/// Whether the object row at `at` names a model outside its list, so the client passes it over (world.rs `objects`).
+fn passed_over(map: &ww::Map, bytes: &[u8], at: usize) -> bool {
+    let models = map.name_list("objects").map_or(0, |n| n.slots.len());
+    (bytes.get(at..at + 4))
+        .and_then(|b| <[u8; 4]>::try_from(b).ok())
+        .map(i32::from_le_bytes)
+        .is_some_and(|m| usize::try_from(m).map_or(true, |m| m >= models))
 }
 
 /// A sound zone (`names`: its sounds) or a named box (`names`: its one name, of type `kind`, else 0) after the last of

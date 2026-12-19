@@ -194,6 +194,7 @@ fn empty_world(field: bool) -> World {
         effect_file: Vec::new(),
         effects: Vec::new(),
         objects: Vec::new(),
+        skipped_objects: Vec::new(),
         music_assets: Vec::new(),
         music_zones: Vec::new(),
         sound_assets: Vec::new(),
@@ -462,14 +463,18 @@ fn sky_names(r: &mut Cursor<'_>) -> Result<Vec<Vec<u8>>> {
 /// 00568E00: object models and their placements; a row whose index is outside the list is passed over (00568F43).
 fn objects(r: &mut Cursor<'_>, w: &mut World) -> Result<()> {
     let models = names(r, "object")?;
-    for _ in 0..count(r, 100_000, 40)? {
+    for row in 0..count(r, 100_000, 40)? {
         let model = r.i32()?;
         let placement = placement(r)?;
-        if let Some(model) = usize::try_from(model).ok().and_then(|m| models.get(m)) {
-            w.objects.push(WorldObject {
+        match usize::try_from(model).ok().and_then(|m| models.get(m)) {
+            Some(model) => w.objects.push(WorldObject {
                 model: model.clone(),
                 placement,
-            });
+            }),
+            // The row stays in the file; its place in it is kept so an edit of a shown object finds its own row.
+            None => w
+                .skipped_objects
+                .push(u32::try_from(row).unwrap_or(u32::MAX)),
         }
     }
     Ok(())

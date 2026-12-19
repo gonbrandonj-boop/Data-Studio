@@ -264,27 +264,38 @@ fn a_refused_edit_is_named_and_a_file_that_is_not_a_dungeon_is_refused() {
 }
 
 #[test]
-fn a_lightmap_that_is_missing_or_whose_name_is_taken_is_not_brought() {
+fn a_lightmap_whose_name_is_taken_goes_under_the_next_free_one_and_a_missing_one_is_made() {
     let dir = tempfile::tempdir().unwrap();
     let (state, id) = opened_with(dir.path(), vec![("a_L1.dds", b"DDS |taken".to_vec())]);
     let (at, from) = (entry(&state, id, DG), entry(&state, id, OTHER));
-    // a's next lightmap name, world\a\a_L1.dds, is a file already.
+    // a's next lightmap name, world\a\a_L1.dds, is a file already: it goes as a_L2, the count grows to 3.
     let view = edit_view(&state, id, (at, Some(DG)), None, &[place_from(from, OTHER)]).unwrap();
-    assert!(
-        view.notes[0].contains("is a file of the client"),
-        "{}",
-        view.notes[0]
-    );
-    assert_eq!((view.pieces[0].lightmap, view.lightmaps), (None, 1));
-    assert!(view.new_lightmaps.is_empty());
-    // a.dg's lightmap 0 is not in the client at all.
-    let view = edit_view(&state, id, (from, Some(OTHER)), None, &[place_from(at, DG)]).unwrap();
-    assert!(
-        view.notes[0].contains("is not in the client"),
-        "{}",
-        view.notes[0]
-    );
-    assert_eq!(view.pieces[0].lightmap, None);
+    assert_eq!((view.pieces[0].lightmap, view.lightmaps), (Some(2), 3));
+    assert_eq!(view.new_lightmaps, [r"world\a\a_L2.dds"]);
+    // a.dg's lightmap 0 is not in the client at all: b gets a plain one, of b's average light, and says so.
+    let ops = [place_from(at, DG)];
+    let view = edit_view(&state, id, (from, Some(OTHER)), None, &ops).unwrap();
+    assert!(view.notes[0].contains("made plain"), "{}", view.notes[0]);
+    assert_eq!((view.pieces[0].lightmap, view.lightmaps), (Some(1), 2));
+    assert_eq!(view.new_lightmaps, [r"world\b\b_L1.dds"]);
+    let saved = save(&state, id, (from, OTHER), &view.seen, &view.base, &ops).unwrap();
+    assert_eq!(saved.changes.unwrap().rows.len(), 2);
+    let (made, added) = found(&state, id, r"world\b\b_L1.dds").unwrap();
+    assert_eq!((made, added), (None, true));
+}
+
+#[test]
+fn a_plain_lightmap_is_a_dds_of_one_colour() {
+    let bytes = super::plain_lightmap([10, 200, 30]).unwrap();
+    let image = studio_formats::texture::import::read_image(&bytes, "dds").unwrap();
+    let rgba = studio_formats::texture::legacy_write::level0(&image).unwrap();
+    for px in rgba.as_chunks::<4>().0 {
+        // DXT1 keeps 5-6-5 bits.
+        assert!(
+            px[0].abs_diff(10) < 9 && px[1].abs_diff(200) < 5 && px[2].abs_diff(30) < 9,
+            "{px:?}"
+        );
+    }
 }
 
 /// At the save, while the change list is held, each brought lightmap's new name is read again: one a file of the client
@@ -296,7 +307,7 @@ fn a_lightmap_name_taken_before_the_save_is_named() {
     let (at, from) = (entry(&state, id, DG), entry(&state, id, OTHER));
     let new = |path: &str| {
         [Brought {
-            from,
+            from: super::Bytes::Entry(from),
             path: path.into(),
         }]
     };
@@ -456,6 +467,13 @@ fn a_real_dungeon_built_from_another_brings_its_lightmaps() {
         format!(r"World\Dungeon\{a}\{a}_L{n}.dds")
     );
     assert_eq!(view.lightmaps, n + view.new_lightmaps.len() as i32);
+    // A lightmap made where its file is missing takes the dungeon's real average light.
+    let light = super::average_light(&state, id, &a_path, n)
+        .unwrap()
+        .unwrap();
+    let plain = super::plain_lightmap(light).unwrap();
+    assert!(studio_formats::texture::import::read_image(&plain, "dds").is_ok());
+    eprintln!("{a}'s average light: {light:?}");
 
     let saved = save(&state, id, (at, &a_path), &view.seen, &view.base, &ops).unwrap();
     assert!(saved.message.contains("change list"), "{}", saved.message);

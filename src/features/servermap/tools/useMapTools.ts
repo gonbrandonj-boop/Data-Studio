@@ -20,7 +20,9 @@ import type { StageHandle } from "../MapStage";
 import { hitsOf, under, type Kind, type Layer } from "../shapes";
 import { arrowStep } from "../steps";
 import type { Aimed } from "../useDrag";
-import { boundsOf, clientPick, keyOf, likeThis, serverPick, spotOf, toggled, unpaired, withHalves, type Picked, type Rect, type Spot } from "./picked";
+import { boundsOf, clientPick, keyOf, likeThis, movesAlone, serverPick, spotOf, toggled, unpaired, withHalves, type Picked, type Rect, type Spot } from "./picked";
+import { portalHalves, portalsMoved, portalsOutOfPair, portalStep } from "./portals";
+import { boxShift } from "../../legacy/move3d";
 import { copiedRows, countOf, movedRows, newArea, pointAdded, pointRemoved, removedRows, staleWhy, type Row, type RowsEdit, type Seen } from "./serverRows";
 import { copiedMany, joinedFrom, movedMany, removedMany, type By } from "./clientRows";
 import { editRows } from "./rowsApi";
@@ -255,18 +257,27 @@ export function useMapTools(a: ToolArgs) {
     if ((!x && !z) || !ready() || !l.view || !l.map) return;
     // A ladder's object moves with its server half, by the server's step (ladders.ts); alone, said, while the two lists'
     // counts differ.
-    const c = l.client, withLadders = ladderHalves(all, l.view, c.doc), sels = clientSels(withLadders);
+    // A portal's client box moves with its server portal the same way, by the server's step (portals.ts).
+    const c = l.client, withLadders = portalHalves(ladderHalves(all, l.view, c.doc), l.view, c.doc), sels = clientSels(withLadders);
     const ladder = all.some((p) => (p.half === "server" ? p.list === "ladders" : p.layer === "objects"));
     const alone = ladder && c.doc ? laddersOutOfPair(l.view, c.doc) : null;
+    const portal = all.some((p) => (p.half === "server" ? p.list === "portals" : p.layer === "portals"));
+    const portalsAlone = portal && c.doc ? portalsOutOfPair(l.view, c.doc) : null;
     const rows = sels.flatMap((s) => (s.layer === "objects" ? [s.row] : []));
     const objects = !c.doc ? [] : alone ? objectsShifted(c.doc, rows, x, z, l.map) : objectsMoved(l.view, c.doc, rows, x, z, l.map);
-    const many = sels.length && c.file ? movedMany(c.file, c.read, sels, { x, y: 0, z }) : null;
-    const next = many || objects.length ? (d: MapDraft) => {
-      const out = many ? many(d) : d;
+    const boxes = portalsAlone ? [] : sels.flatMap((s) => (s.layer === "portals" ? [s.row] : []));
+    const others = sels.filter((s) => s.layer !== "portals" || !boxes.includes(s.row));
+    const many = others.length && c.file ? movedMany(c.file, c.read, others, { x, y: 0, z }) : null;
+    const follow = boxes.length && c.file ? portalsMoved(l.view, c.file, c.read, boxes, x, z, l.map) : null;
+    const next = many || follow || objects.length ? (d: MapDraft) => {
+      const out = follow ? follow(many ? many(d) : d) : many ? many(d) : d;
       return joinedFrom(objects.length ? withObjects(c.read, objects)(out) : out, d.ops.length);
     } : null;
     const about = withLadders.length === 1 ? "1 thing moved" : `${withLadders.length} things moved`;
-    void both(movedRows(l.view, serverRows(withLadders), x, z, l.map), next, about).then((ok) => ok && alone && l.say(`Each ladder moved one half only: ${alone}`));
+    void both(movedRows(l.view, serverRows(withLadders), x, z, l.map), next, about).then((ok) => {
+      if (ok && alone) l.say(`Each ladder moved one half only: ${alone}`);
+      if (ok && portalsAlone) l.say(`Each portal moved one half only: ${portalsAlone}`);
+    });
   };
   /** Server ladder `row` moved by `change` (a drag, an arrow step or End on its own), with its client object, as one step
    *  of both halves. null: the server's half is written alone as before, as no object pairs with it (said when the
@@ -280,8 +291,20 @@ export function useMapTools(a: ToolArgs) {
     if (!ready()) return Promise.resolve(false);
     return both([{ kind: "set", row: change.row, edits: change.edits }], withObjects(c.read, [op]), `Ladder ${row} moved, with its client object`);
   };
-  /** A single pick that moves by the tool row's own gestures (a client object: a ladder's half), as many do. */
-  const alonePick = picks.length === 1 && picks[0]!.half === "client" && picks[0]!.layer === "objects";
+  /** Server portal `row` moved by `change` (a drag, an arrow step or End on its own), with its client box by the same
+   *  step, as one step of both halves. null: the server's half is written alone, as no box pairs with it (said when the
+   *  lists' counts differ). */
+  const movePortal = (row: number, change: Change): Promise<boolean> | null => {
+    const l = latest.current, c = l.client;
+    if (!l.view || !c.doc || !c.file || !c.doc.portals[row]) return null;
+    const why = portalsOutOfPair(l.view, c.doc), by = why ? null : portalStep(l.view, row, change);
+    if (why) l.say(`Portal ${row} moves on the server's map only: ${why}`);
+    if (!by) return null;
+    if (!ready()) return Promise.resolve(false);
+    return both([{ kind: "set", row: change.row, edits: change.edits }], boxShift(c.file, c.read, row, by), `Portal ${row} moved, with its client box`);
+  };
+  /** A single pick that moves by the tool row's own gestures (a ladder's client object, a client portal box), as many do. */
+  const alonePick = movesAlone(picks);
 
   // ---- copy, paste, duplicate, delete ----
   const middle = (all: readonly Picked[]) => boundsOf(all.map((p) => spotOf(p, latest.current.layers, latest.current.client.doc)));
@@ -498,7 +521,7 @@ export function useMapTools(a: ToolArgs) {
     onMove: (x: PointerEvent<HTMLDivElement>) => void (pointer.current = { clientX: x.clientX, clientY: x.clientY, target: x.target }),
     /** The box being drawn on the screen, relative to the page. */
     rect: g.rect as Rect | null,
-    copy, paste, duplicate, remove, selectLike, addPoint, removePoint, placeLadder, moveLadder,
+    copy, paste, duplicate, remove, selectLike, addPoint, removePoint, placeLadder, moveLadder, movePortal,
     /** A new sound zone's sounds (split by commas) or a new named box's name, typed before it is drawn. */
     boxText, setBoxText,
     /** One Undo or Redo of a gesture of both halves; false when the next step is not one. */

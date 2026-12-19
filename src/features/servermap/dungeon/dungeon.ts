@@ -58,8 +58,8 @@ export const withDungeonOp = (d: DungeonDraft, read: { base: string; name: strin
 /** `d` without its last edit; none left begins again on the file as it is then. */
 export const undoDungeon = (d: DungeonDraft): DungeonDraft => (d.ops.length > 1 ? { ...d, ops: d.ops.slice(0, -1) } : NO_DUNGEON_DRAFT);
 
-/** Where a dungeon's unsaved edits are kept, so closing its map tab or the studio loses none: by the client's path and
- *  the .DG's name (a tab's number is new each time it opens), after the client map draft's `map-client:` key. */
+/** Where the browser's storage kept a dungeon's unsaved edits before they were kept on disk (by the client's path and
+ *  the .DG's name): read once, moved to disk, and taken out. */
 export const dungeonDraftKey = (clientPath: string, dg: string): string => `map-client:dungeon:${clientPath.toLowerCase()}|${dg.toLowerCase()}`;
 
 const text = (v: unknown): v is string | null => v === null || typeof v === "string";
@@ -84,19 +84,13 @@ function opOf(o: unknown): DungeonOp | null {
   return { op: "place", from: r.from, fromName: r.fromName, source: { node: src.node, object: src.object, mesh: src.mesh }, at: [...r.at] as V3, quarters: r.quarters, solid: r.solid };
 }
 
-/** A kept draft read back, every edit's fields checked. Nothing kept is none; anything else that is not a draft (another
- *  version's, or edited by hand) is none too, its words given to `dropped` so that it is said and taken out once,
- *  not refused on each edit. The backend checks each edit again when it applies it. */
-export function readDungeonDraft(raw: string | null, dropped?: (why: string) => void): DungeonDraft {
-  if (raw === null) return NO_DUNGEON_DRAFT;
+/** A kept draft (as the disk gives it back) read, every edit's fields checked. Nothing kept is none; anything else that
+ *  is not a draft (another version's, or edited by hand) is none too, its words given to `dropped` so that it is said
+ *  once, not refused on each edit. The backend checks each edit again when it applies it. */
+export function dungeonDraftOf(d: unknown, dropped?: (why: string) => void): DungeonDraft {
+  if (d === null || d === undefined) return NO_DUNGEON_DRAFT;
   const drop = (why: string) => (dropped?.(why), NO_DUNGEON_DRAFT);
-  let d: unknown;
-  try {
-    d = JSON.parse(raw);
-  } catch {
-    return drop("they are not readable");
-  }
-  const r = (typeof d === "object" && d !== null ? d : {}) as Record<string, unknown>;
+  const r = (typeof d === "object" ? d : {}) as Record<string, unknown>;
   if (typeof r.base !== "string" || typeof r.seen !== "string" || !text(r.name) || !Array.isArray(r.ops) || !r.ops.length) return drop("they do not name the file they were made on, or hold no edit");
   const ops = r.ops.map(opOf);
   const bad = ops.findIndex((o) => o === null);
@@ -104,31 +98,39 @@ export function readDungeonDraft(raw: string | null, dropped?: (why: string) => 
   return { base: r.base, name: r.name, seen: r.seen, ops: ops as DungeonOp[] };
 }
 
-/** The text `d` is kept as; null: nothing is kept (no edit). */
-export const dungeonDraftText = (d: DungeonDraft): string | null => (d.ops.length ? JSON.stringify(d) : null);
-
-/** How a keep went: kept; refused, as another tab or window kept its own edits there since; or not kept (the storage
- *  refused it). */
-export type DungeonKept = "kept" | "other" | "failed";
-
-/** `d` kept under `key`, when what is kept there is still `was` (what this panel last read or kept): else another tab
- *  or window kept its edits since, and they are not overwritten ("other"). None left (saved, every edit undone or
- *  discarded) forgets it. A storage that refuses (full, or blocked) is answered "failed", and the older edits it holds
- *  are taken out, so that they never come back over the newer ones the studio holds while it runs. */
-export function keepDungeonDraft(store: Pick<Storage, "getItem" | "setItem" | "removeItem">, key: string, d: DungeonDraft, was: string | null): DungeonKept {
+/** [`dungeonDraftOf`] of a draft kept as text (the browser's storage did so). */
+export function readDungeonDraft(raw: string | null, dropped?: (why: string) => void): DungeonDraft {
+  if (raw === null) return NO_DUNGEON_DRAFT;
+  let d: unknown;
   try {
-    if (store.getItem(key) !== was) return "other";
-    const now = dungeonDraftText(d);
-    if (now === null) store.removeItem(key);
-    else store.setItem(key, now);
-    return "kept";
+    d = JSON.parse(raw);
   } catch {
-    try {
-      store.removeItem(key);
-    } catch {
-      // The storage refuses everything: the panel then holds the edits in memory only.
-    }
-    return "failed";
+    dropped?.("they are not readable");
+    return NO_DUNGEON_DRAFT;
+  }
+  return dungeonDraftOf(d ?? {}, dropped);
+}
+
+/** What `d` is kept on disk as; null: nothing is kept (no edit). */
+export const dungeonDraftValue = (d: DungeonDraft): DungeonDraft | null => (d.ops.length ? d : null);
+
+/** The edits the browser's storage kept under `key` before they were kept on disk: none when it holds none or refuses
+ *  to be read. What it holds that is not a draft is taken out of it, and said to `dropped`; a draft stays there until
+ *  [`forgetOldDungeonDraft`], once it is on disk. */
+export function oldDungeonDraft(store: Pick<Storage, "getItem" | "removeItem"> | null, key: string, dropped?: (why: string) => void): DungeonDraft {
+  try {
+    const raw = store?.getItem(key) ?? null;
+    return readDungeonDraft(raw, (why) => (forgetOldDungeonDraft(store, key), dropped?.(why)));
+  } catch {
+    return NO_DUNGEON_DRAFT;
+  }
+}
+
+export function forgetOldDungeonDraft(store: Pick<Storage, "removeItem"> | null, key: string): void {
+  try {
+    store?.removeItem(key);
+  } catch {
+    // Left there: it is read, and moved or dropped, again next time.
   }
 }
 

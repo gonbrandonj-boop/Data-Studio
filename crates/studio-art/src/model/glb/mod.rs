@@ -55,7 +55,7 @@ pub enum GlbKind {
     Entity,
     /// A character's part over its skeleton, the nodes named `bone<N>`; its clips are not read.
     Part,
-    /// A weapon or shield: one static primitive.
+    /// A weapon or shield: static primitives, made one mesh with one picture ([`to_original::read`]), as a `.3DO` is.
     Item,
     /// A map's static model: static primitives, each with its own picture (the importer packs them into one).
     Static,
@@ -197,12 +197,6 @@ pub fn decode(bytes: &[u8], kind: GlbKind) -> Result<GlbModel> {
     let mut parent = Vec::new();
     if skeleton.is_none() {
         parent = parents(nodes)?;
-        let primitives: usize = drawn.iter().map(|(.., p)| p.len()).sum();
-        if primitives > 1 && kind == GlbKind::Item {
-            return fail(format!(
-                "GLB model: an ITM model is one primitive; this file has {primitives}"
-            ));
-        }
     }
 
     let mut textures = Textures::new();

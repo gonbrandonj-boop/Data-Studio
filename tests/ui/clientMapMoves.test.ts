@@ -111,7 +111,7 @@ test("the .wld page's 3D view moves and sizes boxes, and picks the boxes switche
   assert.match(page, /useMove3D\(\{ archiveId, entry, tabKey, editable, read, file: asRead, doc: view\.doc, layers: view\.layers, visible, selection: view\.selection, onSelect, stage, floor, boxes: true \}\)/);
   assert.match(page, /free\.current = mv\.pick\(x, down\.current, true\);/);
   const hook = read("src/features/legacy/useMove3D.ts");
-  assert.match(hook, /read, ops: draft\.ops, boxes \}\)/, "the handles' rule says boxes move here");
+  assert.match(hook, /read, ops: draft\.ops, boxes \}/, "the handles' rule says boxes move here");
   assert.match(hook, /sizeOf\(shown, \{ layer, row \}\)/);
   assert.match(hook, /resizedBox\(sel\.layer, sel\.row, b, min, max\)/);
   assert.match(hook, /radiusSet\(sel\.row, grip\.ring\.radius, /);
@@ -139,7 +139,7 @@ test("the .wld page's 2D Map view moves the selected place with the same hook, t
   assert.match(canvas, /if \(d\.moved && d\.shape\) setShift\(/);
   assert.match(canvas, /if \(d\?\.moved && d\.shape && view\) onMove\?\.\(/);
   assert.match(canvas, /if \(!view \|\| onKey\?\.\(e\)\) return;/, "the page's keys come before the view's own");
-  assert.match(canvas, /e\.key === "Escape" && drag\.current\?\.shape/, "Escape drops the drag");
+  assert.match(canvas, /e\.key === "Escape" && \(drag\.current\?\.shape/, "Escape drops the drag");
   // The hook's keys, without a stage: the same steps as in 3D, told whether they were taken.
   const hook = read("src/features/legacy/useMove3D.ts");
   assert.match(hook, /const key = \(x: KeyboardEvent<Element>\): boolean => \{/);

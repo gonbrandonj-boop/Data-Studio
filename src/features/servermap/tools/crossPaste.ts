@@ -6,7 +6,7 @@ import type { MapDraft } from "../../../lib/legacy/mapEditApi";
 import type { WorldDoc } from "../../world/mapModel";
 import { clientCounts } from "../stamps/clientValues";
 import { clientEdits, landed, landedServer, serverParts, unpairedStamp, type Floor, type Spot } from "../stamps/stampRows";
-import { checked, plain, type CrossBody } from "./crossMap";
+import { checked, plain, texturesUnchecked, uncheckedQuestion, type CrossBody, type There } from "./crossMap";
 import { thereOf } from "./crossRead";
 import type { Picked } from "./picked";
 import { countOf, type RowsEdit, type Seen } from "./serverRows";
@@ -31,14 +31,13 @@ export interface Here {
 export async function pasteAcross(copied: Promise<{ body: CrossBody; left: string[] }>, at: Spot, seen: Seen, h: Here): Promise<Picked[] | null> {
   const first = h.now();
   if (!first.view) return null;
-  let body: CrossBody, left: string[], unknown: string[], refused: string[], keep: CrossBody;
+  let body: CrossBody, left: string[], unknown: string[], refused: string[], keep: CrossBody, there: There;
   try {
     ({ body, left } = await copied);
     body = {
       server: body.server.map((r) => ({ ...landedServer(r, at, 0, h.floor, Math.random), group: r.group })),
       client: body.client.map((r) => ({ ...r, values: landed(r.values, at, 0, h.floor) })),
     };
-    let there;
     ({ there, unknown } = await thereOf(h.tableId, first.view, h.archiveId, h.entry, body));
     ({ keep, refused } = checked(body, there));
   } catch (e) {
@@ -48,6 +47,9 @@ export async function pasteAcross(copied: Promise<{ body: CrossBody; left: strin
   const rows = keep.server.length + keep.client.length;
   if (!rows) return (h.say(`Nothing was pasted: ${notes.join("; ") || "nothing copied can go on this map"}`), null);
   if (notes.length && !h.confirm(`These are not pasted:\n\n- ${notes.join("\n- ")}\n\nPaste the other ${rows} row${rows === 1 ? "" : "s"}?`)) return (h.say("Nothing was pasted."), null);
+  // Never pasted unchecked without the user's word.
+  const ask = uncheckedQuestion(texturesUnchecked(keep, there));
+  if (ask && !h.confirm(ask)) return (h.say("Nothing was pasted."), null);
   const { view, doc, read } = h.now();
   if (!view) return null;
   const kept = plain(keep);

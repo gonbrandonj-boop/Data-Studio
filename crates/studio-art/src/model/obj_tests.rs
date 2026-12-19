@@ -139,3 +139,53 @@ fn only_files_beside_the_obj_are_read() {
         .is_err()
     );
 }
+
+#[test]
+fn a_concave_face_is_cut_by_its_ears_not_fanned() {
+    // An arrowhead whose reflex corner is its last: a fan from its first would cover the notch.
+    let arrow = [
+        [0.0, 0.0, 0.0],
+        [1.0, 3.0, 0.0],
+        [2.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+    ];
+    let cut = ears(&arrow);
+    assert_eq!(cut.len(), 2);
+    let area = |[a, b, c]: [usize; 3]| {
+        let (p, q, r) = (arrow[a], arrow[b], arrow[c]);
+        ((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])) / 2.0
+    };
+    // Both triangles turn the polygon's way, and together cover its area (2), not more.
+    let polygon: f32 = -2.0;
+    assert!(cut.iter().all(|t| area(*t) < 0.0), "{cut:?}");
+    assert!(
+        (cut.iter().map(|t| area(*t)).sum::<f32>() - polygon).abs() < 1e-6,
+        "{cut:?}"
+    );
+    // The same on another plane, and through an .obj: an L of six corners is four triangles inside it.
+    let l = b"v 0 0 0\nv 0 0 2\nv 0 1 2\nv 0 1 1\nv 0 2 1\nv 0 2 0\nf 1 2 3 4 5 6\n";
+    let parsed = parse(l).unwrap();
+    let indices = &parsed.parts[0].indices;
+    assert_eq!(indices.len(), 12);
+    let corner = |i: u32| {
+        let p = &parsed.parts[0].positions[i as usize * 3..][..3];
+        [p[1], p[2]]
+    };
+    for t in indices.chunks(3) {
+        let [a, b, c] = [corner(t[0]), corner(t[1]), corner(t[2])];
+        let middle = [(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0];
+        // The L leaves out the square above y 1 and past z 1.
+        assert!(
+            !(middle[0] > 1.0 && middle[1] > 1.0),
+            "{t:?} lies in the notch"
+        );
+    }
+    // A convex polygon is still a fan from its first corner.
+    let square = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+    ];
+    assert_eq!(ears(&square), [[0, 1, 2], [0, 2, 3]]);
+}

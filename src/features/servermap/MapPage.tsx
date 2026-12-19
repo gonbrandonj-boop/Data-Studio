@@ -229,8 +229,8 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
   const toast = useApp((s) => s.toast), announce = useAnnounce();
   const name = `${TITLES[list]?.[0]} ${e.row}`;
   const write = async (change: Change): Promise<boolean> => {
-    // A ladder moved on its own takes its client object with it, as one step of both halves (tools/ladders.ts).
-    const both = list === "ladders" && selected ? t.moveLadder(selected.row, change) : null;
+    // A ladder or portal moved on its own takes its client object or box with it, as one step of both halves (tools/ladders.ts, tools/portals.ts).
+    const both = list === "ladders" && selected ? t.moveLadder(selected.row, change) : list === "portals" && selected ? t.movePortal(selected.row, change) : null;
     if (both) return both;
     const ok = await tableWrite(tableId, view, selected, layers.find((l) => l.list === list)?.count, e.run)(change);
     if (ok) announce(`${name} changed`);
@@ -276,7 +276,7 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
   const box = useRef<HTMLDivElement>(null), editable = useApp((s) => !!s.tables[tableId]?.editable);
   const canvas = useCallback(() => box.current?.querySelector("canvas"), []);
   const g = useGizmo({
-    map, handle, canvas, studio: gv.look === "studio", typing: () => open.current.size > 0, refuse, lockedServer: locked, write,
+    map, handle, canvas, typing: () => open.current.size > 0, refuse, lockedServer: locked, write,
     server: selected && shape && view ? { ...selected, at: shape.at, angle: list === "npcs" ? (view.npcs[selected.row]?.angle ?? null) : null, free: drag.free && editable, name } : null,
     say: (words) => toast("warn", words),
   });

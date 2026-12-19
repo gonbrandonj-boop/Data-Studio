@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use studio_formats::crypto::sha256;
 use studio_formats::legacy::world_write::{self as ww, Form, box_labels};
+use studio_formats::world::scene::WorldModel;
+use studio_world::{Half, Problem};
 
 use super::{Op, bad};
 use crate::error::CommandResult;
@@ -15,8 +17,7 @@ use crate::legacy::tables::Part;
 use crate::state::AppState;
 
 /// The label files of the map `entry` (named `title`) of client `id` re-pointed for `ops` over its bytes `before`: a
-/// part for each one that changes, with its name. Empty when no named box of `before` is taken out. Refused, with its
-/// file's name, when a label file cannot be read as one.
+/// part for each one that changes, with its name. Empty when no named box of `before` is taken out.
 pub(super) fn label_parts(
     state: &AppState,
     id: u64,
@@ -44,11 +45,6 @@ pub(super) fn label_parts(
     if moved.iter().enumerate().all(|(k, m)| *m == Some(k)) {
         return Ok(Vec::new());
     }
-    // Only boxes at the end taken out: no line names another box now, so a file that does not read is left as it is.
-    let shifted = moved
-        .iter()
-        .enumerate()
-        .any(|(k, m)| m.is_some_and(|j| j != k));
     let names: Vec<(usize, String)> = {
         let archive = state.archive(id)?;
         (0..archive.pack.entries().len())
@@ -59,16 +55,8 @@ pub(super) fn label_parts(
     let mut parts = Vec::new();
     for (entry, name) in names {
         let bytes = bytes_now(state, id, entry)?;
-        let new = match box_labels::relabel(&bytes, &moved) {
-            Ok(new) => new,
-            Err(_) if !shifted => None,
-            Err(e) => {
-                return Err(refuse(format!(
-                    "{name} names the named boxes by their row, and it cannot be re-pointed: {e}. Nothing was saved."
-                )));
-            }
-        };
-        if let Some(new) = new {
+        // Read in any encoding; a line naming no row it can read is kept as it was.
+        if let Some(new) = box_labels::relabel(&bytes, &moved) {
             let was = sha256(&bytes);
             parts.push((
                 name,
@@ -81,6 +69,54 @@ pub(super) fn label_parts(
         }
     }
     Ok(parts)
+}
+
+/// The lines of the label files of the map at `entry` of client `id` (as saved: the files name its saved rows) that
+/// name a row past its last named box: a warning each on the Problems list. They name no box; the studio keeps them, for
+/// the user to see and clean. None for a map that does not read (the list says so already).
+pub(crate) fn rows_past_problems(
+    state: &AppState,
+    id: u64,
+    entry: usize,
+) -> CommandResult<Vec<Problem>> {
+    let saved = bytes_now(state, id, entry)?;
+    let Ok(read) = studio_formats::legacy::world::read("map.wld", &saved, false) else {
+        return Ok(Vec::new());
+    };
+    let WorldModel::World(world) = read.value else {
+        return Ok(Vec::new());
+    };
+    let count = world.named_boxes.len();
+    let names: Vec<(usize, String)> = {
+        let archive = state.archive(id)?;
+        let title = archive.pack.display_name(entry);
+        (0..archive.pack.entries().len())
+            .map(|k| (k, archive.pack.display_name(k)))
+            .filter(|(_, n)| box_labels::is_label_of(&title, n))
+            .collect()
+    };
+    let has = match count {
+        0 => "the map has no named box".to_owned(),
+        1 => "the map's only named box is row 0".to_owned(),
+        n => format!("the map's named boxes are rows 0 to {}", n - 1),
+    };
+    let mut out = Vec::new();
+    for (entry, name) in names {
+        for (line, row) in box_labels::rows_past(&bytes_now(state, id, entry)?, count) {
+            out.push(Problem {
+                half: Half::Client,
+                list: String::new(),
+                row: 0,
+                rule: "label-past-last-box",
+                words: format!(
+                    "{name}, line {line}, names row {row}, but {has}: the client shows it on no box. It is kept as it \
+                     is; delete the line from the file to clean it."
+                ),
+                error: false,
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// Where the re-pointed label files `labels` of the map `title` go beside its copy `target`: `<copy>.txt` for
@@ -113,7 +149,7 @@ pub(super) fn beside(
                 )));
             }
         };
-        if there.is_some_and(|b| box_labels::relabel(&b, &[]).is_err()) {
+        if there.is_some_and(|b| !box_labels::is_label_text(&b)) {
             return Err(refuse(format!(
                 "{} is there and is not a label file: the map's re-pointed labels would replace it. Nothing was \
                  written; save the map under another name.",

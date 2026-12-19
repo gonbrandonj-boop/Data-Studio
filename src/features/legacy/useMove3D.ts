@@ -5,13 +5,18 @@
 // last, Save stays in the Edit view). Rules and maths: move3d.ts.
 // With `boxes` (the .wld page's own 2D and 3D views): portals, sound and music zones and named boxes move too, by the
 // middle of their floor, and the gold dots at a box's corners and the ring of an ambient sound size them (tools/clientRows.ts
-// `sizeOf`, as the Size tool). Without a stage (the 2D view) the keys still step the selected place, and `move` takes a drag's step.
+// `sizeOf`, as the Size tool), and objects move and turn; in a server map tab's Client map view a ladder's object moves
+// with its server ladder (ladderPair.ts). Without a stage (the 2D view) the keys still step the selected place, `move`
+// takes a drag's step and `size` a drag of a box's corner or a sound's ring.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from "react";
 import * as THREE from "three";
 import { errorMessage } from "../../lib/api";
 import { NO_DRAFT, editInTurn, mapEditApi, markOf, undoStep, type MapDraft, type MapOp } from "../../lib/legacy/mapEditApi";
 import { useApp } from "../../stores/app";
+import { isClientHalf } from "../../lib/drafts";
+import { moveWithLadder, undoBoth, type Halves } from "./ladderPair";
+import { moveWithPortal } from "./portalPair";
 import { still } from "../gameview/gameView";
 import type { GameStage } from "../gameview/useGameView";
 import { AREA_LAYERS, objectBox, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel";
@@ -221,10 +226,21 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
       (e: unknown) => (toast("error", `${about}${errorMessage(e)}`, "message"), false),
     ).finally(() => setBusy((n) => n - 1));
   };
+  const edit = (next: (d: MapDraft) => MapDraft, about: string) => (tabKey ? run(editInTurn(tabKey, store, next, call), about) : Promise.resolve(false));
+  // The server map whose client half this tab is: a ladder's object moves with its server ladder, one Undo takes both.
+  const pairTable = boxes && tabKey && isClientHalf(tabKey) ? Number(tabKey.slice(tabKey.indexOf(":") + 1)) : null;
+  const halves = (): Halves | null => (pairTable !== null && Number.isInteger(pairTable) ? { tableId: pairTable, file, draft: store.get, edit, say: (w) => toast("warn", w, "message") } : null);
   /** One edit of the selected row: `change` made to its place as the tab's edits leave it, in turn after the others. */
-  const send = (sel: MapSel, change: Change | ((was: Place) => Change | null)) =>
-    tabKey ? run(editInTurn(tabKey, store, moveInTurn(file, read, sel, change), call), "The move was not kept: ") : Promise.resolve(false);
-  const undo = () => tabKey && draft.ops.length > 0 && void run(editInTurn(tabKey, store, undoStep, call), "The last edit was not taken back: ");
+  const send = (sel: MapSel, change: Change | ((was: Place) => Change | null)) => {
+    const next = moveInTurn(file, read, sel, change), h = sel.layer === "objects" || sel.layer === "portals" ? halves() : null;
+    if (h && sel.layer === "portals") return moveWithPortal(h, sel.row, next); // with its server portal (portalPair.ts)
+    return h ? moveWithLadder(h, sel.row, next) : edit(next, "The move was not kept: ");
+  };
+  const undo = () => {
+    if (!tabKey || draft.ops.length === 0) return;
+    const h = halves();
+    void (async () => (h && (await undoBoth(h))) || (await edit(undoStep, "The last edit was not taken back: ")))();
+  };
 
   // The press on a handle, which OrbitControls must not see; a click after it is not a pick. `dragging`: until it ends.
   const grabbed = useRef(false), dragging = useRef(false);
@@ -237,12 +253,14 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
   };
   /** The edit a drag of a box's corner or a sound's ring to `ray` makes; null where the ray says nothing or nothing changes. */
   const sizedOp = (sel: MapSel, grip: SizeGrip, ray: Ray): MapOp | null => {
-    if ("ring" in grip) {
-      const to = onLevel(ray, grip.ring.center.y);
-      return to && radiusSet(sel.row, grip.ring.radius, Math.hypot(to.x - grip.ring.center.x, to.z - grip.ring.center.z) / HEARD_TIMES);
-    }
-    const b = objectBox(doc, sel), to = b && onLevel(ray, b.minimum.y);
-    if (!b || !to) return null;
+    const b = "ring" in grip ? null : objectBox(doc, sel), to = onLevel(ray, "ring" in grip ? grip.ring.center.y : (b?.minimum.y ?? 0));
+    return to && sizedTo(sel, grip, to);
+  };
+  /** The edit a box's corner or a sound's ring dragged to (x, z) on its level makes; null when nothing changes. */
+  const sizedTo = (sel: MapSel, grip: SizeGrip, to: { x: number; z: number }): MapOp | null => {
+    if ("ring" in grip) return radiusSet(sel.row, grip.ring.radius, Math.hypot(to.x - grip.ring.center.x, to.z - grip.ring.center.z) / HEARD_TIMES);
+    const b = objectBox(doc, sel);
+    if (!b) return null;
     const { min, max } = cornerTo(b, grip.corner, to);
     return resizedBox(sel.layer, sel.row, b, min, max);
   };
@@ -292,6 +310,17 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     box.addEventListener("lostpointercapture", () => end(false), on);
     window.addEventListener("keydown", (e) => e.key === "Escape" && (e.preventDefault(), end(false)), on);
     window.addEventListener("blur", () => end(false), on);
+  };
+
+  /** A drag on the 2D map of a size handle (`grips`: a corner's index, or the ring) to (x, z): drawn while it goes, kept
+   *  once let go, dropped with `to` null. The handles are the row's as the file and the tab's edits have it. */
+  const size2d = (grip: number | "ring", to: { x: number; z: number } | null, done: boolean) => {
+    const sel = selection, base = sel && movable && boxes ? sizeOf(doc, sel) : null;
+    const at = grip === "ring" ? base?.ring && { ring: base.ring } : base?.corners[grip] && { corner: base.corners[grip]!.at };
+    const op = sel && at && to ? sizedTo(sel, at, to) : null;
+    if (!done || !op || !sel) return setGhost(done ? null : op);
+    setGhost(op);
+    void sizeKept(sel, sizeBase(doc, sel), op).finally(() => setGhost((g) => (g === op ? null : g)));
   };
 
   /** The pointer over a handle shows the move cursor. */
@@ -368,7 +397,7 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     under,
     undo,
     /** Any edit of the tab's list, in turn after the others (the other half of a pair, halves.ts). */
-    edit: (next: (d: MapDraft) => MapDraft, about: string) => (tabKey ? run(editInTurn(tabKey, store, next, call), about) : Promise.resolve(false)),
+    edit,
     edits: draft.ops.length,
     busy: busy > 0,
     why,
@@ -376,6 +405,9 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     movable,
     /** A key of a view without a stage (the 2D view): whether it was taken. */
     key,
+    /** The selected box's corners and whether a sound's ring sizes it, for the 2D view, and a drag of one (`size2d`). */
+    grips: sized ? { corners: sized.corners.map((c): [number, number] => [c.spot.x, c.spot.z]), ring: !!sized.ring } : null,
+    size: size2d,
     /** The selected place moved by `change` (a drag on the 2D view), as one edit. */
     move: (change: Change) => (selection && movable ? send(selection, change) : Promise.resolve(false)),
     pointer: {

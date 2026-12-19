@@ -42,6 +42,14 @@ export interface DungeonView {
   newLightmaps: string[];
 }
 
+/** The builder's unsaved edits of one .DG as kept on disk (src-tauri legacy/map_edit_dungeon_draft.rs): `revision` 0
+ *  and `draft` null when none was ever kept. */
+export interface DungeonKeptDraft {
+  name: string;
+  revision: number;
+  draft: unknown;
+}
+
 interface DungeonSaved {
   message: string;
   changes: ClientChanges | null;
@@ -53,4 +61,8 @@ export const dungeonApi = {
   /** Into the client's change list. */
   save: (archiveId: number, entry: number, name: string, seen: string, base: string, ops: DungeonOp[]) =>
     invoke<DungeonSaved>("legacy_dungeon_save", { archiveId, entry, name, seen, base, ops }),
+  draft: (archiveId: number, name: string) => invoke<DungeonKeptDraft>("legacy_dungeon_draft", { archiveId, name }),
+  /** Kept when the kept draft is still `revision`; else refused (`kept` false) and the kept one given. */
+  putDraft: (archiveId: number, name: string, revision: number, draft: unknown) =>
+    invoke<{ kept: boolean; draft: DungeonKeptDraft }>("legacy_dungeon_draft_put", { archiveId, name, revision, draft }),
 };

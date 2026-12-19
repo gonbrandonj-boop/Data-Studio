@@ -1,9 +1,9 @@
 //! A named box taken out from the middle: the save stages the map and its label files as one change, each label line
-//! re-pointed to its box's new row and the box's own lines gone; Undo takes all of them back. A label file that cannot
-//! be read refuses the save with its name, and nothing is staged.
+//! re-pointed to its box's new row and the box's own lines gone; Undo takes all of them back. A label file in any
+//! encoding is re-pointed and written back in it; a line naming no row is kept as it was.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use studio_formats::legacy::world::read_wld;
 use studio_formats::legacy::world_write::add_named_box;
@@ -88,15 +88,47 @@ fn a_named_box_out_of_the_middle_re_points_its_label_files_in_one_change() {
 }
 
 #[test]
-fn a_label_file_that_names_no_row_refuses_the_save() {
+fn a_label_file_in_another_encoding_or_with_stray_characters_is_re_pointed_as_it_came() {
     let dir = tempfile::tempdir().unwrap();
-    let (state, id, at) = opened(dir.path(), vec![("0.txt", utf16("w0\tGate\r\n1\tHill"))]);
+    let labels = vec![
+        ("0.txt", utf16("w0\tGate\r\nnotes\r\nw2\tLake")),
+        ("0_GER.txt", b"0\tGate\r\n2\tL\xe4ke\r\n".to_vec()),
+    ];
+    let (state, id, at) = opened(dir.path(), labels);
     let view = edit_view(&state, id, at, None, Vec::new(), None).unwrap();
-    let e = save(&state, id, at, &view.seen, &view.base, vec![out(0)], None).unwrap_err();
-    assert!(e.message.contains(r"world\0.txt"), "{}", e.message);
-    assert!(kept(&state, id).changes.is_empty());
-    // The last box out moves no row: nothing to re-point, so it saves.
-    save(&state, id, at, &view.seen, &view.base, vec![out(2)], None).unwrap();
+    save(&state, id, at, &view.seen, &view.base, vec![out(0)], None).unwrap();
+    let now = |path: &str| bytes_now(&state, id, entry(&state, id, path)).unwrap();
+    assert_eq!(now(r"world\0.txt"), utf16("notes\r\nw1\tLake"));
+    assert_eq!(now(r"world\0_GER.txt"), b"1\tL\xe4ke\r\n");
+}
+
+#[test]
+fn label_lines_past_the_last_box_are_on_the_problems_list_and_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let labels = vec![
+        ("0.txt", utf16("0\tGate\r\n7\tPast\r\n")),
+        ("0_GER.txt", b"2\tLake\r\n3\tAlso past".to_vec()),
+    ];
+    let (state, id, at) = opened(dir.path(), labels);
+    let found = super::rows_past_problems(&state, id, at).unwrap();
+    let words: Vec<&str> = found.iter().map(|p| p.words.as_str()).collect();
+    assert_eq!(found.len(), 2, "{words:?}");
+    assert!(
+        words[0].contains(r"world\0.txt, line 2, names row 7"),
+        "{}",
+        words[0]
+    );
+    assert!(
+        words[1].contains(r"world\0_GER.txt, line 2, names row 3"),
+        "{}",
+        words[1]
+    );
+    assert!(found.iter().all(|p| !p.error && p.list.is_empty()));
+    // A box taken out keeps the line past the last as it was.
+    let view = edit_view(&state, id, at, None, Vec::new(), None).unwrap();
+    save(&state, id, at, &view.seen, &view.base, vec![out(0)], None).unwrap();
+    let now = bytes_now(&state, id, entry(&state, id, r"world\0.txt")).unwrap();
+    assert_eq!(now, utf16("7\tPast\r\n"));
 }
 
 #[test]
@@ -132,4 +164,145 @@ fn save_as_writes_the_re_pointed_label_files_beside_the_copy() {
     assert!(kept(&state, id).changes.is_empty());
     // Saved again over its own label files: they are label files, so they are replaced.
     save(&state, id, at, &view.seen, &view.base, ops(), Some(&target)).unwrap();
+}
+
+/// A client's files by name: (name, bytes).
+type Files = Vec<(String, Vec<u8>)>;
+
+/// The top `world` folder's maps and text files of a real client: the folder client `STUDIO_FOLDER_CLIENT` (the folder
+/// holding `data\`), the EP6-era `STUDIO_EP6_DATA` and `STUDIO_NOTORIOUS_DATA` (default `D:\NotoriousCaptureData`),
+/// each holding `data.sah`. A client not there is passed over.
+fn real_worlds() -> Vec<(&'static str, Files)> {
+    use studio_formats::file_name::decode_ansi;
+    use studio_formats::sah::{Saf, Sah};
+    let wanted = |n: &str| {
+        let n = n.to_ascii_lowercase();
+        n.ends_with(".wld") || n.ends_with(".txt")
+    };
+    let mut out = Vec::new();
+    if let Some(dir) = std::env::var_os("STUDIO_FOLDER_CLIENT") {
+        let world = Path::new(&dir).join("data").join("world");
+        let files = (std::fs::read_dir(&world).into_iter().flatten().flatten())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| wanted(n))
+            .map(|n| (n.clone(), std::fs::read(world.join(&n)).unwrap()))
+            .collect();
+        out.push(("folder", files));
+    }
+    let indexed = [
+        (
+            "ep6",
+            std::env::var_os("STUDIO_EP6_DATA").map(PathBuf::from),
+        ),
+        (
+            "notorious",
+            Some(
+                std::env::var_os("STUDIO_NOTORIOUS_DATA")
+                    .map_or_else(|| PathBuf::from(r"D:\NotoriousCaptureData"), PathBuf::from),
+            ),
+        ),
+    ];
+    for (name, dir) in indexed {
+        let Some(dir) =
+            dir.filter(|d| d.join("data.sah").is_file() && d.join("data.saf").is_file())
+        else {
+            continue;
+        };
+        let index = Sah::read(&dir.join("data.sah")).unwrap();
+        let saf = Saf::open(&dir.join("data.saf")).unwrap();
+        let files = (index.files().into_iter())
+            .map(|(path, e)| (decode_ansi(&path).replace('\\', "/"), e))
+            .filter_map(|(p, e)| {
+                let file = p.to_ascii_lowercase().strip_prefix("world/")?.to_owned();
+                (!file.contains('/') && wanted(&file))
+                    .then(|| (file, saf.read(e.offset, e.size).unwrap()))
+            })
+            .collect();
+        out.push((name, files));
+    }
+    out
+}
+
+/// On the real clients, every map with label files and two named boxes or more, in a client of its own: its middle
+/// named box taken out and the map saved as a copy writes each label file that changes beside the copy, re-pointed in
+/// its own encoding with every other line kept; one that does not change is not written. The folder client's six maps
+/// whose label files are ANSI or have a stray character before a row are among them.
+#[test]
+fn save_as_on_the_real_clients_writes_the_copys_label_files_re_pointed() {
+    use studio_formats::legacy::world_write::box_labels::{is_label_of, moved_rows, relabel};
+    let clients = real_worlds();
+    if clients.is_empty() {
+        eprintln!("skipped: no real client at hand");
+        return;
+    }
+    for (client, files) in clients {
+        let mut saved = Vec::new();
+        for (map, wld) in files
+            .iter()
+            .filter(|(n, _)| n.to_ascii_lowercase().ends_with(".wld"))
+        {
+            let labels: Vec<&(String, Vec<u8>)> =
+                files.iter().filter(|(n, _)| is_label_of(map, n)).collect();
+            let Ok(was) = read_wld(wld, false).or_else(|_| read_wld(wld, true)) else {
+                continue;
+            };
+            let count = was.named_boxes.len();
+            if labels.is_empty() || count < 2 {
+                continue;
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let state = state(&dir.path().join("profile"));
+            let mut folder = vec![(map.as_str(), wld.clone())];
+            folder.extend(labels.iter().map(|(n, b)| (n.as_str(), b.clone())));
+            let sah = client_of(&dir.path().join("EP"), &[("world", folder)]);
+            let id = open(&state, &sah).unwrap().id;
+            let at = entry(&state, id, &format!(r"world\{map}"));
+            let view = edit_view(&state, id, at, None, Vec::new(), None).unwrap();
+            let into = dir.path().join("out");
+            std::fs::create_dir(&into).unwrap();
+            let target = into.join("copy.wld");
+            let middle = count / 2;
+            save(
+                &state,
+                id,
+                at,
+                &view.seen,
+                &view.base,
+                vec![out(middle)],
+                Some(&target),
+            )
+            .unwrap_or_else(|e| panic!("{client} {map}: {}", e.message));
+            let moved = moved_rows(count, [(false, middle)]);
+            let stem = map.len() - ".wld".len();
+            for (name, bytes) in &labels {
+                let copy = into.join(format!("copy{}", &name[stem..]));
+                match relabel(bytes, &moved) {
+                    Some(want) => {
+                        assert_eq!(std::fs::read(&copy).unwrap(), want, "{client} {name}")
+                    }
+                    None => assert!(!copy.exists(), "{client} {name}"),
+                }
+            }
+            assert_eq!(
+                read_wld(&std::fs::read(&target).unwrap(), false)
+                    .or_else(|_| read_wld(&std::fs::read(&target).unwrap(), true))
+                    .unwrap()
+                    .named_boxes
+                    .len(),
+                count - 1,
+                "{client} {map}"
+            );
+            saved.push(map.to_ascii_lowercase());
+        }
+        println!(
+            "{client}: {} maps saved as a copy with their label files",
+            saved.len()
+        );
+        assert!(!saved.is_empty(), "{client}");
+        if client == "folder" {
+            for n in [48, 49, 71, 72, 102, 105] {
+                assert!(saved.contains(&format!("{n}.wld")), "folder map {n}");
+            }
+        }
+    }
 }

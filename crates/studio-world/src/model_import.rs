@@ -16,8 +16,7 @@ use studio_formats::texture::import::{Image, Stored};
 use studio_formats::texture::ktx2::{TexFormat, check_size};
 use studio_formats::texture::legacy_write::{Form, Own, write_form, write_new};
 
-#[path = "model_atlas.rs"]
-pub mod atlas;
+pub use studio_formats::model::atlas;
 
 /// The most vertices one mesh of a static model has (the SMOD reader's count, and 16-bit triangles).
 pub const MOST_VERTICES: usize = 65_536;
@@ -309,6 +308,9 @@ fn made_of(
     })
 }
 
+#[cfg(test)]
+#[path = "model_import_real_tests.rs"]
+mod real_tests;
 #[cfg(test)]
 #[path = "model_import_tests.rs"]
 mod tests;

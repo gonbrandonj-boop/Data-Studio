@@ -476,6 +476,11 @@ pub async fn world_problems(
         let mut other = crate::server_maps::walls::other_walls(state, map.table_id)?;
         let number = crate::server_maps::walls::number(state, map.table_id)?;
         found.extend(studio_world::wall_problems(&server, number, &mut other));
+        if let Some((id, entry)) = map.client() {
+            found.extend(crate::legacy::map_edit::rows_past_problems(
+                state, id, entry,
+            )?);
+        }
         if let Some(why) = unread {
             let words = format!("The client's map cannot be read, so it was not checked: {why}");
             found.insert(

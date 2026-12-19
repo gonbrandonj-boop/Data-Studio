@@ -16,6 +16,7 @@ use crate::legacy::{Reader, read as read_mesh};
 use crate::legacy::{ani, ani_write, mesh_write};
 use crate::model::anim::{Animation, Track, sample_frame};
 use crate::model::assemble::bones_used;
+use crate::model::atlas;
 use crate::model::math::{lerp3, slerp};
 use crate::model::texture_ref::EmbeddedImage;
 use crate::model::{Joint, PreviewMesh, Skeleton, Skin};
@@ -99,7 +100,7 @@ fn short(name: &str) -> String {
 pub fn read(
     bytes: &[u8],
     kind: GlbKind,
-    parts: Option<usize>,
+    wanted: Option<usize>,
     body: Option<&Animation>,
 ) -> Result<Original> {
     let made = decode(bytes, kind)?;
@@ -132,9 +133,15 @@ pub fn read(
             )
         }));
     }
+    let mut parts = made.parts;
+    if kind == GlbKind::Item && parts.len() > 1 {
+        let (one, notes) = one_item(parts)?;
+        lost.extend(notes);
+        parts = vec![one];
+    }
     let parts = match kind {
         GlbKind::Clip => Vec::new(),
-        _ => (together(made.parts, parts)?.into_iter())
+        _ => (together(parts, wanted)?.into_iter())
             .map(|p| written_part(p, kind))
             .collect::<Result<_>>()?,
     };
@@ -168,6 +175,63 @@ fn stands_elsewhere(made: &GlbModel, idle: &Animation) -> Option<String> {
          out of its place",
         off[0]
     ))
+}
+
+/// An item's primitives as its one mesh (a `.3DO` holds one, drawn with the one picture its row names): their pictures
+/// packed into one ([`atlas::pack`]) and their UVs moved into it. Cut out when any part is, its opaque parts' pictures
+/// then made wholly opaque. What packing lost, in words.
+fn one_item(parts: Vec<GlbPart>) -> Result<(GlbPart, Vec<String>)> {
+    let cuts_out = parts.iter().any(|p| p.alpha == 0);
+    let opaque = |part: &GlbPart| -> Arc<EmbeddedImage> {
+        if !cuts_out || part.alpha == 0 {
+            return part.image.clone();
+        }
+        let mut rgba = part.image.rgba.clone();
+        rgba.as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .for_each(|p| p[3] = 255);
+        Arc::new(EmbeddedImage {
+            width: part.image.width,
+            height: part.image.height,
+            rgba,
+        })
+    };
+    let images: Vec<Arc<EmbeddedImage>> = parts.iter().map(opaque).collect();
+    let pieces: Vec<atlas::Piece> = (parts.iter().zip(&images))
+        .map(|(part, image)| atlas::Piece {
+            name: &part.mesh.name,
+            uvs: &part.mesh.uvs,
+            image,
+        })
+        .collect();
+    let packed = atlas::pack(&pieces).map_err(|why| {
+        crate::error::FormatError::invalid(format!(
+            "The item's {} meshes cannot share one picture: {}",
+            parts.len(),
+            why.join("; ")
+        ))
+    })?;
+    let mut out = parts.into_iter();
+    let Some(mut one) = out.next() else {
+        return fail("The .glb has no mesh");
+    };
+    let mut uvs = packed.uvs.into_iter();
+    one.mesh.uvs = uvs.next().unwrap_or_default();
+    for (mut part, moved) in out.zip(uvs) {
+        part.mesh.uvs = moved;
+        join(&mut one, part);
+    }
+    let (vertices, triangles) = (one.mesh.positions.len() / 3, one.mesh.indices.len() / 3);
+    if vertices > MAX_VERTICES || triangles > MAX_TRIANGLES {
+        return fail(format!(
+            "The item's meshes together have {vertices} vertices and {triangles} triangles: a .3DO holds at most \
+             {MAX_VERTICES} and {MAX_TRIANGLES}"
+        ));
+    }
+    one.image = Arc::new(packed.image);
+    one.alpha = if cuts_out { 0 } else { one.alpha };
+    Ok((one, packed.notes.into_iter().skip(1).collect()))
 }
 
 /// `parts` as `wanted` of them, in order: while there are too many, one joins an earlier one it shares a picture with.

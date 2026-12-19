@@ -18,6 +18,7 @@ import type { Mode, ToolArgs } from "./useMapTools";
 export const DRAWN = { area: "monster_areas", respawn: "respawn_areas", soundZone: "soundZones", namedBox: "areas" } as const;
 export type Drawn = (typeof DRAWN)[keyof typeof DRAWN];
 import { groundUnder } from "./groundHit";
+import { portalHeld } from "./portals";
 import { checkDraft } from "../../legacy/move3d";
 
 /** How near a thing's place the pointer has to be to hold it, in pixels. */
@@ -105,7 +106,9 @@ export function useGestures(a: GestureArgs) {
     }
 
     // Many things moved together, by the one that is held.
-    const held = a.mode === "move" ? grabbable(a.many, a.picks, a.alone).map((p) => spotOf(p, l.layers, l.client.doc)).find(near) : undefined;
+    // A client portal box chosen alone is held anywhere inside it.
+    const inBox = (p: Picked) => p.half === "client" && p.layer === "portals" && !!l.client.doc && a.alone && portalHeld(l.client.doc, p.row, aimed.ray);
+    const held = a.mode === "move" ? grabbable(a.many, a.picks, a.alone).flatMap((p) => { const s = spotOf(p, l.layers, l.client.doc); return s && (near(s) || inBox(p)) ? [s] : []; })[0] : undefined;
     if (held) {
       let step: { x: number; z: number } | null = null;
       const from = onLevel(aimed.ray, held.y);

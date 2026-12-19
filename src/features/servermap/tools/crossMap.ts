@@ -122,6 +122,23 @@ export function checked(body: CrossBody, there: There): { keep: CrossBody; refus
   return { keep: { server: body.server.filter((r) => !out.has(r.group)), client: body.client.filter((r) => !out.has(r.group)) }, refused };
 }
 
+/** The models and effects of `body` (the rows kept) drawn with textures whose textures this map could not check: the
+ *  lookup failed even when asked again. Each named once. */
+export function texturesUnchecked(body: CrossBody, there: There): string[] {
+  const drawn = body.client.filter((r) => r.layer === "place" || r.layer === "objects" || r.layer === "effects");
+  const names = drawn.filter((r) => !there.textures?.has(textureKey(r))).map((r) => (r.layer === "effects" ? `effect ${r.name}` : r.name));
+  return [...new Set(names)];
+}
+
+/** The question put to the user before `names` (from texturesUnchecked) are pasted unchecked, or null for none. */
+export const uncheckedQuestion = (names: readonly string[]): string | null =>
+  names.length
+    ? `The textures of ${names.length === 1 ? "this" : "these"} could not be checked on this map, even when asked again:\n\n- ${names.join("\n- ")}\n\nThe client may lack textures they draw with. Paste anyway?`
+    : null;
+
+/** `ask` once more when it fails the first time. */
+export const askedTwice = <T,>(ask: () => Promise<T>): Promise<T> => ask().catch(() => ask());
+
 /** A body without its groups, as the stamp's rules take it. */
 export const plain = (b: CrossBody): Body => ({ server: b.server.map(({ group: _, ...r }) => r), client: b.client.map(({ group: _, ...r }) => r) });
 

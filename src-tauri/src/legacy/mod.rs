@@ -43,6 +43,7 @@ mod hold;
 pub(crate) mod import;
 pub(crate) mod map_edit;
 pub(crate) mod map_edit_dungeon;
+pub(crate) mod map_edit_dungeon_draft;
 #[cfg(test)]
 mod map_edit_more_tests;
 #[cfg(test)]

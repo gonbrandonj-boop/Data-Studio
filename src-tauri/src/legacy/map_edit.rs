@@ -233,6 +233,7 @@ const MOST: u64 = 16 << 20;
 pub(crate) mod ground;
 #[path = "map_edit_labels.rs"]
 mod labels;
+pub(crate) use labels::rows_past_problems;
 #[cfg(test)]
 #[path = "map_edit_labels_tests.rs"]
 mod labels_tests;

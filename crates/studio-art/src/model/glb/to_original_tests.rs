@@ -385,3 +385,37 @@ fn a_join_past_the_triangles_the_game_takes_is_not_made() {
     let why = together(vec![half(100_000), half(100_001)], Some(1));
     assert!(why.err().unwrap().to_string().contains("200,000 triangles"));
 }
+
+#[test]
+fn an_items_primitives_with_their_own_pictures_are_one_mesh_on_one_packed_picture() {
+    let (mut gltf, bin) = model("idle");
+    gltf["nodes"] = json!([{ "mesh": 0 }]);
+    gltf["animations"] = json!([]);
+    let colour = |c: [u8; 3]| json!({ "pbrMetallicRoughness": { "baseColorFactor": [c[0], c[1], c[2], 1] } });
+    gltf["materials"] = json!([colour([1, 0, 0]), colour([0, 0, 1])]);
+    let mut second = gltf["meshes"][0]["primitives"][0].clone();
+    second["material"] = json!(1);
+    let first = gltf["meshes"][0]["primitives"][0].clone();
+    gltf["meshes"][0]["primitives"] = json!([first, second]);
+    let item = read(&glb(gltf, &bin), GlbKind::Item, Some(1), None).unwrap();
+    assert_eq!(item.parts.len(), 1);
+    let part = &item.parts[0];
+    let mesh = &read_mesh(Reader::Item, &part.mesh, false, 0)
+        .unwrap()
+        .model
+        .meshes[0];
+    assert_eq!((mesh.positions.len() / 3, mesh.indices.len() / 3), (6, 2));
+    // Each half of the mesh draws its own colour from the one picture.
+    let image = &part.image;
+    let at = |v: usize| {
+        let (u, w) = (mesh.uvs[v * 2], mesh.uvs[v * 2 + 1]);
+        let (x, y) = (
+            (u * image.width as f32) as usize,
+            (w * image.height as f32) as usize,
+        );
+        image.rgba[(y * image.width as usize + x) * 4..][..4].to_vec()
+    };
+    assert_eq!(at(0), [255, 0, 0, 255]);
+    assert_eq!(at(3), [0, 0, 255, 255]);
+    assert!(!part.cuts_out);
+}

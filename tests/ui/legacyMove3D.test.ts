@@ -65,14 +65,16 @@ test("the lists moved in 3D are the ones whose x, y, z the client reads as a pos
   // An ambient sound's centre and an NPC's position: no facing in the file.
   assert.deepEqual(movedList("sounds"), { list: "sounds", turns: false });
   assert.deepEqual(movedList("npcs"), { list: "npcs", turns: false });
-  for (const layer of ["objects", "portals", "labels", "boxes", "music", "soundZones", "terrain", "pl:7", "pl:x"]) assert.equal(movedList(layer), null, layer);
+  // An object (a ladder's client half) has a facing too.
+  assert.deepEqual(movedList("objects"), { list: "objects", turns: true });
+  for (const layer of ["portals", "labels", "boxes", "music", "soundZones", "terrain", "pl:7", "pl:x"]) assert.equal(movedList(layer), null, layer);
   const d = doc();
   assert.deepEqual(placeOf(d, { layer: "pl:0", row: 1 }), placed(2));
   assert.deepEqual(placeOf(d, { layer: "effects", row: 0 }), placed(6));
   assert.deepEqual(placeOf(d, { layer: "npcs", row: 0 }), { position: v(9, 0, 9) });
   assert.deepEqual(placeOf(d, { layer: "sounds", row: 0 }), { position: v(6, 0, 6) });
   assert.equal(placeOf(d, { layer: "pl:0", row: 2 }), null);
-  assert.equal(placeOf(d, { layer: "objects", row: 0 }), null);
+  assert.deepEqual(placeOf(d, { layer: "objects", row: 0 }), placed(7));
 });
 
 test("a move or a turn is one set of that row with only the cells it changes, each as the f32 it is", () => {
@@ -243,7 +245,7 @@ test("the page and the 3D view: the page's own selection, the tab's own edit lis
   const hook = read("src/features/legacy/useMove3D.ts");
   assert.match(hook, /editInTurn\(tabKey, store, /, "each edit in turn, into the tab's own list");
   assert.match(hook, /mapEditApi\.edit\(archiveId, entry, d\.name \?\? null, d\.base \?\? read, d\.ops, null\)/, "on the file the page read, without rows");
-  assert.match(hook, /editInTurn\(tabKey, store, undoStep, call\)/, "Undo drops the last edit, or the last gesture of many (undoStep)");
+  assert.match(hook, /edit\(undoStep, "The last edit was not taken back: "\)/, "Undo drops the last edit, or the last gesture of many (undoStep)");
   assert.match(hook, /setDraft\(tabKey, d, markOf\(d\)\)/, "the tab is marked as the Edit view marks it");
   assert.match(read("src/features/legacy/LegacyMapEdit.tsx"), /setDraft\(tabKey, d, markOf\(d\)\)/);
   assert.match(read("src/lib/legacy/mapEditApi.ts"), /export const UNSAVED = "edits that are not saved";/);
@@ -251,7 +253,9 @@ test("the page and the 3D view: the page's own selection, the tab's own edit lis
   assert.match(hook, /"Escape"/, "Escape ends a drag, nothing written");
   assert.match(hook, /setPointerCapture/);
   // The move is checked again when its turn comes.
-  assert.match(hook, /editInTurn\(tabKey, store, moveInTurn\(file, read, sel, change\), call\)/);
+  assert.match(hook, /next = moveInTurn\(file, read, sel, change\)/);
+  assert.match(hook, /edit\(next, "The move was not kept: "\)/);
+  assert.match(hook, /run\(editInTurn\(tabKey, store, next, call\), about\)/);
   // As in useDrag, no key moves a place while a press is on.
   assert.match(hook, /if \(!n \|\| !selection\) return false;\n\s+x\.preventDefault\(\);\n\s+if \(dragging\.current\) return true;/);
   // The focus stop that takes the keys has a name that says them.

@@ -268,3 +268,249 @@ fn a_sound_zone_and_a_named_box_drawn_on_the_ground_are_edits_of_the_tab_and_go_
     let none = vec![add_box("portals", &["a"], None)];
     assert!(edited_bytes(&state, id, at, Some(&base), none).is_err());
 }
+
+/// Where each object row of `bytes` lies (`.wld` by Episodes 4 to 6's rule).
+fn object_rows(bytes: &[u8]) -> Vec<usize> {
+    use studio_formats::legacy::world_write::{Form, map};
+    let m = map(Form::World { episode8: false }, bytes).unwrap();
+    m.list("objects").unwrap().rows.clone()
+}
+
+/// Two ladders added to the houses' map, then the model number of object row `passed` set to `model`, outside the
+/// names, so the client passes that row over: opened as a client of its own.
+fn passed_over_as(
+    dir: &Path,
+    passed: usize,
+    model: i32,
+) -> (AppState, u64, usize, String, Vec<u8>) {
+    let (state, id, at, base) = opened_houses(&dir.join("first"));
+    let ops = vec![
+        put("objects", "ladder.smod", 3.0),
+        put("objects", "ladder.smod", 4.0),
+    ];
+    let mut bytes = edited_bytes(&state, id, at, Some(&base), ops).unwrap();
+    let row = object_rows(&bytes)[passed];
+    bytes[row..row + 4].copy_from_slice(&model.to_le_bytes());
+    let state = super::super::route::tests::state(&dir.join("profile"));
+    let client = client_of(
+        &dir.join("EP4"),
+        &[("world", vec![("0.wld", bytes.clone())])],
+    );
+    let id = open(&state, &client).unwrap().id;
+    let at = entry(&state, id, WLD);
+    let base = edit_view(&state, id, at, None, Vec::new(), None)
+        .unwrap()
+        .base;
+    (state, id, at, base, bytes)
+}
+
+fn opened_with_passed_over(dir: &Path, passed: usize) -> (AppState, u64, usize, String, Vec<u8>) {
+    passed_over_as(dir, passed, 9)
+}
+
+#[test]
+fn a_new_object_file_that_would_show_a_passed_over_row_is_refused_and_one_the_list_has_is_placed() {
+    let dir = tempfile::tempdir().unwrap();
+    // Row 0 names file 1; the list has one name, so a new one would be file 1.
+    let (state, id, at, base, bytes) = passed_over_as(dir.path(), 0, 1);
+    assert_eq!(read_wld(&bytes, false).unwrap().skipped_objects, vec![0]);
+    let refused = edited_bytes(
+        &state,
+        id,
+        at,
+        Some(&base),
+        vec![put("objects", "rope.smod", 5.0)],
+    )
+    .unwrap_err();
+    assert!(
+        refused.message.contains("passes over names file 1"),
+        "{}",
+        refused.message
+    );
+    let placed = edited_bytes(
+        &state,
+        id,
+        at,
+        Some(&base),
+        vec![put("objects", "ladder.smod", 5.0)],
+    )
+    .unwrap();
+    let now = read_wld(&placed, false).unwrap();
+    assert_eq!((now.objects.len(), now.skipped_objects), (2, vec![0]));
+}
+
+#[test]
+fn an_object_after_a_passed_over_row_is_edited_on_its_own_file_row_and_the_passed_over_row_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, id, at, base, bytes) = opened_with_passed_over(dir.path(), 0);
+    let was = read_wld(&bytes, false).unwrap();
+    assert_eq!(
+        (was.objects.len(), was.skipped_objects.clone()),
+        (1, vec![0])
+    );
+    // The one object shown is file row 1: the studio sends that row.
+    let moved = edited_bytes(
+        &state,
+        id,
+        at,
+        Some(&base),
+        vec![set("objects", 1, "x", "40")],
+    )
+    .unwrap();
+    let now = read_wld(&moved, false).unwrap();
+    assert_eq!(now.objects[0].placement.position.x, 40.0);
+    assert_eq!(now.skipped_objects, vec![0]);
+    let rows = object_rows(&bytes);
+    assert_eq!(moved[rows[0]..rows[0] + 40], bytes[rows[0]..rows[0] + 40]);
+    // It is the last the client shows: taken out, the file is as before the second ladder was added.
+    let gone = edited_bytes(&state, id, at, Some(&base), vec![remove("objects", 1)]).unwrap();
+    assert_eq!(read_wld(&gone, false).unwrap().skipped_objects, vec![0]);
+    assert_eq!(object_rows(&gone).len(), 1);
+}
+
+#[test]
+fn the_last_object_shown_goes_when_only_passed_over_rows_follow_it_and_they_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, id, at, base, bytes) = opened_with_passed_over(dir.path(), 1);
+    assert_eq!(read_wld(&bytes, false).unwrap().skipped_objects, vec![1]);
+    let gone = edited_bytes(&state, id, at, Some(&base), vec![remove("objects", 0)]).unwrap();
+    let now = read_wld(&gone, false).unwrap();
+    assert_eq!((now.objects.len(), now.skipped_objects), (0, vec![0]));
+    let (was, left) = (object_rows(&bytes)[1], object_rows(&gone)[0]);
+    assert_eq!(gone[left..left + 40], bytes[was..was + 40]);
+    // A passed-over row is not the last the client shows when a shown row follows it: still refused.
+    let (state, id, at, base, _) = opened_with_passed_over(&dir.path().join("again"), 0);
+    let refused =
+        edited_bytes(&state, id, at, Some(&base), vec![remove("objects", 0)]).unwrap_err();
+    assert!(
+        refused.message.contains("Only the last row"),
+        "{}",
+        refused.message
+    );
+}
+
+/// The top `world` folder's `.wld` files of the real clients at hand: the folder client `STUDIO_FOLDER_CLIENT` (the
+/// folder holding `data\`), the EP6-era `STUDIO_EP6_DATA` and `STUDIO_NOTORIOUS_DATA` (default
+/// `D:\NotoriousCaptureData`), each of the last two holding `data.sah`. A client not there is passed over.
+fn real_maps() -> Vec<(String, Vec<u8>)> {
+    use std::path::PathBuf;
+    use studio_formats::file_name::decode_ansi;
+    use studio_formats::sah::{Saf, Sah};
+    let wld = |n: &str| n.to_ascii_lowercase().ends_with(".wld");
+    let mut out = Vec::new();
+    if let Some(dir) = std::env::var_os("STUDIO_FOLDER_CLIENT") {
+        let world = Path::new(&dir).join("data").join("world");
+        for e in std::fs::read_dir(&world).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if wld(&n) {
+                out.push((
+                    format!("folder {n}"),
+                    std::fs::read(world.join(&n)).unwrap(),
+                ));
+            }
+        }
+    }
+    let notorious = std::env::var_os("STUDIO_NOTORIOUS_DATA")
+        .map_or_else(|| PathBuf::from(r"D:\NotoriousCaptureData"), PathBuf::from);
+    let indexed = [
+        (
+            "ep6",
+            std::env::var_os("STUDIO_EP6_DATA").map(PathBuf::from),
+        ),
+        ("notorious", Some(notorious)),
+    ];
+    for (client, dir) in indexed {
+        let Some(dir) =
+            dir.filter(|d| d.join("data.sah").is_file() && d.join("data.saf").is_file())
+        else {
+            continue;
+        };
+        let index = Sah::read(&dir.join("data.sah")).unwrap();
+        let saf = Saf::open(&dir.join("data.saf")).unwrap();
+        for (path, e) in index.files() {
+            let p = decode_ansi(&path).replace('\\', "/").to_ascii_lowercase();
+            if let Some(n) = p
+                .strip_prefix("world/")
+                .filter(|n| !n.contains('/') && wld(n))
+            {
+                out.push((format!("{client} {n}"), saf.read(e.offset, e.size).unwrap()));
+            }
+        }
+    }
+    out
+}
+
+/// On the real clients, every map whose objects list has rows the client passes over: the first object shown after
+/// such a row (else the first shown) moved on its own file row moves that object and no other, every passed-over row
+/// stays byte for byte, and no byte outside the row moved changes.
+#[test]
+fn on_the_real_clients_an_object_past_passed_over_rows_moves_on_its_own_file_row() {
+    let maps = real_maps();
+    if maps.is_empty() {
+        eprintln!("skipped: no real client at hand");
+        return;
+    }
+    let (mut tried, count) = (Vec::new(), maps.len());
+    for (name, bytes) in maps {
+        let Ok(was) = read_wld(&bytes, false) else {
+            continue;
+        };
+        if was.skipped_objects.is_empty() || was.objects.is_empty() {
+            continue;
+        }
+        let file_row = |shown: usize| {
+            let mut row = shown;
+            for &s in &was.skipped_objects {
+                if s as usize <= row {
+                    row += 1;
+                }
+            }
+            row
+        };
+        let shown = (0..was.objects.len())
+            .find(|&i| file_row(i) != i)
+            .unwrap_or(0);
+        let row = file_row(shown);
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::route::tests::state(&dir.path().join("profile"));
+        let client = client_of(
+            &dir.path().join("EP4"),
+            &[("world", vec![("0.wld", bytes.clone())])],
+        );
+        let id = open(&state, &client).unwrap().id;
+        let at = entry(&state, id, WLD);
+        let base = edit_view(&state, id, at, None, Vec::new(), None)
+            .unwrap()
+            .base;
+        let x = was.objects[shown].placement.position.x + 7.0;
+        let ops = vec![set("objects", row, "x", &x.to_string())];
+        let moved = edited_bytes(&state, id, at, Some(&base), ops).unwrap();
+        let now = read_wld(&moved, false).unwrap();
+        assert_eq!(now.skipped_objects, was.skipped_objects, "{name}");
+        for (i, (a, b)) in was.objects.iter().zip(&now.objects).enumerate() {
+            match i == shown {
+                true => assert_eq!(b.placement.position.x, x, "{name}: object {i}"),
+                false => assert_eq!(a, b, "{name}: object {i}"),
+            }
+        }
+        let rows = object_rows(&bytes);
+        let changed = rows[row]..rows[row] + 40;
+        assert_eq!(moved.len(), bytes.len(), "{name}");
+        let outside = (0..bytes.len())
+            .filter(|k| !changed.contains(k))
+            .find(|&k| moved[k] != bytes[k]);
+        assert_eq!(
+            outside, None,
+            "{name}: a byte outside file row {row} changed"
+        );
+        tried.push(format!(
+            "{name}: shown {shown} is file row {row}, passed over {:?}",
+            was.skipped_objects
+        ));
+    }
+    eprintln!(
+        "{count} maps; with passed-over object rows: {}\n{}",
+        tried.len(),
+        tried.join("\n")
+    );
+}

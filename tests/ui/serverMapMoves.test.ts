@@ -28,7 +28,7 @@ function page(server: TurnerArgs["server"], over: Partial<TurnerArgs> = {}) {
   const told = { refused: 0, locked: 0, resets: 0 };
   const args: TurnerArgs = {
     map: { floor: () => 3 }, server, setTurning: () => undefined, typing: () => false, refuse: () => void told.refused++, say: (w) => void said.push(w),
-    lockedServer: () => void told.locked++, write: async (c) => (writes.push(c), true), reset: () => void told.resets++, studio: true, ...over,
+    lockedServer: () => void told.locked++, write: async (c) => (writes.push(c), true), reset: () => void told.resets++, ...over,
   };
   return { turner: new Turner(() => args), writes, said, told };
 }

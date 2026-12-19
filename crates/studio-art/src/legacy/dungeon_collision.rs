@@ -13,8 +13,7 @@
 
 use std::collections::HashMap;
 
-use super::{Collision, Node, Object, refuse};
-use crate::error::Result;
+use super::{Collision, Node, Object};
 
 type Box3 = ([f32; 3], [f32; 3]);
 
@@ -134,66 +133,159 @@ pub(super) fn drop_points(n: &mut Node, points: &[usize]) {
     *c = Collision { positions, indices };
 }
 
-/// Point `p` added to `positions` once (`renumber` knows those already in): its number.
-fn point(
-    renumber: &mut HashMap<[u32; 3], u16>,
-    positions: &mut Vec<[f32; 3]>,
-    p: [f32; 3],
-) -> Result<u16> {
-    if let Some(&at) = renumber.get(&p.map(f32::to_bits)) {
-        return Ok(at);
+/// How many more points the collision of `n` takes.
+pub(super) fn room(n: &Node) -> usize {
+    MOST_POINTS.saturating_sub(n.collision.as_ref().map_or(0, |c| c.positions.len()))
+}
+
+/// A collision triangle: its three corners.
+pub(super) type Tri = [[f32; 3]; 3];
+
+/// The triangles of `o` as drawn; one naming a vertex its mesh does not have is left out.
+pub(super) fn object_triangles(o: &Object) -> Vec<Tri> {
+    let mut out = Vec::new();
+    for m in &o.meshes {
+        for t in m.indices.as_chunks::<3>().0 {
+            let corners = t.map(|i| m.vertices.get(usize::from(i)).map(position));
+            if let [Some(a), Some(b), Some(c)] = corners {
+                out.push([a, b, c]);
+            }
+        }
     }
-    let next = positions.len();
-    if next >= MOST_POINTS {
-        return Err(refuse(
-            "The node's collision would have more than 65,536 points: the piece's share of it cannot be rebuilt",
-        ));
+    out
+}
+
+/// The box of `tris`; `None` when there are none.
+pub(super) fn tris_bounds(tris: &[Tri]) -> Option<Box3> {
+    let mut points = tris.iter().flatten();
+    let first = *points.next()?;
+    Some(points.fold((first, first), |(mut lo, mut hi), p| {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+        (lo, hi)
+    }))
+}
+
+/// `tris` added to the collision of `n`, each point once: the triangles that do not fit (its points would pass
+/// [`MOST_POINTS`], the most the client reads) are given back, in order.
+pub(super) fn add_triangles(n: &mut Node, tris: &[Tri]) -> Vec<Tri> {
+    let c = n.collision.get_or_insert_with(|| Collision {
+        positions: Vec::new(),
+        indices: Vec::new(),
+    });
+    let mut renumber: HashMap<[u32; 3], u16> = HashMap::new();
+    for (i, p) in c.positions.iter().enumerate().take(MOST_POINTS) {
+        // Below 65,536 by the take.
+        renumber.entry(p.map(f32::to_bits)).or_insert(i as u16);
     }
-    positions.push(p);
-    // Below 65,536, checked above.
-    renumber.insert(p.map(f32::to_bits), next as u16);
-    Ok(next as u16)
+    let mut left = Vec::new();
+    for t in tris {
+        let mut fresh: Vec<[u32; 3]> = t
+            .iter()
+            .map(|p| p.map(f32::to_bits))
+            .filter(|b| !renumber.contains_key(b))
+            .collect();
+        fresh.sort_unstable();
+        fresh.dedup();
+        if c.positions.len() + fresh.len() > MOST_POINTS {
+            left.push(*t);
+            continue;
+        }
+        for p in t {
+            let next = c.positions.len();
+            let at = *renumber.entry(p.map(f32::to_bits)).or_insert_with(|| {
+                c.positions.push(*p);
+                // At most 65,536 points, checked above.
+                next as u16
+            });
+            c.indices.push(at);
+        }
+    }
+    if c.indices.is_empty() {
+        n.collision = None;
+    }
+    left
+}
+
+/// The child slot whose octree cell holds the whole of `t`, in a node of cell centre `centre` and half side `half`;
+/// `None` when `t` crosses its children's cells or leaves the node's. Every real `.DG` (197 files, 8,844 children)
+/// splits a cell so: cubes halving at each depth, slot bit 1 the +z half, bit 2 the +x half, bit 4 the +y half.
+pub(super) fn slot_of(centre: [f32; 3], half: f32, t: &Tri) -> Option<usize> {
+    let mut slot = 0;
+    for (k, bit) in [(2, 1), (0, 2), (1, 4)] {
+        if !t.iter().all(|p| (p[k] - centre[k]).abs() <= half + NEAR) {
+            return None;
+        }
+        let low = t.iter().all(|p| p[k] <= centre[k] + NEAR);
+        let high = t.iter().all(|p| p[k] >= centre[k] - NEAR);
+        match (low, high) {
+            (true, _) => {}
+            (false, true) => slot |= bit,
+            (false, false) => return None,
+        }
+    }
+    Some(slot)
+}
+
+/// A triangle's corners' bits, to find it again exactly.
+pub(super) type TriKey = [[u32; 3]; 3];
+
+pub(super) fn key(t: &Tri) -> TriKey {
+    t.map(|p| p.map(f32::to_bits))
+}
+
+/// The triangles of the collision of `n` equal, corner for corner, to one of `pool` taken out, each of `pool` once:
+/// the numbers `pool` gave those taken.
+pub(super) fn take_matching(n: &mut Node, pool: &mut HashMap<TriKey, Vec<usize>>) -> Vec<usize> {
+    let Some(c) = &n.collision else {
+        return Vec::new();
+    };
+    let mut taken = Vec::new();
+    let kept: Vec<Tri> = triangles(c)
+        .map(|t| t.map(|i| c.positions[i]))
+        .filter(|t| match pool.get_mut(&key(t)).and_then(Vec::pop) {
+            Some(i) => {
+                taken.push(i);
+                false
+            }
+            None => true,
+        })
+        .collect();
+    if !taken.is_empty() {
+        n.collision = None;
+        // They were the node's own, each point once at most: they fit again.
+        add_triangles(n, &kept);
+    }
+    taken
 }
 
 /// The collision of `n` after a piece whose collision cannot be told apart was edited: the piece's share (the
 /// triangles that lay whole in its box `before` and lie whole in no other piece's box) gives way to its triangles as
 /// drawn now when it is solid (`now`: its number; `None`, taken out); every other triangle stays where it was, so
-/// collision that matches no piece (the game's invisible walls) is never lost. On an error `n` may be half done.
-pub(super) fn rebuild_share(n: &mut Node, before: Option<Box3>, now: Option<usize>) -> Result<()> {
+/// collision that matches no piece (the game's invisible walls) is never lost. The piece's triangles that do not fit
+/// the node's collision any more are given back, for another node's.
+pub(super) fn rebuild_share(n: &mut Node, before: Option<Box3>, now: Option<usize>) -> Vec<Tri> {
     let others: Vec<Box3> = (n.objects.iter().enumerate())
         .filter(|&(k, _)| Some(k) != now)
         .filter_map(|(_, o)| bounds(o))
         .collect();
-    let mut renumber = HashMap::new();
-    let (mut positions, mut indices) = (Vec::new(), Vec::new());
-    if let Some(c) = &n.collision {
-        for t in triangles(c) {
-            let p = t.map(|i| c.positions[i]);
-            let whole = |b: &Box3| p.iter().all(|&q| inside(q, b));
-            if before.as_ref().is_some_and(whole) && !others.iter().any(whole) {
-                continue;
-            }
-            for q in p {
-                indices.push(point(&mut renumber, &mut positions, q)?);
-            }
-        }
-    }
-    let piece = now.and_then(|k| n.objects.get(k));
-    for m in piece
-        .filter(|o| o.solid == Some(true))
-        .iter()
-        .flat_map(|o| &o.meshes)
-    {
-        for t in m.indices.as_chunks::<3>().0 {
-            let corners = t.map(|i| m.vertices.get(usize::from(i)).map(position));
-            let [Some(a), Some(b), Some(c)] = corners else {
-                continue;
-            };
-            for q in [a, b, c] {
-                indices.push(point(&mut renumber, &mut positions, q)?);
-            }
-        }
-    }
-    n.collision = (!indices.is_empty()).then_some(Collision { positions, indices });
-    Ok(())
+    let kept: Vec<Tri> = n.collision.as_ref().map_or_else(Vec::new, |c| {
+        triangles(c)
+            .map(|t| t.map(|i| c.positions[i]))
+            .filter(|p| {
+                let whole = |b: &Box3| p.iter().all(|&q| inside(q, b));
+                !(before.as_ref().is_some_and(whole) && !others.iter().any(whole))
+            })
+            .collect()
+    });
+    n.collision = None;
+    // They were the node's own, each point once at most: they fit again.
+    add_triangles(n, &kept);
+    let piece = now
+        .and_then(|k| n.objects.get(k))
+        .filter(|o| o.solid == Some(true));
+    let mine = piece.map(object_triangles).unwrap_or_default();
+    add_triangles(n, &mine)
 }

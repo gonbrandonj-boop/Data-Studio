@@ -100,8 +100,8 @@ export function boundsOf(spots: readonly (Spot | null)[]): { x: number; y: numbe
 }
 
 /** The other halves of portals, NPCs and ladders in `picks`: portals and ladders pair by their row, NPCs as halves.ts
- *  finds them. shortcut: the client's objects are paired by the row the view shows; a client whose reader skipped an
- *  object row pairs the rows after it wrongly. */
+ *  finds them. A ladder pairs with the object the client holds at its row (the rows the client passes over are not
+ *  counted); an edit of that object goes to its file row (mapModel `objectFileRow`). */
 export function withHalves(picks: readonly Picked[], view: ServerMapView, doc: WorldDoc): Picked[] {
   const pairs = pairsOf(view, doc), out = [...picks];
   const add = (p: Picked) => out.some((q) => samePick(q, p)) || out.push(p);
@@ -125,6 +125,13 @@ export function unpaired(picks: readonly Picked[], view: ServerMapView, doc: Wor
     return `The server's map has ${view.ladders.length} ladders and the client's ${doc.objects.length} objects: a ladder pairs by its row, so none is added until both have as many`;
   return null;
 }
+
+/** The one thing chosen moves by the tool row's own gestures, with its other half: a ladder's client object or a client
+ *  portal box, which useMove3D does not move on a server map's page. */
+export const movesAlone = (picks: readonly Picked[]): boolean => {
+  const [p] = picks;
+  return picks.length === 1 && p!.half === "client" && (p!.layer === "objects" || p!.layer === "portals");
+};
 
 /** The things a press may hold to move many together: only those the user chose (`many`), never a half that moves along
  *  with them (picked.ts `withHalves`, added when the move is made); the one chosen thing when it moves alone. */

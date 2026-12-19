@@ -5,7 +5,10 @@
 //! two the box of it and everything below it, the last two the box of its own geometry (the root, which holds none,
 //! keeps 99999 and -99999 there). Collision is the node's own simpler mesh; a move, a turn or a delete takes the
 //! piece's collision along when it can be told apart, else rebuilds only its share of the node's
-//! ([`super::collision`]). A piece placed "solid" adds its own triangles to the root's collision. Each edit grows the
+//! ([`super::collision`]). A piece placed "solid" adds its own triangles to the root's collision. A node's collision
+//! holds at most 65,536 points (the client's 16-bit indices): what does not fit goes only below it, each triangle into
+//! the child whose octree cell holds it (made when missing, split as the real files split theirs), so no triangle is
+//! ever put in a node whose cell does not hold it; one that crosses the cells is refused. A dungeon of no octree gets a root when a piece is placed. Each edit grows the
 //! boxes of the node it touches, of every node above it and of the file, so the client's culling never hides it; no box
 //! ever shrinks.
 
@@ -14,7 +17,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use super::collision::{self, bounds as object_bounds, position};
-use super::{Collision, Doc, Node, Object, refuse};
+use super::{Doc, Node, Object, refuse};
 use crate::error::Result;
 
 /// A piece as the builder lists it.
@@ -150,11 +153,39 @@ fn latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| char::from(b)).collect()
 }
 
-const NO_OCTREE: &str = "This dungeon has no octree: nothing can be built in it";
+const NO_OCTREE: &str = "This dungeon has no octree yet: place a piece first";
+/// The most nodes the client's reader takes, and the deepest a node may be (the root at 0).
+const MOST_NODES: usize = 10000;
+const DEEPEST: usize = 32;
+
+/// Node numbers in words: "node 3" or "nodes 3, 4".
+fn node_list(nodes: &[usize]) -> String {
+    let list: Vec<String> = nodes.iter().map(usize::to_string).collect();
+    match nodes {
+        [_] => format!("node {}", list.join("")),
+        _ => format!("nodes {}", list.join(", ")),
+    }
+}
 
 impl Doc {
     fn root(&self) -> Result<&Node> {
         self.root.1.as_ref().ok_or_else(|| refuse(NO_OCTREE))
+    }
+
+    /// The root, made when the dungeon has none: a node of no pieces, its boxes the file's, its own box empty (as
+    /// real roots keep it, 99999 and -99999) until something is put in it.
+    fn root_or_new(&mut self) -> &mut Node {
+        let [lo, hi] = self.bounds;
+        let centre = [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0);
+        if self.root.1.is_none() {
+            self.root = (1, None);
+        }
+        self.root.1.get_or_insert_with(|| Node {
+            points: [centre, lo, hi, [99999.0; 3], [-99999.0; 3]],
+            objects: Vec::new(),
+            collision: None,
+            children: vec![(0, None); 8],
+        })
     }
 
     /// Every node, depth first.
@@ -207,6 +238,155 @@ impl Doc {
         out
     }
 
+    /// Every node's path, depth first: node `k` is the `k`th.
+    fn paths(&self) -> Vec<Vec<usize>> {
+        fn walk(n: &Node, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+            out.push(path.clone());
+            for (slot, (_, child)) in n.children.iter().enumerate() {
+                if let Some(child) = child {
+                    path.push(slot);
+                    walk(child, path, out);
+                    path.pop();
+                }
+            }
+        }
+        let mut out = Vec::new();
+        if let Some(root) = &self.root.1 {
+            walk(root, &mut Vec::new(), &mut out);
+        }
+        out
+    }
+
+    /// Half the side of the root's octree cell: twice its children's step from its centre (in every real `.DG` the
+    /// cells are cubes halving at each depth, the root's low corner the file's), else the file's box about its centre.
+    fn root_half(&self) -> f32 {
+        let Some(root) = &self.root.1 else {
+            return 0.0;
+        };
+        let c = root.points[0];
+        if let Some(child) = root.children.iter().find_map(|(_, ch)| ch.as_ref()) {
+            return 2.0 * (child.points[0][0] - c[0]).abs();
+        }
+        let [lo, hi] = self.bounds;
+        (0..3)
+            .map(|k| (c[k] - lo[k]).max(hi[k] - c[k]))
+            .fold(0.0, f32::max)
+    }
+
+    /// `tris` added to the collision of the node at `path` (its cell's half side `half`), its boxes grown to hold
+    /// them; what does not fit goes, triangle by triangle, to the child whose octree cell holds it (made when there is
+    /// none), and so on down, so a triangle is only ever in a node whose cell holds it. `took`: every node below the
+    /// first that took some.
+    fn spill(
+        &mut self,
+        path: &mut Vec<usize>,
+        half: f32,
+        tris: Vec<collision::Tri>,
+        took: &mut Vec<Vec<usize>>,
+    ) -> Result<()> {
+        let left = collision::add_triangles(self.node_at_mut(path), &tris);
+        if left.len() < tris.len() {
+            // Grown by all it was given: a box never shrinks, and one a little large only draws a little more.
+            self.grow_along(path, collision::tris_bounds(&tris));
+            took.push(path.clone());
+        }
+        if left.is_empty() {
+            return Ok(());
+        }
+        let centre = self.node_at(path).points[0];
+        let mut groups: [Vec<collision::Tri>; 8] = Default::default();
+        for t in left {
+            let slot = collision::slot_of(centre, half, &t).ok_or_else(|| {
+                refuse(
+                    "A node's collision holds 65,536 points, the most the client reads, and this piece's collision \
+                     crosses the octree cells below it: it does not fit",
+                )
+            })?;
+            groups[slot].push(t);
+        }
+        for (slot, group) in groups.into_iter().enumerate() {
+            if group.is_empty() {
+                continue;
+            }
+            if self.node_at(path).children[slot].1.is_none() {
+                if path.len() >= DEEPEST || self.nodes().len() >= MOST_NODES {
+                    return Err(refuse(
+                        "This piece's collision needs a new octree node, and the dungeon already has the most the \
+                         client reads (10,000 nodes, 32 levels deep): it does not fit",
+                    ));
+                }
+                let step = half / 2.0;
+                let side = |bit: usize| if slot & bit != 0 { step } else { -step };
+                let c = [
+                    centre[0] + side(2),
+                    centre[1] + side(4),
+                    centre[2] + side(1),
+                ];
+                self.node_at_mut(path).children[slot] = (
+                    1,
+                    Some(Node {
+                        // Its boxes empty, as real roots keep theirs, until the triangles it takes grow them.
+                        points: [c, [99999.0; 3], [-99999.0; 3], [99999.0; 3], [-99999.0; 3]],
+                        objects: Vec::new(),
+                        collision: None,
+                        children: vec![(0, None); 8],
+                    }),
+                );
+            }
+            path.push(slot);
+            let done = self.spill(path, half / 2.0, group, took);
+            path.pop();
+            done?;
+        }
+        Ok(())
+    }
+
+    /// `tris` added to the collision of the node at `first` and, what does not fit there, below it ([`Self::spill`]):
+    /// the numbers of the nodes below it that took some. Refused, with the dungeon as it was, when they do not fit.
+    fn add_collision(&mut self, first: &[usize], tris: Vec<collision::Tri>) -> Result<Vec<usize>> {
+        if tris.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Each triangle takes at most three new points: when the first node's room holds them so, all fit there.
+        let backup = (collision::room(self.node_at(first)) / 3 < tris.len()).then(|| self.clone());
+        let half = self.root_half() / 2f32.powi(first.len() as i32);
+        let mut took = Vec::new();
+        if let Err(e) = self.spill(&mut first.to_vec(), half, tris, &mut took) {
+            if let Some(backup) = backup {
+                *self = backup;
+            }
+            return Err(e);
+        }
+        let paths = self.paths();
+        Ok(took
+            .iter()
+            .filter(|p| p.len() > first.len())
+            .filter_map(|p| paths.iter().position(|q| q == p))
+            .collect())
+    }
+
+    /// The triangles of the nodes below the node at `path` equal to one of `old` (a solid piece's, as they were) taken
+    /// out, each of `old` once: those a full node gave its children ([`Self::spill`]). Their numbers in `old`.
+    fn take_spilled(&mut self, path: &[usize], old: &[collision::Tri]) -> Vec<usize> {
+        fn walk(
+            n: &mut Node,
+            pool: &mut HashMap<collision::TriKey, Vec<usize>>,
+            out: &mut Vec<usize>,
+        ) {
+            for child in n.children.iter_mut().filter_map(|(_, c)| c.as_mut()) {
+                out.extend(collision::take_matching(child, pool));
+                walk(child, pool, out);
+            }
+        }
+        let mut pool: HashMap<collision::TriKey, Vec<usize>> = HashMap::new();
+        for (i, t) in old.iter().enumerate().rev() {
+            pool.entry(collision::key(t)).or_default().push(i);
+        }
+        let mut out = Vec::new();
+        walk(self.node_at_mut(path), &mut pool, &mut out);
+        out
+    }
+
     fn piece_path(&self, node: usize, object: usize) -> Result<Vec<usize>> {
         let missing = || {
             refuse(format!(
@@ -256,9 +436,9 @@ impl Doc {
         let n = self.node_at_mut(&path);
         collision::mark(n);
         let own = collision::own_points(n, object);
-        // When the collision is rebuilt and cannot be, the node is put back as it was.
-        let saved = own.is_none().then(|| n.clone());
         let before = object_bounds(&n.objects[object]);
+        let old = (n.objects[object].solid == Some(true))
+            .then(|| collision::object_triangles(&n.objects[object]));
         let done = match edit {
             Edit::Move(by) => {
                 let f = move |p: [f32; 3]| [0, 1, 2].map(|k| p[k] + by[k]);
@@ -283,23 +463,41 @@ impl Doc {
                 "taken out"
             }
         };
-        let follows = match &own {
-            Some(points) if points.is_empty() => "it has no collision of its own".to_owned(),
-            Some(_) => format!("its collision was {done} with it"),
+        let (mut follows, mut left) = match &own {
+            Some(points) if points.is_empty() => {
+                ("it has no collision of its own".to_owned(), Vec::new())
+            }
+            Some(_) => (format!("its collision was {done} with it"), Vec::new()),
             None => {
                 let now = (!matches!(edit, Edit::Delete)).then_some(object);
-                if let Err(e) = collision::rebuild_share(n, before, now) {
-                    if let Some(saved) = saved {
-                        *n = saved;
-                    }
-                    return Err(e);
-                }
-                format!(
+                let left = collision::rebuild_share(n, before, now);
+                let words = format!(
                     "its collision cannot be told from its neighbours', so only its share of node {node}'s collision \
                      was rebuilt (the rest stays where it was)"
-                )
+                );
+                (words, left)
             }
         };
+        // What a full node gave the nodes below it goes too; moved or turned, it is put back as it is now (a share
+        // rebuilt puts back all of the piece's triangles already).
+        let spilled = old.map_or_else(Vec::new, |old| self.take_spilled(&path, &old));
+        if !spilled.is_empty() {
+            follows.push_str(&format!(
+                ", and {} of its collision triangles in the nodes below node {node} with it",
+                spilled.len()
+            ));
+            if own.is_some() && !matches!(edit, Edit::Delete) {
+                let now = collision::object_triangles(&self.node_at(&path).objects[object]);
+                left.extend(spilled.iter().filter_map(|&i| now.get(i)));
+            }
+        }
+        let below = self.add_collision(&path, left)?;
+        if !below.is_empty() {
+            follows.push_str(&format!(
+                "; node {node}'s collision being full, the rest of it went into {}'s, below it",
+                node_list(&below)
+            ));
+        }
         if !matches!(edit, Edit::Delete) {
             let b = object_bounds(&self.node_at(&path).objects[object]);
             self.grow_along(&path, b);
@@ -340,10 +538,20 @@ impl Doc {
 
     /// One more lightmap: its number (the count before). The client reads at most 1,024.
     pub fn add_lightmap(&mut self) -> Result<i32> {
-        let n = self.lightmaps.max(0);
+        self.add_lightmap_as(self.lightmaps.max(0))
+    }
+
+    /// Lightmap `n` added (`n` at or past the count): the count becomes `n + 1`, so the numbers skipped are read from
+    /// the files already of those names. The client reads at most 1,024.
+    pub fn add_lightmap_as(&mut self, n: i32) -> Result<i32> {
+        if n < self.lightmaps.max(0) {
+            return Err(refuse(format!(
+                "Lightmap {n} is one of this dungeon's already"
+            )));
+        }
         if n >= 1024 {
             return Err(refuse(
-                "This dungeon has 1,024 lightmaps, the most the client reads",
+                "This dungeon would have more than 1,024 lightmaps, the most the client reads",
             ));
         }
         self.lightmaps = n + 1;
@@ -364,7 +572,6 @@ impl Doc {
         lightmaps: &HashMap<i32, i32>,
     ) -> Result<String> {
         finite(&at, "A place")?;
-        self.root()?;
         let other = from.is_some();
         let from = from.unwrap_or(self);
         let (mut lost, mut brought) = (0, 0);
@@ -401,34 +608,24 @@ impl Doc {
             };
         }
         turn_object(&mut o, quarter(quarters));
-        let (lo, _) = object_bounds(&o).ok_or_else(|| refuse("That piece has no vertices"))?;
-        transform(&mut o, 0, |p| [0, 1, 2].map(|k| p[k] - lo[k] + at[k]));
+        // A piece of no vertices has no corner to put: it is placed as it is.
+        if let Some((lo, _)) = object_bounds(&o) {
+            transform(&mut o, 0, |p| [0, 1, 2].map(|k| p[k] - lo[k] + at[k]));
+        }
         let b = object_bounds(&o);
         o.solid = Some(solid);
-        let root = self.root.1.as_mut().ok_or_else(|| refuse(NO_OCTREE))?;
+        let tris = if solid {
+            collision::object_triangles(&o)
+        } else {
+            Vec::new()
+        };
+        let root = self.root_or_new();
         // The root's own pieces are judged on its collision before this one's triangles join it.
         collision::mark(root);
-        if solid {
-            let c = root.collision.get_or_insert_with(|| Collision {
-                positions: Vec::new(),
-                indices: Vec::new(),
-            });
-            let more: usize = o.meshes.iter().map(|m| m.vertices.len()).sum();
-            if c.positions.len() + more > 65536 {
-                return Err(refuse(
-                    "The root's collision holds at most 65,536 points: this piece does not fit as solid",
-                ));
-            }
-            for m in &o.meshes {
-                let base = c.positions.len();
-                c.positions.extend(m.vertices.iter().map(position));
-                c.indices
-                    .extend(m.indices.iter().map(|&i| (base + usize::from(i)) as u16));
-            }
-        }
         root.objects.push(o);
         let object = root.objects.len() - 1;
         self.grow_along(&[], b);
+        let spilled = self.add_collision(&[], tris)?;
         let mut words = format!("Placed as node 0 object {object}");
         if lost > 0 {
             words.push_str(&format!(
@@ -439,6 +636,12 @@ impl Doc {
         }
         if solid {
             words.push_str(", solid");
+        }
+        if !spilled.is_empty() {
+            words.push_str(&format!(
+                " (the root's collision being full, some of its collision went into {}'s, below it)",
+                node_list(&spilled)
+            ));
         }
         words.push('.');
         Ok(words)

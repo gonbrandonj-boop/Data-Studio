@@ -2,7 +2,9 @@
 // polygons, circles) in client x/z, with pan, zoom, keyboard control, a coordinate readout and click selection. With
 // `onMove`, a press on the selected shape drags it instead of the view (a box, polygon or ring only by its edge, its
 // corners or the handle at its middle: mapGrab.ts): its outline follows, and the step goes to `onMove` once the button is
-// let go (a lost pointer drops it).
+// let go (a lost pointer drops it). With `onSize`, the gold dots at a selected box's corners (`grips`) and, for a ring
+// that `grips` says is sized, its line size it: `onSize` hears the pointer's place while it is dragged and once it is let
+// go (null: dropped, nothing kept); its middle still moves it.
 //
 // Orientation follows the client's minimap: client +x to the right, client +z up (WorldMapImagePoint,
 // Image y = (size - z) / size).
@@ -110,6 +112,8 @@ export const WorldMap2D = memo(function WorldMap2D({
   onHover,
   onMove,
   onKey,
+  grips,
+  onSize,
   grid,
   fitKey,
   label = "Map",
@@ -126,6 +130,10 @@ export const WorldMap2D = memo(function WorldMap2D({
   onMove?: (dx: number, dz: number, snap: boolean) => void;
   /** A key, before the view's own: true when it was taken. */
   onKey?: (e: React.KeyboardEvent<HTMLDivElement>) => boolean;
+  /** The selected shape's size handles: its corners (x, z) and whether its ring's line sizes it. */
+  grips?: { corners: [number, number][]; ring: boolean } | null;
+  /** A size handle (a corner's index in `grips`, or the ring) dragged to (x, z); `done` once let go, `to` null when dropped. */
+  onSize?: (grip: number | "ring", to: { x: number; z: number } | null, done: boolean) => void;
   /** Grid spacing in world units (0 or absent: none). */
   grid?: number;
   /** The view is fitted to `bounds` when this changes (and on first layout); otherwise pan and zoom are kept. */
@@ -137,7 +145,7 @@ export const WorldMap2D = memo(function WorldMap2D({
   const canvas = useRef<HTMLCanvasElement>(null);
   const [view, setView] = useState<View | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const drag = useRef<{ x: number; y: number; cx: number; cz: number; moved: boolean; shape?: boolean } | null>(null);
+  const drag = useRef<{ x: number; y: number; cx: number; cz: number; moved: boolean; shape?: boolean; size?: number | "ring" } | null>(null);
   const [dragging, setDragging] = useState(false);
   const movable = !!onMove;
   // The selected shape's step while it is dragged.
@@ -374,6 +382,15 @@ export const WorldMap2D = memo(function WorldMap2D({
             if (movable) g.fillRect(mx - GRAB / 2, my - GRAB / 2, GRAB, GRAB);
             [lx, ly] = pts[pts.length - 1] ?? [0, 0];
           }
+          // The size handles, in the studio's gold.
+          if (onSize && grips?.corners.length) {
+            g.fillStyle = "#d8b45a";
+            for (const [x, z] of grips.corners) {
+              const [px, py] = toScreen(x, z);
+              g.fillRect(px - GRAB / 2, py - GRAB / 2, GRAB, GRAB);
+            }
+            g.fillStyle = "#ffffff";
+          }
           if (s.label) {
             g.font = "600 12px 'IBM Plex Sans', system-ui, sans-serif";
             const w = g.measureText(s.label).width;
@@ -386,7 +403,7 @@ export const WorldMap2D = memo(function WorldMap2D({
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [view, size, layers, selected, shift, bounds, imageBounds, bitmap, grid, toScreen, toWorld, movable]);
+  }, [view, size, layers, selected, shift, bounds, imageBounds, bitmap, grid, toScreen, toWorld, movable, grips, onSize]);
 
   /** The shape under a screen point: points first (top layer first), then areas, smallest first. */
   const hit = useCallback(
@@ -445,6 +462,24 @@ export const WorldMap2D = memo(function WorldMap2D({
     return grabsOutline((s.kind === "rect" ? rotatedCorners(s) : s.points).map(([x, z]) => toScreen(x, z)), sx, sy);
   };
 
+  /** The size handle under a screen point: a corner's dot, or the selected ring's line (not its middle, which moves it). */
+  const gripAt = (sx: number, sy: number): number | "ring" | null => {
+    if (!view || !onSize || !grips) return null;
+    const corner = grips.corners.findIndex(([x, z]) => {
+      const [px, py] = toScreen(x, z);
+      return Math.hypot(px - sx, py - sy) <= GRAB;
+    });
+    if (corner >= 0) return corner;
+    const layer = grips.ring && selected && layers.find((l) => l.id === selected.layer && l.visible), s = layer && selected && layer.shapes[selected.index];
+    if (!s || s.kind !== "circle") return null;
+    const [px, py] = toScreen(s.x, s.z), d = Math.hypot(px - sx, py - sy);
+    return d > GRAB && Math.abs(d - Math.max(s.r / view.scale, 4)) <= GRAB ? "ring" : null;
+  };
+  const dropSize = () => {
+    const d = drag.current;
+    if (d?.size !== undefined) onSize?.(d.size, null, true);
+  };
+
   const pending = useRef<{ x: number; y: number } | null>(null);
   const hoverFrame = useRef(0);
   useEffect(() => () => cancelAnimationFrame(hoverFrame.current), []);
@@ -480,9 +515,10 @@ export const WorldMap2D = memo(function WorldMap2D({
         zoomBy(Math.exp(e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
       }}
       onKeyDown={(e) => {
-        if (e.key === "Escape" && drag.current?.shape) {
-          // Escape drops a drag of the shape: nothing is written.
+        if (e.key === "Escape" && (drag.current?.shape || drag.current?.size !== undefined)) {
+          // Escape drops a drag of the shape or of a size handle: nothing is written.
           e.preventDefault();
+          dropSize();
           drag.current = null;
           setDragging(false);
           return setShift(null);
@@ -512,7 +548,8 @@ export const WorldMap2D = memo(function WorldMap2D({
         if (!view || e.button !== 0) return;
         (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
         const r = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
-        drag.current = { x: e.clientX, y: e.clientY, cx: view.cx, cz: view.cz, moved: false, shape: !!onMove && onSelected(e.clientX - r.left, e.clientY - r.top) };
+        const grip = gripAt(e.clientX - r.left, e.clientY - r.top);
+        drag.current = { x: e.clientX, y: e.clientY, cx: view.cx, cz: view.cz, moved: false, ...(grip !== null ? { size: grip } : { shape: !!onMove && onSelected(e.clientX - r.left, e.clientY - r.top) }) };
       }}
       onPointerMove={(e) => {
         const r = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
@@ -524,7 +561,10 @@ export const WorldMap2D = memo(function WorldMap2D({
             d.moved = true;
             setDragging(true);
           }
-          if (d.moved && d.shape) setShift({ dx: dx * view.scale, dz: -dy * view.scale });
+          if (d.moved && d.size !== undefined) {
+            const [x, z] = toWorld(e.clientX - r.left, e.clientY - r.top);
+            onSize?.(d.size, { x, z }, false);
+          } else if (d.moved && d.shape) setShift({ dx: dx * view.scale, dz: -dy * view.scale });
           else if (d.moved) setView({ ...view, cx: d.cx - dx * view.scale, cz: d.cz + dy * view.scale });
         }
         hoverAt(e.clientX - r.left, e.clientY - r.top);
@@ -534,6 +574,10 @@ export const WorldMap2D = memo(function WorldMap2D({
         drag.current = null;
         setDragging(false);
         setShift(null);
+        if (d?.size !== undefined) {
+          const r = (e.currentTarget as HTMLDivElement).getBoundingClientRect(), [x, z] = toWorld(e.clientX - r.left, e.clientY - r.top);
+          return onSize?.(d.size, d.moved ? { x, z } : null, true);
+        }
         if (d?.moved && d.shape && view) onMove?.((e.clientX - d.x) * view.scale, -(e.clientY - d.y) * view.scale, e.ctrlKey || e.metaKey);
         if (d && !d.moved && onSelect) {
           const r = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
@@ -542,7 +586,8 @@ export const WorldMap2D = memo(function WorldMap2D({
         }
       }}
       onLostPointerCapture={() => {
-        // Ended by the button (pointerup ran first) or lost: a drag of the shape writes nothing then.
+        // Ended by the button (pointerup ran first) or lost: a drag of the shape or a size handle writes nothing then.
+        dropSize();
         drag.current = null;
         setDragging(false);
         setShift(null);

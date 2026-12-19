@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { deleteOp, dungeonDraftKey, dungeonDraftText, keepDungeonDraft, moveOp, NO_DUNGEON_DRAFT, piecesLike, placeOp, readDungeonDraft, selectedAfter, snap, turnOp, undoDungeon, withDungeonOp } from "../../src/features/servermap/dungeon/dungeon.ts";
+import { deleteOp, dungeonDraftKey, dungeonDraftOf, dungeonDraftValue, forgetOldDungeonDraft, moveOp, NO_DUNGEON_DRAFT, oldDungeonDraft, piecesLike, placeOp, readDungeonDraft, selectedAfter, snap, turnOp, undoDungeon, withDungeonOp } from "../../src/features/servermap/dungeon/dungeon.ts";
 import type { DungeonPiece } from "../../src/lib/legacy/dungeonApi.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -73,46 +73,48 @@ function memory(): Storage & { map: Map<string, string> } {
   return { map, length: 0, clear: () => map.clear(), key: () => null, getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v), removeItem: (k) => void map.delete(k) };
 }
 
-test("a dungeon's edits are kept by its client and .DG, read back, and forgotten once none is left", () => {
+test("a dungeon's edits are kept on disk as the draft itself, none when no edit is left", () => {
+  const d = withDungeonOp(NO_DUNGEON_DRAFT, here, turnOp(piece(1, 0, [0, 0, 0]), 1));
+  assert.deepEqual(dungeonDraftOf(JSON.parse(JSON.stringify(dungeonDraftValue(d)))), d);
+  assert.equal(dungeonDraftValue(NO_DUNGEON_DRAFT), null);
+  assert.deepEqual(dungeonDraftOf(null, () => assert.fail("nothing kept is not dropped")), NO_DUNGEON_DRAFT);
+});
+
+test("the browser's older kept edits are read once, and taken out only once they are on disk", () => {
   const key = dungeonDraftKey("C:\\Game\\data.sah", "World\\Dungeon\\A.dg");
   assert.equal(key, dungeonDraftKey("c:\\game\\DATA.SAH", "world\\dungeon\\a.DG"));
-  assert.ok(key.startsWith("map-client:"));
   const store = memory();
   const d = withDungeonOp(NO_DUNGEON_DRAFT, here, turnOp(piece(1, 0, [0, 0, 0]), 1));
-  assert.equal(keepDungeonDraft(store, key, d, null), "kept");
-  assert.deepEqual(readDungeonDraft(store.getItem(key)), d);
-  assert.equal(store.getItem(key), dungeonDraftText(d));
-  assert.equal(keepDungeonDraft(store, key, NO_DUNGEON_DRAFT, dungeonDraftText(d)), "kept");
+  store.setItem(key, JSON.stringify(d));
+  assert.deepEqual(oldDungeonDraft(store, key), d);
+  assert.equal(store.map.size, 1, "kept until it is on disk");
+  forgetOldDungeonDraft(store, key);
   assert.equal(store.map.size, 0);
+  store.setItem(key, "{");
+  let said = "";
+  assert.deepEqual(oldDungeonDraft(store, key, (why) => (said = why)), NO_DUNGEON_DRAFT);
+  assert.ok(said);
+  assert.equal(store.map.size, 0, "one that is not a draft is taken out");
+  const refusing = { getItem: () => { throw new Error("blocked"); }, removeItem: () => { throw new Error("blocked"); } };
+  assert.deepEqual(oldDungeonDraft(refusing, key), NO_DUNGEON_DRAFT);
+  assert.deepEqual(oldDungeonDraft(null, key), NO_DUNGEON_DRAFT);
+  forgetOldDungeonDraft(refusing, key);
 });
 
-test("a storage that refuses a keep takes the older kept edits out, so they never come back over the newer ones", () => {
-  const key = dungeonDraftKey("c", "a.dg"), store = memory();
-  const older = withDungeonOp(NO_DUNGEON_DRAFT, here, turnOp(piece(1, 0, [0, 0, 0]), 1));
-  assert.equal(keepDungeonDraft(store, key, older, null), "kept");
-  const newer = withDungeonOp(older, here, deleteOp(piece(1, 0, [0, 0, 0])));
-  const full = { ...store, setItem: () => { throw new Error("full"); } };
-  assert.equal(keepDungeonDraft(full, key, newer, dungeonDraftText(older)), "failed");
-  assert.equal(store.getItem(key), null, "the older edits are gone");
+test("the panel keeps its edits on disk by revision: a keep over another tab's is refused, and theirs can be loaded", () => {
   const panel = read("src/features/servermap/dungeon/DungeonPanel.tsx");
-  assert.match(panel, /if \(!store \|\| unsynced\.has\(key\)\) return \{ draft: drafts\.get\(key\) \?\? NO_DUNGEON_DRAFT/, "the run's newer edits win then");
-  assert.match(panel, /setProblem\("The edits could not be kept on this computer/);
-});
-
-test("two tabs on one .DG: a keep over the other tab's edits is refused, and theirs are shown", () => {
-  const key = dungeonDraftKey("c", "a.dg"), store = memory();
-  const mine = withDungeonOp(NO_DUNGEON_DRAFT, here, turnOp(piece(1, 0, [0, 0, 0]), 1));
-  const theirs = withDungeonOp(NO_DUNGEON_DRAFT, here, turnOp(piece(2, 0, [0, 0, 0]), 3));
-  // Both tabs read nothing kept; the other keeps first.
-  assert.equal(keepDungeonDraft(store, key, theirs, null), "kept");
-  assert.equal(keepDungeonDraft(store, key, mine, null), "other");
-  assert.deepEqual(readDungeonDraft(store.getItem(key)), theirs, "not overwritten");
-  // Once it has read theirs, its edit on them is kept.
-  assert.equal(keepDungeonDraft(store, key, withDungeonOp(theirs, here, deleteOp(piece(2, 0, [0, 0, 0]))), dungeonDraftText(theirs)), "kept");
-  const panel = read("src/features/servermap/dungeon/DungeonPanel.tsx");
-  assert.match(panel, /if \(kept === "other"\) \{\n\s+setProblem\(load\(\) \?\? OTHER_TAB\);\n\s+return false;/);
-  assert.match(panel, /window\.addEventListener\("storage", changed\);/, "another window's keep is seen");
-  assert.match(panel, /if \(!keep\(next\)\) return;/);
+  assert.match(panel, /dungeonApi\.putDraft\(archiveId, dg, revision\.current, dungeonDraftValue\(d\)\)/);
+  assert.match(panel, /if \(!r\.kept\) \{\n\s+setElsewhere\(true\);\n\s+setProblem\(ELSEWHERE\);\n\s+return false;/);
+  assert.match(panel, /Load theirs/);
+  assert.match(panel, /if \(!\(await keep\(next\)\)\) return;/);
+  assert.match(panel, /forgetOldDungeonDraft\(store, key\)/, "the browser's older edits move to disk once");
+  assert.doesNotMatch(panel, /setItem\(/, "nothing is kept in the browser's storage any more");
+  const api = read("src/lib/legacy/dungeonApi.ts");
+  assert.match(api, /"legacy_dungeon_draft"/);
+  assert.match(api, /"legacy_dungeon_draft_put"/);
+  const lib = read("src-tauri/src/lib.rs");
+  assert.match(lib, /legacy::map_edit_dungeon_draft::legacy_dungeon_draft,/);
+  assert.match(lib, /legacy::map_edit_dungeon_draft::legacy_dungeon_draft_put,/);
 });
 
 test("a kept draft that is not one reads as none, and says why once", () => {

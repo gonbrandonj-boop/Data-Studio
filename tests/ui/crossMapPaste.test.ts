@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checked, groupOf, idsOf, npcKey, textureKey, type CrossBody, type There } from "../../src/features/servermap/tools/crossMap.ts";
+import { askedTwice, checked, groupOf, idsOf, npcKey, textureKey, texturesUnchecked, uncheckedQuestion, type CrossBody, type There } from "../../src/features/servermap/tools/crossMap.ts";
 import { ladderAdded, ladderHalves, laddersOutOfPair, ladderUnpaired, objectFollows, objectsMoved, objectsShifted } from "../../src/features/servermap/tools/ladders.ts";
 import { withHalves } from "../../src/features/servermap/tools/picked.ts";
 import { withGesture, withoutGesture, next, recorded, stepped, type Log } from "../../src/features/servermap/tools/gestureLog.ts";
@@ -154,4 +154,32 @@ test("an object whose ladder does not pair moves alone, its height with the floo
   const floor = { field: true, floor: (x: number) => (x >= 20 ? 4 : 1) };
   assert.deepEqual(objectsShifted(doc([object(10, 1, 10)]), [0], 15, -2, floor), [{ op: "set", list: "objects", row: 0, column: "x", value: "25", also: [{ column: "y", value: "4" }, { column: "z", value: "8" }] }]);
   assert.deepEqual(objectsShifted(doc([object(10, 1, 10)]), [0], 0, 0, floor), []);
+});
+
+test("textures that could not be checked are asked again once, then put to the user by the models' names", async () => {
+  let calls = 0;
+  const flaky = () => (++calls === 1 ? Promise.reject(new Error("busy")) : Promise.resolve("read"));
+  assert.equal(await askedTwice(flaky), "read");
+  assert.equal(calls, 2);
+  calls = 0;
+  await assert.rejects(askedTwice(() => (calls++, Promise.reject(new Error("down")))));
+  assert.equal(calls, 2, "asked no more than twice");
+  const b = body({
+    client: [
+      { layer: "place", list: 0, name: "House.SMOD", values: { x: "5", z: "5" }, group: "h" },
+      { layer: "place", list: 0, name: "House.SMOD", values: { x: "9", z: "9" }, group: "h2" },
+      { layer: "objects", list: -1, name: "Ladder.SMOD", values: { x: "5", z: "5" }, group: "l" },
+      { layer: "effects", list: -1, name: "2", values: { x: "5", z: "5" }, group: "e" },
+      { layer: "sounds", list: -1, name: "wind.wav", values: { x: "5", z: "5" }, group: "s" },
+    ],
+  });
+  // Nothing read: every model and effect is named, once; a sound draws with no texture.
+  const none = texturesUnchecked(b, there());
+  assert.deepEqual(none, ["House.SMOD", "Ladder.SMOD", "effect 2"]);
+  assert.match(uncheckedQuestion(none) ?? "", /could not be checked[\s\S]*House\.SMOD[\s\S]*Ladder\.SMOD[\s\S]*effect 2[\s\S]*Paste anyway\?/);
+  // Read for the house only: the others are still asked about.
+  assert.deepEqual(texturesUnchecked(b, there({ textures: new Map([["place0:house.smod", []]]) })), ["Ladder.SMOD", "effect 2"]);
+  const all = new Map([["place0:house.smod", []], ["objects:ladder.smod", []], ["effect:2", []]]);
+  assert.deepEqual(texturesUnchecked(b, there({ textures: all })), []);
+  assert.equal(uncheckedQuestion([]), null);
 });

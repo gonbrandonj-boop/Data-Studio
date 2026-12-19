@@ -1,7 +1,7 @@
 // The map inspector's 2D view: the terrain as a background (shaded heights or material slots) and the map's objects as
 // toggleable layers, in client x/z with +x right and +z up (the minimap's orientation).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { Info } from "lucide-react";
 import type { MapView } from "../../lib/api";
 import { formatCount } from "../../lib/format";
@@ -40,6 +40,8 @@ export function Map2DView({
   fitKey,
   onMove,
   onKey,
+  grips,
+  onSize,
 }: {
   view: MapView;
   doc: MapDoc;
@@ -59,6 +61,9 @@ export function Map2DView({
   onMove?: (dx: number, dz: number, snap: boolean) => void;
   /** A key before the map's own (the selected place's steps): true when it was taken. */
   onKey?: (e: React.KeyboardEvent<HTMLDivElement>) => boolean;
+  /** The selected box's or sound's size handles, and a drag of one (WorldMap2D `grips`, `onSize`). */
+  grips?: ComponentProps<typeof WorldMap2D>["grips"];
+  onSize?: ComponentProps<typeof WorldMap2D>["onSize"];
 }) {
   const bounds = useMemo(() => mapBounds(view, layers), [view, layers]);
   const image = useMemo(() => (terrain && background !== "none" ? terrainImage(terrain, background) : null), [terrain, background]);
@@ -251,6 +256,8 @@ export function Map2DView({
               onHover={hover}
               onMove={onMove}
               onKey={onKey}
+              grips={grips}
+              onSize={onSize}
               grid={isField ? 1024 : 0}
               fitKey={fitKey}
               label={doc.kind === "tacticsZones" ? "Tactics zones" : "Map"}

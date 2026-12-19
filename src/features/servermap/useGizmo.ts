@@ -1,5 +1,6 @@
 // Turning an NPC on a server map's 3D page: E shows a ring around the selected one (three.js's TransformControls on a
-// stand-in at its place), W hides it, Ctrl snaps; End puts an NPC, a portal or a ladder on the ground. Escape, a lost
+// stand-in at its place), W hides it, Ctrl snaps; End puts an NPC, a portal or a ladder on the ground. Both looks: the
+// stage's canvas lies over the game's picture with its camera, so the ring is drawn and dragged there too. Escape, a lost
 // pointer or a lost focus put the ring back and write nothing. What is written goes through the grid's row, as a drag's
 // does (useDrag.ts `tableWrite`).
 
@@ -16,7 +17,7 @@ interface GizmoCalls {
   start: () => void;
   done: (turn: number, snap: boolean) => void;
   back: () => void;
-  /** The drag was ended by the page, not the user: `read`, the map read again; `chosen`, the thing or the look changed. */
+  /** The drag was ended by the page, not the user: `read`, the map read again; `chosen`, the thing changed. */
   lost: (turn: number, why: Lost) => void;
 }
 interface Gizmo {
@@ -144,8 +145,6 @@ export interface TurnerArgs {
   write: (change: Change) => Promise<boolean>;
   /** The ring back where it was put. */
   reset: () => void;
-  /** The studio's look: the game's shows no ring and takes no gesture. */
-  studio: boolean;
 }
 type KeyLike = { key: string; code: string; ctrlKey: boolean; altKey: boolean; metaKey: boolean; preventDefault: () => void };
 
@@ -184,26 +183,25 @@ export class Turner implements GizmoCalls {
   }
 
   lost(turn: number, why: Lost) {
-    const a = this.get(), name = this.held;
+    const name = this.held;
     this.back();
     if (!name || !turn) return;
-    const reason = why === "read" ? "the map was read again during the drag" : !a.studio ? "the look changed to the game's during the drag" : "the thing chosen changed during the drag";
-    a.say(`${name} was not turned: ${reason}, so nothing was written. Do it again.`);
+    const reason = why === "read" ? "the map was read again during the drag" : "the thing chosen changed during the drag";
+    this.get().say(`${name} was not turned: ${reason}, so nothing was written. Do it again.`);
   }
 
   /** E and W show and hide the ring; End puts the thing chosen on the ground. A key it takes is not the page's: true. */
   key(x: KeyLike): boolean {
     if (x.ctrlKey || x.altKey || x.metaKey) return false;
     const a = this.get();
-    if (a.studio && (x.code === "KeyW" || x.code === "KeyE")) {
+    if (x.code === "KeyW" || x.code === "KeyE") {
       x.preventDefault();
       a.setTurning(x.code === "KeyE");
       return true;
     }
     if (x.key !== "End" || !a.server?.at) return false;
     x.preventDefault();
-    if (a.studio) this.toGround(a.server);
-    else a.say(`${a.server.name} is moved in the studio's look: switch to it to move or turn things. The game's look only shows them.`);
+    this.toGround(a.server);
     return true;
   }
 
@@ -239,7 +237,7 @@ export function useGizmo(a: GizmoArgs) {
     gizmo.current = g;
     return () => ((gizmo.current = null), g.dispose());
   }, [map, handle, canvas]);
-  const aim = a.studio && turning ? turner.current.aim() : null, where = aim && `${aim.who} ${aim.at.join()}`;
+  const aim = turning ? turner.current.aim() : null, where = aim && `${aim.who} ${aim.at.join()}`;
   useEffect(() => {
     gizmo.current?.put(aim?.at ?? null, aim?.who);
     // eslint-disable-next-line react-hooks/exhaustive-deps

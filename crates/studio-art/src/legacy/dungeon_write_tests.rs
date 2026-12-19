@@ -226,8 +226,12 @@ fn a_piece_of_another_dungeon_brings_its_texture_and_its_lightmap_and_can_be_sol
     assert!(words.contains("with its lightmap brought"), "{words}");
     assert_eq!(doc.pieces()[1].lightmap, Some(1));
     assert_eq!(doc.texture_names().len(), 3);
+    // Its triangle joins the root's collision; a corner both pieces have is one point.
+    let hits = hits(doc.root.1.as_ref().unwrap());
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[1], [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 4.0]]);
     let c = doc.root.1.as_ref().unwrap().collision.as_ref().unwrap();
-    assert_eq!(&c.indices[3..], &[3, 4, 5]);
+    assert!(c.positions.len() < 6, "{:?}", c.positions);
     Doc::parse(&doc.write().unwrap()).unwrap();
 }
 
@@ -257,25 +261,164 @@ fn edits_that_cannot_be_written_are_refused_with_words() {
     assert!(doc.write().is_err());
     let mut empty = sample();
     empty.root = (0, None);
-    assert!(
-        words(
-            empty
-                .place_piece(
-                    Some(&sample()),
-                    Source {
-                        node: 1,
-                        object: 0,
-                        mesh: None
-                    },
-                    [0.0; 3],
-                    (0, false),
-                    &HashMap::new()
-                )
-                .unwrap_err()
-        )
-        .contains("no octree")
-    );
     assert_eq!(empty.write().unwrap().len(), 24 + 4 + 2 * NAME + 8);
+    assert!(words(empty.move_piece(0, 0, [1.0; 3]).unwrap_err()).contains("no octree"));
+}
+
+#[test]
+fn a_dungeon_of_no_octree_gets_a_root_when_a_piece_is_placed() {
+    let mut empty = sample();
+    empty.root = (0, None);
+    let src = Source {
+        node: 1,
+        object: 0,
+        mesh: None,
+    };
+    let words = empty
+        .place_piece(Some(&sample()), src, [3.0; 3], (0, true), &HashMap::new())
+        .unwrap();
+    assert!(words.starts_with("Placed as node 0 object 0"), "{words}");
+    let doc = Doc::parse(&empty.write().unwrap()).unwrap();
+    assert_eq!((doc.pieces().len(), doc.pieces()[0].min), (1, [3.0; 3]));
+    assert_eq!(hits(doc.root.1.as_ref().unwrap()).len(), 1);
+}
+
+/// A node whose collision holds the most points the client reads, `n` distinct points in `n / 3` triangles.
+fn full(n: usize) -> Collision {
+    Collision {
+        positions: (0..n).map(|i| [i as f32, 0.0, 0.0]).collect(),
+        indices: (0..n as u32 / 3 * 3).map(|i| i as u16).collect(),
+    }
+}
+
+/// `sample` with its cells set as real files set theirs: the root's centre `root`, its child (slot 3: +x, -y, +z) a
+/// step of half the root's half side from it.
+fn celled(root: [f32; 3], step: f32) -> Doc {
+    let mut doc = sample();
+    let r = doc.root.1.as_mut().unwrap();
+    r.points[0] = root;
+    r.children[3].1.as_mut().unwrap().points[0] = [root[0] + step, root[1] - step, root[2] + step];
+    doc
+}
+
+#[test]
+fn a_solid_piece_whose_node_s_collision_is_full_puts_it_only_in_the_child_whose_cell_holds_it() {
+    // Root cell 0..10 (centre 5, half 5); its child's cell x 5..10, y 0..5, z 5..10.
+    let mut doc = celled([5.0; 3], 2.5);
+    doc.root.1.as_mut().unwrap().collision = Some(full(65535));
+    let src = Source {
+        node: 1,
+        object: 0,
+        mesh: None,
+    };
+    let words = doc
+        .place_piece(None, src, [6.0, 0.0, 6.0], (0, true), &HashMap::new())
+        .unwrap();
+    assert!(words.contains("went into node 1's, below it"), "{words}");
+    let placed = [[6.0, 0.0, 6.0], [8.0, 0.0, 6.0], [6.0, 0.0, 10.0]];
+    assert_eq!(hits(child(&doc))[1], placed);
+    Doc::parse(&doc.write().unwrap()).unwrap();
+
+    // Moved, its triangle in the child moves with it; deleted, it goes.
+    let words = doc.move_piece(0, 0, [0.0, 0.0, -1.0]).unwrap();
+    assert!(
+        words.contains("1 of its collision triangles in the nodes below"),
+        "{words}"
+    );
+    assert_eq!(
+        hits(child(&doc))[1],
+        [[6.0, 0.0, 5.0], [8.0, 0.0, 5.0], [6.0, 0.0, 9.0]]
+    );
+    doc.delete_piece(0, 0).unwrap();
+    assert_eq!(hits(child(&doc)).len(), 1);
+    Doc::parse(&doc.write().unwrap()).unwrap();
+
+    // In the -x -y -z cell, where the root has no child yet: one is made there, a cube a quarter of the root's.
+    let words = doc
+        .place_piece(
+            None,
+            src_at(1, 0),
+            [1.0, 0.0, 1.0],
+            (0, true),
+            &HashMap::new(),
+        )
+        .unwrap();
+    assert!(words.contains("went into node 1's, below it"), "{words}");
+    let made = doc.root.1.as_ref().unwrap().children[0].1.as_ref().unwrap();
+    assert_eq!(made.points[0], [2.5; 3]);
+    assert_eq!(
+        hits(made),
+        [[[1.0, 0.0, 1.0], [3.0, 0.0, 1.0], [1.0, 0.0, 5.0]]]
+    );
+    assert_eq!(
+        (made.points[3], made.points[4]),
+        ([1.0, 0.0, 1.0], [3.0, 0.0, 5.0])
+    );
+    Doc::parse(&doc.write().unwrap()).unwrap();
+
+    // One crossing the cells (x 4..6 crosses 5) has no node to go to: refused, no node made.
+    let err = doc
+        .place_piece(
+            None,
+            src_at(2, 0),
+            [4.0, 0.0, 6.0],
+            (0, true),
+            &HashMap::new(),
+        )
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("crosses the octree cells"),
+        "{err}"
+    );
+    assert!(
+        doc.root
+            .1
+            .as_ref()
+            .unwrap()
+            .children
+            .iter()
+            .filter(|c| c.1.is_some())
+            .count()
+            == 2
+    );
+}
+
+fn src_at(node: usize, object: usize) -> Source {
+    Source {
+        node,
+        object,
+        mesh: None,
+    }
+}
+
+#[test]
+fn a_move_whose_share_is_rebuilt_in_a_full_node_puts_the_rest_below_that_node() {
+    // The child's cell is 0..16 about 8; the root's is twice it.
+    let mut doc = apart();
+    let r = doc.root.1.as_mut().unwrap();
+    r.points[0] = [0.0, 16.0, 0.0];
+    let n = r.children[3].1.as_mut().unwrap();
+    n.points[0] = [8.0; 3];
+    let c = n.collision.as_mut().unwrap();
+    // A triangle reaching from piece 0 into piece 1 keeps both from being told apart; the node is then filled.
+    c.indices.extend([1, 3, 4]);
+    // 65,530 more points, each used: 4 + 65,530 are left after its share goes, so its 3 new ones do not fit.
+    let mut more = full(65530);
+    more.indices.extend([65529, 0, 1]);
+    c.positions
+        .extend(more.positions.iter().map(|p| [p[0] + 1000.0, 9.0, 9.0]));
+    c.indices.extend(more.indices.iter().map(|i| i + 6));
+    let words = doc.move_piece(1, 0, [0.0, 0.0, 10.0]).unwrap();
+    // Below the child, in its -x -y +z cell (slot 1): never in the root, whose cell is not where they are.
+    assert!(words.contains("went into node 2's, below it"), "{words}");
+    assert!(doc.root.1.as_ref().unwrap().collision.is_none());
+    let made = child(&doc).children[1].1.as_ref().unwrap();
+    assert_eq!(made.points[0], [4.0, 4.0, 12.0]);
+    assert_eq!(
+        hits(made),
+        [[[1.0, 0.0, 11.0], [3.0, 0.0, 11.0], [1.0, 0.0, 15.0]]]
+    );
+    Doc::parse(&doc.write().unwrap()).unwrap();
 }
 
 #[test]

@@ -7,8 +7,9 @@
 //!
 //! Lightmaps: the client reads lightmap `n` of `<folder>\<name>.DG` from `<folder>\<name>\<name>_L<n>.dds` (every real
 //! dungeon's set is so), and a mesh names its lightmap by number. A piece of another dungeon brings each of its
-//! lightmaps as one more of this dungeon's (its count grows by one), the file copied under the next number; one whose
-//! file is not in the client, or whose new name a file has already, is not brought, and the words say so.
+//! lightmaps as one more of this dungeon's, the file copied under the next number no file of the client or of its
+//! change list has (the count grows to it). One whose file is not in the client is made: a plain lightmap of this
+//! dungeon's average light, and the edit's words say so.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -20,6 +21,8 @@ use studio_formats::file_name::decode_ansi;
 use studio_formats::legacy::dungeon_write::{Doc, Piece, Source};
 use studio_formats::legacy::looks::in_client;
 use studio_formats::legacy::{Reader, reader_of};
+use studio_formats::texture::import::{Image, Stored, read_image};
+use studio_formats::texture::legacy_write::{Own, level0, write_new};
 use tauri::AppHandle;
 
 use super::changes::{self, ClientChanges, client_seen, refuse};
@@ -85,17 +88,73 @@ pub struct DungeonView {
     pub new_lightmaps: Vec<String>,
 }
 
-/// A lightmap of another dungeon brought into this one's set: the client's entry `from`, copied as `path`.
+/// Where a brought lightmap's bytes come from: the client's entry, or made here.
+enum Bytes {
+    Entry(usize),
+    Made(Vec<u8>),
+}
+
+/// A lightmap of another dungeon brought into this one's set, written as `path`.
 struct Brought {
-    from: usize,
+    from: Bytes,
     path: String,
 }
 
-/// The lightmaps brought so far, each once: by the other dungeon's entry and its number, this dungeon's number.
+/// The lightmaps brought so far, each once: by the other dungeon's entry and its number, this dungeon's number; and the
+/// plain lightmap of this dungeon's average light, once made.
 #[derive(Default)]
 struct Lightmaps {
     by: HashMap<(usize, i32), i32>,
     brought: Vec<Brought>,
+    plain: Option<Vec<u8>>,
+}
+
+/// The most of a dungeon's own lightmaps read for its average light.
+const MOST_LIGHTMAPS_READ: i32 = 16;
+/// The side of a plain lightmap.
+const PLAIN_SIDE: u32 = 8;
+
+/// The average colour of the lightmaps of the dungeon `title` (of `count`), the first [`MOST_LIGHTMAPS_READ`] that
+/// can be read; `None` when none can.
+fn average_light(
+    state: &AppState,
+    id: u64,
+    title: &str,
+    count: i32,
+) -> CommandResult<Option<[u8; 3]>> {
+    let (mut sum, mut pixels) = ([0u64; 3], 0u64);
+    for n in 0..count.clamp(0, MOST_LIGHTMAPS_READ) {
+        let Some(entry) = found(state, id, &lightmap_path(title, n))?.0 else {
+            continue;
+        };
+        let Ok(rgba) = bytes_now(state, id, entry)
+            .map_err(|e| e.message)
+            .and_then(|b| {
+                let image = read_image(&b, "dds").map_err(|e| e.to_string())?;
+                level0(&image).map_err(|e| e.to_string())
+            })
+        else {
+            continue;
+        };
+        for px in rgba.as_chunks::<4>().0 {
+            (0..3).for_each(|k| sum[k] += u64::from(px[k]));
+            pixels += 1;
+        }
+    }
+    // Each sum is at most 255 times the pixels, so each average fits a byte.
+    Ok((pixels > 0).then(|| sum.map(|v| (v / pixels) as u8)))
+}
+
+/// A plain lightmap of colour `rgb`: a small DDS the client reads as any other.
+fn plain_lightmap(rgb: [u8; 3]) -> CommandResult<Vec<u8>> {
+    let pixel = [rgb[0], rgb[1], rgb[2], 255];
+    let image = Image {
+        width: PLAIN_SIDE,
+        height: PLAIN_SIDE,
+        stored: Stored::Rgba(vec![pixel.repeat((PLAIN_SIDE * PLAIN_SIDE) as usize)]),
+        kind: String::new(),
+    };
+    Ok(write_new(Own::Dds, &image).map_err(bad)?.bytes)
 }
 
 struct Edited {
@@ -150,8 +209,9 @@ fn taken(
     Ok(first.map(|b| b.path.clone()))
 }
 
-/// The lightmaps of piece `source` of the dungeon `from` (entry `entry`) brought into `doc` (the dungeon `title`):
-/// their numbers there by theirs, and words for those that are not brought.
+/// The lightmaps of piece `source` of the dungeon `from` (entry `entry`) brought into `doc` (the dungeon `title`), each
+/// under the next number no file of the client or of its change list has: their numbers there by theirs, and words
+/// for those made here as their file is not in the client.
 fn bring(
     state: &AppState,
     id: u64,
@@ -166,25 +226,32 @@ fn bring(
             map.insert(k, n);
             continue;
         }
-        let theirs = lightmap_path(from_title, k);
-        let Some(file) = found(state, id, &theirs)?.0 else {
-            words.push(format!("its lightmap {theirs} is not in the client"));
-            continue;
-        };
-        let n = doc.lightmap_count().max(0);
-        let ours = lightmap_path(title, n);
-        if found(state, id, &ours)? != (None, false) {
-            words.push(format!(
-                "its lightmap's new name {ours} is a file of the client or the change list already"
-            ));
-            continue;
+        let mut n = doc.lightmap_count().max(0);
+        while n < 1024 && found(state, id, &lightmap_path(title, n))? != (None, false) {
+            n += 1;
         }
-        let n = doc.add_lightmap().map_err(bad)?;
+        let n = doc.add_lightmap_as(n).map_err(bad)?;
+        let ours = lightmap_path(title, n);
+        let theirs = lightmap_path(from_title, k);
+        let from = match found(state, id, &theirs)?.0 {
+            Some(file) => Bytes::Entry(file),
+            None => {
+                let plain = match &lightmaps.plain {
+                    Some(made) => made.clone(),
+                    None => {
+                        let light = average_light(state, id, title, doc.lightmap_count())?;
+                        let made = plain_lightmap(light.unwrap_or([255; 3]))?;
+                        lightmaps.plain.insert(made).clone()
+                    }
+                };
+                words.push(format!(
+                    "its lightmap {theirs} is not in the client, so {ours} was made plain, of this dungeon's average light"
+                ));
+                Bytes::Made(plain)
+            }
+        };
         lightmaps.by.insert((entry, k), n);
-        lightmaps.brought.push(Brought {
-            from: file,
-            path: ours,
-        });
+        lightmaps.brought.push(Brought { from, path: ours });
         map.insert(k, n);
     }
     Ok((map, words))
@@ -260,12 +327,12 @@ fn apply(
                 }
             };
             let from = (entry, from_title.as_str(), other);
-            let (map, unlit) = bring(state, id, (title, doc), from, source, lightmaps)?;
+            let (map, made) = bring(state, id, (title, doc), from, source, lightmaps)?;
             let mut words = doc
                 .place_piece(Some(other), source, at, (quarters, solid), &map)
                 .map_err(bad)?;
-            if !unlit.is_empty() {
-                words.push_str(&format!(" Not brought: {}.", unlit.join("; ")));
+            if !made.is_empty() {
+                words.push_str(&format!(" Made: {}.", made.join("; ")));
             }
             return Ok(words);
         }
@@ -416,7 +483,7 @@ fn stage_with_lightmaps(
     }
     if let Some(name) = taken(state, archive, &work, &e.brought)? {
         return Err(refuse(format!(
-            "The lightmap's new name {name} is a file of the client or the change list now: nothing was staged. Open the builder again to bring it under the next free name."
+            "The lightmap's new name {name} is a file of the client or the change list now: nothing was staged. Save again: it is brought under the next free name."
         )));
     }
     let mut files = vec![Made {
@@ -425,10 +492,14 @@ fn stage_with_lightmaps(
         bytes: e.bytes.clone(),
     }];
     for b in &e.brought {
+        let bytes = match &b.from {
+            Bytes::Entry(from) => bytes_now(state, id, *from)?,
+            Bytes::Made(made) => made.clone(),
+        };
         files.push(Made {
             path: b.path.clone(),
             entry: None,
-            bytes: bytes_now(state, id, b.from)?,
+            bytes,
         });
     }
     stage(&work, archive, id, &files)

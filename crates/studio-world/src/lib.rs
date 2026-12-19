@@ -4,6 +4,7 @@
 //! This is the old-client arm of the private studio's world crate, made simple: each Save keeps a copy of each half
 //! that changed and says, row by row, what changed. Nothing here needs Tauri.
 
+mod drafts;
 mod kept;
 mod linked;
 pub mod model_import;
@@ -17,6 +18,7 @@ mod store;
 mod walked;
 mod walls;
 
+pub use drafts::{Draft, DraftPut, Drafts, MOST_DRAFT_BYTES};
 pub use linked::{Linked, LinkedCopy};
 pub use moved::{How, Moved, moved, place_of};
 pub use notes::{Note, Notes};

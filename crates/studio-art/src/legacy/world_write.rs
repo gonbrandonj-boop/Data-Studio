@@ -451,6 +451,17 @@ pub fn add_place(
         return Err(refuse("Login scene instance budget exceeded"));
     }
     let index = found.unwrap_or(names.slots.len());
+    // A new name's index must not be one a row the client passes over names: that row would then be shown.
+    let names_index =
+        |at: usize| (bytes.get(at..at + 4)).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let wakes = |at: usize| names_index(at).is_some_and(|m| usize::try_from(m) == Ok(index));
+    if rows.key == "objects" && found.is_none() && rows.rows.iter().any(|&at| wakes(at)) {
+        return Err(refuse(format!(
+            "A row of {} that the client passes over names file {index}: a new file would get that number and the \
+             client would show the row. Change that row's file in the Edit view first, or place a file the list has",
+            rows.label
+        )));
+    }
     let (names_at, names_n) = (names.count_at, names.slots.len());
     let (rows_at, rows_n) = (rows.count_at, rows.rows.len());
     let mut row = Vec::with_capacity(40);

@@ -175,18 +175,26 @@ fn an_objs_two_pictures_are_packed_into_one_and_its_uvs_moved_into_their_cells()
 }
 
 #[test]
-fn an_obj_with_a_malformed_line_or_a_part_tiled_too_often_is_refused() {
+fn an_obj_with_a_malformed_line_or_a_repeat_under_a_pixel_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("m.mtl"),
         "newmtl a\nKd 1 0 0\nnewmtl b\nKd 0 1 0\n",
     )
     .unwrap();
-    let obj = b"mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 9 0\nvt 0 1\ng floor\nusemtl a\nf 1/1 2/2 3/3\ng wall\nusemtl b\nf 1/1 3/3 2/1\n";
-    let why =
-        static_model_obj(obj, "two", &mut |p: &str| std::fs::read(dir.path().join(p))).unwrap_err();
+    let obj = |repeats: u32| {
+        format!(
+            "mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt {repeats} 0\nvt 0 1\ng floor\nusemtl a\nf 1/1 2/2 3/3\ng wall\nusemtl b\nf 1/1 3/3 2/1\n"
+        )
+    };
+    let mut open = |p: &str| std::fs::read(dir.path().join(p));
+    // Nine repeats are baked into the picture.
+    let made = static_model_obj(obj(9).as_bytes(), "two", &mut open).unwrap();
+    assert_eq!(made.triangles, 2);
+    // Five thousand would be under a pixel each.
+    let why = static_model_obj(obj(5000).as_bytes(), "two", &mut open).unwrap_err();
     assert!(
-        why[0].contains("floor/a") && why[0].contains("9 times"),
+        why[0].contains("floor/a") && why[0].contains("5000 times") && why[0].contains("1 pixel"),
         "{why:?}"
     );
     let why = obj_model("malformed.obj", "bad").unwrap_err();

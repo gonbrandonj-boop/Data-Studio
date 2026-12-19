@@ -165,5 +165,5 @@ test("the page wires the tool row: one command for many server rows, keys before
   assert.match(page, /x\.isPropagationStopped\(\) \|\| t\.onPointerDownCapture\(x\)/);
   assert.match(page, /lazy\(\(\) => import\("\.\/tools\/ToolRow"\)\)/);
   assert.match(read("src-tauri/src/lib.rs"), /map_rows::table_edit_rows/);
-  assert.match(read("src/features/legacy/useMove3D.ts"), /editInTurn\(tabKey, store, undoStep, call\)/);
+  assert.match(read("src/features/legacy/useMove3D.ts"), /edit\(undoStep, "The last edit was not taken back: "\)/);
 });

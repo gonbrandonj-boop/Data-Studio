@@ -236,6 +236,7 @@ fn a_field_reads_its_terrain_placements_and_environment_by_either_rule() {
         );
         // The row whose model index is outside the list is passed over (00568F43).
         assert_eq!(w.objects.len(), 1);
+        assert_eq!(w.skipped_objects, [1]);
         assert_eq!(
             (w.objects[0].model.as_slice(), w.objects[0].placement),
             (&b"ladder.smod"[..], object(3.0))

@@ -4,7 +4,7 @@
 // after the last; a placement goes from anywhere, a portal, NPC or object only from the end. Pure.
 
 import type { MapDraft, MapOp } from "../../../lib/legacy/mapEditApi.ts";
-import { objectBox, type MapSel, type V3, type WorldDoc } from "../../world/mapModel.ts";
+import { objectBox, objectFileRow, type MapSel, type V3, type WorldDoc } from "../../world/mapModel.ts";
 import { BOX_LISTS, boxShift, moveInTurn, movedList, withMoves, type Floor } from "../../legacy/move3d.ts";
 
 /** The step of a gesture, in the client's x, y, z. */
@@ -18,8 +18,9 @@ export function joinedFrom(d: MapDraft, start: number): MapDraft {
 
 /** Why a client row cannot be moved by a gesture of many; null when it can. */
 export function unmoved(layer: string): string | null {
-  if (layer === "portals" || movedList(layer)) return null;
+  // A ladder's object moves with its server half (ladders.ts), not with the rows of many.
   if (layer === "objects") return "Objects (ladders) are moved one at a time in the Edit view";
+  if (layer === "portals" || movedList(layer)) return null;
   return "The client keeps the count and place of these in its file: they are moved in the Edit view";
 }
 
@@ -86,7 +87,8 @@ export function removedMany(doc: WorldDoc, read: string, sels: readonly MapSel[]
     const sorted = [...new Set(rows)].sort((a, b) => a - b);
     if (end !== undefined && sorted.some((r, i) => r !== end - sorted.length + i))
       throw new Error(`Only the last ${list === "objects" ? "objects (ladders)" : list === "npcs" ? "NPCs" : "portals"} of the client's map can be taken out: the game finds them by their place in the list`);
-    lists.set(list, sorted);
+    // An object's edit names its file row: the rows the client passes over are not shown.
+    lists.set(list, list === "objects" ? sorted.map((r) => objectFileRow(doc, r)) : sorted);
   }
   return (d: MapDraft): MapDraft => {
     const start = d.ops.length;

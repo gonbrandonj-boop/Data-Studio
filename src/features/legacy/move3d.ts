@@ -1,13 +1,13 @@
 // What the old-client map's 3D view moves and turns, as pure rules. A row is moved only in the cells the
 // client reads as its position or its facing:
-// - placements, moving buildings and effects: x y z and forward/up;
+// - placements, moving buildings, effects and objects (a ladder's client half): x y z and forward/up;
 // - an ambient sound's centre; an NPC's position (the 4 bytes after it are skipped: no facing).
 // The facing is the basis the scene loader builds from forward and up; a turn rotates both about the
 // vertical, so their lengths and their angle stay. Each finished move or turn is one edit of that row.
 // Ctrl snaps a move to whole steps and a turn to 15 degrees; End puts a place on the ground or floor under it.
 
 import type { MapDraft, MapOp } from "../../lib/legacy/mapEditApi";
-import { objectBox, objectPoint, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel.ts";
+import { objectBox, objectFileRow, objectPoint, objectShownRow, withoutObjectRow, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel.ts";
 import { withEffect, withNamedBox } from "../servermap/library/added.ts";
 import { atmosphereOf } from "../servermap/atmosphere/atmosphere.ts";
 
@@ -24,7 +24,7 @@ export interface Place {
 /** The list (layout.rs) a 3D layer's rows are, and whether the client reads a facing in them. */
 export function movedList(layer: string): { list: string; turns: boolean } | null {
   if (/^pl:[0-6]$/.test(layer)) return { list: `place${layer.slice(3)}`, turns: true };
-  if (layer === "mani" || layer === "effects") return { list: layer, turns: true };
+  if (layer === "mani" || layer === "effects" || layer === "objects") return { list: layer, turns: true };
   if (layer === "sounds" || layer === "npcs") return { list: layer, turns: false };
   return null;
 }
@@ -59,7 +59,7 @@ function lane(list: string): Lane | null {
   if (list === "effects") return simple("effects", { of: (r) => ({ position: r.position, forward: r.forward, up: r.up }) as Place, with: (r, p) => ({ ...r, ...p }) });
   if (list === "sounds") return simple("sounds", point("center"));
   if (list === "npcs") return simple("npcs", point("position"));
-  // Drawn only: a ladder's object is moved with its server half (tools/ladders.ts), never by its own handles.
+  // On a server map's 3D page a ladder's object is moved with its server half by the tool row (tools/ladders.ts).
   if (list === "objects") return simple("objects", placed);
   return null;
 }
@@ -138,13 +138,18 @@ export function moveInTurn(file: WorldDoc, read: string, sel: MapSel, change: Ch
       const to = was && c && moveBy(was, { ...c, turn: 0 }).position;
       return was && to ? boxShift(file, read, sel.row, { x: to.x - was.position.x, y: to.y - was.position.y, z: to.z - was.position.z }, box)(d) : d;
     }
-    const m = movedList(sel.layer), was = m && placeOf(withMoves(file, d.ops), sel);
+    const now = withMoves(file, d.ops), m = movedList(sel.layer), was = m && placeOf(now, sel);
     // A change worked out from the row as the edits before it leave it (End's floor) is made then.
     const c = was && (typeof change === "function" ? change(was) : change);
-    const op = m && was && c && placeOp(m.list, sel.row, was, moveBy(was, c));
+    const op = m && was && c && placeOp(m.list, fileRow(now, m.list, sel.row), was, moveBy(was, c));
     return op ? { ...d, base: d.base ?? read, ops: [...d.ops, op] } : d;
   };
 }
+
+/** The file row of row `row` of `list` as `doc` shows it: an object's, past the rows the client passes over. */
+export const fileRow = (doc: WorldDoc, list: string, row: number): number => (list === "objects" ? objectFileRow(doc, row) : row);
+/** The row `doc` shows for file row `row` of `list`; null for an object row the client passes over. */
+const shownRow = (doc: WorldDoc, list: string, row: number): number | null => (list === "objects" ? objectShownRow(doc, row) : row);
 
 export const shifted = (p: Place, dx: number, dy: number, dz: number): Place => ({ ...p, position: { x: p.position.x + dx, y: p.position.y + dy, z: p.position.z + dz } });
 
@@ -171,8 +176,8 @@ export function withMoves(doc: WorldDoc, ops: readonly MapOp[]): WorldDoc {
       out = withBox(out, op);
       continue;
     }
-    const l = lane(op.list), rows = l?.rows(out), row = rows?.[op.row];
-    if (!l || !rows || !row) continue;
+    const l = lane(op.list), rows = l?.rows(out), at = shownRow(out, op.list, op.row), row = at === null ? undefined : rows?.[at];
+    if (!l || !rows || !row || at === null) continue;
     let p = l.of(row);
     for (const { column, value } of [op, ...(op.also ?? [])]) {
       const cell = CELLS.find(([key]) => key === column), vec = cell && p[cell[1]];
@@ -180,7 +185,7 @@ export function withMoves(doc: WorldDoc, ops: readonly MapOp[]): WorldDoc {
     }
     if (p === l.of(row)) continue;
     const next = [...rows];
-    next[op.row] = l.with(row, p);
+    next[at] = l.with(row, p);
     out = l.put(out, next);
   }
   return out;
@@ -198,7 +203,7 @@ function withRow(doc: WorldDoc, op: Extract<MapOp, { op: "add" | "appendRow" | "
   const k = /^place([0-6])$/.exec(op.list)?.[1], at = k === undefined ? -1 : Number(k);
   if (op.op === "removeRow") {
     if (at >= 0) return { ...doc, placements: doc.placements.map((p, i) => (i === at ? { ...p, rows: without(p.rows, op.row) } : p)) };
-    if (op.list === "objects") return { ...doc, objects: without(doc.objects, op.row) };
+    if (op.list === "objects") return withoutObjectRow(doc, op.row);
     if (op.list === "portals") return { ...doc, portals: without(doc.portals, op.row) };
     return op.list === "npcs" ? { ...doc, npcs: without(doc.npcs, op.row) } : doc;
   }
@@ -209,7 +214,8 @@ function withRow(doc: WorldDoc, op: Extract<MapOp, { op: "add" | "appendRow" | "
     return { ...doc, portals: [...doc.portals, like ?? { minimum: zero, maximum: zero, radius: 0, destinationMap: 0, faction: 0, levels: [0, 999], destination: zero }] };
   }
   if (op.list === "effects") return withEffect(doc, op);
-  const like = op.like === null ? null : at >= 0 ? doc.placements[at]?.rows[op.like]?.placement : doc.objects[op.like]?.placement;
+  const likeObject = op.like === null || at >= 0 ? null : objectShownRow(doc, op.like);
+  const like = op.like === null ? null : at >= 0 ? doc.placements[at]?.rows[op.like]?.placement : likeObject === null ? null : doc.objects[likeObject]?.placement;
   const placement = op.place?.length === 9 ? placeIn(op.place) : (like ?? ORIGIN);
   if (op.list === "objects") return { ...doc, objects: [...doc.objects, { model: op.name, placement }] };
   const list = doc.placements[at];
@@ -425,17 +431,18 @@ export function sizedInTurn(file: WorldDoc, read: () => string, sel: MapSel, was
 export const READ_ONLY = "This file is shown read only: places are moved in a world file opened from its client.";
 export const OTHER_READING = "This tab's edits are on another reading of the file than the one shown. Save them in the Edit view: the page then reads the file again and places move here. Closing the tab drops them.";
 export const TAKEN_OUT = "This tab's edits take a file out with its places, so the rows shown are no longer the file's: places are moved here again once those edits are saved or taken back.";
-export const OBJECTS = "Objects are moved in the Edit view: the client passes over an object row whose model is not in its list, so the rows shown here are not always the file's.";
-export const NOT_MOVED = "The 3D view moves placements, moving buildings, effects, ambient sounds and NPCs: this one's values are edited in the Edit view.";
+export const OBJECTS = "A ladder's object moves with its server ladder here: the tool row's Move and the arrows move both halves.";
+export const NOT_MOVED = "The 3D view moves placements, moving buildings, effects, objects, ambient sounds and NPCs: this one's values are edited in the Edit view.";
 export const NO_FACING = "The client reads only its position: it is moved, not turned.";
 
 /** Why the selected row of `layer` has no handles; null when it has. `refused`: the backend's words for this file and the
- *  tab's edits; `base`: the file the tab's edits began on; `read`: the file the page shows. */
+ *  tab's edits; `base`: the file the tab's edits began on; `read`: the file the page shows; `boxes`: on the .wld page's
+ *  own views. */
 export function whyNot(layer: string, s: { editable: boolean; refused: string | null; base: string | null; read: string; ops: readonly MapOp[]; boxes?: boolean }): string | null {
   if (!s.editable) return READ_ONLY;
   if (s.refused) return `Places cannot be moved here: ${s.refused}`;
   if (s.base && s.base !== s.read) return OTHER_READING;
   if (s.ops.some((o) => o.op === "delete")) return TAKEN_OUT;
-  if (layer === "objects") return OBJECTS;
+  if (layer === "objects") return s.boxes ? null : OBJECTS;
   return movedList(layer) || (s.boxes && BOX_LISTS[layer]) ? null : NOT_MOVED;
 }

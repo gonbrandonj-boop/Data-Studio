@@ -4,8 +4,8 @@
 // (LegacyMapEdit, loaded on first use); the other views show the file as saved. Loaded on first use (route.ts).
 // The 3D view of a .wld has [Studio | Game], the game's own picture of the map (LegacyMap3D); a world
 // file the studio cannot read gets that view too, with the studio's words in it.
-// Places are selected, moved and turned in the 3D view, and moved in the 2D Map view (a drag of the selected place, the
-// arrows), as edits in the tab's own list (the Edit view's), both by useMove3D; every view draws the tab's edits over the
+// Places are selected, moved and turned in the 3D view, and moved and sized in the 2D Map view (a drag of the selected
+// place, the arrows, a box's gold corner dots and a sound's ring), as edits in the tab's own list (the Edit view's), both by useMove3D; every view draws the tab's edits over the
 // file read as the server map's 3D view draws them (move3d `withBoxes`), while they are on that reading of it.
 
 import { flushSync } from "react-dom";
@@ -142,6 +142,9 @@ export default function LegacyMap({ archiveId, entry, tabKey }: { archiveId: num
     archiveId, entry, tabKey, editable: kind === "world" && current === "map", read: read?.sha256 ?? "", file: file?.kind === "world" ? file : NOTHING,
     doc: doc?.kind === "world" ? doc : NOTHING, layers, visible, selection, onSelect: setSelection, stage: NO_STAGE, floor, boxes: true,
   });
+  // A size dragged on the 2D view is drawn as it goes (the hook's own picture of the row).
+  const sizing = flat.doc !== (doc?.kind === "world" ? doc : NOTHING);
+  const layers2d = useMemo(() => (sizing ? buildLayers(flat.doc, lists, zoneMap) : layers), [sizing, flat.doc, lists, zoneMap, layers]);
   // What the studio says of a file it cannot draw; the game may still draw it.
   const unread: Unread | null = error ?? (read && !doc ? { title: "Nothing can be drawn", message: null } : null);
   // Save all: the edits are saved from the Edit view, which is shown for it.
@@ -179,7 +182,7 @@ export default function LegacyMap({ archiveId, entry, tabKey }: { archiveId: num
       <Map2DView
         view={view}
         doc={doc}
-        layers={layers}
+        layers={layers2d}
         visible={visible}
         onVisible={(id, on) => setVisible((v) => ({ ...v, [id]: on }))}
         selection={selection}
@@ -193,6 +196,8 @@ export default function LegacyMap({ archiveId, entry, tabKey }: { archiveId: num
         fitKey={doc.kind === "tacticsZones" ? `${fitKey}:${zoneMap ?? "all"}` : fitKey}
         onMove={doc.kind === "world" && flat.movable ? (dx, dz, snap) => void flat.move({ dx, dy: 0, dz, turn: 0, ...(snap && { snap }) }) : undefined}
         onKey={doc.kind === "world" ? (e) => (flat.movable || e.ctrlKey || e.metaKey) && flat.key(e) : undefined}
+        grips={doc.kind === "world" ? flat.grips : null}
+        onSize={doc.kind === "world" && flat.grips ? flat.size : undefined}
       />
     );
   else if (current === "3d" && doc.kind === "world")
