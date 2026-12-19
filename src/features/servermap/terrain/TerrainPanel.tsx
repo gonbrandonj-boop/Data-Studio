@@ -3,7 +3,7 @@
 // one edit of the client's map, kept in the tab and saved with it; Undo takes the last back.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Mountain, Undo2 } from "lucide-react";
+import { Mountain, Redo2, Undo2 } from "lucide-react";
 import type { PlacementListInfo } from "../../../lib/api";
 import { mapsApi, type GroundSlot } from "../../../lib/legacy/mapsApi";
 import { Button, cx, Switch } from "../../../components/ui/primitives";
@@ -35,6 +35,9 @@ export interface TerrainPanelProps extends Omit<TerrainProps, "ground"> {
   lists: PlacementListInfo[];
   undo: () => void;
   edits: number;
+  redo: () => void;
+  /** How many edits Undo took back that Redo can make again. */
+  redos: number;
 }
 
 /** A slot's texture, small. */
@@ -185,6 +188,7 @@ export default function TerrainPanel(p: TerrainPanelProps) {
           )}
           <div className="flex flex-wrap items-center gap-2">
             <Button icon={Undo2} disabled={!p.edits} onClick={p.undo} title="Takes the last edit of the client's map back">Undo</Button>
+            {p.redos > 0 && <Button icon={Redo2} onClick={p.redo} title="Makes the edit Undo took back again">Redo</Button>}
             <span role="status" className="text-2xs text-text-2">Each stroke is one edit; Save keeps them with the server map.</span>
           </div>
           <p role="note" className="text-2xs text-text-2">

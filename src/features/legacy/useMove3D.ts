@@ -12,10 +12,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from "react";
 import * as THREE from "three";
 import { errorMessage } from "../../lib/api";
-import { NO_DRAFT, editInTurn, mapEditApi, markOf, undoStep, type MapDraft, type MapOp } from "../../lib/legacy/mapEditApi";
+import { NO_DRAFT, editInTurn, mapEditApi, markOf, redoStep, undoStep, type MapDraft, type MapOp } from "../../lib/legacy/mapEditApi";
 import { useApp } from "../../stores/app";
-import { isClientHalf } from "../../lib/drafts";
-import { moveWithLadder, undoBoth, type Halves } from "./ladderPair";
+import { moveWithLadder, pairTableOf, redoBoth, redoesBoth, undoBoth, useRevision, type Halves } from "./ladderPair";
 import { moveWithPortal } from "./portalPair";
 import { still } from "../gameview/gameView";
 import type { GameStage } from "../gameview/useGameView";
@@ -228,8 +227,9 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
   };
   const edit = (next: (d: MapDraft) => MapDraft, about: string) => (tabKey ? run(editInTurn(tabKey, store, next, call), about) : Promise.resolve(false));
   // The server map whose client half this tab is: a ladder's object moves with its server ladder, one Undo takes both.
-  const pairTable = boxes && tabKey && isClientHalf(tabKey) ? Number(tabKey.slice(tabKey.indexOf(":") + 1)) : null;
-  const halves = (): Halves | null => (pairTable !== null && Number.isInteger(pairTable) ? { tableId: pairTable, file, draft: store.get, edit, say: (w) => toast("warn", w, "message") } : null);
+  const pairTable = boxes ? pairTableOf(tabKey ?? null) : null;
+  useRevision(pairTable);
+  const halves = (): Halves | null => (pairTable !== null ? { tableId: pairTable, file, draft: store.get, edit, say: (w) => toast("warn", w, "message") } : null);
   /** One edit of the selected row: `change` made to its place as the tab's edits leave it, in turn after the others. */
   const send = (sel: MapSel, change: Change | ((was: Place) => Change | null)) => {
     const next = moveInTurn(file, read, sel, change), h = sel.layer === "objects" || sel.layer === "portals" ? halves() : null;
@@ -241,6 +241,13 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     const h = halves();
     void (async () => (h && (await undoBoth(h))) || (await edit(undoStep, "The last edit was not taken back: ")))();
   };
+  /** The gesture the last Undo took back, made again: one of both halves first (it was taken back last), both as one. */
+  const redo = () => {
+    if (!tabKey) return;
+    const h = halves();
+    void (async () => (h && (await redoBoth(h))) || (!!store.get().undone?.length && (await edit(redoStep, "The edit was not made again: "))))();
+  };
+  const pair = halves();
 
   // The press on a handle, which OrbitControls must not see; a click after it is not a pick. `dragging`: until it ends.
   const grabbed = useRef(false), dragging = useRef(false);
@@ -362,6 +369,7 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
   /** A key of the view: Ctrl+Z, End, and the steps of the selected place. Whether it took the key. */
   const key = (x: KeyboardEvent<Element>): boolean => {
     if ((x.ctrlKey || x.metaKey) && !x.shiftKey && !x.altKey && x.code === "KeyZ") return (x.preventDefault(), undo(), true);
+    if ((x.ctrlKey || x.metaKey) && !x.altKey && (x.code === "KeyY" || (x.shiftKey && x.code === "KeyZ"))) return (x.preventDefault(), redo(), true);
     if (x.key === "End" && floor && selection && !x.ctrlKey && !x.metaKey && !x.altKey) return (toGround(x, selection, floor), true);
     const n = selection && !x.metaKey && !x.altKey ? nudgeOf(x, camRight()) : null;
     if (!n || !selection) return false;
@@ -396,6 +404,9 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     hover,
     under,
     undo,
+    redo,
+    /** How many gestures Undo took back that Redo can make again. */
+    redos: (draft.undone?.length ?? 0) + (pair && redoesBoth(pair) ? 1 : 0),
     /** Any edit of the tab's list, in turn after the others (the other half of a pair, halves.ts). */
     edit,
     edits: draft.ops.length,

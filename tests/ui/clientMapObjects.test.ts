@@ -61,15 +61,18 @@ test("a ladder's object moved alone takes its server ladder by the same step; al
 test("the Client map view's hook sends an object's move with its ladder and undoes both halves as one step", () => {
   const hook = read("src/features/legacy/useMove3D.ts"), pair = read("src/features/legacy/ladderPair.ts");
   assert.doesNotMatch(hook, /objectRows/, "no refusal for a file whose object rows the client passes over");
-  assert.match(hook, /isClientHalf\(tabKey\)/);
+  assert.match(hook, /pairTableOf\(tabKey \?\? null\)/);
+  assert.match(pair, /isClientHalf\(tabKey\)/);
   assert.match(hook, /sel\.layer === "objects"( \|\| sel\.layer === "portals")? \? halves\(\) : null/);
   assert.match(hook, /moveWithLadder\(h, sel\.row, next\)/);
   assert.match(hook, /await undoBoth\(h\)/);
   // The server's half after the client's, the client's taken back on a refusal, and the gesture kept for one Undo.
   assert.match(pair, /editRows\(h\.tableId, \[client\.part\], seen\)/);
-  assert.match(pair, /withoutGesture\(d, client\)/);
+  assert.match(pair, /withoutGesture\(d, client, client\.redo\)/);
   assert.match(pair, /recorded\(logOf\(h\.tableId\)/);
-  assert.match(pair, /api\.tableUndo\(h\.tableId\)/);
+  assert.match(pair, /\(verb === "Undo" \? api\.tableUndo : api\.tableRedo\)\(h\.tableId\)/);
+  // Redo of both halves is tried before the client's own: the gesture of both was taken back last.
+  assert.match(hook, /\(h && \(await redoBoth\(h\)\)\) \|\| \(!!store\.get\(\)\.undone\?\.length && \(await edit\(redoStep,/);
 });
 
 test("the 2D map sizes a box by its gold corner dots and a sound by its ring, as the 3D view does", () => {

@@ -10,7 +10,7 @@
 
 import { flushSync } from "react-dom";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { CircleAlert, Lock, Map as MapIcon, MapPinned, Undo2 } from "lucide-react";
+import { CircleAlert, Lock, Map as MapIcon, MapPinned, Redo2, Undo2 } from "lucide-react";
 import "../media.css";
 import { errorMessage, isCommandError } from "../../lib/api";
 import { failureTitle, mapsApi, type LegacyMap as Read, type MapSources } from "../../lib/legacy/mapsApi";
@@ -263,6 +263,7 @@ export default function LegacyMap({ archiveId, entry, tabKey }: { archiveId: num
               <Button icon={Undo2} disabled={!flat.edits || flat.busy} onClick={flat.undo} title="Takes the last edit back (Ctrl+Z)">
                 Undo
               </Button>
+              {flat.redos > 0 && <Button icon={Redo2} disabled={flat.busy} onClick={flat.redo} title="Makes the edit Undo took back again (Ctrl+Y)">Redo</Button>}
             </div>
           )}
         </div>

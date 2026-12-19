@@ -33,7 +33,8 @@ npm install
 cargo tauri build --no-bundle
 ```
 
-The program is `target\release\data-studio.exe`. For development, `cargo tauri dev`.
+The program is `target\release\data-studio.exe`. For development, `cargo tauri dev`. `BUILD.md` has the whole of it: what a clean
+machine needs, the checks, and the last release build that was run.
 
 ## Test
 
@@ -91,10 +92,17 @@ One start reads every `.wld` of a client, of a folder (and the folders below it)
 data-studio.exe --map-check <data.sah | data.spk | folder | file.wld> [ep6 | ep8] > maps.json
 ```
 
+The same start under other names runs a part of it: `--inspect` and `--validate` read each map and try nothing (what
+each holds is printed; the exit code is 1 when one is refused), `--roundtrip` makes the unchanged save alone,
+`--test-structural` the 400 added buildings alone, and `--test-all` is `--map-check`.
+
 Each map is read by its client's own rules: field or dungeon, its size, its water layout or `.dg`, and how many rows
-each list holds. A map that reads is then tried on a copy in memory: its first place is moved and moved back, and 400
-buildings of a new file are added, read again and taken out. Both must leave the copy byte for byte as the file.
-Nothing is written anywhere. The exit code is 1 when a map is refused or a trial fails, 2 for a wrong start.
+each list holds. A map that reads is then tried on a copy: it is saved as it is and read again by the client's
+reader; its first place is moved and moved back; and 400 buildings of a new file are added and taken out. Every step
+is saved to a scratch file, flushed and read again before it is checked, and each trial must end byte for byte as the
+file. No file of the client is written: the scratch folder is a new one under the system's temporary files and is
+removed (one that could not be is named in the report). The exit code is 1 when a map is refused or a trial fails,
+2 for a wrong start.
 In a folder, a link is not followed and a folder more than 64 deep is not walked: each is listed as refused.
 
 A `data.sah` tells its episode. Loose files do not, and most read by both rules, so name it: `ep6` for Episodes 4 to

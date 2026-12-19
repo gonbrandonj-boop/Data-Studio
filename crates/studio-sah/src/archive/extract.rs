@@ -261,6 +261,29 @@ pub fn write_atomically(target: &Path, bytes: &[u8]) -> Result<()> {
     persist(written(parent, target, bytes)?, target)
 }
 
+/// As [`write_atomically`], with the new file checked before it takes `target`'s place: written under its temporary
+/// name and flushed, it is read again, must hold `bytes`, and must pass `check`. One that fails is removed, and
+/// `target` is as it was.
+pub fn write_checked(
+    target: &Path,
+    bytes: &[u8],
+    check: impl FnOnce(&[u8]) -> Result<()>,
+) -> Result<()> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| FormatError::invalid(format!("{}: no parent folder", target.display())))?;
+    std::fs::create_dir_all(parent).map_err(|e| FormatError::io(parent, e))?;
+    let temp = written(parent, target, bytes)?;
+    let back = std::fs::read(temp.path()).map_err(|e| FormatError::io(target, e))?;
+    if back != bytes {
+        return Err(FormatError::invalid(
+            "read again, the new file holds other bytes than were saved",
+        ));
+    }
+    check(&back)?;
+    persist(temp, target)
+}
+
 #[cfg(test)]
 std::thread_local! {
     /// How many more files a test's disk takes before it is full.
@@ -293,6 +316,42 @@ fn persist(temp: tempfile::NamedTempFile, target: &Path) -> Result<()> {
     temp.persist(target)
         .map_err(|e| FormatError::io(target, e.error))?;
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod checked_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_file_that_fails_its_check_takes_no_files_place_and_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("map.wld");
+        let names = || -> Vec<_> {
+            let mut all: Vec<_> = (std::fs::read_dir(dir.path()).unwrap())
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            all.sort();
+            all
+        };
+        // Nothing there yet: a refused file leaves the folder empty.
+        let why = write_checked(&target, b"new", |_| Err(FormatError::invalid("not a map")));
+        assert_eq!(why.unwrap_err().to_string(), "not a map");
+        assert!(names().is_empty());
+        // A file there: it stays, byte for byte, and no temporary file is left beside it.
+        std::fs::write(&target, b"good").unwrap();
+        let why = write_checked(&target, b"bad", |back| {
+            assert_eq!(back, b"bad", "the check is given the bytes read again");
+            Err(FormatError::invalid("not a map"))
+        });
+        assert!(why.is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"good");
+        assert_eq!(names(), ["map.wld"]);
+        // One that passes takes its place.
+        write_checked(&target, b"better", |_| Ok(())).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"better");
+        assert_eq!(names(), ["map.wld"]);
+    }
 }
 
 #[cfg(test)]

@@ -7,11 +7,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { CircleAlert, FilePlus2, MapPinned, Mountain, Pencil, Plus, Save, Trash2, Undo2 } from "lucide-react";
+import { CircleAlert, FilePlus2, MapPinned, Mountain, Pencil, Plus, Redo2, Save, Trash2, Undo2 } from "lucide-react";
 import { api, errorMessage } from "../../lib/api";
 import { formatCount } from "../../lib/format";
 import { keepChanges } from "../../lib/legacy/editApi";
-import { NO_DRAFT, ROW_LISTS, editInTurn, entryNamed, folderOf, foldersUnder, inTurn, isConflict, keptAfter, labelsOf, mapEditApi, markOf, onBase, type MapDraft, type MapEdit, type MapOp, type MapRefused } from "../../lib/legacy/mapEditApi";
+import { NO_DRAFT, ROW_LISTS, afterSave, editInTurn, entryNamed, folderOf, foldersUnder, inTurn, isConflict, keptAfter, labelsOf, mapEditApi, markOf, onBase, redoStep, undoStep, type MapDraft, type MapEdit, type MapOp, type MapRefused } from "../../lib/legacy/mapEditApi";
+import { pairTableOf, redoBoth, redoesBoth, undoBoth, useRevision, type Pair } from "./ladderPair";
 import { mapsApi } from "../../lib/legacy/mapsApi";
 import { legacyApi, type ClientRow } from "../../lib/legacy/openApi";
 import { useSaver, type Say } from "../../lib/savers";
@@ -37,6 +38,8 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
   const [stuck, setStuck] = useState<string | null>(null);
   // The tab's edits kept listed that were not applied to the file as it is now, each with its words.
   const [notApplied, setNotApplied] = useState<MapRefused[]>([]);
+  /** How many gestures Undo took back that Redo can make again, as the tab keeps them. */
+  const [redos, setRedos] = useState(0);
   // The reading the view shows: an edit made on it goes with its base, also the tab's first, and one refused
   // is listed in its words (fix 2).
   const shownView = useRef<MapEdit | null>(null);
@@ -73,17 +76,18 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
       setRunning((n) => n - 1);
     }
   }, []);
-  const shown = (v: MapEdit, d: MapDraft) => live.current && ((shownView.current = v), setView(v), setList(d.list), setNotApplied(d.refused ?? []));
+  const shown = (v: MapEdit, d: MapDraft) => live.current && ((shownView.current = v), setView(v), setList(d.list), setNotApplied(d.refused ?? []), setRedos(d.undone?.length ?? 0));
 
   // The tab's edits made by `next`, in turn; a refusal keeps the edits as they were, and says what was not kept.
   const ask = useCallback(
     (next: (d: MapDraft) => MapDraft, about = "") =>
       counted(editInTurn(tabKey, store, (d) => onBase(next(d), shownView.current?.base ?? null), call, labelsOf(shownView.current)))
-        .then(([v, d]) => shown(v, d))
+        .then(([v, d]) => (shown(v, d), true))
         .catch((e: unknown) => {
           // A change of the file under it keeps the edit listed (editInTurn); any other refusal keeps nothing.
           if (live.current) setNotApplied(store.get().refused ?? []);
           toast("error", isConflict(e) ? errorMessage(e) : `${about}${errorMessage(e)}`, "message");
+          return false;
         }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [tabKey, store, call, counted, toast],
@@ -138,6 +142,12 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
   const virtual = useVirtualizer({ count: rows.length, getScrollElement: () => scroll.current, estimateSize: () => ROW, overscan: 20 });
   const ops = view?.ops ?? [];
   const add = (op: MapOp, about?: string) => void ask((d) => ({ ...d, ops: [...d.ops, op] }), about);
+  // On a server map's tab a gesture may have moved both halves: Undo and Redo step both as one, as the other views do.
+  const table = pairTableOf(tabKey);
+  useRevision(table);
+  const pair: Pair | null = table === null ? null : { tableId: table, draft: store.get, edit: ask, say: (words) => toast("warn", words, "message") };
+  const undo = async () => (pair && (await undoBoth(pair))) || (await ask(undoStep));
+  const redo = async () => (pair && (await redoBoth(pair))) || (!!store.get().undone?.length && (await ask(redoStep)));
 
   // A new row after the last (like the chosen row); once added, the server map's row is offered when there is one.
   const addRow = (list: string, count: number) => {
@@ -210,7 +220,7 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
         const d = store.get();
         const r = await mapEditApi.save(archiveId, entry, d.name ?? view.title, d.seen ?? view.seen, d.base ?? view.base, d.ops, target);
         // The edits kept listed but not applied stay listed: they were not saved.
-        if (!asNew) store.set({ ...d, base: null, seen: null, ops: [] });
+        if (!asNew) store.set(afterSave(d));
         return r;
       }),
     ).catch((e: unknown) => void say("error", `${title} was not saved. The edits are still here. ${errorMessage(e)}`, "message"));
@@ -299,9 +309,10 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-line bg-bg-1 px-3 py-1.5">
-        <Button icon={Undo2} disabled={!ops.length} onClick={() => void ask((d) => ({ ...d, ops: d.ops.slice(0, -1) }))} title="Takes the last edit back">
+        <Button icon={Undo2} disabled={!ops.length} onClick={() => void undo()} title="Takes the last edit back, or the last gesture of many, with the server's half of a gesture of both">
           Undo
         </Button>
+        {(redos > 0 || (pair !== null && redoesBoth(pair))) && <Button icon={Redo2} disabled={busy} onClick={() => void redo()} title="Makes the edit Undo took back again">Redo</Button>}
         <span className="text-2xs text-text-2" role="status">
           {ops.length ? `${formatCount(ops.length)} edit${ops.length === 1 ? "" : "s"}, not saved` : "No edits"}
         </span>

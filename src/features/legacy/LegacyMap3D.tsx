@@ -9,7 +9,7 @@
 // on a placement of the game's picture selects it (shown3d).
 
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent, type PointerEvent } from "react";
-import { ChevronDown, ChevronRight, Undo2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Redo2, Undo2 } from "lucide-react";
 import { formatCount } from "../../lib/format";
 import { NO_DRAFT, type MapDraft } from "../../lib/legacy/mapEditApi";
 import { useKept } from "../../lib/useKept";
@@ -150,7 +150,7 @@ export default function LegacyMap3D({ archiveId, entry, side, file, unread, tabK
           <Suspense fallback={null}>
             <TerrainPanel
               terrain={terrain} handle={stage} canvas={() => box.current?.querySelector("canvas")} archiveId={archiveId} entry={entry} read={read} draft={draft} edit={mv.edit} deselect={() => onSelect(null)}
-              doc={asRead} lists={[]} undo={mv.undo} edits={mv.edits}
+              doc={asRead} lists={[]} undo={mv.undo} edits={mv.edits} redo={mv.redo} redos={mv.redos}
             />
           </Suspense>
         )}
@@ -198,6 +198,7 @@ export default function LegacyMap3D({ archiveId, entry, side, file, unread, tabK
           <Button icon={Undo2} disabled={!mv.edits || mv.busy} onClick={mv.undo} title="Takes the last edit back (Ctrl+Z)">
             Undo
           </Button>
+          {mv.redos > 0 && <Button icon={Redo2} disabled={mv.busy} onClick={mv.redo} title="Makes the edit Undo took back again (Ctrl+Y)">Redo</Button>}
           <span className="text-2xs text-text-2" role="status">
             {mv.edits ? `${formatCount(mv.edits)} edit${mv.edits === 1 ? "" : "s"}, not saved: Save is in the Edit view` : "No edits"}
           </span>

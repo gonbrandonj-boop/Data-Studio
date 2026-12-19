@@ -152,7 +152,9 @@ export function Map3DView({
       {!terrain && (
         <div className="flex items-center gap-2 border-b border-line bg-bg-1/60 px-4 py-1.5 text-xs text-text-1" role="status">
           <Info size={12} className="shrink-0 text-info" />
-          {!doc.field
+          {!doc.field && client
+            ? `A dungeon has no ground. Its placed models are drawn; its layout ${doc.layout || "(none)"} is not drawn here.`
+            : !doc.field
             ? `A dungeon's geometry lives in the models it references (layout ${doc.layout || "(none)"} and the placed models), which are not drawn here: only the placements and boxes are shown.`
             : terrainState === "loading"
               ? "Reading the height grid…"

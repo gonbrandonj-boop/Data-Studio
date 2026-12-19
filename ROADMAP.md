@@ -55,14 +55,57 @@ files. The editor is extended where it is; a new dependency is added only when o
 7. **Terrain painting writes the slot of each sample.** The coverage textures of a field
    (`world\Field\<map>\..._A<slot>.dds`) are not read or painted, so blends are not shown as the game shows them.
 8. **Water:** a `.wtr` is read, not written; a private copy per map is not made.
-9. **After a save the saved `.wld` is not opened again as a whole** and compared with the edit. Bytes are read back
-   inside the archive write only.
+9. **A save into the client's change list is not opened again as a whole** and compared with the edit. Bytes are
+   read back inside the archive write only. (A save to a new file is: the new file is read again and checked before
+   it takes a file's place, since 2026-12-18.)
 10. **Numbers on the screen:** no frame time, draw calls, triangles or memory.
 11. **Not started:** spline tools beyond roads and rivers, generated worlds, editor-only layers, docked and saved panel
     layouts, a screenshot start for the Studio picture, placement counts beyond the client's 100,000.
 
+## What the requirement-by-requirement check added
+
+The eleven gaps above were written from a first reading. `ACCEPTANCE.md` then took the owner's specification one
+requirement at a time: of 664, the code holds 215, holds part of 237, and 196 were not found (16 could not be told by
+reading). Its rows are the full list; these are the larger gaps it showed that are not named above, safest saving
+first:
+
+12. **Saving a `.wld`:** no `.orig` of the first file and no `.bak` of the last; the staged file is not opened again
+    by a second read before it replaces the old one; a locked file is not tried again.
+13. **A client edit's steps are not listed by name**, and there are fewer than the 200 the specification asks to
+    be shown. (Redo exists since 2026-12-18, beside every Undo and on Ctrl+Y.)
+14. **A row is known by its list and its index**, not by an identity of its own that outlives an insert or a delete.
+15. **Dungeons:** no floor under a place (End does nothing there), no floor picking, no levels to show or hide, no
+    ceiling hiding, no collision picture.
+16. **Turning:** about the vertical only. No pitch or roll, no chosen step, no repair of a bad basis as an action.
+17. **Selecting:** no range, lasso, radius or inverse; nothing chosen can be hidden, shown alone or locked; no pivots,
+    no align or distribute.
+18. **The asset list:** no grid of pictures, favourites, recent files or larger preview; no list of the places that
+    use a file, no replacing one file by another; what is copied between maps is lost when the program closes.
+19. **Terrain:** no exact height, noise, erosion, terrace or plateau; round brush only, its falloff fixed; a layer
+    cannot be added, replaced or removed.
+20. **The interface:** no menu bar, no command palette, keys cannot be set, Ctrl+S does nothing on the map page.
+21. **Finding files:** the Game picture takes a file of the same name from anywhere in the client when the path is
+    not found, which the specification forbids for terrain textures; names found twice are not reported.
+22. **Effects and moving parts:** an effect placed on a map cannot be deleted; windmills and other moving buildings
+    are read, not played.
+23. **The command line:** no start for terrain, `.svmap` or effect tests, for a benchmark or for a picture.
+24. **Problems:** nothing finds a floating or buried place, a bad rotation or the same model placed twice.
+25. **Papers:** `BUILD.md` and `FORMAT_SPEC.md` are written (2026-12-18), and a release build was made and run. The
+    installers have not been made and tried on a clean machine.
+
+Found while running the first milestone's list on the program (2026-12-18), not yet done:
+
+26. **The episode question does not name the folder** it asks about, so a folder opened by mistake is not seen
+    until its tab shows.
+27. **"Save as…" is in the client map's Edit view only**, not on the 3D page where the edits are made.
+28. **A dungeon's 3D picture is poor:** its layout file (`.dg`) is not drawn in the Studio picture, and in the Game
+    picture the fog hides all but the nearest rooms from the opening camera. Redo in the terrain panel has no run
+    of its own yet.
+
 ## Papers
 
+- Every requirement of the specification and whether the code holds it, and what is met by a run: `ACCEPTANCE.md`.
+- Choices waiting for the owner: `QUESTIONS.md`.
 - Building and testing: `README.md` (Build, Test).
 - What was run and what it gave: `TEST_RESULTS.md`.
 - File layouts: each reader's and writer's comments cite the game code they follow. One paper of all verified layouts

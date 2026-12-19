@@ -99,5 +99,5 @@ test("the Client map view moves the server portal with its box as one step, and 
   assert.match(move, /if \(h && sel\.layer === "portals"\) return moveWithPortal\(h, sel\.row, next\);/);
   assert.match(move, /undoBoth\(h\)/, "one Undo takes a gesture of both halves");
   assert.match(pair, /recorded\(logOf\(h\.tableId\)/);
-  assert.match(pair, /withoutGesture\(d, client\)/, "the box's move is taken back when the server refuses");
+  assert.match(pair, /withoutGesture\(d, client, client\.redo\)/, "the box's move is taken back when the server refuses");
 });

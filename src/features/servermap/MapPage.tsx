@@ -488,7 +488,7 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
             <Suspense fallback={null}>
               <TerrainPanel
                 map={map} handle={handle} canvas={canvas} archiveId={archiveId} entry={cp.read.entry} read={cp.read.file.sha256} draft={cp.draft ?? null} edit={cp.mv.edit} deselect={cp.deselect}
-                doc={cp.file} lists={cp.read.file.view.placementLists} undo={cp.mv.undo} edits={cp.mv.edits}
+                doc={cp.file} lists={cp.read.file.view.placementLists} undo={cp.mv.undo} edits={cp.mv.edits} redo={cp.mv.redo} redos={cp.mv.redos}
               />
             </Suspense>
           )}
@@ -526,7 +526,7 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
                 <Button icon={Undo2} disabled={!cp.mv.edits || cp.mv.busy} onClick={() => void t.step("Undo").then((both) => both || cp.mv.undo())} title="Takes the last edit of the client's map back, with the server's half of a gesture of both (Ctrl+Z)">
                   Undo
                 </Button>
-                {t.canRedo() && <Button icon={Redo2} disabled={cp.mv.busy} onClick={() => void t.step("Redo")} title="Makes the gesture of both halves taken back again (Ctrl+Y)">Redo</Button>}
+                {(t.canRedo() || cp.mv.redos > 0) && <Button icon={Redo2} disabled={cp.mv.busy} onClick={() => void t.step("Redo").then((both) => both || cp.mv.redo())} title="Makes the edit Undo took back again, with the server's half of a gesture of both (Ctrl+Y)">Redo</Button>}
                 <span className="text-2xs text-text-2" role="status">
                   {cp.mv.edits ? `${formatCount(cp.mv.edits)} edit${cp.mv.edits === 1 ? "" : "s"} of the client's map, not saved: Save keeps them with the server map` : "No edits of the client's map"}
                 </span>

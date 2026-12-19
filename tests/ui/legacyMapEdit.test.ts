@@ -6,8 +6,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { UNSAVED, editInTurn, entryNamed, folderOf, foldersUnder, inTurn, keptAfter, markOf, onBase, type MapDraft, type MapEdit, type MapOp } from "../../src/lib/legacy/mapEditApi.ts";
+import { UNSAVED, editInTurn, entryNamed, folderOf, foldersUnder, inTurn, keptAfter, markOf, onBase, afterSave, redoStep, undoStep, type MapDraft, type MapEdit, type MapOp } from "../../src/lib/legacy/mapEditApi.ts";
 import type { ClientRow, FolderNode } from "../../src/lib/legacy/openApi.ts";
+import { withGesture, withoutGesture } from "../../src/features/servermap/tools/gestureLog.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 
@@ -126,7 +127,8 @@ test("an edit the file as it is now refused stays listed, through later answers 
   await editInTurn("t3", store, (d) => ({ ...d, ops: [], refused: [] }), answer);
   assert.equal(markOf(kept), null);
   const page = read("src/features/legacy/LegacyMapEdit.tsx");
-  assert.match(page, /store\.set\(\{ \.\.\.d, base: null, seen: null, ops: \[\] \}\)/, "a save keeps them listed");
+  assert.match(page, /store\.set\(afterSave\(d\)\)/, "a save keeps them listed (afterSave)");
+  assert.deepEqual(afterSave({ ...kept, ops: [typed("1")] }).refused, kept.refused);
   assert.match(page, /setNotApplied\(d\.refused \?\? \[\]\)/, "the view lists them");
 });
 
@@ -167,4 +169,74 @@ test("an edit refused because the file changed under it stays listed with its va
   const error = page.slice(page.indexOf("if (error)"), page.indexOf("if (stuck)"));
   assert.match(error, /\{listed\}/, "the error screen lists them");
   assert.match(error, /Drop them/, "and offers Drop");
+});
+
+test("Redo makes the gesture Undo took back again, exactly, and any other edit ends it", async () => {
+  // Three edits: one alone, then a gesture of two (joined).
+  const full: MapDraft = { base: "b", seen: "s", ops: [typed("1"), typed("2"), typed("3")], list: null, joined: [2] };
+  const one = undoStep(full);
+  assert.deepEqual(one.ops, [typed("1")], "Undo takes the gesture of two whole");
+  assert.equal(one.joined, undefined);
+  assert.deepEqual(one.undone, [[typed("2"), typed("3")]]);
+  const none = undoStep(one);
+  assert.deepEqual([none.ops, none.undone], [[], [[typed("2"), typed("3")], [typed("1")]]]);
+  assert.equal(undoStep(none), none, "nothing left to take back: nothing changes");
+  // Redo, last taken back first, gives the lists and their joins back as they were.
+  assert.deepEqual(redoStep(none), one);
+  assert.deepEqual(redoStep(redoStep(none)), full, "no trace is left once all is made again");
+  assert.equal(redoStep(full), full, "nothing taken back: nothing changes");
+  // Saved to the change list: nothing is left to take back or to make again; what was refused stays listed.
+  const refusedOne = [{ at: 0, why: "x" }] as unknown as MapDraft["refused"];
+  assert.deepEqual(afterSave({ ...one, list: "place0", refused: refusedOne }), { base: null, seen: null, ops: [], list: "place0", refused: refusedOne });
+  assert.deepEqual(afterSave(full), { base: null, seen: null, ops: [], list: null });
+
+  // In the tab: Undo and Redo keep what can be made again; a new edit ends it.
+  const t = tab();
+  t.release();
+  await editInTurn("t2", t.store, (d) => ({ ...d, ops: [...d.ops, typed("1")] }), t.call);
+  await editInTurn("t2", t.store, (d) => ({ ...d, ops: [...d.ops, typed("2")] }), t.call);
+  await editInTurn("t2", t.store, undoStep, t.call);
+  assert.deepEqual([t.kept().ops, t.kept().undone], [[typed("1")], [[typed("2")]]]);
+  assert.deepEqual(t.calls.at(-1)!.ops, [typed("1")], "the file is asked for the list without the edit");
+  await editInTurn("t2", t.store, redoStep, t.call);
+  assert.deepEqual([t.kept().ops, t.kept().undone], [[typed("1"), typed("2")], undefined]);
+  await editInTurn("t2", t.store, undoStep, t.call);
+  await editInTurn("t2", t.store, (d) => ({ ...d, list: "place2" }), t.call);
+  assert.deepEqual(t.kept().undone, [[typed("2")]], "choosing another list is no edit");
+  await editInTurn("t2", t.store, (d) => ({ ...d, ops: [...d.ops, typed("7")] }), t.call);
+  assert.equal(t.kept().undone, undefined, "a new edit: what was taken back cannot be made again");
+  assert.deepEqual(redoStep(t.kept()).ops, [typed("1"), typed("7")]);
+});
+
+test("a step of both halves keeps what Redo can make again, and a Redo the file refuses is not listed as typed", async () => {
+  // A gesture of both halves G (the log's), then a client edit B. Undo takes B, then G; Redo makes G, then B.
+  const g = { from: 1, ops: [typed("g")] };
+  let kept: MapDraft = { base: "b", seen: "s", ops: [typed("1"), typed("g"), typed("b")], list: null };
+  const store = { get: () => kept, set: (d: MapDraft) => void (kept = d) };
+  let refuse: unknown = null;
+  const call = async (d: MapDraft) => {
+    if (refuse) throw refuse;
+    return { base: d.base ?? "b", seen: "s", ops: d.ops } as MapEdit;
+  };
+  await editInTurn("t4", store, undoStep, call);
+  await editInTurn("t4", store, (d) => withoutGesture(d, g), call);
+  assert.deepEqual([kept.ops, kept.undone], [[typed("1")], [[typed("b")]]], "the log's Undo keeps B to be made again");
+  await editInTurn("t4", store, (d) => withGesture(d, g), call);
+  assert.deepEqual(kept.undone, [[typed("b")]], "and so does its Redo");
+  // The file changed under the tab: Redo is refused, nothing is listed as not applied, and Redo is still there.
+  const before = kept;
+  refuse = { code: "conflict", message: "the file changed" };
+  await assert.rejects(editInTurn("t4", store, redoStep, call));
+  assert.equal(kept, before);
+  assert.equal(kept.refused, undefined);
+  // The same for a Redo of both halves, whose edits come from the gesture log.
+  await assert.rejects(editInTurn("t4", store, (d) => withGesture(d, { from: 2, ops: [typed("h")] }), call));
+  assert.equal(kept.refused, undefined);
+  // A typed edit refused the same way is listed, as before.
+  await assert.rejects(editInTurn("t4", store, (d) => ({ ...d, ops: [...d.ops, typed("9")] }), call));
+  assert.equal(kept.refused?.length, 1);
+  assert.deepEqual(kept.undone, [[typed("b")]], "a refused edit ends nothing");
+  refuse = null;
+  await editInTurn("t4", store, redoStep, call);
+  assert.deepEqual([kept.ops, kept.undone], [[typed("1"), typed("g"), typed("b")], undefined]);
 });

@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use studio_formats::archive::extract::write_atomically;
+use studio_formats::archive::extract::{write_atomically, write_checked};
 use studio_formats::crypto::sha256;
-use studio_formats::legacy::world::kind_of;
+use studio_formats::legacy::world::{kind_of, read_wld};
 use studio_formats::legacy::world_write::{
     self as ww, Cell, Column, Form, Value, bmp_of, from_bmp, from_raw, heights, raw_of, set_heights,
 };
@@ -756,6 +756,16 @@ impl Drop for Saving {
     }
 }
 
+/// What a saved file must pass when it is opened again: the studio's reader of `form` takes it, and for a world file
+/// the client's own reader does too.
+pub(crate) fn reads(form: Form, bytes: &[u8]) -> studio_formats::error::Result<()> {
+    ww::map(form, bytes)?;
+    if let Form::World { episode8 } = form {
+        read_wld(bytes, episode8)?;
+    }
+    Ok(())
+}
+
 /// [`legacy_map_save`] on the app state: to the client's change list when `target` is `None`, else to the new file
 /// `target`.
 #[cfg(test)]
@@ -804,7 +814,18 @@ pub(crate) fn save_of(
                 })?;
                 crate::project::refuse_export_into(state, path, "The file")?;
             }
-            write_atomically(target, &e.bytes)?;
+            // Checked before it takes the place of a file that may be there: a refused one changes nothing.
+            write_checked(target, &e.bytes, |back| reads(e.form, back)).map_err(|why| {
+                CommandError::new(
+                    "io",
+                    format!(
+                        "{} was not saved to {}: {why}. A file that was there is as it was, and the edits are \
+                         still here.",
+                        e.title,
+                        target.display()
+                    ),
+                )
+            })?;
             for (path, bytes) in &files {
                 write_atomically(path, bytes)?;
             }
@@ -817,7 +838,8 @@ pub(crate) fn save_of(
                 format!(", with its label files re-pointed to the named boxes' new rows: {also}")
             };
             Ok(message(format!(
-                "{} is saved as {}{with}.",
+                "{} is saved as {}{with}. Before it took its place the new file was opened again: it holds the \
+                 saved bytes, and reads as the file it is.",
                 e.title,
                 target.display()
             )))

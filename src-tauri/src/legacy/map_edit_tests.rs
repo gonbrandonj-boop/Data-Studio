@@ -326,7 +326,20 @@ fn heights_go_out_and_come_back_in_without_a_change_and_a_painted_one_moves_one_
     )
     .unwrap();
     assert!(saved.changes.is_none() && saved.message.contains("edited.wld"));
+    assert!(
+        saved.message.contains("the new file was opened again"),
+        "{}",
+        saved.message
+    );
     let written = std::fs::read(&file).unwrap();
+    // The check a save makes of its new file: the readers take it whole, and not half of it.
+    let form = studio_formats::legacy::world_write::Form::World { episode8: false };
+    map_edit::reads(form, &written).unwrap();
+    assert!(map_edit::reads(form, &written[..written.len() / 2]).is_err());
+    assert!(map_edit::reads(form, b"FLD").is_err());
+    // A save over a file that is there replaces it only by a file that passed; the source says so in one call.
+    let source = include_str!("map_edit.rs");
+    assert!(source.contains("write_checked(target, &e.bytes, |back| reads(e.form, back))"));
     let before = now(&state, id, WLD);
     let differ: Vec<usize> = (0..before.len())
         .filter(|&i| before[i] != written[i])

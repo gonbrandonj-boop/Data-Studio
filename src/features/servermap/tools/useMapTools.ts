@@ -195,10 +195,11 @@ export function useMapTools(a: ToolArgs) {
   const both = async (parts: RowsEdit[], next: ((d: MapDraft) => MapDraft) | null, about: string, seen?: Seen): Promise<boolean> => {
     const l = latest.current, why = (seen && staleWhy(seen, revisionOf(l.tableId), l.client.read, l.client.draft?.base ?? null)) || (next && clientTry(next));
     if (why) return (l.say(why), false);
-    let half: { from: number; ops: MapOp[] } | null = null;
+    let half: { from: number; ops: MapOp[] } | null = null, redo: MapOp[][] | undefined;
     const mine = next && ((d: MapDraft) => {
       const out = next(d);
       half = { from: d.ops.length, ops: out.ops.slice(d.ops.length) };
+      redo = d.undone;
       stamp.current.ops = out.ops.length;
       return out;
     });
@@ -207,7 +208,7 @@ export function useMapTools(a: ToolArgs) {
     const written = await writeServer(parts, seen ? seen.revision : revisionOf(l.tableId));
     if (written === false) {
       if (client?.ops.length) {
-        const back = await l.client.edit((d) => withoutGesture(d, client), "The client's half could not be taken back: ");
+        const back = await l.client.edit((d) => withoutGesture(d, client, redo), "The client's half could not be taken back: ");
         l.say(back ? "The server's half was refused, so the client's half was taken back: nothing changed" : "The server's half was refused and the client's half stays: Undo takes it back");
       }
       return false;
@@ -226,7 +227,12 @@ export function useMapTools(a: ToolArgs) {
   const stepBoth = async (verb: "Undo" | "Redo"): Promise<boolean> => {
     const l = latest.current, log = logOf(l.tableId), g = canStep(verb);
     if (!g) return false;
-    const there = (d: MapDraft) => (verb === "Undo" ? withoutGesture(d, g) : withGesture(d, g));
+    let redos = 0;
+    const there = (d: MapDraft) => {
+      const out = verb === "Undo" ? withoutGesture(d, g) : withGesture(d, g);
+      redos = out.undone?.length ?? 0;
+      return out;
+    };
     // The client's half first: it is put back exactly when the table's step fails.
     if (!(await l.client.edit(there, `${verb} of "${g.about}" was not done: `))) return true;
     let after: number | null = null;
@@ -240,7 +246,7 @@ export function useMapTools(a: ToolArgs) {
       l.say(back ? `${verb} of "${g.about}" was refused by the table: neither half changed` : `${verb} of "${g.about}" stepped the client's half only`);
       return true;
     }
-    stepped(log, verb, g, after);
+    stepped(log, verb, g, after, redos);
     l.announce(`${verb === "Undo" ? "Undone" : "Redone"}, both halves: ${g.about}`);
     return true;
   };

@@ -1,7 +1,10 @@
 //! `--map-check <data.sah | data.spk | folder | file.wld> [ep6 | ep8]`: every `.wld` there, read by the client's own
-//! rules and tried in memory, printed as JSON. Each map that reads gets two trials on a copy of its bytes: its first
-//! place moved and moved back, and 400 buildings of a new file added, read again, and taken out. Both must leave the
-//! copy byte for byte as the file. Nothing is written anywhere; the exit code is 1 when a map is refused or a trial fails.
+//! rules and tried, printed as JSON. Each map that reads gets three trials on a copy of its bytes: saved as it is and
+//! read again by the client's reader; its first place moved and moved back; and 400 buildings of a new file added
+//! and taken out. Every step of a trial is saved to a scratch file, flushed, and read again before it is checked, and
+//! each trial must end byte for byte as the file. No file of the client is written: the scratch folder is the trials'
+//! own, new under the system's temporary files, and is removed (one that could not be is named in the report). The
+//! exit code is 1 when a map is refused or a trial fails.
 
 use std::path::{Path, PathBuf};
 
@@ -13,8 +16,21 @@ use studio_formats::legacy::world_write::{self as ww, Cell, Form, ground::add_pl
 use super::map_cli::{MOST_MAP_BYTES, open, read_bounded};
 
 pub const CHECK_ARG: &str = "--map-check";
-pub const USAGE: &str =
-    "data-studio.exe --map-check <data.sah | data.spk | folder | file.wld> [ep6 | ep8]";
+pub const USAGE: &str = "data-studio.exe --map-check | --test-all | --inspect | --validate | --roundtrip | \
+                         --test-structural <data.sah | data.spk | folder | file.wld> [ep6 | ep8]";
+
+/// Every trial, by its name in the report.
+const ALL: &[&str] = &["save", "move", "add"];
+/// The starts, each with the trials it runs on a map that reads. `--inspect` and `--validate` read and try nothing:
+/// the report says what each map holds, and the exit code is 1 when one is refused.
+const STARTS: &[(&str, &[&str])] = &[
+    (CHECK_ARG, ALL),
+    ("--test-all", ALL),
+    ("--inspect", &[]),
+    ("--validate", &[]),
+    ("--roundtrip", &["save"]),
+    ("--test-structural", &["add"]),
+];
 
 /// The buildings the structural trial adds.
 const ADDED: usize = 400;
@@ -27,18 +43,75 @@ const TRIAL_FILE: &[u8] = b"studio-map-check.smod";
 const MOST_DEPTH: usize = 64;
 const OK: &str = "ok";
 
+/// The trials' own folder, new and of this run alone: a save goes to a file there, is flushed, and is read again.
+/// Removed by [`Scratch::finish`], or when dropped on an early return. With it, the trials this run makes.
+struct Scratch(PathBuf, &'static [&'static str]);
+
+impl Scratch {
+    /// A new folder in `base`, named by this process and the time: one that is there already is not taken.
+    fn under(base: &Path) -> Result<Self, String> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let nanos = now.map_or(0, |d| d.as_nanos());
+        let dir = base.join(format!(
+            "data-studio-map-check-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir)
+            .map_err(|e| format!("no scratch folder could be made in {}: {e}", base.display()))?;
+        Ok(Self(dir, ALL))
+    }
+
+    /// `bytes` as a save leaves them: written, flushed, and read again from the file.
+    fn saved(&self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        use std::io::Write;
+        let path = self.0.join("trial.wld");
+        let save = || -> std::io::Result<Vec<u8>> {
+            let mut file = std::fs::File::create(&path)?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::read(&path)
+        };
+        save().map_err(|e| format!("the scratch save failed: {e}"))
+    }
+
+    /// The folder removed; why not, with its place, when it could not be.
+    fn finish(mut self) -> Result<(), String> {
+        let dir = std::mem::take(&mut self.0);
+        std::fs::remove_dir_all(&dir).map_err(|e| {
+            format!(
+                "The scratch folder {} could not be removed: {e}.",
+                dir.display()
+            )
+        })
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // An early return: the report it would be said in is not made. Its own folder, made by `under`.
+        if !self.0.as_os_str().is_empty() {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
 /// What a start with `args` prints, and whether a map was refused or failed a trial; `None` when it is not this one.
 pub fn run(args: &[std::ffi::OsString]) -> Option<Result<(String, bool), String>> {
-    if args.first()?.to_str()? != CHECK_ARG {
-        return None;
-    }
+    let start = args.first()?.to_str()?;
+    let trials = STARTS.iter().find(|(name, _)| *name == start)?.1;
     let episode8 = match args.get(2).and_then(|a| a.to_str()) {
         None if args.len() == 2 => None,
         Some("ep6") if args.len() == 3 => Some(false),
         Some("ep8") if args.len() == 3 => Some(true),
         _ => return Some(Err(format!("usage: {USAGE}"))),
     };
-    Some(check(Path::new(&args[1]), episode8))
+    Some(check_in(
+        Path::new(&args[1]),
+        episode8,
+        &std::env::temp_dir(),
+        trials,
+    ))
 }
 
 /// The `.wld` files below `folder`, in name order, each with why it is not read (`None`: it is). A folder below it that
@@ -86,24 +159,34 @@ fn is_wld(name: &str) -> bool {
 }
 
 /// The report of the map file `path`; one that cannot be read is refused in those words, and the others still run.
-fn file(path: &Path, episode8: Option<bool>) -> Map<String, Value> {
+fn file(path: &Path, episode8: Option<bool>, scratch: &Scratch) -> Map<String, Value> {
     match read_bounded(path) {
-        Ok(bytes) => one(&bytes, episode8),
+        Ok(bytes) => one(&bytes, episode8, scratch),
         Err(why) => refused(0, &why),
     }
 }
 
-fn check(path: &Path, episode8: Option<bool>) -> Result<(String, bool), String> {
+/// Every map at `path` read, and each that reads tried by `trials`, with the trials' scratch folder made in `base`.
+fn check_in(
+    path: &Path,
+    episode8: Option<bool>,
+    base: &Path,
+    trials: &'static [&'static str],
+) -> Result<(String, bool), String> {
+    let mut owned = Scratch::under(base)?;
+    owned.1 = trials;
+    let scratch = &owned;
     let mut files = Vec::new();
     if path.is_dir() {
         let mut paths = Vec::new();
         wld_files(path, 0, &mut paths)?;
         for (p, why) in paths {
-            let report = why.map_or_else(|| file(&p, episode8), |why| refused(0, &why));
+            let report = why.map_or_else(|| file(&p, episode8, scratch), |why| refused(0, &why));
             files.push((p.to_string_lossy().into_owned(), report));
         }
     } else if is_wld(&path.to_string_lossy()) {
-        files.push((path.to_string_lossy().into_owned(), file(path, episode8)));
+        let report = file(path, episode8, scratch);
+        files.push((path.to_string_lossy().into_owned(), report));
     } else {
         let sah = crate::legacy::places::sah_of(path).map_err(|e| e.to_string())?;
         let pack = open(&sah)?;
@@ -118,7 +201,7 @@ fn check(path: &Path, episode8: Option<bool>) -> Result<(String, bool), String> 
                 Ok(b) if b.len() as u64 > MOST_MAP_BYTES => {
                     refused(b.len(), "larger than the studio reads")
                 }
-                Ok(b) => one(&b, Some(episode8)),
+                Ok(b) => one(&b, Some(episode8), scratch),
                 Err(e) => refused(0, &e.to_string()),
             };
             files.push((name, report));
@@ -132,6 +215,13 @@ fn check(path: &Path, episode8: Option<bool>) -> Result<(String, bool), String> 
             .filter(|(_, r)| r.get(key).is_some_and(|v| v == want))
             .count()
     };
+    // A scratch folder that stays is said in the report, with its place.
+    let mut note = "Every step of a trial was saved to a scratch file and read again; no file of the client was \
+                    written."
+        .to_owned();
+    if let Err(left) = owned.finish() {
+        note = format!("{note} {left}");
+    }
     let refused_n = files
         .iter()
         .filter(|(_, r)| r.contains_key("refused"))
@@ -147,7 +237,7 @@ fn check(path: &Path, episode8: Option<bool>) -> Result<(String, bool), String> 
         "refused": refused_n,
         "failed": failed,
         "places": places,
-        "note": "Every trial ran on a copy in memory; no file was written.",
+        "note": note,
         "files": files.into_iter().map(|(name, mut r)| {
             r.insert("file".to_owned(), name.into());
             Value::Object(r)
@@ -173,7 +263,7 @@ fn refused(bytes: usize, why: &str) -> Map<String, Value> {
 }
 
 /// One map's report: what it holds, and its trials.
-fn one(bytes: &[u8], episode8: Option<bool>) -> Map<String, Value> {
+fn one(bytes: &[u8], episode8: Option<bool>, scratch: &Scratch) -> Map<String, Value> {
     let episode8 = match ww::rule_for(bytes, episode8) {
         Ok(rule) => rule,
         // A loose file that both rules read: the start says which client it is of.
@@ -196,6 +286,15 @@ fn one(bytes: &[u8], episode8: Option<bool>) -> Map<String, Value> {
         Ok(words) => words.to_owned(),
         Err(why) => format!("failed: {why}"),
     };
+    let mut trials = Map::new();
+    let mut tried = |name: &str, run: &dyn Fn() -> Result<&'static str, String>| {
+        if scratch.1.contains(&name) {
+            trials.insert(name.to_owned(), trial(run()).into());
+        }
+    };
+    tried("save", &|| unedited(form, bytes, scratch));
+    tried("move", &|| moved(form, bytes, &map, scratch));
+    tried("add", &|| added(episode8, bytes, &map, scratch));
     let Value::Object(m) = json!({
         "bytes": bytes.len(),
         "kind": if world.field { "field" } else { "dungeon" },
@@ -205,19 +304,35 @@ fn one(bytes: &[u8], episode8: Option<bool>) -> Map<String, Value> {
         "layout": decode_ansi(if world.field { &world.water } else { &world.layout }),
         "places": places,
         "rows": rows,
-        "trials": {
-            "move": trial(moved(form, bytes, &map)),
-            "add": trial(added(episode8, bytes, &map)),
-        },
+        "trials": trials,
     }) else {
         unreachable!()
     };
     m
 }
 
-/// The first place of the first placement list that has one, moved one unit east: only its `x` changes. Moved back, the
-/// copy is the file.
-fn moved(form: Form, bytes: &[u8], map: &ww::Map) -> Result<&'static str, String> {
+/// A save with nothing changed: the map's bytes saved and opened again. The client's reader takes the saved file, and
+/// it is the file byte for byte. (The writer is tried by the other two trials: one that sets a value it already
+/// holds returns before it writes.)
+fn unedited(form: Form, bytes: &[u8], scratch: &Scratch) -> Result<&'static str, String> {
+    let saved = scratch.saved(bytes)?;
+    if let Form::World { episode8 } = form {
+        read_wld(&saved, episode8).map_err(|e| e.to_string())?;
+    }
+    if saved != bytes {
+        return Err("saved with nothing changed, the map is not as it was".to_owned());
+    }
+    Ok(OK)
+}
+
+/// The first place of the first placement list that has one, moved one unit east, saved and opened again: only its `x`
+/// changed, and it reads as it was set. Moved back and saved, the map is the file.
+fn moved(
+    form: Form,
+    bytes: &[u8],
+    map: &ww::Map,
+    scratch: &Scratch,
+) -> Result<&'static str, String> {
     let Some(list) = (map.lists.iter()).find(|l| l.key.starts_with("place") && !l.rows.is_empty())
     else {
         return Ok("skipped: the map has no place");
@@ -238,21 +353,34 @@ fn moved(form: Form, bytes: &[u8], map: &ww::Map) -> Result<&'static str, String
             .map_err(|e| e.to_string())
     };
     set(&mut copy, &east.to_string())?;
+    let mut copy = scratch.saved(&copy)?;
     let mut there = bytes.to_vec();
     there[at..at + 4].copy_from_slice(&east.to_le_bytes());
     if copy != there {
         return Err("the move changed bytes outside the place's x".to_owned());
     }
+    // Opened again by the reader, the place is where it was put.
+    let again = ww::map(form, &copy).map_err(|e| e.to_string())?;
+    let row = (again.lists.iter().find(|l| l.key == list.key)).and_then(|l| l.rows.first());
+    if row.map(|&r| ww::cell(&copy, r, x)) != Some(Cell::Number(east.to_string())) {
+        return Err("opened again, the place is not where it was put".to_owned());
+    }
     set(&mut copy, &was)?;
+    let copy = scratch.saved(&copy)?;
     if copy != bytes {
         return Err("moved back, the map is not as it was".to_owned());
     }
     Ok(OK)
 }
 
-/// [`ADDED`] buildings of a new file added, read by the client's reader as they were given with every other list as
-/// long as before; the file taken out, the copy is the map.
-fn added(episode8: bool, bytes: &[u8], map: &ww::Map) -> Result<&'static str, String> {
+/// [`ADDED`] buildings of a new file added, saved and opened again: the client's reader gives them as they were given,
+/// with every other list as long as before. The file taken out and the map saved again, it is the file.
+fn added(
+    episode8: bool,
+    bytes: &[u8],
+    map: &ww::Map,
+    scratch: &Scratch,
+) -> Result<&'static str, String> {
     // Counted as the writer counts them (`add_place`): every row of the placement lists.
     let places = |m: &ww::Map| -> usize {
         (m.lists.iter().filter(|l| l.key.starts_with("place")))
@@ -268,6 +396,7 @@ fn added(episode8: bool, bytes: &[u8], map: &ww::Map) -> Result<&'static str, St
         .collect();
     let mut copy = bytes.to_vec();
     add_places(episode8, &mut copy, "place0", TRIAL_FILE, &given).map_err(|e| e.to_string())?;
+    let mut copy = scratch.saved(&copy)?;
     let world = read_wld(&copy, episode8).map_err(|e| e.to_string())?;
     let buildings = world.placements.first().ok_or("no building list")?;
     let index = (buildings.names.len().checked_sub(1)).ok_or("no building file")?;
@@ -303,6 +432,7 @@ fn added(episode8: bool, bytes: &[u8], map: &ww::Map) -> Result<&'static str, St
         }
     }
     ww::delete_file(episode8, &mut copy, "place0", index).map_err(|e| e.to_string())?;
+    let copy = scratch.saved(&copy)?;
     if copy != bytes {
         return Err("with the buildings taken out, the map is not as it was".to_owned());
     }
@@ -339,7 +469,10 @@ mod tests {
         let map = &v["files"][0];
         assert_eq!(map["rule"], "Episodes 4 to 6");
         assert_eq!(map["places"], 1);
-        assert_eq!(map["trials"], json!({ "move": "ok", "add": "ok" }));
+        assert_eq!(
+            map["trials"],
+            json!({ "save": "ok", "move": "ok", "add": "ok" })
+        );
         // The trials wrote nothing.
         assert_eq!(std::fs::read(&good).unwrap(), field(false));
 
@@ -463,6 +596,65 @@ mod tests {
             map,
             "a failed trial wrote nothing"
         );
+    }
+
+    #[test]
+    fn a_trials_save_is_on_the_disk_in_a_folder_of_its_own_that_goes_with_it() {
+        let base = tempfile::tempdir().unwrap();
+        let left = || std::fs::read_dir(base.path()).unwrap().count();
+        let scratch = Scratch::under(base.path()).unwrap();
+        let dir = scratch.0.clone();
+        assert!(dir.starts_with(base.path()) && dir.is_dir());
+        assert_eq!(scratch.saved(b"FLD\0map").unwrap(), b"FLD\0map");
+        assert_eq!(std::fs::read(dir.join("trial.wld")).unwrap(), b"FLD\0map");
+        // The next save takes the file's place: nothing of the one before is left.
+        assert_eq!(scratch.saved(b"x").unwrap(), b"x");
+        scratch.finish().unwrap();
+        assert!(
+            !dir.exists() && left() == 0,
+            "the scratch folder goes with the run"
+        );
+        // A whole check in a folder that is watched: its three trials run, and it leaves nothing there.
+        let maps = tempfile::tempdir().unwrap();
+        let map = maps.path().join("0.wld");
+        std::fs::write(&map, field(false)).unwrap();
+        let (text, failed) = check_in(&map, Some(false), base.path(), ALL).unwrap();
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert!(!failed, "{text}");
+        assert_eq!(
+            v["files"][0]["trials"],
+            json!({ "save": "ok", "move": "ok", "add": "ok" })
+        );
+        assert!(!v["note"].as_str().unwrap().contains("could not be removed"));
+        assert_eq!(left(), 0, "nothing is left in the scratch folder's place");
+        // The named starts run their own trials: none, the unchanged save alone, the added buildings alone.
+        for (start, ran) in [
+            ("--inspect", json!({})),
+            ("--validate", json!({})),
+            ("--roundtrip", json!({ "save": "ok" })),
+            ("--test-structural", json!({ "add": "ok" })),
+        ] {
+            let trials = STARTS.iter().find(|(name, _)| *name == start).unwrap().1;
+            let (text, failed) = check_in(&map, Some(false), base.path(), trials).unwrap();
+            let v: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!((&v["files"][0]["trials"], failed), (&ran, false), "{start}");
+            assert_eq!(v["files"][0]["kind"], "field");
+        }
+        assert_eq!(left(), 0);
+        assert_eq!(
+            std::fs::read(&map).unwrap(),
+            field(false),
+            "the map itself is never written"
+        );
+        // No folder to save in: the check says so and tries nothing in memory instead.
+        let none = base.path().join("not there");
+        let why = check_in(&map, Some(false), &none, ALL).unwrap_err();
+        assert!(why.contains("no scratch folder could be made"), "{why}");
+        // A save that cannot be made fails the trial in words.
+        let gone = Scratch::under(base.path()).unwrap();
+        std::fs::remove_dir_all(&gone.0).unwrap();
+        let why = gone.saved(b"x").unwrap_err();
+        assert!(why.starts_with("the scratch save failed"), "{why}");
     }
 
     #[test]

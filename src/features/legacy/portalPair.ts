@@ -34,14 +34,14 @@ export async function moveWithPortal(h: Halves, row: number, next: (d: MapDraft)
     return ok;
   }
   const seen = useApp.getState().tables[h.tableId]?.state.revision;
-  let half: { from: number; ops: MapOp[]; part: RowsEdit | null } | null = null;
+  let half: { from: number; ops: MapOp[]; part: RowsEdit | null; redo?: MapOp[][] } | null = null;
   const mine = (d: MapDraft) => {
     const out = next(d), was = boxAt(h.file, d.ops, row), now = boxAt(h.file, out.ops, row);
-    half = { from: d.ops.length, ops: out.ops.slice(d.ops.length), part: was && now ? portalFollows(view, row, { x: now.x - was.x, y: now.y - was.y, z: now.z - was.z }) : null };
+    half = { from: d.ops.length, ops: out.ops.slice(d.ops.length), part: was && now ? portalFollows(view, row, { x: now.x - was.x, y: now.y - was.y, z: now.z - was.z }) : null, redo: d.undone };
     return out;
   };
   if (!(await h.edit(mine, "The move was not kept: "))) return false;
-  const client = half as { from: number; ops: MapOp[]; part: RowsEdit | null } | null;
+  const client = half as { from: number; ops: MapOp[]; part: RowsEdit | null; redo?: MapOp[][] } | null;
   if (!client?.part || !client.ops.length) return true;
   try {
     const { state } = await editRows(h.tableId, [client.part], seen);
@@ -49,7 +49,7 @@ export async function moveWithPortal(h: Halves, row: number, next: (d: MapDraft)
     recorded(logOf(h.tableId), { revision: state.revision, from: client.from, ops: client.ops, about: `Portal ${row} moved, with its server portal` });
     return true;
   } catch (e) {
-    const back = await h.edit((d) => withoutGesture(d, client), "The client's half could not be taken back: ");
+    const back = await h.edit((d) => withoutGesture(d, client, client.redo), "The client's half could not be taken back: ");
     h.say(`${errorMessage(e)}. ${back ? "The server's half was refused, so the client's half was taken back: nothing changed" : "The server's half was refused and the client's half stays: Undo takes it back"}`);
     return false;
   }

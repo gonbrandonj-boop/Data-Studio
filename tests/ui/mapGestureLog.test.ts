@@ -19,6 +19,25 @@ test("one undo takes both halves of the last gesture, and one redo makes them ag
   assert.equal(next(log, "Undo", 5, withGesture(after, { from: 3, ops: [op(1)] })), null, "another client edit since: no link");
   const undone = withoutGesture(after, g);
   assert.deepEqual(undone, before);
+  // The tab keeps each edit with what its row held, filled in by the file's first reading after the gesture was
+  // recorded: the gesture is still the list's last one, for Undo and for taking a refused half back.
+  const read = { ...after, ops: after.ops.map((o) => ({ ...o, held: "sha" })) };
+  assert.equal(next(log, "Undo", 5, read), g);
+  assert.deepEqual(withoutGesture(read, g).ops, [{ ...op(9), held: "sha" }]);
+  assert.equal(next(log, "Undo", 5, { ...read, ops: [read.ops[0]!, read.ops[2]!, read.ops[1]!] }), null, "other edits: no link");
+  // A refused gesture is taken back with what Redo could make again before it: it changed nothing.
+  const redo = [[op(7)]];
+  assert.deepEqual(withoutGesture(after, g, redo).undone, redo);
+  assert.notEqual(withoutGesture(after, g, redo).undone, redo, "a list of its own, so the tab keeps it");
+  // Undone with one client step left to Redo, the gesture is the next Redo only while that is so: an edit typed and
+  // taken back since is made again first, and the older gesture does not come back under it.
+  const l2: Log = { done: [], undone: [] };
+  recorded(l2, g);
+  stepped(l2, "Undo", g, 4, 1);
+  const kept = { ...before, undone: [[op(8)]] };
+  assert.equal(next(l2, "Redo", 4, kept)?.about, g.about);
+  assert.equal(next(l2, "Redo", 4, before), null);
+  assert.equal(next(l2, "Redo", 4, { ...before, undone: [[op(8)], [op(6)]] }), null);
   stepped(log, "Undo", g, 6);
   assert.equal(next(log, "Undo", 6, undone), null);
   assert.equal(next(log, "Redo", 6, undone)?.about, g.about);

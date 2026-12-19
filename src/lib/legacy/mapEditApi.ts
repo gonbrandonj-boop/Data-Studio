@@ -106,17 +106,53 @@ export interface MapDraft {
   refused?: MapRefused[];
   /** The edits made by the same gesture as the one before them: Undo takes them back together. */
   joined?: number[];
+  /** The gestures Undo took back, the last one last: Redo makes the last again. Any other edit empties it
+   *  (`editInTurn`). Never sent to the file. */
+  undone?: MapOp[][];
 }
 
-/** `d` without its last gesture: the last edit, and those joined to it. */
+/** `d` without its last gesture: the last edit, and those joined to it. Redo can make it again (`undone`). */
 export function undoStep(d: MapDraft): MapDraft {
+  if (d.ops.length === 0) return d;
   const joined = new Set(d.joined ?? []);
   let cut = d.ops.length - 1;
   while (cut > 0 && joined.has(cut)) cut--;
   // shortcut: an edit the backend did not apply shifts the marks after it; then Undo may take one edit too few or many.
-  const ops = d.ops.slice(0, Math.max(cut, 0)), kept = [...joined].filter((i) => i < ops.length);
+  const ops = d.ops.slice(0, cut), kept = [...joined].filter((i) => i < ops.length);
   const { joined: _, ...rest } = d;
-  return kept.length ? { ...rest, ops, joined: kept } : { ...rest, ops };
+  return { ...rest, ops, ...(kept.length ? { joined: kept } : {}), undone: [...(d.undone ?? []), d.ops.slice(cut)] };
+}
+
+/** `d` with the gesture the last Undo took back made again, as one step. */
+export function redoStep(d: MapDraft): MapDraft {
+  const again = d.undone?.at(-1);
+  if (!d.undone || !again) return d;
+  const from = d.ops.length, joined = [...(d.joined ?? []), ...again.slice(1).map((_, i) => from + 1 + i)];
+  const { joined: _, undone: __, ...rest } = d;
+  const left = d.undone.slice(0, -1);
+  return madeAgain({ ...rest, ops: [...d.ops, ...again], ...(joined.length ? { joined } : {}), ...(left.length ? { undone: left } : {}) });
+}
+
+/** The lists a Redo built: one the file refuses is not a typed edit to keep listed (`editInTurn`). */
+const redone = new WeakSet<MapDraft>();
+export const madeAgain = (d: MapDraft): MapDraft => (redone.add(d), d);
+
+/** `d` once its edits are in the client's change list: none is left to save, to take back or to make again. The edits
+ *  that were not applied stay listed. */
+export function afterSave(d: MapDraft): MapDraft {
+  const { joined: _, undone: __, ...rest } = d;
+  return { ...rest, base: null, seen: null, ops: [] };
+}
+
+/** `d` as a step of history that is not Undo or Redo here (the gesture log's, of both halves) leaves it: what Undo took
+ *  back stays to be made again. `settled` tells it from a new edit by the list being another one. */
+export const keepsRedo = (d: MapDraft): MapDraft => (d.undone ? { ...d, undone: [...d.undone] } : d);
+
+/** `want` as an edit of `before` leaves the tab: any edit but a step of history ends what Redo could make again. */
+function settled(before: MapDraft, want: MapDraft): MapDraft {
+  if (!want.undone || want.undone !== before.undone || want.ops === before.ops) return want;
+  const { undone: _, ...rest } = want;
+  return rest;
 }
 
 export const NO_DRAFT: MapDraft = { base: null, seen: null, ops: [], list: null };
@@ -210,9 +246,10 @@ export function editInTurn(
 ): Promise<[MapEdit, MapDraft]> {
   return inTurn(key, async () => {
     const before = kept.get();
-    const want = next(before);
+    const want = settled(before, next(before));
     const v = await call(want).catch((e: unknown) => {
-      const added = isConflict(e) ? want.ops.filter((o) => !before.ops.includes(o)) : [];
+      // A Redo the file refuses is not a typed edit to list: its gesture stays where Redo finds it.
+      const added = isConflict(e) && !redone.has(want) ? want.ops.filter((o) => !before.ops.includes(o)) : [];
       const why = (e as { message?: unknown }).message;
       const listed = added.map((op) => ({ op, why: `${opWords(op, labels)}. Not applied: ${typeof why === "string" ? why : String(e)}` }));
       if (listed.length) kept.set({ ...before, refused: [...(before.refused ?? []), ...listed] });

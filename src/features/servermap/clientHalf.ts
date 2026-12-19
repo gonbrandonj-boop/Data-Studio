@@ -5,7 +5,7 @@
 import { errorMessage } from "../../lib/api";
 import { clientKey } from "../../lib/drafts";
 import { keepChanges } from "../../lib/legacy/editApi";
-import { inTurn, mapEditApi, markOf, NO_DRAFT, type MapDraft } from "../../lib/legacy/mapEditApi";
+import { afterSave, inTurn, mapEditApi, markOf, NO_DRAFT, type MapDraft } from "../../lib/legacy/mapEditApi";
 import type { Say } from "../../lib/savers";
 import { useApp } from "../../stores/app";
 
@@ -29,7 +29,7 @@ export async function saveClientHalf(tableId: number, say: Say): Promise<boolean
       const d = halfDraft(tableId);
       if (!d.ops.length || !d.base || !d.seen) return null;
       const r = await mapEditApi.save(half.archiveId, half.entry, d.name ?? half.title, d.seen, d.base, d.ops, null);
-      const left = { ...d, base: null, seen: null, ops: [] };
+      const left = afterSave(d);
       useApp.getState().setDraft(key, left, markOf(left));
       return r;
     });

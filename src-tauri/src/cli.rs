@@ -11,7 +11,8 @@ pub const EXIT_USAGE: i32 = 2;
 
 const EXE: &str = "data-studio";
 const USAGE: &str = "data-studio.exe [<data.sah> | <file.patch>] | --map-commands | --map-read <client> <map> | \
-                     --map-check <client | folder | file.wld> [ep6 | ep8]";
+                     --map-check | --test-all | --inspect | --validate | --roundtrip | --test-structural \
+                     <client | folder | file.wld> [ep6 | ep8]";
 
 /// Runs what `args` (the exe's name first) ask for and gives its exit code; `None` starts the window.
 ///
