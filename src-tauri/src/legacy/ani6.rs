@@ -89,10 +89,13 @@ pub(crate) fn words(state: &AppState, archive: &OpenArchive, path: &str) -> Opti
         return None;
     }
     let other = other_ani(path)?;
-    let (setting, there) = (
-        setting(archive),
-        entry_now(state, archive, &other).is_some(),
-    );
+    let setting = setting(archive);
+    // An extracted folder has no client beside it, so no CONFIG.INI of its own: nothing to say of one. Its clips are
+    // drawn from `ANI`, as a client without the setting plays them.
+    if setting.is_none() && archive.pack.client().is_folder() {
+        return None;
+    }
+    let there = entry_now(state, archive, &other).is_some();
     let (ani6, here6) = (setting == Some(1), in_ani6(path));
     if !ani6 && !here6 && !there {
         return None;
@@ -128,7 +131,7 @@ pub(crate) fn words(state: &AppState, archive: &OpenArchive, path: &str) -> Opti
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::{animations, plays_ani6};
+    use super::{animations, plays_ani6, words};
     use crate::legacy::extract::open_folder;
     use crate::legacy::route::tests::state;
 
@@ -184,5 +187,28 @@ mod tests {
         )
         .unwrap();
         assert!(plays(r"e\data", r"e\CONFIG.INI", true));
+    }
+
+    /// An extracted folder has no client beside it: with no CONFIG.INI, no words of one; with one, its setting's.
+    #[test]
+    fn an_extracted_folder_without_config_says_nothing_of_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(&dir.path().join("profile"));
+        let data = dir.path().join(r"out\data");
+        for folder in ["ANI", "ANI6"] {
+            let at = data.join(r"Character\Elf").join(folder);
+            std::fs::create_dir_all(&at).unwrap();
+            std::fs::write(at.join("elmr_run.ANI"), b"clip").unwrap();
+        }
+        let id = open_folder(&state, &data, Some(true)).unwrap().id;
+        let clip = r"Character\Elf\ANI\elmr_run.ANI";
+        let said = || words(&state, &state.archive(id).unwrap(), clip);
+        assert_eq!(said(), None);
+        std::fs::write(
+            dir.path().join(r"out\CONFIG.INI"),
+            "[ADVANCED]\nANIMATIONS=0",
+        )
+        .unwrap();
+        assert!(said().unwrap().contains("does not have ANIMATIONS=1"));
     }
 }
