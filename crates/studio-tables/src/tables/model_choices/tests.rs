@@ -309,18 +309,18 @@ fn each_catalog_names_its_records_by_number() {
         read(Records::Pets, pets),
         [(0, Some(4000), "Cat".into()), (1, Some(4001), "Owl".into())]
     );
-    // A wing's templates: every one, by its number.
+    // A wing's templates: only the wings (level 1000), each by its own number; monsters are left out.
     let all = vec![
-        vec![("display_name", Bytes(b"Bat"))],
-        vec![("display_name", Bytes(b"Wings of Angels"))],
+        vec![("display_name", Bytes(b"Bat")), ("level", Int(12))],
+        vec![
+            ("display_name", Bytes(b"Wings of Angels")),
+            ("level", Int(1000)),
+        ],
     ];
     let templates = doc(vec![("monsters", Tables(all))]);
     assert_eq!(
         read(Records::Templates, templates),
-        [
-            (0, Some(0), "Bat".into()),
-            (1, Some(1), "Wings of Angels".into())
-        ]
+        [(1, Some(1), "Wings of Angels".into())]
     );
     // A costume is found by its index, not its place. DLCL rows have no names of their own: the command names them by
     // the item that wears each (`labels::costume_names`), as the costume table does; one no item names, by its part rows.

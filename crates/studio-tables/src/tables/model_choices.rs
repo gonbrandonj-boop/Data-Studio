@@ -43,7 +43,7 @@ pub enum Records {
     Pets,
     /// The costume records, by their `index`.
     Costumes,
-    /// Every monster template, by its name: a wing's model is a template's number.
+    /// The wing templates (level 1000), by their name: a wing's model is a template's number.
     Templates,
     /// A cloak profile's control records, by their cloth mesh.
     Cloaks,
@@ -208,17 +208,21 @@ pub fn records(records: Records, schema: &Schema, root: &Table) -> Result<Vec<Re
                 })
                 .collect::<Result<_>>()?
         }
-        Records::Templates => tables(schema, root, "monsters")?
-            .iter()
-            .enumerate()
-            .map(|(row, m)| {
-                Ok(Record {
-                    model: row,
-                    row: Some(row),
-                    name: display_name(schema, m)?,
-                })
-            })
-            .collect::<Result<_>>()?,
+        // Only the wings: a template of level 1000 is drawn from the wings' Wing.MON (`wing_catalog`).
+        Records::Templates => {
+            let mut wings = Vec::new();
+            for (row, m) in tables(schema, root, "monsters")?.iter().enumerate() {
+                if int(schema, m, "level")? == 1000 {
+                    let name = display_name(schema, m)?;
+                    wings.push(Record {
+                        model: row,
+                        row: Some(row),
+                        name,
+                    });
+                }
+            }
+            wings
+        }
         // `FindDualLayerClothes` finds a costume by its index; one below 0 is never found.
         // DLCL rows have no names of their own: the command names each by the item that wears it
         // (`labels::costume_names`); these, its six part rows, name one that no item names.
