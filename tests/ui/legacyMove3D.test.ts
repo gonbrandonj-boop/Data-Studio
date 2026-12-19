@@ -30,6 +30,7 @@ import {
   shifted,
   TAKEN_OUT,
   turned,
+  typedChange,
   whyNot,
   withMoves,
 } from "../../src/features/legacy/move3d.ts";
@@ -97,6 +98,26 @@ test("a move or a turn is one set of that row with only the cells it changes, ea
   assert.equal(placeOp("place0", 0, was, shifted(was, 0, 0, 0)), null, "nothing changed: no edit");
   assert.equal(placeOp("place0", 0, was, shifted(was, 1e-9, 0, 0)), null, "the same f32: no edit");
   assert.equal(placeOp("place0", 0, was, shifted(was, NaN, 0, 0)), null, "never a value that is not a number");
+});
+
+test("a number typed in a place's card is the one move or turn that takes it there; no number, no change", () => {
+  const was = { position: v(1.25, -3, 40), forward: v(0, 0, 1), up: v(0, 1, 0) };
+  for (const [field, text, at] of [["x", "12.5", v(12.5, -3, 40)], ["y", " 7 ", v(1.25, 7, 40)], ["z", "-0.75", v(1.25, -3, -0.75)]] as const) {
+    const change = typedChange(was, field, text);
+    assert.ok(change && change.turn === 0, field);
+    assert.deepEqual(moveBy(was, change).position, at, field);
+    assert.deepEqual(moveBy(was, change).forward, was.forward, `${field}: a move does not turn`);
+  }
+  // A yaw typed in degrees, as the card shows it (atan2(forward.x, forward.z)): 90 looks along +x, and nothing moves.
+  const quarter = moveBy(was, typedChange(was, "yaw", "90")!);
+  assert.ok(Math.abs(quarter.forward!.x - 1) < 1e-6 && Math.abs(quarter.forward!.z) < 1e-6);
+  assert.deepEqual(quarter.position, was.position);
+  const back = moveBy(quarter, typedChange(quarter, "yaw", "-45")!);
+  assert.ok(Math.abs(Math.atan2(back.forward!.x, back.forward!.z) + Math.PI / 4) < 1e-6);
+  for (const text of ["", "  ", "abc", "1,5", "NaN", "Infinity", "1e999", "1e39", "-1e39"]) assert.equal(typedChange(was, "x", text), null, JSON.stringify(text));
+  assert.equal(typedChange(was, "x", "1.25"), null, "there already: no edit");
+  assert.equal(typedChange({ position: v(9, 0, 9) }, "yaw", "90"), null, "an NPC has no facing to turn");
+  assert.equal(typedChange({ ...was, position: v(NaN, 0, 0) }, "x", "3"), null, "never a step that is not a number");
 });
 
 test("the page draws the tab's position and facing cells over the file, up to an edit that takes a file out", () => {

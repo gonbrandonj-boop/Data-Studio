@@ -519,7 +519,7 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
             <div className="flex max-w-xl flex-col gap-1 rounded-md border border-line bg-bg-0/90 px-2 py-1.5 text-xs text-text-1" role="group" aria-label="The client's place">
               {cp.card && (
                 <Suspense fallback={null}>
-                  <ClientCard card={cp.card} onLook={cp.look} onClose={cp.deselect} />
+                  <ClientCard card={cp.card} place={cp.place} onMove={cp.mv.move} onLook={cp.look} onClose={cp.deselect} />
                 </Suspense>
               )}
               <div className="flex flex-wrap items-center gap-2">

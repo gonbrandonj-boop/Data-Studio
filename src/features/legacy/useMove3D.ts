@@ -408,8 +408,9 @@ export function useMove3D({ archiveId, entry, tabKey, editable, read, file, doc,
     /** The selected box's corners and whether a sound's ring sizes it, for the 2D view, and a drag of one (`size2d`). */
     grips: sized ? { corners: sized.corners.map((c): [number, number] => [c.spot.x, c.spot.z]), ring: !!sized.ring } : null,
     size: size2d,
-    /** The selected place moved by `change` (a drag on the 2D view), as one edit. */
-    move: (change: Change) => (selection && movable ? send(selection, change) : Promise.resolve(false)),
+    /** The selected place moved by `change` (a drag on the 2D view, a number typed in its card), as one edit. A function
+     *  is worked out on the row as the edits before it leave it. */
+    move: (change: Change | ((was: Place) => Change | null)) => (selection && movable ? send(selection, change) : Promise.resolve(false)),
     pointer: {
       onPointerDownCapture,
       onKeyDown,

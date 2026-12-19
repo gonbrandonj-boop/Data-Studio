@@ -2,7 +2,8 @@
 // as the .wld page's 3D view marks them, selected, moved and turned with the same handles (useMove3D). Each move is an
 // edit kept in the map tab's own draft (clientKey), the one its Client map view shows too; the tab's Save stages them
 // with the server map (clientHalf.ts), and closing the tab asks about them.
-// Each kind has its own switch (clientKinds.ts); the place chosen has a read-only card (ClientCard).
+// Each kind has its own switch (clientKinds.ts); the place chosen has a card (ClientCard), where its position and yaw
+// are typed when it moves here.
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
 import * as THREE from "three";
@@ -15,7 +16,7 @@ import type { TerrainLines, TerrainMarkers } from "../../components/TerrainViewp
 import { buildLayers, readMapValue, type MapSel, type WorldDoc } from "../world/mapModel";
 import type { Floor } from "../legacy/move3d";
 import { linesOf, markersOf } from "../world/marks3d";
-import { withMoves } from "../legacy/move3d";
+import { placeOf, withMoves } from "../legacy/move3d";
 import { atmosphereOf } from "./atmosphere/atmosphere";
 import { clientKey } from "../../lib/drafts";
 import { cardOf, CLIENT_KEPT, clientShown, clientSwitches, keptAfter, lookOf } from "./clientKinds";
@@ -144,6 +145,8 @@ export function useClientPlaces({ tableId, archiveId, number, ground, handle, re
     },
     /** What the card of the place chosen says (ClientCard). */
     card: sel && doc ? cardOf(doc, sel, layers, lists) : null,
+    /** The place chosen as the tab's edits leave it, when it moves here: its card's numbers are typed (ClientCard). */
+    place: sel && mv.movable ? placeOf(mv.doc, sel) : null,
     /** Looks at the place chosen. */
     look: () => {
       const at = sel && doc && lookOf(doc, sel);

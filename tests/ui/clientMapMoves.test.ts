@@ -143,7 +143,7 @@ test("the .wld page's 2D Map view moves the selected place with the same hook, t
   // The hook's keys, without a stage: the same steps as in 3D, told whether they were taken.
   const hook = read("src/features/legacy/useMove3D.ts");
   assert.match(hook, /const key = \(x: KeyboardEvent<Element>\): boolean => \{/);
-  assert.match(hook, /move: \(change: Change\) => \(selection && movable \? send\(selection, change\) : Promise\.resolve\(false\)\)/);
+  assert.match(hook, /move: \(change: Change \| \(\(was: Place\) => Change \| null\)\) => \(selection && movable \? send\(selection, change\) : Promise\.resolve\(false\)\)/);
 });
 
 test("a large selected box or polygon is dragged only by its edge, corners or middle handle: a press inside it otherwise pans", () => {

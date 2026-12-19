@@ -357,7 +357,7 @@ export function fmtV3(p: V3, digits = 2): string {
 }
 
 /** `yaw_degrees`: atan2(forward.x, forward.z) in degrees, as `shaiya_world placements` prints it. */
-function yawDegrees(forward: V3): number {
+export function yawDegrees(forward: V3): number {
   return Math.atan2(forward.x, forward.z) * 57.29578;
 }
 

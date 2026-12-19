@@ -7,7 +7,7 @@
 // Ctrl snaps a move to whole steps and a turn to 15 degrees; End puts a place on the ground or floor under it.
 
 import type { MapDraft, MapOp } from "../../lib/legacy/mapEditApi";
-import { objectBox, objectFileRow, objectPoint, objectShownRow, withoutObjectRow, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel.ts";
+import { objectBox, objectFileRow, objectPoint, objectShownRow, withoutObjectRow, yawDegrees, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel.ts";
 import { withEffect, withNamedBox } from "../servermap/library/added.ts";
 import { atmosphereOf } from "../servermap/atmosphere/atmosphere.ts";
 
@@ -104,6 +104,21 @@ export function moveBy(p: Place, c: Change): Place {
   const to = (from: number, by: number) => (by === 0 ? from : Math.round(from + by));
   const { x, y, z } = p.position;
   return turned({ ...p, position: { x: to(x, c.dx), y: to(y, c.dy), z: to(z, c.dz) } }, Math.round(c.turn / TURN_STEP) * TURN_STEP);
+}
+
+/** A value of a place typed in its card: a position cell, or its yaw in degrees (mapModel `yawDegrees`). */
+export type TypedField = "x" | "y" | "z" | "yaw";
+/** One degree of yaw, as `yawDegrees` counts it. */
+const YAW_DEGREE = 1 / 57.29578;
+
+/** The change that takes `p` to `text` typed for `field`, as one move or turn; null when the text is no finite number
+ *  of the file's size (a 32-bit float), the place has no facing to turn, or it is there already. */
+export function typedChange(p: Place, field: TypedField, text: string): Change | null {
+  const to = text.trim() === "" ? NaN : Number(text);
+  if (!Number.isFinite(Math.fround(to))) return null;
+  const by = field === "yaw" ? (p.forward ? (to - yawDegrees(p.forward)) * YAW_DEGREE : 0) : to - p.position[field];
+  if (by === 0 || !Number.isFinite(by)) return null;
+  return { dx: field === "x" ? by : 0, dy: field === "y" ? by : 0, dz: field === "z" ? by : 0, turn: field === "yaw" ? by : 0 };
 }
 
 /** The floor under a place, in client space: a field's height, or a dungeon's floor at or under `below`. */
