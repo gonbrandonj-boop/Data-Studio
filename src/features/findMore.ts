@@ -78,9 +78,10 @@ export async function files(q: string): Promise<{ files: Found[]; problem?: stri
   return { files, problem: problems.join("\n") || undefined };
 }
 
-/** Records of the open tables shown for a name, and the rows of a list looked through: a word is in other texts too. */
+/** Records of the open tables shown for a name; each list is asked for that many plus one, which tells there are more
+ *  (a word is in other texts too, so a row asked for may not be shown: `more` says so then). */
 const MOST_NAMED = 30;
-const NAMED_IN = 200;
+const NAMED_IN = MOST_NAMED + 1;
 
 /** The rows of the open tables the number `q` names, or whose name holds `q`. `more`: some were left out, or some rows
  *  were not looked at. */
