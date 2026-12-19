@@ -5,7 +5,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import * as THREE from "three";
-import { CloudFog, Redo2, Undo2 } from "lucide-react";
+import { CloudFog, ListTree, Redo2, Undo2 } from "lucide-react";
 import { api, errorMessage, type ServerMapView } from "../../lib/api";
 import { formatCount } from "../../lib/format";
 import { useKept } from "../../lib/useKept";
@@ -39,12 +39,14 @@ import { useClientPlaces } from "./useClientPlaces";
 import { useBothHalves } from "./useBothHalves";
 import { gameEdits } from "../gameview/gameView";
 import { lookOf } from "./clientKinds";
+import { kindKey, type PlaceKind } from "./placeLines";
 import { useMapTools } from "./tools/useMapTools";
 import { useRowValues } from "./walls/useRowValues";
 import { hoverWords } from "./walls/values";
 import { useAtmosphere } from "./atmosphere/useAtmosphere";
 
 const ClientCard = lazy(() => import("./ClientCard"));
+const PlaceList = lazy(() => import("./PlaceList"));
 const WorldTools = lazy(() => import("./WorldTools"));
 const ToolRow = lazy(() => import("./tools/ToolRow"));
 const WallsTools = lazy(() => import("./walls/WallsTools"));
@@ -301,6 +303,24 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [e.asked, e.row, shape, map, fresh]);
 
+  // ---- the list of everything placed (PlaceList) ----
+  const [listed, setListed] = useKept("server-maps:place-list", false);
+  /** A row of the list: chosen as a click in the picture chooses it, of either half; `look`: looked at too, as the card's "Look at it". */
+  const pickPlace = async (kind: PlaceKind, row: number, look: boolean) => {
+    if (!(await settled())) return;
+    if (!kind.client && !fresh) return toast("warn", WAIT); // the server's rows may be on the move
+    t.clear(); // as a plain click in the picture lets the many chosen go
+    if (kind.client) {
+      (look ? cp.select : cp.choose)({ layer: kind.id, row });
+      e.show(list, null);
+    } else {
+      const to = kind.id as Kind;
+      e.show(to, row);
+      if (look) lookAt(shapeAt({ list: to, row }));
+    }
+  };
+  const placed = cp.sel ? { key: kindKey({ client: true, id: cp.sel.layer }), row: cp.sel.row } : selected ? { key: kindKey({ client: false, id: selected.list }), row: selected.row } : null;
+
   /** The last click: where, from where, and what was selected before it. */
   const last = useRef<{ x: number; y: number; from: THREE.Matrix4; before: Spot | null } | null>(null);
   const [click, setClick] = useState<Click | null>(null);
@@ -419,6 +439,11 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
     );
   return (
     <div className="flex min-h-0 flex-1">
+      {listed && map && !refused && (
+        <Suspense fallback={null}>
+          <PlaceList client={cp.layers} server={layers} chosen={placed} onPick={(kind, row, look) => void pickPlace(kind, row, look)} onClose={() => setListed(false)} />
+        </Suspense>
+      )}
       <div
         ref={box}
         className={cx("relative flex min-w-0 flex-1 flex-col", t.mode === "area" || t.mode === "respawn" ? "cursor-crosshair" : drag.moving || hover?.holds || cp.mv.pointer.moving ? "cursor-move" : named && "cursor-pointer")}
@@ -431,12 +456,18 @@ export default function MapPage({ tableId, archiveId, e, tools, onRefused, game,
         onKeyDown={onKey}
       >
         {number !== null && source && <MapStage number={number} handle={handle} onMap={onMap} source={source} box={stageBox} view={stageView} onStudio={onStudio} side={size} />}
-        <div className="pointer-events-none absolute top-3 right-52 left-3 flex flex-col items-start gap-2 rounded-md *:pointer-events-auto">
+        {/* right-72: the switches beside it are that wide with the client's kinds, and the tool row wraps short of them. */}
+        <div className="pointer-events-none absolute top-3 right-72 left-3 flex flex-col items-start gap-2 rounded-md *:pointer-events-auto">
           {tools}
           {map && !refused && (
             <Suspense fallback={null}>
               <ToolRow t={t} focusMap={focusMap} />
             </Suspense>
+          )}
+          {map && !refused && (
+            <Button icon={ListTree} aria-pressed={listed} onClick={() => setListed(!listed)} title="Everything placed on the map, by kind, with its row and its name or file: filter it, choose a row, look at it">
+              Placed on the map
+            </Button>
           )}
           {number !== null && (
             <Suspense fallback={null}>
