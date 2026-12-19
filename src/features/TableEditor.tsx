@@ -8,7 +8,7 @@ import { useApp } from "../stores/app";
 import { FileHeader } from "./table/FileHeader";
 import { clientKey } from "../lib/drafts";
 import { FilterChips } from "./table/FilterChips";
-import { Grid } from "./table/Grid";
+import { Grid, type GridProps } from "./table/Grid";
 import { TileView } from "./table/TileView";
 import { IssuesPanel } from "./table/IssuesPanel";
 import { useIssues } from "./table/useIssues";
@@ -59,6 +59,7 @@ const DbMarks = lazy(() => import("./legacy/DbMarks"));
 const NpcNumbers = lazy(() => import("./table/NpcNumbers"));
 const ChangedFields = lazy(() => import("./table/ChangedFields"));
 const NO_COLUMNS: ColumnView[] = [];
+type Scroller = Pick<ReturnType<typeof useVirtualGrid>, "scrollToCell" | "scrollToRow">;
 const LISTS = ["tables", "structs", "scalars", "strings", "array"];
 
 /** `stage`: a page shown instead of the toolbar, location bar and grid while `on`; it edits through the same queue. */
@@ -126,25 +127,15 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
   const tm = useTileMode(views, isList);
   const hasNames = isList && labelled.names;
   const numberCol = layout.widths[ROW_HEAD] ?? (hasNames ? NAMED_NUMBER_COL : NUMBER_COL) + (isList && head?.iconField ? 40 : 0) + (head?.rows.some((r) => r.form) ? 60 : 0); // dragged, or fits a sprite or a model row's form
-  useIconAtlases(tableId); // one atlas fetch per file while the editor is open; failures asked again when archives change
+  useIconAtlases(tableId); // one atlas fetch per file and client index, kept across tab switches; failures asked again when archives change
   // Selected rows: counts come from the block extents; the rows themselves are only listed when an operation runs.
   const span = useMemo(() => (sel && isList ? rowSpan(sel, bounds) : { count: 0, min: 0, max: -1 }), [sel, isList, total, display.length]);
   const rowIndexes = useRowIndexes({ tableId, path, filter, sort: sortKeys, sel, count: span.count, bounds, revision, tablesRevision, names });
 
-  // The row and column being edited and the active ones stay rendered however far the view scrolls: an editor must never
-  // unmount mid-edit (its typed text would be lost), and the active cell is what aria-activedescendant names.
-  const { rows: items, totalHeight, cols, scrollToCell, scrollToRow } = useVirtualGrid({
-    scrollRef,
-    isList,
-    total: tm.tiles === null ? total : 0, // the tile view virtualises its own rows
-    rowHeight,
-    keepRows: [editing?.row, sel?.active.row],
-    widths,
-    pinnedCount,
-    numberCol,
-    keepCols: [editing?.col, sel?.active.col],
-    load,
-  });
+  // Scrolling re-renders only GridHost and the grid: the virtualizer lives there, and lends its scroll calls through a ref.
+  const scroller = useRef<Scroller | null>(null);
+  const scrollToCell = useCallback((r: number, c: number) => scroller.current?.scrollToCell(r, c), []);
+  const scrollToRow = useCallback((r: number, align?: "auto" | "center") => scroller.current?.scrollToRow(r, align), []);
 
   // Find by name: the row's key in the identity field filters the grid to it; a list without a key field has no
   // filter for one row, so its position is selected and scrolled to instead.
@@ -310,13 +301,14 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
       {tm.tiles !== null ? (
         <TileView scrollRef={scrollRef} title={info.title} gridId={tm.gridId} total={total} row={row} load={load} sel={sel} bounds={bounds} search={head?.search ?? []} onPerRow={tm.onPerRow} onTileDown={onTileDown} onTileOpen={onTileOpen} onTileEnter={onTileEnter} onMenu={menu.onMenu} />
       ) : (
-      <Grid
+      <GridHost
+        scroller={scroller}
+        keepRows={[editing?.row, sel?.active.row]}
+        keepCols={[editing?.col, sel?.active.col]}
+        load={load}
         info={info}
         head={head}
         scrollRef={scrollRef}
-        items={items}
-        cols={cols}
-        totalSize={totalHeight}
         rowHeight={rowHeight}
         total={total}
         isList={isList}
@@ -390,4 +382,24 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
       )}
     </div>
   );
+}
+
+type GridHostProps = Omit<GridProps, "items" | "cols" | "totalSize"> & {
+  scroller: { current: Scroller | null };
+  keepRows: (number | undefined)[];
+  keepCols: (number | undefined)[];
+  load: (page: number) => void;
+};
+
+/** The grid with its virtualizer: the row and column being edited and the active ones stay rendered however far the view
+ *  scrolls (an editor must never unmount mid-edit, and the active cell is what aria-activedescendant names). */
+function GridHost({ scroller, keepRows, keepCols, load, ...p }: GridHostProps) {
+  const { rows: items, totalHeight, cols, scrollToCell, scrollToRow } = useVirtualGrid({
+    scrollRef: p.scrollRef, isList: p.isList, total: p.total, rowHeight: p.rowHeight, keepRows, widths: p.widths, pinnedCount: p.pinnedCount, numberCol: p.numberCol, keepCols, load,
+  });
+  const mine = useRef<Scroller | null>(null);
+  mine.current = scroller.current = { scrollToCell, scrollToRow };
+  // Lent again after StrictMode's trial unmount; none while the tile view (which scrolls itself) is shown.
+  useEffect(() => ((scroller.current = mine.current), () => void (scroller.current = null)), [scroller]);
+  return <Grid {...p} items={items} cols={cols} totalSize={totalHeight} />;
 }

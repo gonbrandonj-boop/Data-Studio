@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage, type GridView, type RowView, type SortKey, type Step } from "../../lib/api";
 import { PAGE } from "./common";
-import { namesShown, pageOutcome, shareRows } from "./pages";
+import { namesShown, pageOutcome, refetchPlan, sameRow, shareRows } from "./pages";
 import { readNames, tellNames } from "./ownNames";
 import type { OwnNames } from "./ownShown";
 
@@ -13,7 +13,7 @@ const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringif
 
 /**
  * Paged, cached reads of one view of the document. `revision` marks the cached pages stale after edits (they stay on
- * screen; `load` refetches the ones the grid shows); `shared` is the app-wide table revision (another table's edit can
+ * screen; the ones the grid shows are fetched again, the others dropped); `shared` is the app-wide table revision (another table's edit can
  * change this table's labels). `own`: an item table's archive, whose
  * own type names are shown. A new view (path, filter, sort) starts empty.
  */
@@ -33,9 +33,19 @@ export function useGrid(tableId: number, path: Step[], filter: string, sort: Sor
   const labelled = useRef({ columns: new Set<number>(), names: false });
   const shown = useRef("");
   const latest = useRef("");
+  // The pages the grid asked for in its last pass (it asks for every page it shows in one synchronous loop).
+  const inView = useRef(new Set<number>());
+  const passOpen = useRef(false);
+  const drop = (p: number) => (pages.current.delete(p), stale.current.delete(p), named.current.delete(p)); // its request number stays: an older answer still loses
   const key = JSON.stringify([tableId, path, filter, sort, revision, shared]);
   const load = useCallback(
     async (page: number) => {
+      if (!passOpen.current) {
+        passOpen.current = true;
+        inView.current = new Set();
+        queueMicrotask(() => void (passOpen.current = false));
+      }
+      inView.current.add(page);
       if ((pages.current.has(page) && !stale.current.has(page)) || pending.current.get(page) === key) return;
       pending.current.set(page, key);
       const gen = generation.current;
@@ -51,7 +61,7 @@ export function useGrid(tableId: number, path: Step[], filter: string, sort: Sor
         tellNames(tableId, raw.namesFailed);
         pageReq.current.set(page, req);
         named.current.set(page, raw.names);
-        pages.current.set(page, shareRows(pages.current.get(page), view.rows, sameJson));
+        pages.current.set(page, shareRows(pages.current.get(page), view.rows, sameRow));
         for (const r of raw.rows) {
           if (r.name !== undefined) labelled.current.names = true;
           r.cells.forEach((c, i) => {
@@ -63,8 +73,11 @@ export function useGrid(tableId: number, path: Step[], filter: string, sort: Sor
         } else {
           stale.current.delete(page);
           lastNames.current = raw.names;
-          // Found by other names, so maybe other rows: read again, also off the screen (a block can reach over them).
-          for (const p of pages.current.keys()) if (named.current.get(p) !== raw.names) (stale.current.add(p), void load(p));
+          // Found by other names, so maybe other rows: those shown are read again, the others dropped (a block can reach
+          // over them, and must not go by the old names).
+          const other = refetchPlan([...pages.current.keys()].filter((p) => named.current.get(p) !== raw.names), inView.current);
+          other.drop.forEach(drop);
+          for (const p of other.refetch) (stale.current.add(p), void load(p));
           if (matched.current !== -1 && view.matched !== matched.current) {
             // The row count moved: the other stale pages are indexed against the old list.
             for (const p of [...stale.current]) (stale.current.delete(p), pages.current.delete(p));
@@ -94,9 +107,12 @@ export function useGrid(tableId: number, path: Step[], filter: string, sort: Sor
     const sameView = shown.current === view;
     shown.current = view;
     if (sameView) {
-      stale.current = new Set(pages.current.keys());
-      // Those found by names are read again also off the screen, so a block over them goes by the names as they are now.
-      for (const p of pages.current.keys()) if (named.current.get(p) !== undefined) void load(p);
+      // The pages shown stay on screen, marked stale, and are read again; the others are dropped, so nothing is fetched
+      // off the screen and a block over them goes by the rows and names as they are now.
+      const plan = refetchPlan(pages.current.keys(), inView.current);
+      plan.drop.forEach(drop);
+      stale.current = new Set(plan.refetch);
+      for (const p of plan.refetch) void load(p);
     } else {
       generation.current++;
       pages.current = new Map();
