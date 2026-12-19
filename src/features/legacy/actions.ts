@@ -35,9 +35,17 @@ export async function openPicture(path?: string): Promise<void> {
   }));
 }
 
+/** How long an open runs before a toast says it is opening. */
+const SLOW_OPEN_MS = 300;
+
 /** The client view `open` gives for `picked` in its tab, in `front`; one open already comes to the front. A refusal
  *  `asked` takes is a question, not an error. Its id, or null. */
 async function openView(picked: string, open: (path: string) => Promise<ArchiveView>, asked?: (e: unknown) => boolean, front = true): Promise<number | null> {
+  // An open that takes a while says so: a folder's first open reads every file once (Make patch counts from them).
+  let opening: number | undefined;
+  const slow = setTimeout(() => {
+    opening = useApp.getState().toast("info", `Opening ${picked}…`, true);
+  }, SLOW_OPEN_MS);
   try {
     const view = await open(picked);
     const key = `archive:${view.id}`;
@@ -50,6 +58,9 @@ async function openView(picked: string, open: (path: string) => Promise<ArchiveV
   } catch (e) {
     if (!asked?.(e)) useApp.getState().toast("error", `${picked} did not open: ${errorMessage(e)}`, "message");
     return null;
+  } finally {
+    clearTimeout(slow);
+    if (opening !== undefined) useApp.getState().dismissToast(opening);
   }
 }
 

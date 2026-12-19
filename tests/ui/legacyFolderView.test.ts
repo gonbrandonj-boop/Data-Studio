@@ -77,3 +77,11 @@ test("Save and its question speak of the folder, never of data.sah or data.saf",
   assert.match(asked, /^2 changes go into the folder\. Each file Save replaces or removes is kept first/);
   assert.doesNotMatch(asked, /data\.sa[hf]/);
 });
+
+test("an open that runs past 300 ms says so in a toast, gone once it ends", () => {
+  const actions = read("src/features/legacy/actions.ts");
+  const view = actions.slice(actions.indexOf("async function openView"), actions.indexOf("/** \"Keep as a project"));
+  assert.match(actions, /const SLOW_OPEN_MS = 300;/);
+  assert.match(view, /setTimeout\(\(\) => \{\s+opening = useApp\.getState\(\)\.toast\("info", `Opening \$\{picked\}…`, true\);\s+\}, SLOW_OPEN_MS\);/);
+  assert.match(view, /finally \{\s+clearTimeout\(slow\);\s+if \(opening !== undefined\) useApp\.getState\(\)\.dismissToast\(opening\);/);
+});
