@@ -1,6 +1,8 @@
 //! The files of an opened client, by number and by name.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::error::{FormatError, Result};
 use crate::file_name::decode_ansi;
@@ -26,6 +28,9 @@ pub struct ClientArchive {
     pub(super) path: PathBuf,
     pub(super) client: OpenedClient,
     pub(super) entries: Vec<Entry>,
+    /// Of each folder, its entries ([`ClientArchive::in_folder`]); built on first use. The entries never change once
+    /// opened (a change opens the client again), so it is never stale.
+    pub(super) folders: OnceLock<HashMap<Vec<u8>, Vec<usize>>>,
 }
 
 impl ClientArchive {
@@ -49,6 +54,20 @@ impl ClientArchive {
             .unwrap_or_default()
     }
 
+    /// The entries whose full name lies directly in the folder `folder` (its path without the last `\`, empty at the
+    /// top; any ASCII case), in order.
+    pub fn in_folder(&self, folder: &[u8]) -> &[usize] {
+        let folders = self.folders.get_or_init(|| {
+            let mut folders: HashMap<Vec<u8>, Vec<usize>> = HashMap::new();
+            for (i, entry) in self.entries.iter().enumerate() {
+                let key = folder_path(&entry.name).to_ascii_lowercase();
+                folders.entry(key).or_default().push(i);
+            }
+            folders
+        });
+        (folders.get(&folder.to_ascii_lowercase())).map_or(&[], Vec::as_slice)
+    }
+
     /// Reads a whole entry.
     pub fn read_entry(&self, i: usize) -> Result<Vec<u8>> {
         self.read(i, u64::MAX)
@@ -67,4 +86,11 @@ impl ClientArchive {
             false => super::client::read(&self.client, entry, max),
         }
     }
+}
+
+/// The folder part of the full name `name`: up to its last `\`, empty at the top.
+pub(super) fn folder_path(name: &[u8]) -> &[u8] {
+    name.iter()
+        .rposition(|&b| b == b'\\')
+        .map_or(&[], |at| &name[..at])
 }

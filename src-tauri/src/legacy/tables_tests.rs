@@ -548,3 +548,60 @@ fn episode_8s_item_mall_opened_in_its_client_names_a_product_not_shown() {
     assert_eq!(told.len(), 1, "{told:?}");
     assert!(told[0].message.contains("goods id 5 and is not shown"));
 }
+
+/// The list is kept: asked again it is not made again, until a change is staged or the client opens again; each then
+/// lists what is now. (Another code page makes it again too: with no project, it is the default one here.)
+#[test]
+fn the_list_is_kept_until_a_change_is_staged_or_the_client_opens_again() {
+    let made = || tables::LISTS_MADE.with(std::cell::Cell::get);
+    let dir = tempfile::tempdir().unwrap();
+    let (state, id) = opened(dir.path(), &ep8_client());
+    let quests = |state: &AppState| {
+        let list = tables::list(state, id).unwrap();
+        let row = list.tables.iter().find(|t| {
+            t.path
+                .eq_ignore_ascii_case(r"Data\BinarySData\NpcQuest.SData")
+        });
+        row.unwrap().damaged.is_some()
+    };
+    let first = made();
+    assert!(quests(&state), "its English texts do not fit");
+    assert!(quests(&state));
+    assert_eq!(made(), first + 1, "asked again, it is kept");
+
+    // Texts that fit, staged: the quests are no longer damaged.
+    let usa = entry(&state, id, r"BinarySData\NpcQuestTrans_USA.SData");
+    let was = sha256(&state.archive(id).unwrap().pack.read_entry(usa).unwrap());
+    let fits = Part {
+        entry: usa,
+        was,
+        bytes: trans(0),
+    };
+    tables::stage_files(&state, id, vec![fits])
+        .unwrap()
+        .unwrap();
+    assert!(!quests(&state), "staged texts that fit");
+    assert_eq!(made(), first + 2);
+    assert!(!quests(&state));
+    assert_eq!(made(), first + 2);
+
+    // The client opened again: another archive under the same id.
+    let archive = state.archive(id).unwrap();
+    let again = crate::state::OpenArchive {
+        pack: studio_formats::archive::ClientArchive::from_sah_with_keys(
+            archive.pack.path(),
+            crate::legacy::build_pin::is_at,
+            &[],
+        )
+        .unwrap(),
+        rows: archive.rows.clone(),
+        canonical: archive.canonical.clone(),
+    };
+    state
+        .archives
+        .write()
+        .unwrap()
+        .insert(id, std::sync::Arc::new(again));
+    assert!(!quests(&state));
+    assert_eq!(made(), first + 3, "opened again");
+}

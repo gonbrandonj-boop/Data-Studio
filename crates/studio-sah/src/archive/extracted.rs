@@ -158,6 +158,7 @@ impl ClientArchive {
                 index_sha256,
             },
             entries,
+            folders: Default::default(),
         })
     }
 }

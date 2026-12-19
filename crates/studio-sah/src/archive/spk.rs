@@ -28,7 +28,7 @@ use crate::fileio::read_exact_at;
 use crate::sah::{Folder, Sah, SahFile};
 
 use super::client::{OpenedClient, Source};
-use super::pack::{ClientArchive, Entry};
+use super::pack::{ClientArchive, Entry, folder_path};
 
 const MAGIC: [u8; 4] = [0x4c, 0xd3, 0x7b, 0x9e];
 const VERSION: u32 = 3;
@@ -493,15 +493,9 @@ impl ClientArchive {
                 index_sha256: crate::crypto::sha256(&pin),
             },
             entries,
+            folders: Default::default(),
         })
     }
-}
-
-/// The folder part of `name`, empty at the top.
-fn folder_path(name: &[u8]) -> &[u8] {
-    name.iter()
-        .rposition(|&b| b == b'\\')
-        .map_or(&[][..], |at| &name[..at])
 }
 
 /// A folder while the index is made: files in the order their names fold (they come in that order), folders by name.

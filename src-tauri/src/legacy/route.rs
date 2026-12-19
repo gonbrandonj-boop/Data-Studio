@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use studio_formats::archive::ClientArchive;
 use studio_formats::crypto::sha256;
-use studio_formats::file_name::name_problem;
+use studio_formats::file_name::{encode_ansi, name_problem};
 use studio_formats::sah::{self, Sah, name_hash, name_text};
 use studio_formats::sdata::file::SDataFormat;
 use studio_formats::sdata::{self, Kind, ep8_file::Ep8Format};
@@ -27,6 +27,10 @@ pub(crate) mod pages;
 
 #[cfg(test)]
 pub(super) mod ep8_tests;
+#[cfg(test)]
+mod index_tests;
+#[cfg(test)]
+mod speed_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -328,11 +332,13 @@ pub(crate) fn pair_of(
     };
     let wrong = |e: String| CommandError::new("invalid_data", format!("{name}: {e}"));
     let game = Game::of(pack, entry).map_err(wrong)?;
+    // Only its folder's entries are looked at: scanning a client of 50,000 files once per table took seconds.
+    let in_folder = pack.in_folder(split(pack.entry_name_bytes(entry).unwrap_or_default()).0);
     // The entries of its table in its folder, data or texts, that the game reads: those of `first` (names without
     // `.SData`) in that order, then by name.
     let beside = |text: bool, first: &[String]| -> CommandResult<Vec<usize>> {
         let mut found = Vec::new();
-        for i in 0..pack.entries().len() {
+        for &i in in_folder {
             let other = pack.display_name(i);
             let (dir, other) = other.rsplit_once('\\').unwrap_or(("", &other));
             let Some(stem) = other
@@ -486,7 +492,7 @@ impl<'a> Game<'a> {
             ));
         }
         let mut read = HashMap::new();
-        for i in 0..pack.entries().len() {
+        for &i in pack.in_folder(folder) {
             let Some(other) = pack.entry_name_bytes(i) else {
                 continue;
             };
@@ -525,8 +531,13 @@ impl<'a> Game<'a> {
 
     /// Whether the game reads a file under the archive path `path` (any case).
     fn holds(&self, path: &str) -> Result<bool, String> {
-        for i in (0..self.pack.entries().len())
-            .filter(|&i| self.pack.display_name(i).eq_ignore_ascii_case(path))
+        let folder = path.rsplit_once('\\').map_or("", |(folder, _)| folder);
+        // Every name is ANSI: a folder that is not holds no entry.
+        let Some(folder) = encode_ansi(folder) else {
+            return Ok(false);
+        };
+        for &i in (self.pack.in_folder(&folder).iter())
+            .filter(|&&i| self.pack.display_name(i).eq_ignore_ascii_case(path))
         {
             if self.reads(i)? {
                 return Ok(true);

@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use serde::Serialize;
 use studio_formats::archive::extract::write_atomically;
@@ -171,7 +172,7 @@ pub enum TableSet {
 }
 
 /// A text file of an Episode 8 table.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextFile {
     /// The language its name ends with (`USA`, `GER`, `GERMANY`); empty for one without.
@@ -182,7 +183,7 @@ pub struct TextFile {
 }
 
 /// A table of an old client, the copy the game reads.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientTable {
     /// As the client's tree shows it (`Data\BinarySData\DBItemData.SData`).
@@ -195,7 +196,7 @@ pub struct ClientTable {
     pub damaged: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientTables {
     /// An Episode 8 client: its `BinarySData` holds the game's tables.
@@ -206,7 +207,46 @@ pub struct ClientTables {
 /// The tables of the old client open as `id`, by path: each the copy the game reads (`changes::find_file`), Episode
 /// 8's text files listed with their tables.
 pub(crate) fn list(state: &AppState, id: u64) -> CommandResult<ClientTables> {
-    list_read(state, id, &|at| route::bytes_now(state, id, at))
+    let archive = state.archive(id)?;
+    let page = code_page(state).label();
+    // Read before the list is made: a change staged meanwhile makes the next list again.
+    let copies = super::rebase::staged_copies(state, id);
+    let kept = || KEPT_LISTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let of_it = |k: &KeptList| std::ptr::eq(k.archive.as_ptr(), Arc::as_ptr(&archive));
+    if let Some(k) = (kept().iter()).find(|k| of_it(k) && k.page == page && k.copies == copies) {
+        return Ok(k.tables.clone());
+    }
+    let tables = list_read(state, id, &|at| route::bytes_now(state, id, at))?;
+    #[cfg(test)]
+    LISTS_MADE.with(|made| made.set(made.get() + 1));
+    let mut kept = kept();
+    kept.retain(|k| k.archive.strong_count() > 0 && !of_it(k));
+    kept.push(KeptList {
+        archive: Arc::downgrade(&archive),
+        page,
+        copies,
+        tables: tables.clone(),
+    });
+    Ok(tables)
+}
+
+/// A list of an old client's tables ([`list`]) and what it was made of: the open archive, whose entries never change
+/// (a change opens it again), the code page and the copies the change list puts in place of entries. The Tables page
+/// asks on every visit, and Quick edit on every open: an Episode 8 folder of 50,000 files took a second each time.
+struct KeptList {
+    archive: Weak<OpenArchive>,
+    page: &'static str,
+    copies: HashMap<usize, std::path::PathBuf>,
+    tables: ClientTables,
+}
+
+/// The last list of each open client.
+static KEPT_LISTS: Mutex<Vec<KeptList>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+thread_local! {
+    /// How many lists this thread made rather than found kept.
+    pub(super) static LISTS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// [`list`], the quest texts counted from the bytes `bytes_of` gives of an entry (Check client: data.saf's).
