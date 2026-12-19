@@ -230,13 +230,25 @@ pub fn records(records: Records, schema: &Schema, root: &Table) -> Result<Vec<Re
             }
             found
         }
-        // A control record's cloth mesh is its first dword.
+        // A control record's cloth mesh is its first dword. An old client's `.pc` keeps its records as `capes`, each
+        // its `mesh` (as the cloak is drawn, `legacy::looks::cloak`), and no control bytes.
         Records::Cloaks => {
             let meshes = tables(schema, root, "base_meshes")?;
-            let controls = bytes(schema, root, "controls")?;
+            let capes = tables(schema, root, "capes").unwrap_or_default();
+            let at: Vec<i64> = match capes.is_empty() {
+                true => bytes(schema, root, "controls")?
+                    .as_chunks::<CONTROL>()
+                    .0
+                    .iter()
+                    .map(|c| i64::from(i32::from_le_bytes([c[0], c[1], c[2], c[3]])))
+                    .collect(),
+                false => capes
+                    .iter()
+                    .map(|cape| int(schema, cape, "mesh").map(|v| i64::from(v as u32 as i32)))
+                    .collect::<Result<_>>()?,
+            };
             let mut found = Vec::new();
-            for (model, control) in controls.as_chunks::<CONTROL>().0.iter().enumerate() {
-                let at = i32::from_le_bytes([control[0], control[1], control[2], control[3]]);
+            for (model, at) in at.into_iter().enumerate() {
                 let name = match usize::try_from(at).ok().and_then(|at| meshes.get(at)) {
                     Some(mesh) => name_bytes(schema, mesh, "asset_name")?,
                     None => String::new(),

@@ -327,6 +327,27 @@ fn each_catalog_names_its_records_by_number() {
         read(Records::Cloaks, cloaks),
         [(0, None, "c0.3DC".into()), (1, None, String::new())]
     );
+    // An old client's profile keeps its records as capes, each by its mesh, and no control bytes: listed as drawn.
+    let capes = doc(vec![
+        ("controls", Bytes(&[])),
+        (
+            "capes",
+            Tables(vec![
+                vec![("mesh", Int(1))],
+                vec![("mesh", Int(0))],
+                vec![("mesh", Int(-1))],
+            ]),
+        ),
+        ("base_meshes", names("asset_name", &["c0.3DC", "c1.3DC"])),
+    ]);
+    assert_eq!(
+        read(Records::Cloaks, capes),
+        [
+            (0, None, "c1.3DC".into()),
+            (1, None, "c0.3DC".into()),
+            (2, None, String::new())
+        ]
+    );
     assert_eq!(
         [
             Records::Entities,
