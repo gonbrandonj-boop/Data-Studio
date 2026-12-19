@@ -1,7 +1,7 @@
 // The record editor's form: groups of fields, and the lists inside a row as small tables or as tabs with a form each.
 // Nothing here writes: every control hands its text to the editor's draft (`Form`).
 
-import { lazy, Suspense, useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, memo, Suspense, useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, CopyCheck, ListTree, Lock, Plus, RotateCcw, Search, TriangleAlert, X } from "lucide-react";
 import type { CellView, GridView, IconCell, LabelTarget, RowView, Step } from "../../lib/api";
 import { picksNames } from "../../lib/legacyTables";
@@ -10,7 +10,7 @@ import { Button, cx, IconButton, Switch, TextInput } from "../../components/ui/p
 import { IconSprite } from "../table/IconSprite";
 import { parseInteger, rangeOf } from "../table/numbers";
 import { isLongText } from "../table/record";
-import { columnAt, fieldMatches, keyOf, listGrows, removable, nameShown, otherCopy, otherFields, placesOf, readField, smallList, typeAt, within, writeField, type Field, type Get, type Group, type Place, type Write } from "./form.ts";
+import { columnAt, fieldMatches, keyOf, listGrows, removable, nameShown, otherCopy, otherFields, placesOf, readField, readPlace, sameShown, smallList, typeAt, within, writeField, type Field, type Get, type Group, type Place, type Write } from "./form.ts";
 import { formOf, isUnused } from "./forms.ts";
 import { NAME_COLORS } from "./item.ts";
 import { SERVER } from "./monsterGroups.ts";
@@ -27,6 +27,9 @@ const GradeBag = lazy(() => import("./GradeBag"));
 
 /** What the form asks of the editor. A path is from the row. */
 export interface Form {
+  /** A new object whenever what a field shows may change by anything but the draft, the typed text and the draft's
+   *  answer (the row, its lists, the database, the models, the search): a field whose own values stayed is not drawn again. */
+  base: object;
   tableId: number;
   /** The row's place in its list. */
   row: number;
@@ -75,7 +78,14 @@ export interface Form {
   models?: ModelPick;
 }
 
-export const idOf = (f: Field): string => JSON.stringify(f.at[0]);
+// A field's id, worked out once per place (a render asks for it many times).
+const ids = new WeakMap<object, string>();
+export const idOf = (f: Field): string => {
+  const at = f.at[0] as object;
+  let id = ids.get(at);
+  if (id === undefined) ids.set(at, (id = JSON.stringify(at)));
+  return id;
+};
 /** The path of a place's (first) value. */
 export const pathOf = (p: Place): Step[] => (Array.isArray(p) ? p : [p.list, p.byte]);
 /** The columns a field is stored in, for the double-clicked one to find it. */
@@ -159,23 +169,45 @@ export const SAME = "[&_:is(input,select,textarea)]:border-ok [&_:is(input,selec
 export const DIFFERS = "[&_:is(input,select,textarea)]:border-err [&_:is(input,select,textarea)]:text-err [&_[data-selectable]]:text-err";
 const same = (b: Beside): string => `${b.where ?? "The database"} has the same value`;
 
-/** A field with its label and what there is to say about it; `bare`: a cell of a small table. */
-export function FieldView({ form, f, bare }: { form: Form; f: Field; bare?: boolean }) {
+/** What a field shows, read once per render of the form: a field whose reading is the same is not drawn again. */
+function shownOf(form: Form, f: Field) {
   const place = placesOf(f, form.get)[0];
-  const value = readField(f, form.get);
+  const value = place && readPlace(place, form.get);
   if (!place || value === undefined) return null; // the row has no such value
   const path = pathOf(place);
-  const text = form.typed.get(idOf(f))?.text ?? value;
-  const locked = lockReason(form, path);
-  const there = path[0] === SERVER; // read only as a whole: said once, over these groups
   const problem = form.problem(f);
-  const changed = form.changed(f);
-  const other = otherCopy(f, form.get);
-  const name = f.options || f.control ? undefined : nameShown(f, value, form.nameOf(path));
-  const kind = form.cell(path)?.kind;
+  return {
+    path, value, problem,
+    text: form.typed.get(idOf(f))?.text ?? value,
+    stored: readField(f, form.stored) ?? "",
+    locked: lockReason(form, path),
+    changed: form.changed(f),
+    other: otherCopy(f, form.get),
+    named: f.options || f.control ? undefined : form.nameOf(path),
+    kind: form.cell(path)?.kind,
+    beside: problem ? undefined : form.besideOf(f), // what is refused is said instead
+    warn: f.warn?.(value),
+    icon: f.control === "icon" ? form.iconOf(path) : undefined,
+    material: f.material && form.get(f.material),
+  };
+}
+type Shown = NonNullable<ReturnType<typeof shownOf>>;
+
+/** A field with its label and what there is to say about it; `bare`: a cell of a small table. */
+export function FieldView({ form, f, bare }: { form: Form; f: Field; bare?: boolean }) {
+  const shown = shownOf(form, f);
+  return shown && <FieldBody form={form} f={f} bare={bare} shown={shown} />;
+}
+
+// A model field's picker reads more of the form than its reading holds: it is always drawn again.
+const FieldBody = memo(FieldDrawn, (a, b) => a.bare === b.bare && a.form.base === b.form.base && a.f.control !== "model" && sameShown(a.shown, b.shown) && sameShown(a.f, b.f));
+
+function FieldDrawn({ form, f, bare, shown }: { form: Form; f: Field; bare?: boolean; shown: Shown }) {
+  const { path, value, text, locked, problem, changed, other, kind, beside } = shown;
+  const there = path[0] === SERVER; // read only as a whole: said once, over these groups
+  const name = f.options || f.control ? undefined : nameShown(f, value, shown.named);
   const isText = kind === "utf8" || kind === "codePage";
-  const beside = problem ? undefined : form.besideOf(f); // what is refused is said instead
-  const wide = f.control === "long" || f.control === "color" || f.control === "model" || (isText && isLongText(readField(f, form.stored) ?? ""));
+  const wide = f.control === "long" || f.control === "color" || f.control === "model" || (isText && isLongText(shown.stored));
   return (
     <div data-field={columnsOf(f)} data-bad={problem ? "" : undefined} className={cx("flex min-w-0 flex-col gap-1", beside && (beside.agrees ? SAME : DIFFERS), !bare && (wide ? "col-span-full" : isText ? "col-span-2" : f.options?.some(([, n]) => n.length > SHORT) && "[grid-column:var(--long,auto)]"))} onBlur={() => form.settle(f)}>
       {!bare && (
@@ -201,7 +233,7 @@ export function FieldView({ form, f, bare }: { form: Form; f: Field; bare?: bool
       )}
       {f.control === "grade" && <Suspense fallback={null}><GradeBag tableId={form.tableId} grade={text} /></Suspense>}
       {f.material && !locked && <AddMaterial form={form} f={f} from={f.material} />}
-      {name && <span className={cx("text-xs", f.warn?.(value) ? "text-warn" : "text-gold", bare ? "truncate" : "break-words")} title={name}>{name}</span>}
+      {name && <span className={cx("text-xs", shown.warn ? "text-warn" : "text-gold", bare ? "truncate" : "break-words")} title={name}>{name}</span>}
       {problem && <span role="alert" className="text-xs text-err">{f.label} {problem}</span>}
       {bare && changed && <Was f={f} form={form} />}
       {beside && (!beside.agrees || beside.low && beside.text !== value) && (

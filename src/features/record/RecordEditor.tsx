@@ -39,6 +39,7 @@ import { questGroups } from "./quest.ts";
 import { useDbRow } from "./useDbRow.ts";
 import { placed, SERVER_GROUPS } from "./monsterGroups.ts";
 import { useMonsterSource } from "./useMonsterSource.ts";
+import { knownPlace, type Around } from "./neighbour.ts";
 
 const RecordStage = lazy(() => import("./RecordStage"));
 const CompareChart = lazy(() => import("./CompareChart"));
@@ -60,6 +61,8 @@ interface Loaded {
   matched: number;
   prev: number | null;
   next: number | null;
+  /** The rows read beside it, so Next and Previous know their place. */
+  around: Around | null;
 }
 type Picking = { path: Step[]; list: Step[]; row: RowView; count: number; column: ColumnView; anchor?: DOMRect };
 
@@ -148,21 +151,28 @@ export default function RecordEditor(p: RecordEditorProps) {
     let live = true;
     setError(null);
     void (async () => {
-      const head = await api.tableView(tableId, list, index, 1, "", []);
+      // The independent reads go together; Next and Previous know their row's place and step from the rows read beside.
+      const was = now.current;
+      const under = { revision: `${info.state.revision}|${revision}`, filter, sort: JSON.stringify(sort) };
+      const known = was && was.row.index !== index ? knownPlace(was.around, index, under) : null;
+      // The item form reads the record's bytes; an item without them shows its columns.
+      const forms = (typeName: string, step: Step) =>
+        Promise.all((FORM_LISTS[typeName] ?? []).map((name) => api.tableView(tableId, [...list, step, name], 0, BYTES, "", []).then((v) => [keyOf([name]), v] as const, () => null)));
+      const headAsk = api.tableView(tableId, list, index, 1, "", []);
+      const formsAsk = known && was ? forms(was.head.typeName, known.step) : headAsk.then((h) => (h.rows[0] ? forms(h.typeName, h.rows[0].step) : []));
+      const placeAsk = known ? Promise.resolve(known.position) : api.tablePositions(tableId, list, filter, sort, [index]).then(([at]) => at ?? null);
+      const nearAsk = placeAsk.then((at) => (at === null ? null : api.tableView(tableId, list, Math.max(0, at - 1), 3, filter, sort)));
+      const [head, lists, position, near] = await Promise.all([headAsk, formsAsk, placeAsk, nearAsk]);
       const row = head.rows[0];
       if (!row) throw new Error("That row is no longer in the list");
-      const inside = new Map<string, GridView>();
-      // The item form reads the record's bytes; an item without them shows its columns.
-      for (const name of FORM_LISTS[head.typeName] ?? []) await api.tableView(tableId, [...list, row.step, name], 0, BYTES, "", []).then((v) => inside.set(keyOf([name]), v), () => undefined);
-      const [at] = await api.tablePositions(tableId, list, filter, sort, [index]);
-      const position = at ?? null;
+      const inside = new Map<string, GridView>(lists.flatMap((l) => (l ? [l] : [])));
       const from = Math.max(0, (position ?? 0) - 1);
-      const near = position === null ? null : await api.tableView(tableId, list, from, 3, filter, sort);
       if (!live) return;
       const beside = (by: number) => near?.rows[position! + by - from]?.index ?? null;
+      const around = near && { from, rows: near.rows.map((r) => ({ index: r.index, step: r.step })), ...under };
       setViews(inside);
       setFailed(NO_TEXT);
-      setRec({ head, row, position, matched: near?.matched ?? 0, prev: position ? beside(-1) : null, next: beside(1) });
+      setRec({ head, row, position, matched: near?.matched ?? 0, prev: position ? beside(-1) : null, next: beside(1), around });
       if (position !== null && index !== shown.current) latest.current.onShow(position);
       shown.current = index;
       if (head.namesLate && (await readNames(tableId)) && live) setReread((n) => n + 1);
@@ -249,20 +259,42 @@ export default function RecordEditor(p: RecordEditorProps) {
   const stored: Get = (path) => cell(path)?.text;
   const get: Get = Object.assign((path: Step[]) => draft.get(keyOf(path))?.text ?? stored(path), { own, episode8 });
   const typeOf = (path: Step[]) => (rec ? typeAt(rec.head, views, path) : undefined);
-  const keysOf = (f: Field) => writeField(f, get, readField(f, get) ?? "").map((w) => keyOf(w.path));
+  // The places a field writes: they stay while the row and its lists do (a draft never adds or takes a place).
+  const placeCache = useMemo(() => new WeakMap<Field, string[]>(), [rec, views, source?.from]); // eslint-disable-line react-hooks/exhaustive-deps
+  const keysOf = (f: Field) => {
+    let keys = placeCache.get(f);
+    if (!keys) placeCache.set(f, (keys = placesOf(f, get).flatMap(placeKeys)));
+    return keys;
+  };
   const write = (f: Field, text: string) => setDraft((d) => put(d, stored, writeField(f, get, text).map((w) => ({ ...w, field: idOf(f), label: f.label, value: text }))));
   const forget = (f: Field) => setTyped((t) => (t.has(idOf(f)) ? new Map([...t].filter(([k]) => k !== idOf(f))) : t));
 
   const bad = [...typed].filter(([, t]) => t.why !== null);
   // A quest has its own form (QuestForm.tsx); the grid keeps forms.ts for its titles.
-  const all = rec ? (rec.head.typeName === "Quest" ? questGroups(rec.head, views, get.episode8) : rowGroups(rec.head, get)) : [];
-  const groups = rec && source ? placed(all, rec.head.columns, source.from?.others) : all;
+  // Built again when a value changes, not when only typed text does (a value may change which fields there are).
+  const groups = useMemo(() => {
+    const all = rec ? (rec.head.typeName === "Quest" ? questGroups(rec.head, views, get.episode8) : rowGroups(rec.head, get)) : [];
+    return rec && source ? placed(all, rec.head.columns, source.from?.others) : all;
+  }, [rec, views, draft, own, episode8, source?.from, !source]); // eslint-disable-line react-hooks/exhaustive-deps
   const modelField = groups.flatMap((g) => g.fields).find((f) => f.control === "model");
   const leaveFor = (go: () => void) => request(() => (go(), p.onClose()));
   const modelAt = rec && modelField ? { tableId, list, row: rec.row.index, model: modelField.at.flatMap(placeKeys), client: info.archiveId !== 0 } : null;
   const models = useModelPick(modelAt, edits, seen?.edits, revision, leaveFor);
-  const form: Form | null = rec && {
-    tableId: info.tableId, row: rec.row.index, head: rec.head, views, failed, editable: info.editable, get, stored, cell, typed, load, query: query.trim(), models,
+  // What a field shows besides the draft and the typed text: a new `base` draws every field again.
+  const base = useMemo(() => ({}), [rec, views, failed, query, own, episode8, info.editable, source?.from, models.choices, models.reading]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The fields' handlers stay the same objects, so a field that is not drawn again still acts on the form as it is now.
+  const acts = useRef<Form | null>(null);
+  const steady = useMemo((): Pick<Form, "type" | "settle" | "reset" | "same" | "wait" | "pickIcon" | "pickRef"> => ({
+    type: (f, text) => acts.current?.type(f, text),
+    settle: (f) => acts.current?.settle(f),
+    reset: (f) => acts.current?.reset(f),
+    same: (f) => acts.current?.same(f),
+    wait: (work) => acts.current?.wait(work) ?? work,
+    pickIcon: (path) => acts.current?.pickIcon(path),
+    pickRef: (path, anchor) => acts.current?.pickRef(path, anchor),
+  }), []);
+  const live: Form | null = rec && {
+    base, tableId: info.tableId, row: rec.row.index, head: rec.head, views, failed, editable: info.editable, get, stored, cell, typed, load, query: query.trim(), models,
     nameOf: (path) => {
       const text = get(path) ?? "";
       const column = path.length === 1 ? rec.head.columns.findIndex((c) => c.key === path[0]) : -1;
@@ -328,6 +360,8 @@ export default function RecordEditor(p: RecordEditorProps) {
     },
     rows: info.editable ? { add: addRow, remove: removeRow, grows: (at) => !fixedLength(info.schemaId, at) } : null,
   };
+  acts.current = live;
+  const form: Form | null = live && { ...live, ...steady };
   function pick(path: Step[], anchor?: DOMRect) {
     const at = rec && columnAt(rec.head, views, path);
     const row = path.length === 1 ? rec?.row : at?.list.rows.find((r) => r.step === path.at(-2));

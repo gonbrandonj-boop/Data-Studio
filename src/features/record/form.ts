@@ -199,3 +199,17 @@ export const fixedLength = (schemaId: string, at: Step[]): boolean => schemaId =
  *  `remove_rows` refuses them, session.rs). */
 export const removable = (view: Pick<GridView, "identity" | "count">, step: Step): boolean =>
   !(view.identity?.by === "position" || view.identity?.by === "idIsPosition") || step === view.count - 1;
+
+/** Whether two readings of a field (or two of its definitions) are the same: each key's value the same, a list or a
+ *  record of values the same by its JSON; functions are left out (a field's `warn` is compared by its answer). */
+export function sameShown(a: object, b: object): boolean {
+  const x = a as Record<string, unknown>, y = b as Record<string, unknown>;
+  const same = (k: string) => {
+    const u = x[k], v = y[k];
+    if (u === v || (typeof u === "function" && typeof v === "function")) return true;
+    return typeof u === "object" && typeof v === "object" && u !== null && v !== null && JSON.stringify(u) === JSON.stringify(v);
+  };
+  for (const k in x) if (!same(k)) return false;
+  for (const k in y) if (!(k in x) && !same(k)) return false;
+  return true;
+}
