@@ -194,9 +194,8 @@ impl<'a> Plan<'a> {
     }
 
     /// A table's fields in fallback order (declared or by name).
-    fn fallback(&self, table: &Table) -> Result<Vec<usize>> {
-        let object = self.schema.object(table.object)?;
-        Ok(object.declared.clone())
+    fn fallback(&self, table: &Table) -> Result<&'a [usize]> {
+        Ok(&self.schema.object(table.object)?.declared)
     }
 
     /// Fields in the order to add them: recorded fields by descending inline source position, each new field
@@ -205,30 +204,32 @@ impl<'a> Plan<'a> {
     fn field_sequence(&self, table: &Table) -> Result<Vec<usize>> {
         let fallback = self.fallback(table)?;
         let Some(origin) = table.origin.as_deref() else {
-            return Ok(fallback);
+            return Ok(fallback.to_vec());
         };
-        let inline = |i: usize| origin.inline.get(i).copied().unwrap_or(0);
-        let mut out: Vec<usize> = fallback
-            .iter()
-            .copied()
-            .filter(|&i| inline(i) > 0)
-            .collect();
-        out.sort_by_key(|&i| std::cmp::Reverse(inline(i)));
-        for (k, &field) in fallback.iter().enumerate() {
-            if inline(field) > 0 {
-                continue;
-            }
-            let after = fallback[..k]
-                .iter()
-                .rev()
-                .find_map(|p| out.iter().position(|o| o == p));
-            match after {
-                Some(pos) => out.insert(pos + 1, field),
-                None => out.insert(0, field),
-            }
-        }
-        Ok(out)
+        Ok(sequence(fallback, |i| {
+            origin.inline.get(i).copied().unwrap_or(0)
+        }))
     }
+}
+
+/// [`Plan::field_sequence`] of the fields `fallback` (in fallback order) whose inline source positions `inline` gives
+/// (0: none). Every field before a new one is placed by the time it is, so the one closest before it is the one just
+/// before it in `fallback`: each recorded field comes with the run of new fields after it in `fallback`, and a run at
+/// the start of `fallback` comes first. Each field was inserted one by one, which took most of an encode.
+fn sequence(fallback: &[usize], inline: impl Fn(usize) -> usize) -> Vec<usize> {
+    let recorded = |i: usize| inline(i) > 0;
+    let mut at: Vec<usize> = (0..fallback.len())
+        .filter(|&k| recorded(fallback[k]))
+        .collect();
+    at.sort_by_key(|&k| std::cmp::Reverse(inline(fallback[k])));
+    let run = |from: usize| (fallback[from..].iter().copied()).take_while(|&i| !recorded(i));
+    let mut out = Vec::with_capacity(fallback.len());
+    out.extend(run(0));
+    for k in at {
+        out.push(fallback[k]);
+        out.extend(run(k + 1));
+    }
+    out
 }
 
 struct Emitter<'p, 'a> {
@@ -280,7 +281,7 @@ impl Emitter<'_, '_> {
                     }
                 }
                 let fallback = plan.fallback(table)?;
-                for &i in &fallback {
+                for &i in fallback {
                     if let Some(child) = children[i] {
                         self.ensure(child)?;
                     }
@@ -328,5 +329,60 @@ impl Emitter<'_, '_> {
             }
         }
         self.builder.end_table(start)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sequence;
+
+    /// The field sequence as it was made: each new field inserted one by one after the closest field before it.
+    fn inserted(fallback: &[usize], inline: &dyn Fn(usize) -> usize) -> Vec<usize> {
+        let mut out: Vec<usize> = fallback
+            .iter()
+            .copied()
+            .filter(|&i| inline(i) > 0)
+            .collect();
+        out.sort_by_key(|&i| std::cmp::Reverse(inline(i)));
+        for (k, &field) in fallback.iter().enumerate() {
+            if inline(field) > 0 {
+                continue;
+            }
+            let after = fallback[..k]
+                .iter()
+                .rev()
+                .find_map(|p| out.iter().position(|o| o == p));
+            match after {
+                Some(pos) => out.insert(pos + 1, field),
+                None => out.insert(0, field),
+            }
+        }
+        out
+    }
+
+    /// Every order of recorded and new fields, ties among recorded positions too: the same sequence.
+    #[test]
+    fn the_sequence_is_the_one_inserting_each_field_made() {
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n) as usize
+        };
+        for _ in 0..2000 {
+            let len = next(12);
+            let mut fallback: Vec<usize> = (0..len).collect();
+            for i in (1..len).rev() {
+                fallback.swap(i, next(i as u64 + 1));
+            }
+            let positions: Vec<usize> = (0..len).map(|_| next(4) * 8).collect();
+            let inline = |i: usize| positions[i];
+            assert_eq!(
+                sequence(&fallback, inline),
+                inserted(&fallback, &inline),
+                "{fallback:?} {positions:?}"
+            );
+        }
     }
 }

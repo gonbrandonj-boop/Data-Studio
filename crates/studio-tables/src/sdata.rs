@@ -257,8 +257,33 @@ pub fn to_doc(
     layouts: &LayoutStore,
     page: CodePage,
 ) -> Result<Conversion> {
+    Ok(convert(inputs, bases, layout, layouts, page, true)?.0)
+}
+
+/// [`to_doc`] for a table only read, and each output as the document read back from its bytes: without the notes on
+/// whether each table makes its file again, which an open shows nowhere (writing the file again from a big table took
+/// as long as reading it).
+pub(crate) fn to_doc_read(
+    inputs: &[(Kind, Vec<u8>)],
+    layout: u32,
+    layouts: &LayoutStore,
+    page: CodePage,
+) -> Result<(Conversion, Vec<TableDocument>)> {
+    convert(inputs, &[], Some(layout), layouts, page, false)
+}
+
+/// [`to_doc`], the notes on making each file again only when `again`, and each output read back.
+fn convert(
+    inputs: &[(Kind, Vec<u8>)],
+    bases: &[TableDocument],
+    layout: Option<u32>,
+    layouts: &LayoutStore,
+    page: CodePage,
+    again: bool,
+) -> Result<(Conversion, Vec<TableDocument>)> {
     one_base_each(bases.iter().map(|b| table_file(b.schema_id)))?;
     let mut out = Conversion::default();
+    let mut docs = Vec::new();
     let mut used = Vec::new();
     let mut emit = |kinds: &[Kind], schema_id: [u8; 4], build: Build<'_>| {
         if !inputs.iter().any(|(k, _)| kinds.contains(k)) {
@@ -273,7 +298,7 @@ pub fn to_doc(
             return;
         }
         let base = bases.iter().find(|b| b.schema_id == schema_id);
-        let made = || -> Result<(Vec<u8>, Vec<String>)> {
+        let made = || -> Result<(Vec<u8>, TableDocument, Vec<String>)> {
             let layout_id = base
                 .map(|b| b.layout_id)
                 .or(layout)
@@ -285,25 +310,26 @@ pub fn to_doc(
             let mut notes = Vec::new();
             let root = build(&schema, base.map(|b| (&*b.schema, &b.root)), &mut notes)?;
             let doc = TableDocument::from_root(schema_id, layout_id, layouts, root)?;
-            let bytes = doc.encode_verified(layouts)?;
-            for (kind, file) in inputs {
+            let (bytes, read) = doc.encode_read_again(layouts, &[])?;
+            for (kind, file) in inputs.iter().filter(|_| again) {
                 if !Kind::of_table(schema_id).contains(kind) {
                     continue;
                 }
-                let again = body_of(*kind, &doc, &[], page, &mut Vec::new());
+                let back = body_of(*kind, &doc, &[], page, &mut Vec::new());
                 let same = |body: Vec<u8>| plain(*kind, file).is_ok_and(|was| was == body);
-                if !again.is_ok_and(same) {
+                if !back.is_ok_and(same) {
                     notes.push(not_kept(*kind));
                 }
             }
             if base.is_some() && layout.is_some_and(|l| l != layout_id) {
                 notes.insert(0, format!("written in the base's layout {layout_id:08X}"));
             }
-            Ok((bytes, notes))
+            Ok((bytes, read, notes))
         };
         used.extend(base.map(|b| b.schema_id));
         match made() {
-            Ok((bytes, notes)) => {
+            Ok((bytes, read, notes)) => {
+                docs.push(read);
                 out.notes
                     .extend(notes.into_iter().map(|n| format!("{name}: {n}")));
                 out.outputs.push(Output { name, bytes });
@@ -372,7 +398,7 @@ pub fn to_doc(
             ));
         }
     }
-    out.checked()
+    Ok((out.checked()?, docs))
 }
 
 fn needed<T>(file: Result<Option<T>>) -> Result<T> {
@@ -446,5 +472,7 @@ fn body_of(
 
 #[cfg(test)]
 mod ep8_numbers_tests;
+#[cfg(test)]
+mod open_real_tests;
 #[cfg(test)]
 mod tests;

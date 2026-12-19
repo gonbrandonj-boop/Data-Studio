@@ -17,11 +17,57 @@ pub fn is_enveloped(bytes: &[u8]) -> bool {
 
 /// The CRC32 `DecodeLegacySData` checks (reflected 0xEDB88320, initial and final value all ones).
 pub fn crc32(bytes: &[u8]) -> u32 {
-    !bytes.iter().fold(u32::MAX, |crc, &b| {
-        (0..8).fold(crc ^ u32::from(b), |c, _| {
-            (c >> 1) ^ if c & 1 == 1 { 0xEDB8_8320 } else { 0 }
-        })
+    !crc32_on(u32::MAX, bytes)
+}
+
+/// Of each byte, its CRC32 step: a byte at a time, not a bit.
+const CRC_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut c = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            c = (c >> 1) ^ if c & 1 == 1 { 0xEDB8_8320 } else { 0 };
+            bit += 1;
+        }
+        table[i] = c;
+        i += 1;
+    }
+    table
+};
+
+/// The running CRC32 `crc` (not yet inverted) carried over `bytes`.
+fn crc32_on(crc: u32, bytes: &[u8]) -> u32 {
+    bytes.iter().fold(crc, |crc, &b| {
+        CRC_TABLE[usize::from((crc as u8) ^ b)] ^ (crc >> 8)
     })
+}
+
+/// A body at least this long is decrypted on several threads: below it, starting them costs more than it saves.
+const PARALLEL_FROM: usize = 1 << 20;
+
+/// Decrypts every whole block of `body` where it lies; a big body's blocks on several threads, each its own blocks
+/// (every block is decrypted alone, so the bytes are the same).
+fn decrypt_blocks(body: &mut [u8]) {
+    let blocks = body.as_chunks_mut::<16>().0;
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    if blocks.len() * 16 < PARALLEL_FROM || threads < 2 {
+        for block in blocks {
+            decrypt_block(&LEGACY_SCHEDULE, block);
+        }
+        return;
+    }
+    let per = blocks.len().div_ceil(threads);
+    std::thread::scope(|s| {
+        for part in blocks.chunks_mut(per) {
+            s.spawn(|| {
+                for block in part {
+                    decrypt_block(&LEGACY_SCHEDULE, block);
+                }
+            });
+        }
+    });
 }
 
 /// A file's plain body, as `DecodeLegacySData` reads it: a file without the signature is already plain; an enveloped
@@ -51,9 +97,7 @@ pub fn open(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut plain = vec![0u8; blocks * 16];
     let copied = stored.len().min(plain.len());
     plain[..copied].copy_from_slice(&stored[..copied]);
-    for block in plain.as_chunks_mut::<16>().0 {
-        decrypt_block(&LEGACY_SCHEDULE, block);
-    }
+    decrypt_blocks(&mut plain);
     plain.truncate(size);
     if crc32(&plain) != checksum {
         return Err(FormatError::invalid("SData CRC32 verification failed"));
@@ -70,9 +114,7 @@ pub fn encrypt(body: &mut [u8]) {
 
 /// Decrypts what [`encrypt`] encrypted.
 pub fn decrypt(body: &mut [u8]) {
-    for block in body.as_chunks_mut::<16>().0 {
-        decrypt_block(&LEGACY_SCHEDULE, block);
-    }
+    decrypt_blocks(body);
 }
 
 /// `plain` in the envelope: the header (signature, CRC32, size, 16 zero bytes), then the body encrypted in whole
@@ -117,9 +159,17 @@ pub fn open_db(bytes: &[u8]) -> Result<Vec<u8>> {
         .ok_or_else(|| FormatError::invalid("SData encrypted length does not match header"))?
         .to_vec();
     decrypt(&mut plain);
-    let size = (padded.saturating_sub(15)..=padded)
+    // The CRC32 of each length the padding allows, the longest first: the body up to the shortest is counted once.
+    let shortest = padded.saturating_sub(15);
+    let mut crc = crc32_on(u32::MAX, &plain[..shortest]);
+    let mut crcs = vec![!crc];
+    for &b in &plain[shortest..] {
+        crc = crc32_on(crc, &[b]);
+        crcs.push(!crc);
+    }
+    let size = (shortest..=padded)
         .rev()
-        .find(|&n| crc32(&plain[..n]) == checksum)
+        .find(|&n| crcs[n - shortest] == checksum)
         // The newer Episode 8 client checks no CRC32 of these files (0x140386A50), and its own fail it: the table's
         // counts must then end it in its padding, as a wrong key or a damaged file would not.
         .or_else(|| table_end(&plain).filter(|&end| end <= padded && end + 16 > padded))
@@ -148,6 +198,34 @@ fn table_end(plain: &[u8]) -> Option<usize> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// The CRC32 a byte at a time is the one a bit at a time; a body big enough for several threads decrypts as one
+    /// block after another does.
+    #[test]
+    fn crc_and_decryption_are_those_of_one_bit_and_one_block_at_a_time() {
+        let bitwise = |bytes: &[u8]| {
+            !bytes.iter().fold(u32::MAX, |crc, &b| {
+                (0..8).fold(crc ^ u32::from(b), |c, _| {
+                    (c >> 1) ^ if c & 1 == 1 { 0xEDB8_8320 } else { 0 }
+                })
+            })
+        };
+        let body: Vec<u8> = (0..PARALLEL_FROM * 2 + 48)
+            .map(|i| (i * 31 + i / 7) as u8)
+            .collect();
+        for len in [0, 1, 17, 1000, body.len()] {
+            assert_eq!(crc32(&body[..len]), bitwise(&body[..len]), "{len}");
+        }
+        let mut one_by_one = body.clone();
+        for block in one_by_one.as_chunks_mut::<16>().0 {
+            decrypt_block(&LEGACY_SCHEDULE, block);
+        }
+        let mut all = body.clone();
+        decrypt(&mut all);
+        assert!(all == one_by_one);
+        encrypt(&mut all);
+        assert!(all == body);
+    }
 
     /// An Episode 8 `DB*` table as the game keeps it: the legacy reader refuses it, its own opens it; a
     /// changed byte is refused.

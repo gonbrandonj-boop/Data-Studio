@@ -5,6 +5,8 @@
 //!
 //! Callers decide what to write and in which order; this type only lays bytes out the way the C++ builder does.
 
+use std::collections::HashMap;
+
 use crate::error::{FormatError, Result};
 
 /// Size of `uoffset_t` / `soffset_t`.
@@ -32,8 +34,9 @@ pub struct Builder {
     finished: bool,
     fields: Vec<FieldLoc>,
     max_voffset: u16,
-    /// Every vtable written, in the order written (`GetSize()` at the vtable).
-    vtables: Vec<usize>,
+    /// Every vtable written, by its bytes: where it is (`GetSize()` at the vtable). A table of many rows reuses one
+    /// vtable thousands of times, and looking through every vtable written for it took much of an encode.
+    vtables: HashMap<Vec<u8>, usize>,
 }
 
 fn misuse(message: &str) -> FormatError {
@@ -201,17 +204,14 @@ impl Builder {
         self.fields.clear();
         self.max_voffset = 0;
 
-        let existing = self
-            .vtables
-            .iter()
-            .copied()
-            .find(|&vt_off| self.vtable_matches(vt_off, &vt));
-        let vt_use = match existing {
-            Some(v) => v,
+        // A vtable is written once for its bytes, which nothing writes over: the one found is the one a look through
+        // every vtable written, in order, would find.
+        let vt_use = match self.vtables.get(&vt) {
+            Some(&v) => v,
             None => {
                 self.push_bytes(&vt);
                 let v = self.size();
-                self.vtables.push(v);
+                self.vtables.insert(vt, v);
                 v
             }
         };
@@ -223,24 +223,6 @@ impl Builder {
         Ok(Offset(table))
     }
 
-    /// True when the vtable written at `vt_off` has the same size and bytes as `vt` (byte `k` of the object at
-    /// offset `o` is `rev[o - 1 - k]`).
-    fn vtable_matches(&self, vt_off: usize, vt: &[u8]) -> bool {
-        if vt_off < vt.len() || vt_off < 2 || vt_off > self.rev.len() {
-            return false;
-        }
-        let len = usize::from(u16::from_le_bytes([
-            self.rev[vt_off - 1],
-            self.rev[vt_off - 2],
-        ]));
-        len == vt.len()
-            && vt
-                .iter()
-                .enumerate()
-                .all(|(k, b)| self.rev[vt_off - 1 - k] == *b)
-    }
-
-    /// Overwrites the bytes of the object at offset `off` (its first byte is `rev[off - 1]`).
     fn write_at(&mut self, off: usize, bytes: &[u8]) {
         for (k, b) in bytes.iter().enumerate() {
             self.rev[off - 1 - k] = *b;

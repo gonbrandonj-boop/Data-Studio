@@ -11,7 +11,7 @@ use super::file::{OTHER_TEXTS, nothing_lost};
 use super::item::EP64_RECORD;
 use super::npc_quest::{NpcQuestFile, Places};
 use super::skill::TAIL;
-use super::{Kind, ep8_columns, ep8_tables, to_doc};
+use super::{Kind, ep8_columns, ep8_tables, to_doc_read};
 use crate::error::{FormatError, Result};
 use crate::fb::{Value, Vector};
 use crate::tables::legacy_layout::LAYOUT;
@@ -86,17 +86,22 @@ impl Ep8Format {
         let files = self.files(data, texts);
         let rows = |spec: Spec| Db::open(spec, &files)?.held();
         // Encoded and read back already: only a table changed after this is encoded again.
-        let as_doc = |kind: Kind, body: Vec<u8>| {
-            let made = to_doc(&[(kind, body)], &[], Some(layout), layouts, self.page)?;
-            for output in made.outputs {
-                let of = output.bytes.first_chunk().copied().unwrap_or_default();
-                if Kind::of_table(of).contains(&kind) {
-                    return Ok(output.bytes);
-                }
-            }
-            Err(FormatError::invalid(made.refused.join("; ")))
+        let made = |kind: Kind, body: Vec<u8>| {
+            let (made, docs) = to_doc_read(&[(kind, body)], layout, layouts, self.page)?;
+            let at = (docs.iter()).position(|d| Kind::of_table(d.schema_id).contains(&kind));
+            let refused = || FormatError::invalid(made.refused.join("; "));
+            let at = at.ok_or_else(refused)?;
+            Ok::<_, FormatError>((made.outputs, docs, at))
         };
-        let legacy = |kind, body| TableDocument::decode(&as_doc(kind, body)?, layouts);
+        let as_doc = |kind, body| {
+            let (mut outputs, _, at) = made(kind, body)?;
+            Ok(outputs.swap_remove(at).bytes)
+        };
+        // The document the conversion read back from its bytes.
+        let legacy = |kind, body| {
+            let (_, mut docs, at) = made(kind, body)?;
+            Ok::<_, FormatError>(docs.swap_remove(at))
+        };
         let doc = match self.data {
             "DBItemData" => {
                 let rows = rows(ep8_tables::items())?;

@@ -30,8 +30,10 @@ struct Decoder<'a> {
     limits: Limits,
     depth: usize,
     tables: usize,
-    /// Every string, vector and table position reached so far.
-    seen: std::collections::HashSet<usize>,
+    /// Every string, vector and table position reached so far, a bit each.
+    seen: Vec<u64>,
+    /// Of each object, by index, which vtable slots its fields have (slot / 2), made when it is first decoded.
+    slots: Vec<Option<Vec<bool>>>,
 }
 
 fn bad(message: impl Into<String>) -> FormatError {
@@ -54,7 +56,8 @@ pub fn decode_root(
         limits,
         depth: 0,
         tables: 0,
-        seen: std::collections::HashSet::new(),
+        seen: vec![0; buffer.len() / 64 + 1],
+        slots: vec![None; schema.objects.len()],
     };
     let root = d.w.follow(0, "root offset")?;
     d.table(root_object, root)
@@ -76,7 +79,15 @@ impl Decoder<'_> {
     }
 
     fn first_reference(&mut self, target: usize, what: &str) -> Result<usize> {
-        if !self.seen.insert(target) {
+        // `follow` keeps every target inside the buffer.
+        let (word, bit) = (target / 64, 1u64 << (target % 64));
+        let seen = self
+            .seen
+            .get_mut(word)
+            .ok_or_else(|| bad(format!("{what} out of bounds")))?;
+        let first = *seen & bit == 0;
+        *seen |= bit;
+        if !first {
             return Err(FormatError::Unsupported(format!(
                 "FlatBuffers: {what} at {target} is referenced more than once; shared objects are not supported"
             )));
@@ -99,11 +110,20 @@ impl Decoder<'_> {
         let pos = self.w.table(at)?;
 
         // Every slot the vtable records must belong to a schema field.
+        let slots = self.slots[object_index].get_or_insert_with(|| {
+            let mut slots = Vec::new();
+            for f in &object.fields {
+                let at = usize::from(f.offset) / 2;
+                if usize::from(f.offset) % 2 == 0 {
+                    slots.resize(slots.len().max(at + 1), false);
+                    slots[at] = true;
+                }
+            }
+            slots
+        });
         let mut slot = 4;
         while slot + 2 <= pos.vtable_len {
-            if self.w.field(pos, slot)? != 0
-                && !object.fields.iter().any(|f| usize::from(f.offset) == slot)
-            {
+            if self.w.field(pos, slot)? != 0 && !slots.get(slot / 2).copied().unwrap_or(false) {
                 return Err(FormatError::Unsupported(format!(
                     "{} has a field (slot {slot}) its schema does not describe",
                     object.short_name()

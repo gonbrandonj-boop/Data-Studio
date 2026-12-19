@@ -11,7 +11,7 @@ use super::set_item::SetItemFile;
 use super::skill::SkillFile;
 use super::{
     Kind, body_of, envelope, episode_item, fields, item_ep5, npc_quest_old, plain, plain_tables,
-    skill_old, to_doc,
+    skill_old, to_doc_read,
 };
 use crate::error::{FormatError, Result};
 use crate::fb::{Schema, Table, Value, Vector};
@@ -88,7 +88,7 @@ pub fn open(
         return Ok((item_ep5::open(&file, layout, layouts, page)?, format));
     }
     let input = studio.unwrap_or_else(|| bytes.to_vec());
-    let made = match to_doc(&[(kind, input)], &[], Some(layout), layouts, page) {
+    let (made, docs) = match to_doc_read(&[(kind, input)], layout, layouts, page) {
         Ok(made) => made,
         Err(e) => {
             let Some((table, len)) = old_table(kind, &body, layout, layouts, page)? else {
@@ -105,8 +105,8 @@ pub fn open(
             return Ok((table, format));
         }
     };
-    for output in made.outputs {
-        let doc = TableDocument::decode(&output.bytes, layouts)?;
+    // Each output and the document read back from it.
+    for (output, doc) in made.outputs.into_iter().zip(docs) {
         // Monster.SData and NpcQuest.SData also make a second reading, which no file is written from.
         if Kind::of_table(doc.schema_id).contains(&kind) {
             let format = SDataFormat {
@@ -122,7 +122,7 @@ pub fn open(
     Err(FormatError::invalid(made.refused.join("; ")))
 }
 
-/// Episode 4's and 5's skills and quests, which the readers of [`to_doc`] refuse (`skill_old.rs`, `npc_quest_old.rs`):
+/// Episode 4's and 5's skills and quests, which the readers of [`super::to_doc`] refuse (`skill_old.rs`, `npc_quest_old.rs`):
 /// the table document and its levels a skill or results a quest, `None` when `body` is not one.
 fn old_table(
     kind: Kind,

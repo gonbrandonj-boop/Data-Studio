@@ -130,6 +130,16 @@ impl TableDocument {
         layouts: &LayoutStore,
         recipes: crate::fb::Recipes<'_>,
     ) -> Result<Vec<u8>> {
+        Ok(self.encode_read_again(layouts, recipes)?.0)
+    }
+
+    /// [`Self::encode_verified_with`], and the document read from the bytes: a caller that reads them next takes it
+    /// rather than decoding them twice.
+    pub fn encode_read_again(
+        &self,
+        layouts: &LayoutStore,
+        recipes: crate::fb::Recipes<'_>,
+    ) -> Result<(Vec<u8>, Self)> {
         let bytes = self.encode_with(recipes)?;
         let again = Self::decode(&bytes, layouts)?;
         if again.root != self.root {
@@ -137,7 +147,7 @@ impl TableDocument {
                 "the encoded table does not decode to the edited values".to_owned(),
             ));
         }
-        Ok(bytes)
+        Ok((bytes, again))
     }
 
     /// [`Self::encode_verified_with`], without recipes.
