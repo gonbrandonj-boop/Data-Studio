@@ -60,9 +60,14 @@ files. The editor is extended where it is; a new dependency is added only when o
 4. **Picking in the Studio picture is by box**, by triangle only in the Game picture. Multi-select and the select box
    work for server rows only.
 5. **Handles:** ground move, height grip and turn ring. No handle per axis or plane, no local or world switch.
-6. **Camera:** two and four views of the Studio picture were built on 2026-12-18 (the perspective view beside views
-   from above, the front and the side). Still open: only the perspective view is edited in, and the Game picture has
-   one view.
+6. **Camera: built on 2026-12-19** (section 8 of the specification; what was run is in `ACCEPTANCE.md` and
+   `TEST_RESULTS.md`). The edited view of the Studio picture is perspective or orthographic, with top, bottom,
+   front, back, left and right views, walking on the ground, orbit with Alt, a camera speed, a small map, a ground
+   grid, an axis widget, a distance measure, Alt with a drag for a copy, and Save as for the map. Still open: the
+   views beside the edited one are look-only; the Game picture has one view, in perspective; a dungeon has no floor
+   the studio reads, so no point can be measured or shown under the pointer there and the small map has no picture
+   of it (gap 28 of the list below, the dungeon's layout file); the small map and the grid are not drawn again after
+   a ground edit until they are switched off and on.
 7. **Terrain painting writes the slot of each sample.** The coverage textures of a field
    (`world\Field\<map>\..._A<slot>.dds`) are not read or painted, so blends are not shown as the game shows them.
 8. **Water:** a `.wtr` is read, not written; a private copy per map is not made.
@@ -73,6 +78,10 @@ files. The editor is extended where it is; a new dependency is added only when o
     place for the Studio picture (2026-12-18). Still none: frame time, draw calls, memory, and any of them for the
     Game picture.
 11. **Not started:** spline tools beyond roads and rivers, generated worlds, editor-only layers, a screenshot start for the Studio picture, placement counts beyond the client's 100,000.
+12. **A duplicated NPC's client half stays when its server row is deleted.** Found on 2026-12-19: Ctrl+D on an NPC
+    adds both halves; Delete on the copy takes out the server's row only ("1 thing deleted"). Why is not known yet; a
+    guess, not checked: the pairing of the two halves finds no pair while two NPCs of one type and id stand side by
+    side. Undo takes each half back. To be looked at with the NPC work of section 15.
 
 ## What the requirement-by-requirement check added
 

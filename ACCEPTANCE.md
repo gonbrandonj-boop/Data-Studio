@@ -91,6 +91,48 @@ no workspace: that holds for every "Yes" below.
 | Validation panel | Yes | Six warnings for map 18; a click went to the row. |
 | No rounded cards, oversized controls or dashboards | Not judged | A matter of taste the owner decides. The screenshots of the runs were looked at and not kept. |
 
+The camera and the viewport (section 8), as run on 2026-12-19 on the program with an Episode 6 client, map 18 (a
+field) and map 11 (a dungeon); the runs are in `TEST_RESULTS.md`. All of it is the Studio picture on the server map's
+3D page. The Game picture draws in perspective only and has one view: its menu items for the other views are off and
+say so.
+
+| The viewport must provide | Met? | The run, or what is missing |
+|---|---|---|
+| Perspective camera | Yes | The edited view; a switch back from an orthographic view keeps the picture. |
+| Orthographic camera | Yes | View menu; the status bar names it. A thing 10 steps wide is 299 pixels wide at 5, 50, 300 and 900 steps from the camera. |
+| Top, Bottom, Front, Back, Left, Right views | Yes | Each chosen from the View menu and named in the status bar, the looked-at point kept; the pictures of the top, front and right views looked at. |
+| Four-viewport layout | In part | Four views of the Studio picture; the edited one may be orthographic, and a place was picked and moved in its quarter (40 pixels, 6.14 steps, exact). The three others are look-only. |
+| Free-flight camera | Yes | Right button with W, A, S, D, and E and Q for up and down. |
+| Orbit camera | Yes | Alt with the left button: about what is chosen, else the looked-at point; the chosen NPC stayed on its pixel, in perspective and orthographic. |
+| Walk mode | Yes | Eyes 1.7 steps over the ground, 8 steps a second, the ground followed over a hill, looking ahead at the start. The two numbers are the builder's (`QUESTIONS.md`, question 4). |
+| Camera bookmarks | Yes | A view kept by name, gone to from another view, taken out. A bookmark keeps a place and a direction and is shown in perspective. |
+| Camera speed adjustment | Yes | The wheel with the right button held (1 to 1.95), and three menu items; the status bar shows it. |
+| Focus selected object | Yes | F and "Look at what is chosen"; an orthographic view keeps its direction. |
+| Frame selected group | Yes | F with five chosen put the camera over their middle. |
+| Minimap navigation | In part | A field: the relief with the camera's wedge; a click and a drag move the camera. A dungeon has no picture ("no ground picture"), only the wedge. Not redrawn after the ground is edited. |
+| Coordinate display | In part | The status bar follows the pointer over a field's ground. A dungeon gives no point. |
+| Distance measurement | In part | A field: points by click, straight and over-the-map distances (150 pixels in a top view, 325.04 steps, exact), last point removed, cleared, copied. A dungeon: the tool says no point can be put (the studio reads no floor of a dungeon). |
+| Grid overlay | Yes | Over a field it follows the ground; in a dungeon it is flat at height 0. Lines every 10 and 100 steps (the builder's choice). |
+| Axis orientation widget | Yes | Turns with the view; an end clicked, or chosen with the keyboard, gives that view. |
+| Right mouse + W A S D, + Q and E | Yes | Q took the camera down 4.3 steps and E back up, the tool unchanged. |
+| Mouse wheel = zoom or camera speed | Yes | Zoom in an orthographic view, speed with the right button held. An orthographic zoom is about the view's middle, not the pointer. |
+| Middle mouse = pan | Yes | Perspective and orthographic (100 pixels, 6.69 steps, the map following the pointer). |
+| Alt + left mouse = orbit | Yes | See Orbit camera. Over a chosen thing's body Alt copies it (below); on empty ground, a corner block or the ring it never copies. |
+| F, Q, W, E | Yes | Focus; Select, Move and Rotate chosen in the tool row. |
+| Ctrl+D = duplicate | Yes | NPCs 48 to 49 with the client's half; the copy is the last row and is the one chosen. |
+| Alt + gizmo drag = duplicate and move | In part | A monster area, a server NPC with its client half, a client building, and one of several chosen: a copy at the drag's end, the first one unmoved, one undo step, Escape writes nothing. Refused in words for effects, ambient sounds, moving buildings, zones and named boxes (the studio does not add those rows), and not in the 2D map view. |
+| Delete = delete selection | Yes | The copy deleted. Found in the run: deleting a duplicated NPC's server row leaves the client half of the copy (`ROADMAP.md`, gap 12). |
+| Ctrl+Z, Ctrl+Y | Yes | After each of the runs above. |
+| Ctrl+S = save | Yes | With the keys on the map: the server map saved into the change list. |
+| Ctrl+Shift+S = save as | Yes | With the keys on the map: the server's map and the client's world file as new files in a chosen folder, byte for byte the client's when nothing is edited, two bytes apart after one move; a folder that has a file of either name is refused and nothing is written. With the keys elsewhere it stays the studio's Save all (question 4). |
+| Escape = cancel the current operation | Yes | A move, an Alt copy and a measured path given up, nothing written. |
+| Keyboard conflicts resolved by the mode | Yes | E alone chooses Rotate, with the right button held it flies up; Ctrl+Shift+S on the map and in a field (above); the measure window takes Escape and Backspace while it has the keys. |
+| The same camera matrices for drawing, picking, outlines and gizmos | Yes | A click in a top view chose the thing drawn there (2 pixels off its mark); moves by handle exact to the pixel size; the turn ring turns a thing by the same angle in both projections; corner blocks keep their size. |
+| Orthographic object size independent of distance | Yes | See Orthographic camera. |
+
+Twenty-six of the thirty-one lines are met and five in part. Not run: any of it with a screen reader, the grid and
+the small map after a ground edit, the measure tool together with the terrain or wall tools.
+
 ## How to read it
 
 - **FOUND**: code that does this is there, at the place named. It does not say the code was run.
@@ -122,7 +164,7 @@ rows say which.
 | 5. Verified WLD format knowledge | 30 | 12 | 0 | 0 |
 | 6. Lossless binary serialization | 25 | 12 | 1 | 0 |
 | 7. Unreal-style professional user interface | 21 | 7 | 0 | 3 |
-| 8. Camera and viewport | 18 | 8 | 15 | 0 |
+| 8. Camera and viewport | 36 | 5 | 0 | 0 |
 | 9. Object manipulation and gizmos | 8 | 16 | 17 | 0 |
 | 10. World outliner and details panel | 4 | 26 | 6 | 0 |
 | 11. Content browser | 4 | 10 | 8 | 0 |
@@ -138,7 +180,7 @@ rows say which.
 | 21. Quality assurance and regression testing | 9 | 9 | 8 | 1 |
 | 23. Development rules | 6 | 7 | 0 | 4 |
 | 24. First milestone | 14 | 2 | 0 | 1 |
-| **All 664 rows** | **246** | **221** | **182** | **15** |
+| **All 664 rows** | **264** | **218** | **167** | **15** |
 
 The list of placed things (section 10, and "a searchable object list" in section 24) is being built on its own
 branch and is not counted here.
@@ -378,49 +420,51 @@ Read again on 2026-12-18 after the workspace was built; what was run is in the t
 
 ## 8. Camera and viewport
 
+Read again on 2026-12-19 after the camera was built; what was run is in the table at the top of this paper.
+
 | Requirement | State | Evidence |
 |---|---|---|
-| Perspective camera | FOUND | Studio. Game follows the Studio camera. `src/features/servermap/MapStage.tsx:109` |
-| Orthographic camera | NOT FOUND | Searched orthographic, OrthographicCamera. ROADMAP gap 6. `ROADMAP.md:51` |
-| Top view | PARTIAL | "From above" is a perspective look straight down (Studio), not orthographic. `src/features/servermap/MapStage.tsx:181` |
-| Bottom view | NOT FOUND | No such view in the stages. `src/features/servermap/MapStage.tsx:181` |
-| Front view | NOT FOUND | Same |
-| Back view | NOT FOUND | Same |
-| Left view | NOT FOUND | Same |
-| Right view | NOT FOUND | Same |
-| Four-viewport layout | NOT FOUND | ROADMAP gap 6. `ROADMAP.md:51` |
-| Free-flight camera | FOUND | Studio fly; Game follows. `src/features/gameview/flyCamera.ts:28` |
-| Orbit camera | PARTIAL | OrbitControls on the .wld page's Studio view only, not the server map page. `src/components/TerrainViewport.tsx:288` |
-| Walk mode | NOT FOUND | Searched walk; only a comment in flyCamera |
-| Camera bookmarks | NOT FOUND | Searched bookmark. Map notes are pins, not cameras |
-| Camera speed adjustment | FOUND | Wheel while right button held sets speed. `src/features/gameview/flyCamera.ts:86` |
-| Focus selected object | FOUND | F and double-click look at the shape (server rows, Studio). `src/features/servermap/MapPage.tsx:398` |
-| Frame selected group | FOUND | F with several chosen frames their bounds. `src/features/servermap/tools/useMapTools.ts:495` |
-| Minimap navigation | PARTIAL | 2D map view exists on the .wld page; no minimap inside the 3D viewport. `src/features/world/map2d.tsx:1` |
-| Coordinate display | PARTIAL | Pointer-on-ground x/y/z readout on the .wld page's Studio view only. `src/features/world/map3d.tsx:149` |
-| Distance measurement | NOT FOUND | Searched measure, distance (hits unrelated) |
-| Grid overlay | PARTIAL | Grid toggle on the .wld page's Studio view; none on the server map page. `src/features/world/map3d.tsx:77` |
-| Axis orientation widget | NOT FOUND | AxesHelper only in the model viewer, not the map. `src/components/ModelViewport.tsx:158` |
-| Ctrl: Right Mouse + WASD = Fly | FOUND | `src/features/gameview/flyCamera.ts:7` |
-| Right Mouse + Q/E = Vertical | FOUND | E up, Q down. `src/features/gameview/flyCamera.ts:7` |
-| Mouse wheel = Zoom or camera speed | FOUND | Wheel goes forward; with right button it sets speed. `src/features/gameview/flyCamera.ts:83` |
-| Middle Mouse = Pan | FOUND | `src/features/gameview/flyCamera.ts:66` |
-| Alt + Left Mouse = Orbit | NOT FOUND | Orbit is plain left-drag on the .wld page only. `src/components/TerrainViewport.tsx:15` |
-| F = Focus selection | FOUND | `src/features/servermap/MapPage.tsx:398` |
-| Q = Selection mode | FOUND | `src/features/servermap/tools/useMapTools.ts:485` |
-| W = Translate | FOUND | `src/features/servermap/tools/useMapTools.ts:486` |
-| E = Rotate | FOUND | `src/features/servermap/tools/useMapTools.ts:487` |
-| Ctrl+D = Duplicate | FOUND | `src/features/servermap/tools/useMapTools.ts:491` |
-| Alt + Gizmo Drag = Duplicate and move | NOT FOUND | Alt only excludes steps. `src/features/servermap/useDrag.ts:116` |
-| Delete = Delete selection | FOUND | `src/features/servermap/tools/useMapTools.ts:492` |
-| Ctrl+Z = Undo | FOUND | Takes both halves' gesture, else the half's undo. `src/features/servermap/tools/useMapTools.ts:484` |
-| Ctrl+Y = Redo | FOUND | Same key handler, Redo for both halves only. `src/features/servermap/tools/useMapTools.ts:484` |
-| Ctrl+S = Save | NOT FOUND | No map-page binding; only the text and effect editors have it. `src/features/legacy/TextEditor.tsx:134` |
-| Ctrl+Shift+S = Save As | PARTIAL | Bound to Save all, not Save As. `src/components/SaveAll.tsx:41` |
-| Escape = Cancel current operation | FOUND | Ends a handle drag, writes nothing. `src/features/legacy/useMove3D.ts:311` |
-| Resolve keyboard conflicts by interaction mode | PARTIAL | While a mouse button is held, keys go to the camera, not the page. `src/features/gameview/flyCamera.ts:73` |
-| Consistent matrices for render, picking, outlines, gizmos | PARTIAL | Studio picking and handles use the camera's own matrices; Game takes the Studio camera, no shared ortho/persp setup. `src/features/legacy/useMove3D.ts:69` |
-| Orthographic object size independent of distance | NOT FOUND | No orthographic camera exists |
+| Perspective camera | FOUND | Studio. Game follows the Studio camera. `src/features/servermap/MapStage.tsx` |
+| Orthographic camera | FOUND | `stage.eye`, an orthographic camera that follows the perspective pose. `src/features/servermap/MapStage.tsx`, `cameraViews.ts` |
+| Top view | FOUND | `VIEW_TURNS` in `src/features/servermap/cameraViews.ts`; `setView` in `MapStage.tsx` |
+| Bottom view | FOUND | Same |
+| Front view | FOUND | Same |
+| Back view | FOUND | Same |
+| Left view | FOUND | Same |
+| Right view | FOUND | Same |
+| Four-viewport layout | PARTIAL | `src/features/servermap/splitViews.ts`; the views beside the edited one are look-only |
+| Free-flight camera | FOUND | `src/features/gameview/flyCamera.ts` |
+| Orbit camera | FOUND | `orbit` in `flyCamera.ts` and `MapStage.tsx`, started by `orbit(x)` in `MapPage.tsx` |
+| Walk mode | FOUND | `setWalk` in `MapStage.tsx`; `WALK` and `feet` in `flyCamera.ts` |
+| Camera bookmarks | FOUND | "Camera spots", kept for each map. `src/features/servermap/proof/SpotsPanel.tsx` |
+| Camera speed adjustment | FOUND | `SPEED` in `cameraViews.ts`; the wheel in `flyCamera.ts` |
+| Focus selected object | FOUND | F and double-click. `src/features/servermap/MapPage.tsx` (`lookAt`) |
+| Frame selected group | FOUND | F with several chosen frames their bounds. `src/features/servermap/tools/useMapTools.ts` |
+| Minimap navigation | PARTIAL | `src/features/servermap/overlays/Minimap.tsx`; no picture for a dungeon, not redrawn after a ground edit |
+| Coordinate display | PARTIAL | The status bar's Coordinates. `src/features/servermap/MapStatus.tsx`; nothing for a dungeon |
+| Distance measurement | PARTIAL | `src/features/servermap/measure/`; a dungeon has no floor to put a point on |
+| Grid overlay | FOUND | `src/features/servermap/overlays/useGrid.ts`, `grid.ts` |
+| Axis orientation widget | FOUND | `src/features/servermap/overlays/AxisWidget.tsx`, `axis.ts` |
+| Ctrl: Right Mouse + WASD = Fly | FOUND | `src/features/gameview/flyCamera.ts` |
+| Right Mouse + Q/E = Vertical | FOUND | E up, Q down; nothing while walking. `src/features/gameview/flyCamera.ts` |
+| Mouse wheel = Zoom or camera speed | FOUND | Forward in perspective, zoom in orthographic, speed with the right button. `src/features/gameview/flyCamera.ts` |
+| Middle Mouse = Pan | FOUND | `src/features/gameview/flyCamera.ts` |
+| Alt + Left Mouse = Orbit | FOUND | `orbit(x)` in `src/features/servermap/MapPage.tsx` |
+| F = Focus selection | FOUND | `src/features/servermap/MapPage.tsx` |
+| Q = Selection mode | FOUND | `src/features/servermap/tools/useMapTools.ts` |
+| W = Translate | FOUND | Same |
+| E = Rotate | FOUND | Same |
+| Ctrl+D = Duplicate | FOUND | `duplicate` in `src/features/servermap/tools/useMapTools.ts`; the copy is added after the last row. `crates/studio-tables/src/tables/session/rows_edit.rs` |
+| Alt + Gizmo Drag = Duplicate and move | PARTIAL | `src/features/servermap/tools/altCopy.ts`, `copyAll` in `useMapTools.ts`, `useMove3D.ts`; not for rows the studio does not add, not in the 2D view |
+| Delete = Delete selection | FOUND | `remove` in `src/features/servermap/tools/useMapTools.ts` |
+| Ctrl+Z = Undo | FOUND | `onKey` in `src/features/servermap/MapPage.tsx` |
+| Ctrl+Y = Redo | FOUND | Same |
+| Ctrl+S = Save | FOUND | The tab's save, also from the map's File menu. `src/features/table/useSave.ts` |
+| Ctrl+Shift+S = Save As | FOUND | With the keys on the map. `src/features/servermap/saveAs.ts`, `onKey` in `MapPage.tsx`; `legacy_map_target_free` in `src-tauri/src/legacy/map_edit.rs` |
+| Escape = Cancel current operation | FOUND | `src/features/legacy/useMove3D.ts`, `src/features/servermap/tools/gestures.ts`, `measure/MeasureTool.tsx` |
+| Resolve keyboard conflicts by interaction mode | FOUND | Keys go to the camera while a mouse button is held; Ctrl+Shift+S by where the keys are. `flyCamera.ts`, `MapPage.tsx` |
+| Consistent matrices for render, picking, outlines, gizmos | FOUND | Every ray and handle uses `stage.eye`, the camera the view is drawn with; the turn ring has an orthographic camera of its own. `MapStage.tsx`, `useGizmo.ts`. The Game picture is perspective only |
+| Orthographic object size independent of distance | FOUND | An orthographic camera; handles and blocks sized by `stage.pixel`. `MapStage.tsx`, `drawShapes.ts` |
 
 ## 9. Object manipulation and gizmos
 

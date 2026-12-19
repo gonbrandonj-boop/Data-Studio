@@ -481,3 +481,86 @@ Not run: a save into the change list stopped for real in the program (its offer 
 since no file of that save can be held from outside to stop it at a known step); a failure of the look through the
 list in the program (the Rust test makes it); the case where a file can be neither replaced nor put back (no test
 makes a disk fail twice); a disk that is full in the program; "save the client" after these saves.
+
+## 2026-12-19: the camera and the viewport (the program, run for real)
+
+Section 8 of the specification. The debug build of the studio with a scratch profile, an Episode 6 client, map 18 (a
+field, 8,875 placed things) and map 11 (a dungeon), the Studio picture unless a row says otherwise. Every edit was
+undone or put back; the saves made were into the scratch profile's change list and into scratch folders, and the
+copies there were compared by hash. What is met and what is not is in `ACCEPTANCE.md`.
+
+| Done | Seen |
+|---|---|
+| View menu: Orthographic, then Top, Bottom, Front, Back, Left and Right view | each named in the status bar ("Top (orthographic)"), the looked-at point 512, -10.54, 575.21 the same for all six; the top, front and right pictures looked at |
+| A click in the top view where an ambient sound is drawn | that sound chosen (its mark 2 pixels from the click) |
+| The wheel in an orthographic view | the picture's half height 621.91, 396.54, 161.22 |
+| Orthographic, then Perspective | the same picture |
+| A client sound dragged by its ground handle in the top view, 100 by 50 pixels | 913.69, 918.89 to 915.92, 920: exact for the picture's size; Ctrl+Z put it back |
+| A server NPC dragged in the top view | whole steps (50 pixels, 3 steps); undone |
+| The turn ring in the top view and in perspective, the same drag | the NPC's angle 2.1781707 to 1.0834438 in both; undone |
+| The middle button dragged 100 pixels | the map 6.69 steps with the pointer (orthographic); 2.41 steps in perspective |
+| Alt with the left button on empty ground, and with an NPC chosen | the view turns; the NPC stays on its pixel and, in perspective, 33.92 steps away |
+| Right button with W; with E; with Q; E alone | forward; up; down 4.3 steps in 0.6 s; the Rotate tool chosen, the camera still |
+| The wheel with the right button held; Camera faster, slower, as at first | speed 1 to 1.95, the status bar "2×"; then back to "1×" |
+| Walk on the ground, from a view straight down | eyes at 3.7 over ground at 2.0, looking ahead; W walks 8 steps a second; E does nothing; over a hill the ground 1.91, 3.42, 11.20 with the eyes 1.7 above each; "Walking" in the status bar |
+| The Game picture chosen from a top view | back to "Perspective"; Orthographic and the six views off: "The game's own picture is a perspective one: choose the studio's picture for this view" |
+| Four views with the edited one a top view; a click on an NPC in its quarter, a drag of 40 pixels | the NPC chosen; 736.31 to 742.45 (6.14 steps for a quarter 250 pixels high, half height 19.2); undone |
+| Camera bookmarks: a view kept as "s8 top" in the top view, Walk, then the bookmark | the camera at 512, 1066.63, 575.21 looking down again, in perspective, not walking; taken out again |
+| The small map clicked and dragged | the camera over 768.0, 771.6 for a click at 768, 768, and 256.0, 261.7 for a drag to 256, 256 (one pixel of the small map is 5.7 steps) |
+| The ground grid; the axis widget's X end clicked; its Front end with the keyboard | lines over the hills; "Right (orthographic)"; "Front (orthographic)" with Enter, the focus kept on the button |
+| Measure distance: three clicks in the top view 150 and 100 pixels apart | 325.04 and 216.69 steps over the map (exact for the picture's size); Backspace took the last point, Escape cleared, Copy put the text on the clipboard; nothing on the map changed |
+| The measure window closed, a click on an NPC | the NPC chosen |
+| A thing 10 steps wide in the front view, at 5, 50, 300 and 900 steps before and behind the looked-at point | 299.00 pixels each time (in perspective 66 and 11 at 50 and 300) |
+| Alt and a drag of an NPC, 80 pixels | NPCs 48 to 49 and the client's 54 to 55; the copy is row 48 at 741.31, chosen; the first one unmoved; Ctrl+Z one step for both halves, Ctrl+Y, Ctrl+Z |
+| Alt and a drag of a monster area, 130 pixels | areas 84 to 85, the copy 10 steps east, chosen; undone, redone, undone |
+| Alt and a drag of a client building's ground dot | buildings 197 to 198, the copy row 197; undone, redone, undone |
+| Alt and a drag of one of two chosen (an NPC and its client half) | one copy of each half |
+| Each of those three given up with Escape before the button is let go | nothing changed, Undo off |
+| Alt and a drag of an ambient sound | "No copy was made: These rows keep their count in the client's file: the studio does not add them"; nothing changed |
+| Alt on a corner block; on the turn ring | the area resized (undone); the NPC turned (undone): no copy, no orbit |
+| Ctrl+D on an NPC, then Delete | NPCs 49, the copy chosen; 48 again. The client's half of the copy stayed (see below) |
+| F with five chosen, the camera elsewhere | the camera over their middle |
+| Ctrl+S with the keys on the map, one NPC moved | "All saved"; moved back and saved, the map's copy the same bytes as at first |
+| Ctrl+Shift+S on the map, nothing edited, a new folder | `18.svmap` and `18.wld` written; the world file's SHA-256 is the client's file's |
+| The same after an NPC was moved 6 steps; after a client building was moved | the two server maps 2 bytes apart (the float 736.3095 to 742.3095); the two world files 2 bytes apart (789.09 to 791.57); the tab still "Not saved" |
+| The same into a folder that has `18.svmap`; into one that has only an `18.wld` | "Not saved as a copy: … The file exists"; "… 18.wld is there already: nothing was written. Choose another folder", the old file as it was and no server map beside it |
+| Ctrl+Shift+S with the keys in a field of the Details panel | the studio's Save all, not Save as |
+| Map 11, a dungeon: the grid, the small map, Measure distance | a flat grid; "no ground picture" with the camera's wedge; "The studio reads no floor of this map (a dungeon): no point can be put on it" |
+
+The folder dialog of Save as was answered through Windows' own window messages, the rest through the page.
+
+### Faults found by the runs, and put right
+
+- A hook below the page's early return made the page fail on a reload ("Rendered more hooks…"); the suites had passed.
+- Seen from straight above, a client place's height handle lay on the place and took the drag. `gripAt` now gives the
+  ground handle there (test in `tests/ui/legacyMove3D.test.ts`).
+- The turn ring was about 120 times too slow in an orthographic view, and in an exact top view answered only to
+  sideways movement. It has an orthographic camera of its own now.
+- A copy of a server row went under the row it copied, and the map chose and showed the list's last row instead
+  ("Audi Slimia" for a copy of "Mins Habita"). `RowsEdit::Add` adds after the last row (test
+  `a_copy_goes_after_the_last_row_not_after_the_row_it_copies`); Duplicate had the same fault.
+- After an undo took a copy out, the Details panel kept showing the row that was gone. It shows the overview.
+- A bookmark gone to from an orthographic view or while walking showed another picture than the one kept.
+- Still there: Delete on a duplicated NPC takes out the server's row and leaves the copy's client half
+  (`ROADMAP.md`, gap 12).
+
+### The reviews
+
+Three rounds by fresh reviewers given the diff and the goal. Round 1 (TypeScript, React, silent failures): nothing
+critical; one fault of weight, a Save as into a folder holding a world file of that name replaced it (with backups)
+without a word; fixed, the copy is refused before anything is written, and edits of the client's map that no longer
+apply stop it too. Round 2: the label files a Save as writes beside the map were not covered; fixed, with a test.
+Round 3: the check before the copy did not make every refusal the save itself makes (key folders, client and
+project folders, a map that does not read); fixed, and not reviewed again. Left as they are: Escape in the measure
+window with no point left does nothing and does not close the window; the server's map and the world file of a Save
+as are written one after the other, and a failure of the second is said in words with the first already written.
+
+### The suites, on the final code
+
+| Run | Result |
+|---|---|
+| `cargo test --workspace` (without the real-client variables) | 2,777 passed, 0 failed |
+| `cargo clippy --workspace --all-targets`, `cargo fmt --all --check` | clean |
+| `npm run test:ui` | 1,332 passed, 0 failed |
+| `npm run typecheck`, `npm run build` | clean |
+

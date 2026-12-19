@@ -74,3 +74,33 @@ Not covered, and waiting for a word that it should be: the copy of a map put bac
 through the same checked write (written, read again, compared) but keeps no `.orig` or `.bak`; a label file is read
 again and compared byte for byte, but no reader of label files opens it; and "save the client" itself (the change
 list written into `data.saf`, or into a folder client) was not part of this work.
+
+## 4. The choices made for the camera and the viewport
+
+Section 8 of the specification is built (`ACCEPTANCE.md`, "The camera and the viewport"). These choices in it were
+not the builder's to make; each is in the build as recommended and is one line to change.
+
+- **Ctrl+Shift+S.** The specification gives it to Save as; the studio already had it for Save all, on every page.
+  Done, and recommended: with the keys on the map it is the map's Save as, anywhere else it stays Save all (the
+  specification says to settle such a clash by where the keys are). The other way: Save as everywhere on the map's
+  tab, and another key for Save all.
+- **What "Save as" saves on the map's page.** A map is two files there. Done, and recommended: both, the server's
+  map and the client's world file, as new files in one chosen folder, the tab's own files and edits left as they
+  are. Nothing is written when a file of either name (or a label file the save would write) is in the folder, or
+  when edits of the client's map no longer apply. The other way: a file dialog for each of the two.
+- **Walking: eyes 1.7 steps over the ground, 8 steps a second.** No game evidence was read for either; the numbers
+  are the builder's (`EYE_HEIGHT` in `MapStage.tsx`, `WALK` in `flyCamera.ts`). The game's own run speed and camera
+  height would be the honest values once read from a game exe.
+- **The grid's lines: every 10 steps, a heavier one every 100.** The builder's choice (`overlays/grid.ts`). The
+  other way: the ground's own sample spacing.
+- **Alt over the body of a chosen thing copies it; Alt anywhere else orbits.** The specification gives Alt with the
+  left button to both. Done, and recommended: a drag that starts on a chosen thing's body or handle is the copy; on
+  empty ground, a corner block or the turn ring it never copies. So over a large chosen area Alt cannot orbit.
+- **A camera bookmark keeps a place and a direction.** Gone to, it is shown in perspective and not walking: the
+  size of an orthographic picture is not kept. The other way: keep the projection and the size too, which changes
+  the kept file.
+- **After Duplicate, Paste or an Alt copy of one thing, the copy is the one chosen** (it was nothing before). With
+  several, the copies are the chosen ones, as before.
+- **A copy of a server row is the last row of its list.** It was put under the row it copied, and the map's
+  gestures then chose and showed another row. The table's own "Duplicate row" still puts its copy under the row.
+
