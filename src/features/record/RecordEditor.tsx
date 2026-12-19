@@ -10,6 +10,7 @@ import { isEpisode8 } from "../../lib/legacyTables";
 import { isCharacterFile } from "../../lib/tableNames";
 import { useApp } from "../../stores/app";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
+import { Modal } from "../../components/Modal";
 import { Button, cx, IconButton } from "../../components/ui/primitives";
 import IconPicker from "../table/IconPicker";
 import { IconSprite } from "../table/IconSprite";
@@ -619,13 +620,13 @@ export default function RecordEditor(p: RecordEditorProps) {
 
           <footer className="flex min-h-13 shrink-0 items-center gap-2 border-t border-line bg-bg-1 px-5 py-2">
             <p role="status" className={`line-clamp-4 min-w-0 flex-1 text-sm break-words ${general ? "text-err" : asking ? "text-warn" : changes ? "text-gold-strong" : "text-text-2"}`} title={summary || undefined}>
-              {general ?? (changes === 0 ? "No changes" : `${changes} ${changes === 1 ? "change" : "changes"} not applied yet${asking?.closing ? ": close anyway?" : ""}`)}
+              {general ?? (changes === 0 ? "No changes" : `${changes} ${changes === 1 ? "change" : "changes"} not applied yet`)}
             </p>
-            {asking ? (
+            {asking && !asking.closing ? (
               <Fragment key={`ask${asking.asked}`}>
                 <Button tone="ghost" autoFocus onClick={stay}>Stay here</Button>
-                <Button tone="danger" disabled={busy} onClick={() => picks.current === 0 && (clear(), asking.go())}>{asking.closing ? "Discard and close" : "Discard them"}</Button>
-                <Button tone="primary" disabled={busy} onClick={() => void apply(asking.go)}>{asking.closing ? "Apply and close" : "Apply and go on"}</Button>
+                <Button tone="danger" disabled={busy} onClick={() => picks.current === 0 && (clear(), asking.go())}>Discard them</Button>
+                <Button tone="primary" disabled={busy} onClick={() => void apply(asking.go)}>Apply and go on</Button>
               </Fragment>
             ) : (
               <Fragment key="do">
@@ -642,6 +643,26 @@ export default function RecordEditor(p: RecordEditorProps) {
           </footer>
         </div>
       </div>
+      {asking?.closing && (
+        // The X, Close or Escape with changes not applied: a box asks, over the editor.
+        <Modal
+          key={`close${asking.asked}`}
+          title="Close the record editor?"
+          width={440}
+          onClose={stay}
+          footer={
+            <>
+              <Button tone="ghost" autoFocus onClick={stay}>Stay here</Button>
+              <Button tone="danger" disabled={busy} onClick={() => picks.current === 0 && (clear(), asking.go())}>Discard and close</Button>
+              <Button tone="primary" disabled={busy} onClick={() => void apply(asking.go)}>Apply and close</Button>
+            </>
+          }
+        >
+          <p className="text-sm text-text-1">
+            {changes} {changes === 1 ? "change is" : "changes are"} not applied yet. Apply {changes === 1 ? "it" : "them"}, or discard {changes === 1 ? "it" : "them"} and close?
+          </p>
+        </Modal>
+      )}
       {comparing && rec && (
         <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading Compare items" />}>
           <CompareItems table={info} list={list} keys={[rowKey(rec.head, rec.row)]} draft={{ key: rowKey(rec.head, rec.row), edits }} onClose={() => setComparing(false)} onOpen={(to) => (setComparing(false), to !== rec.row.index && show(to))} />
