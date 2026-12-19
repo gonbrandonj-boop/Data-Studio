@@ -1679,16 +1679,16 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<StageResul
 }
 
 /// `if_saved`: a document an editor only borrowed (nactDoc.ts) is given back, and kept while it holds unsaved work.
+///
+/// On the main thread, so it is done before a command sent after it starts: a `table_open` of the same entry
+/// never finds the document this close removes.
 #[tauri::command]
-pub async fn table_close(
-    app: AppHandle,
+pub fn table_close(
+    state: State<'_, AppState>,
     table_id: u64,
     if_saved: Option<bool>,
 ) -> CommandResult<()> {
-    crate::state::on_state(&app, move |state| {
-        close_table(state, table_id, if_saved == Some(true))
-    })
-    .await
+    close_table(&state, table_id, if_saved == Some(true))
 }
 
 /// [`table_close`]: with `if_saved`, the check and the close of a document that is no map of the world happen under one

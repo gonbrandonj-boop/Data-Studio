@@ -111,7 +111,11 @@ fn put_pages(state: &AppState, pages: &[(u64, String)]) -> CommandResult<()> {
         if let Some(doc) = tables.get_mut(&id) {
             match read {
                 Some(read) => take_place(doc, read),
-                None => doc.session.code_page = page,
+                None => {
+                    doc.session.code_page = page;
+                    // The form kept from the opening holds the old page.
+                    doc.read_as = None;
+                }
             }
         }
     }
@@ -280,7 +284,11 @@ fn change(state: &AppState, id: u64, page: CodePage, free: Free) -> CommandResul
         }
         match read {
             Some(read) => take_place(doc, read),
-            None => doc.session.code_page = page,
+            None => {
+                doc.session.code_page = page;
+                // The form kept from the opening holds the old page.
+                doc.read_as = None;
+            }
         }
         Ok(())
     })

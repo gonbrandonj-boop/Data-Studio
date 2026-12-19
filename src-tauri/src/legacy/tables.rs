@@ -633,6 +633,8 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<Sta
         Ok(doc.session.for_save())
     })?;
     let (revision, mut warnings) = (session.revision(), session.validate());
+    // What the table says if it is closed before its files are staged (the copy has no edits of its own).
+    let closed = state_of(&session);
     let table = session.into_save_bytes(&store)?;
     let mut notes = Vec::new();
     let table_doc = TableDocument::decode(&table, &store)?;
@@ -724,7 +726,7 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<Sta
         "table staged with its texts in the old client's change list as one change: {}",
         files.join(", ")
     );
-    with_doc(state, table_id, |doc| {
+    let done = with_doc(state, table_id, |doc| {
         if let Some(sha) = staged {
             doc.on_disk = Some(sha);
             doc.from_staged = true;
@@ -733,12 +735,25 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<Sta
         if !doc.session.mark_saved_at(revision) {
             doc.session.mark_unsaved();
         }
-        Ok(Some(StageResult {
-            state: state_of(&doc.session),
-            size,
-            warnings,
-            files,
-            tables: Vec::new(),
-        }))
-    })
+        Ok(state_of(&doc.session))
+    });
+    let state_now = match done {
+        Ok(state_now) => state_now,
+        // Closed while its files were made: the change is staged all the same.
+        Err(e) if e.code == "not_found" => {
+            warnings.push(note(
+                "The table was closed while it was saved: its files are staged all the same."
+                    .to_owned(),
+            ));
+            closed
+        }
+        Err(e) => return Err(e),
+    };
+    Ok(Some(StageResult {
+        state: state_now,
+        size,
+        warnings,
+        files,
+        tables: Vec::new(),
+    }))
 }

@@ -32,6 +32,17 @@ pub(crate) fn kept_form(sha: [u8; 32], form: route::Form) -> Option<([u8; 32], r
     matches!(form, route::Form::Raw | route::Form::SData(_)).then_some((sha, form))
 }
 
+/// The form [`TableDoc::read_as`] keeps for bytes of SHA-256 `sha` read in `page`: an `.SData` form writes its names in
+/// the page it was read in, so one of another page is read again.
+fn kept_for(doc: &TableDoc, sha: [u8; 32]) -> Option<route::Form> {
+    let page = doc.session.code_page;
+    match doc.read_as {
+        Some((at, route::Form::SData(f))) if at == sha && f.page != page => None,
+        Some((at, form)) if at == sha => Some(form),
+        _ => None,
+    }
+}
+
 fn refuse(message: String) -> CommandError {
     CommandError::new("invalid_input", message)
 }
@@ -238,6 +249,8 @@ pub(crate) fn client_bytes(state: &AppState, table_id: u64) -> CommandResult<Opt
         }
         None => (own_bytes(&session, &was, &form, &store)?.0, None),
     };
+    // Made without the lock: a save meanwhile replaced the file these bytes were made against.
+    with_doc(state, table_id, |doc| same(doc))?;
     Ok(Some(ClientBytes {
         file: shown,
         was,
@@ -377,11 +390,7 @@ fn replace(
         if save && !doc.session.dirty() {
             return Err(refuse("this table has no edits to save".to_owned()));
         }
-        let kept = doc
-            .read_as
-            .filter(|(at, _)| *at == sha)
-            .map(|(_, form)| form);
-        Ok((doc.session.for_save(), kept))
+        Ok((doc.session.for_save(), kept_for(doc, sha)))
     })?;
     let store = legacy_layout::store()?;
     let form = match kept {
@@ -426,27 +435,43 @@ fn replace(
         bytes.len()
     );
     let size = bytes.len();
-    with_doc(state, table_id, |doc| {
+    // A table changed into another format in place is saved in that one, not in `form`.
+    let switched = session.base().is_some_and(|b| b.format.is_some());
+    let done = with_doc(state, table_id, |doc| {
         if own && staged {
             let sha = sha256(&bytes);
             doc.on_disk = Some(sha);
             doc.from_staged = true;
             if save {
-                doc.read_as = kept_form(sha, form);
+                doc.read_as = kept_form(sha, form).filter(|_| !switched);
             }
         }
         // An edit made while the file was made is not in it: the table stays unsaved.
         if own && !doc.session.mark_saved_at(session.revision()) {
             doc.session.mark_unsaved();
         }
-        Ok(Some(StageResult {
-            state: state_of(&doc.session),
-            size,
-            warnings,
-            files: Vec::new(),
-            tables: Vec::new(),
-        }))
-    })
+        Ok(state_of(&doc.session))
+    });
+    let state_now = match done {
+        Ok(state_now) => state_now,
+        // Closed while its file was made: the change is staged all the same.
+        Err(e) if e.code == "not_found" => {
+            warnings.push(note(
+                "The table was closed while it was saved: its file is staged all the same."
+                    .to_owned(),
+            ));
+            // The copy has no edits of its own.
+            state_of(&session)
+        }
+        Err(e) => return Err(e),
+    };
+    Ok(Some(StageResult {
+        state: state_now,
+        size,
+        warnings,
+        files: Vec::new(),
+        tables: Vec::new(),
+    }))
 }
 
 /// The copy of change `n`, `bytes` (the file in its own form), written as `<n>.part` while the list is held:

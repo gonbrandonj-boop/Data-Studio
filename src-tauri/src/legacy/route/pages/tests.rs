@@ -303,3 +303,21 @@ fn an_sdata_file_on_the_disk_keeps_its_page_and_says_so() {
     assert_eq!(page(&state, id), "windows-1252");
     assert!(set_pages(&state, &[id], "klingon").is_err());
 }
+
+/// A table read again in another page is saved in that page, not in the page it was first read in (the form kept
+/// from its opening carries that one): its staged file is the one made without that form.
+#[test]
+fn a_table_read_again_in_another_page_is_saved_in_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, korean, _) = two_tables(dir.path());
+    let done = set_pages(&state, &[korean], "EUC-KR").unwrap();
+    assert_eq!(done[0].why, None, "{done:?}");
+    type_name(&state, korean, "검");
+    let made = crate::legacy::changes_table::client_bytes(&state, korean)
+        .unwrap()
+        .unwrap()
+        .own;
+    crate::commands::tables::stage(&state, korean).unwrap();
+    let (archive, at) = with_doc(&state, korean, |doc| Ok((doc.archive_id, doc.entry))).unwrap();
+    assert_eq!(super::super::bytes_now(&state, archive, at).unwrap(), made);
+}

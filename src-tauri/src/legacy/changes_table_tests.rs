@@ -301,6 +301,81 @@ fn an_edit_made_while_a_table_is_saved_stays_unsaved() {
     assert!(why.message.contains("no edits to save"), "{why:?}");
 }
 
+/// A save of a table changed into another format in place writes that format: the form kept for its next save is the
+/// one the staged file is read in, so a save after Undo of the change writes the staged file's own form again.
+#[test]
+fn a_table_saved_in_a_switched_format_is_saved_in_it_after_undo() {
+    use crate::commands::table_format::switch::switch_format;
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(&dir.path().join("profile"));
+    let sah = client_of(
+        &dir.path().join("EP5"),
+        &[("Item", vec![("Item.SData", ep5_items(10))])],
+    );
+    let id = open(&state, &sah).unwrap().id;
+    let at = entry(&state, id, ITEMS);
+    let table = opened(&state, id, ITEMS).table_id;
+    let dry = switch_format(&state, table, "ep6", true, None).unwrap();
+    switch_format(&state, table, "ep6", false, Some(dry.revision)).unwrap();
+    stage(&state, table).unwrap();
+    // The form kept is the one the staged file reads in.
+    let staged = super::route::bytes_now(&state, id, at).unwrap();
+    let archive = state.archive(id).unwrap();
+    let store = studio_formats::tables::legacy_layout::store().unwrap();
+    let (page, kept_form) = with_doc(&state, table, |doc| {
+        Ok((doc.session.code_page, doc.read_as))
+    })
+    .unwrap();
+    let now = |n: usize| super::route::bytes_now(&state, id, n);
+    let form = super::route::open_table(&archive.pack, at, &staged, &store, page, &now)
+        .unwrap()
+        .1;
+    if let Some((_, kept_form)) = kept_form {
+        assert_eq!(format!("{kept_form:?}"), format!("{form:?}"));
+    }
+    undo(&state, table).unwrap();
+    let made = super::changes_table::client_bytes(&state, table)
+        .unwrap()
+        .unwrap()
+        .own;
+    stage(&state, table).unwrap();
+    assert_eq!(super::route::bytes_now(&state, id, at).unwrap(), made);
+}
+
+/// A save whose table was closed while its file was made is staged, and says so rather than failing.
+#[test]
+fn a_table_closed_while_it_is_saved_is_staged_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(&dir.path().join("profile"));
+    let sah = client_of(
+        &dir.path().join("EP5"),
+        &[("Item", vec![("Item.SData", ep5_items(10))])],
+    );
+    let id = open(&state, &sah).unwrap().id;
+    let at = entry(&state, id, ITEMS);
+    let table = opened(&state, id, ITEMS).table_id;
+    set(
+        &state,
+        table,
+        &[f("items"), Step::Index(1), f("required_level")],
+        "70",
+    );
+    let (staged, _, _) = super::changes_table::stage_converted(&state, table, |_, own| {
+        close_table(&state, table, false).unwrap();
+        Ok((own.to_vec(), true))
+    })
+    .unwrap()
+    .unwrap();
+    assert!(!staged.state.dirty);
+    assert!(
+        staged.warnings.iter().any(|w| w.message.contains("closed")),
+        "{:?}",
+        staged.warnings
+    );
+    let copy = replaced(&state, id, &kept(&state, id), at);
+    assert_eq!(differing(&ep5_items(10), &copy).len(), 1);
+}
+
 /// An item moved to another key in a client's tab is staged with every byte of its record and its texts,
 /// its key's bytes (0, 1, 14 and 15) following the key; the other item stays as it was.
 #[test]

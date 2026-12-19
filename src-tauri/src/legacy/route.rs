@@ -263,6 +263,8 @@ fn take_place(doc: &mut TableDoc, (mut session, sha): (Session, [u8; 32])) {
     session.entry_name = doc.session.entry_name.take();
     session.kept_keys = std::mem::take(&mut doc.session.kept_keys);
     doc.session = session;
+    // The form kept from the opening holds the old page.
+    doc.read_as = None;
     // What an old client's save checks it writes over (`changes_table.rs`), as a folder's write does.
     if doc.on_disk.is_some() {
         doc.on_disk = Some(sha);
