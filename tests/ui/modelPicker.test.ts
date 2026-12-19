@@ -235,7 +235,8 @@ test("a weapon skin's Model picks per faction from its weapon's catalog and writ
   // One picker per faction that may use it, named by its faction; the note says where the model is kept.
   assert.match(field, /skin\.sides\.map\(\(side\) =>/);
   assert.match(field, /label=\{`\$\{label\}, \$\{side\.faction\}`\}/);
-  assert.match(field, /onLook=\{\(model\) => models\.lookSkin\(model\)\} onChoose=\{choose\}/);
+  // Looking at a faction's model draws it as that faction sees it.
+  assert.match(field, /onLook=\{\(model\) => models\.lookSkin\(model, side\.column\)\} onChoose=\{choose\}/);
   assert.ok(field.includes("{skinWhere(skin)}"));
   const hook = readFileSync(new URL("../../src/features/record/useModelPick.ts", import.meta.url), "utf8");
   // Written as one change of that table, opened behind what is in front; the stage draws the model looked at or chosen.

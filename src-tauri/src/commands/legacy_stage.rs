@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use studio_formats::legacy::looks::{self, Part};
 use studio_formats::legacy::uses::in_ani6;
 use studio_formats::legacy::{self, Reader, ani, mesh, reader_of};
@@ -64,7 +64,7 @@ pub struct ClientTarget {
 
 /// The model an old client's item or monster row draws, read from the client the table was opened from. `draft`: the
 /// record editor's values, as if they were written. `body`: of an item worn on a body, the one picked to wear it.
-/// `skin_model`: of a weapon skin, the model the model picker looks at, drawn instead of its row's.
+/// `skin`: of a weapon skin, the model the model picker looks at and the faction it is drawn for.
 #[tauri::command]
 pub async fn legacy_table_model(
     app: AppHandle,
@@ -73,13 +73,22 @@ pub async fn legacy_table_model(
     row: usize,
     draft: Option<Vec<FieldEdit>>,
     body: Option<Body>,
-    skin_model: Option<u32>,
+    skin: Option<SkinLook>,
 ) -> CommandResult<ClientTarget> {
     on_state(&app, move |state| {
         let draft = draft.unwrap_or_default();
-        looked_at(state, table_id, &list, row, &draft, body, skin_model)
+        let skin = skin.unwrap_or_default();
+        looked_at(state, table_id, &list, row, &draft, body, skin)
     })
     .await
+}
+
+/// How a weapon skin is drawn: `model`, the model the picker looks at, drawn instead of its row's; `fury`, of a skin
+/// both factions use, drawn as the Union of Fury (or, `false`, the Alliance of Light) sees it.
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+pub struct SkinLook {
+    pub model: Option<u32>,
+    pub fury: Option<bool>,
 }
 
 /// Opens what [`legacy_table_model`] found as one model viewer document.
@@ -209,10 +218,10 @@ pub(crate) fn target(
     draft: &[FieldEdit],
     body: Option<Body>,
 ) -> CommandResult<ClientTarget> {
-    looked_at(state, table_id, list, row, draft, body, None)
+    looked_at(state, table_id, list, row, draft, body, SkinLook::default())
 }
 
-/// [`target`], a weapon skin drawn with `skin_model` when there is one ([`legacy_table_model`]).
+/// [`target`], a weapon skin drawn as `skin` says ([`legacy_table_model`]).
 pub(crate) fn looked_at(
     state: &AppState,
     table_id: u64,
@@ -220,13 +229,19 @@ pub(crate) fn looked_at(
     row: usize,
     draft: &[FieldEdit],
     body: Option<Body>,
-    skin_model: Option<u32>,
+    skin: SkinLook,
 ) -> CommandResult<ClientTarget> {
     let (archive_id, wanted, own) = wanted(state, table_id, list, row, draft)?;
     let archive = client(state, archive_id)?;
     let mut wanted = wanted.map_err(not_drawn)?;
+    // A skin both factions use is drawn as the faction asked for sees it; one of a faction, as that one.
+    if let (Some(fury), looks::Wanted::Skin { skin: of, .. }) = (skin.fury, &mut wanted)
+        && of.both
+    {
+        of.fury = fury;
+    }
     // A skin's model looked at in the picker, before its DBWeaponSkinData row holds it.
-    if let (Some(record), looks::Wanted::Skin { table, .. }) = (skin_model, &wanted) {
+    if let (Some(record), looks::Wanted::Skin { table, .. }) = (skin.model, &wanted) {
         if record == 0 {
             return Err(not_drawn(
                 "a skin's model 0 draws the equipped weapon's own model, and the skin none",

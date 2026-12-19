@@ -30,6 +30,10 @@ export interface ClientTarget {
   refused: string | null;
 }
 
+/** How a weapon skin is drawn (legacy_stage.rs `SkinLook`): `model`, the one the picker looks at, else its row's;
+ *  `fury`, of a skin both factions use, as the Union of Fury (true) or the Alliance of Light (false) sees it. */
+export interface SkinDraw { model: number | null; fury: boolean | null }
+
 /** An old client's row in a model tab: the clips that move it, and, worn, asked for again on another body. */
 export interface ClientRow extends Pick<ClientTarget, "bodies" | "clips" | "worn"> { tableId: number; list: Step[]; row: number }
 
@@ -40,9 +44,9 @@ export const pickBody = (tableId: number, list: Step[], row: number, body: LookB
 
 export const stageApi = {
   /** The model the row `row` of the list `list` draws, the record editor's `draft` in it, on `body` when it is worn;
-   *  a weapon skin drawn with `skinModel` when one is given. */
-  target: (tableId: number, list: Step[], row: number, draft: FieldEdit[], body?: LookBody, skinModel?: number | null) =>
-    invoke<ClientTarget>("legacy_table_model", { tableId, list, row, draft, body: body ?? null, skinModel: skinModel ?? null }),
+   *  a weapon skin drawn as `skin` says: its model looked at, the faction it is drawn for. */
+  target: (tableId: number, list: Step[], row: number, draft: FieldEdit[], body?: LookBody, skin?: SkinDraw | null) =>
+    invoke<ClientTarget>("legacy_table_model", { tableId, list, row, draft, body: body ?? null, skin: skin ?? null }),
   /** Refused, in the target's own words, when its body draws nothing. */
   open: (t: Pick<ClientTarget, "archiveId" | "parts"> & { refused?: string | null }) =>
     t.refused ? Promise.reject(new Error(t.refused)) : invoke<ModelInfo>("legacy_model_open_parts", { archiveId: t.archiveId, parts: t.parts }),

@@ -106,7 +106,7 @@ fn model_picks_on_a_real_episode8_client() {
                 text: model.to_string(),
             }];
             let t = Instant::now();
-            let target = looked_at(&state, table, &list, row, &draft, None, None);
+            let target = looked_at(&state, table, &list, row, &draft, None, Default::default());
             let target_ms = ms(t);
             let Ok(target) = target else {
                 picks.push(format!("{model}: refused {target_ms:.0}"));

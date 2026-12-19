@@ -35,8 +35,8 @@ export function SkinModel({ models, choices, skin, label }: { models: ModelPick;
             <ModelPicker
               label={`${label}, ${side.faction}`} text={text} choices={list} reading={models.reading} changed={text !== String(side.model)}
               bad={text.trim() !== String(side.model) && skinTyped(text, side.model) === null}
-              onType={(t) => (setTyped((old) => ({ ...old, [side.column]: t })), models.lookSkin(skinTyped(t, -1) || null))}
-              onLook={(model) => models.lookSkin(model)} onChoose={choose} onOpen={models.open} onCommit={commit}
+              onType={(t) => (setTyped((old) => ({ ...old, [side.column]: t })), models.lookSkin(skinTyped(t, -1) || null, side.column))}
+              onLook={(model) => models.lookSkin(model, side.column)} onChoose={choose} onOpen={models.open} onCommit={commit}
             />
           </div>
         );

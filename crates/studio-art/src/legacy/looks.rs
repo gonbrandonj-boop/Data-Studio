@@ -105,7 +105,7 @@ pub struct Skin {
     pub skin: u32,
     pub weapon: u8,
     pub fury: bool,
-    /// Faction 6, for both: drawn as the Alliance of Light sees it.
+    /// Faction 6, for both: drawn as the Alliance of Light sees it unless `fury` is set for it.
     pub both: bool,
 }
 
@@ -479,9 +479,14 @@ fn skinned(table: &str, skin: Skin, tables: &mut Tables<'_>) -> std::result::Res
     };
     let mut drawn = weapon(table, model, tables)?;
     if both {
+        let side = if fury {
+            "the Union of Fury"
+        } else {
+            "the Alliance of Light"
+        };
         drawn
             .notes
-            .push("Both factions may use it: drawn as the Alliance of Light sees it".to_owned());
+            .push(format!("Both factions may use it: drawn as {side} sees it"));
     }
     Ok(drawn)
 }

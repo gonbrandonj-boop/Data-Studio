@@ -7,6 +7,7 @@ import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { ModelViewport, type ViewOptions } from "../../components/ModelViewport";
 import { BodyBar, isWorn, useTextures, viewMeshes } from "../modelParts";
 import { pickBody, stageApi, type ClientTarget } from "../../lib/legacy/stageApi";
+import type { SkinLook } from "./useModelPick";
 
 // The clip bar of a row's model, loaded with the first row that has clips.
 const RowModel = lazy(() => import("../legacy/RowModel"));
@@ -26,8 +27,8 @@ const WEAPON = Math.PI / 2 - 0.35, BODY = -0.5, CAPE = Math.PI + BODY;
 /** `edits`: the draft, once typing pauses. `own`: the row is the model itself (a character table's), so every change of it
  *  is drawn again, on the body the file belongs to. `revision`: asks again when it moves. `glow`: the color of an item's
  *  name, which lights the stage. `beside`: shown on the stage, right of the model. `skinModel`: a weapon skin's model
- *  drawn instead of its DBWeaponSkinData row's (the model picker's look). */
-export default function RecordStage(p: { tableId: number; list: Step[]; index: number; edits: FieldEdit[]; own: boolean; revision?: number; glow?: string; beside?: ReactNode; skinModel?: number | null }) {
+ *  drawn instead of its DBWeaponSkinData row's (the model picker's look), and the faction it is drawn for. */
+export default function RecordStage(p: { tableId: number; list: Step[]; index: number; edits: FieldEdit[]; own: boolean; revision?: number; glow?: string; beside?: ReactNode; skinModel?: SkinLook | null }) {
   const { tableId, list, index, edits, own, revision, glow, beside, skinModel = null } = p;
   const [target, setTarget] = useState<ClientTarget | null>(null);
   const [noModel, setNoModel] = useState<string | null>(null);
@@ -46,15 +47,16 @@ export default function RecordStage(p: { tableId: number; list: Step[]; index: n
   useEffect(() => {
     if (!client) return void (setTarget(null), setNoModel(NO_MODEL));
     let live = true;
+    const skin = skinModel && { model: skinModel.model, fury: skinModel.fury };
     const timer = setTimeout(() => {
       asked.current = performance.now();
-      stageApi.target(tableId, list, index, edits, body ?? undefined, skinModel).then(
+      stageApi.target(tableId, list, index, edits, body ?? undefined, skin).then(
         (t) => live && (setNoModel(null), setTarget((old) => (!own && JSON.stringify(old) === JSON.stringify(t) ? old : t))),
         (e: unknown) => live && (setNoModel(errorMessage(e)), setTarget(null)),
       );
     }, Math.max(0, REST - (performance.now() - asked.current)));
     return () => (live = false, clearTimeout(timer));
-  }, [tableId, list, index, edits, own, revision, client, body, skinModel]);
+  }, [tableId, list, index, edits, own, revision, client, body, skinModel?.model, skinModel?.fury]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const look = target?.look ?? null;
   const worn = body ?? look?.[1] ?? null;
@@ -97,6 +99,7 @@ export default function RecordStage(p: { tableId: number; list: Step[]; index: n
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {look && worn && !own && isWorn(look[0]) && <BodyBar body={worn} raceOnly={look[0].kind === "mount"} onChange={pick} />}
+      {skinModel?.both && <SideBar fury={skinModel.fury === true} onChange={skinModel.side} />}
       {shown && !problem && clips.length > 0 && (
         <Suspense fallback={null}>
           <RowModel key={shown.info.modelId} modelId={shown.info.modelId} clips={clips} pose={(clip, at) => stageApi.pose(shown.info.modelId, shown.target, clips[clip]!, at)} onFrame={(id, buffers) => setShown((s) => (s && s.info.modelId === id ? { ...s, buffers } : s))} />
@@ -121,6 +124,25 @@ export default function RecordStage(p: { tableId: number; list: Step[]; index: n
         {/* Chromium makes a scrolling box a Tab stop, which the window's Tab order does not know. */}
         {beside && <div tabIndex={-1} className="flex w-[244px] shrink-0 flex-col overflow-y-auto py-3 pr-4"><div className="my-auto">{beside}</div></div>}
       </div>
+    </div>
+  );
+}
+
+/** A weapon skin both factions use: which faction's model the stage draws. */
+function SideBar({ fury, onChange }: { fury: boolean; onChange: (fury: boolean) => void }) {
+  const side = (on: boolean, name: string) => (
+    <button
+      type="button" aria-pressed={fury === on} onClick={() => onChange(on)}
+      className={`h-7 rounded-sm border px-2 text-xs ${fury === on ? "border-gold/70 bg-gold/15 text-text-0" : "border-line-strong bg-bg-2 text-text-1 hover:text-text-0"}`}
+    >
+      {name}
+    </button>
+  );
+  return (
+    <div role="group" aria-label="Drawn as seen by" className="flex items-center gap-2 border-b border-line bg-bg-1 px-4 py-1.5 text-xs text-text-2">
+      <span className="whitespace-nowrap">Drawn as seen by</span>
+      {side(false, "Alliance of Light")}
+      {side(true, "Union of Fury")}
     </div>
   );
 }

@@ -14,7 +14,7 @@ test("the stage's commands send the keys the Rust side takes, and are registered
   const api = read("src/lib/legacy/stageApi.ts") + read("src/features/table/IconSprite.tsx");
   const rust = read("src-tauri/src/commands/legacy_stage.rs");
   const sent: [string, string[]][] = [
-    ["legacy_table_model", ["tableId", "list", "row", "draft", "body", "skinModel"]],
+    ["legacy_table_model", ["tableId", "list", "row", "draft", "body", "skin"]],
     ["legacy_model_open_parts", ["archiveId", "parts"]],
     ["legacy_icon_atlas", ["archiveId", "file", "fallback"]],
   ];
@@ -35,7 +35,7 @@ test("the stage's commands send the keys the Rust side takes, and are registered
 test("only an old client's item, monster or NPC table draws a model", () => {
   const stage = read("src/features/record/RecordStage.tsx");
   assert.match(stage, /\/\^\(ITEM\|MONS\|NPCQ\|MON_\|ITM_\|MLT_\)\$\/\.test\(t\.schemaId\) && s\.archives\[t\.archiveId\]\?\.client/);
-  assert.match(stage, /stageApi\.target\(tableId, list, index, edits, body \?\? undefined, skinModel\)/);
+  assert.match(stage, /stageApi\.target\(tableId, list, index, edits, body \?\? undefined, skin\)/);
   assert.match(stage, /await stageApi\.open\(target\)/);
 });
 
@@ -79,13 +79,13 @@ test("F6 on an old client's item or monster row opens what its record page draws
 test("an old client's armour, costume, cloak or mount row is drawn on the body picked", () => {
   // The row is asked again on the body picked, and its parts are opened as they come back, never with the old ones.
   const stage = read("src/features/record/RecordStage.tsx");
-  assert.match(stage, /\}, \[tableId, list, index, edits, own, revision, client, body, skinModel\]\);/);
+  assert.match(stage, /\}, \[tableId, list, index, edits, own, revision, client, body, skinModel\?\.model, skinModel\?\.fury\]\);/);
   assert.match(stage, /<BodyBar body=\{worn\} raceOnly=\{look\[0\]\.kind === "mount"\} onChange=\{pick\} \/>/);
   assert.match(read("src/features/ModelViewer.tsx"), /<BodyBar body=\{body\} raceOnly=\{look\[0\]\.kind === "mount"\} onChange=\{setBody\} \/>/);
   const bar = read("src/features/modelParts.tsx");
   assert.match(bar, /bodies\?: LookBody\[\] \}\)/);
   assert.match(bar, /const offers = \(race: number, job\?: number, sex\?: number\) =>\s+!bodies\?\.length \|\| bodies\.some/);
-  assert.match(read("src/lib/legacy/stageApi.ts"), /"legacy_table_model", \{ tableId, list, row, draft, body: body \?\? null, skinModel: skinModel \?\? null \}/);
+  assert.match(read("src/lib/legacy/stageApi.ts"), /"legacy_table_model", \{ tableId, list, row, draft, body: body \?\? null, skin: skin \?\? null \}/);
 });
 
 test("a body that refuses an old client's item keeps the body bar, with the refusal's words on the stage", () => {
@@ -111,4 +111,17 @@ test("F6 on an old client's worn item opens a tab with the body bar, on the body
   assert.match(read("src/stores/app.ts"), /\.\.\.\(client && \{ client \}\)/);
   assert.match(read("src/App.tsx"), /client=\{tab\.asset\.client\}/);
   assert.match(read("src/features/AssetTab.tsx"), /parts=\{parts\} client=\{client\} \/>/);
+});
+
+test("a weapon skin both factions use is drawn as the faction looked at, picked or switched to sees it", () => {
+  const stage = read("src/features/record/RecordStage.tsx");
+  assert.match(stage, /\{skinModel\?\.both && <SideBar fury=\{skinModel\.fury === true\} onChange=\{skinModel\.side\} \/>\}/);
+  assert.match(stage, /const skin = skinModel && \{ model: skinModel\.model, fury: skinModel\.fury \};/);
+  const hook = read("src/features/record/useModelPick.ts");
+  // Looking at or choosing a faction's model draws that faction's; a new row starts on the Alliance's (or the only one's).
+  assert.match(hook, /if \(model !== null\) setFury\(column === "weapon1"\);/);
+  assert.match(hook, /setSkinPeek\(\{ model, held: true \}\);\s*setFury\(column === "weapon1"\);/);
+  assert.match(hook, /setPeek\(null\), setSkinPeek\(null\), setFury\(null\)/);
+  const rust = read("src-tauri/src/commands/legacy_stage.rs");
+  assert.match(rust, /pub struct SkinLook \{\s*pub model: Option<u32>,\s*pub fury: Option<bool>,/);
 });

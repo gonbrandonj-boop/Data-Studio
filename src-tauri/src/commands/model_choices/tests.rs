@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use crate::commands::legacy_stage::looked_at;
 use crate::commands::legacy_stage::tests::{Opened, list};
+use crate::commands::legacy_stage::{SkinLook, looked_at};
 use crate::commands::tables::with_doc;
 use crate::legacy::row_files::entry_now;
 
@@ -110,7 +110,10 @@ fn a_weapon_skins_model_is_kept_in_its_skin_row() {
     assert_eq!((skin.skin, skin.weapon, skin.row), (263, 1, Some(0)));
     assert_eq!(sides(&skin), [("weapon", 1)]);
     // The stage draws the row's model, or the one the picker looks at; 0 is the weapon's own.
-    let drawn = |look| looked_at(&o.state, items, &list("items"), 0, &draft, None, look);
+    let drawn = |model| {
+        let skin = SkinLook { model, fury: None };
+        looked_at(&o.state, items, &list("items"), 0, &draft, None, skin)
+    };
     assert_eq!(drawn(None).unwrap().parts[0].mesh, r"Item\3DO\sword.3DO");
     assert!(drawn(Some(0)).unwrap_err().message.contains("weapon's own"));
     // Without its skin number the item has nothing to keep a model in.
@@ -150,4 +153,28 @@ fn a_weapon_skins_model_is_kept_in_its_skin_row() {
     );
     // Not this client's DBWeaponSkinData: refused.
     assert!(set_skin(&o.state, &item(&other), items, "weapon", 1).is_err());
+    // A skin both factions use (faction 6) is drawn as the Alliance of Light sees it, or as the Union of Fury does when
+    // asked: here Light's model is 0 (the weapon's own) and Fury's the sword.
+    let both = vec![
+        byte(114, "9"),
+        FieldEdit {
+            path: vec![Step::Field("family".into())],
+            text: "6".into(),
+        },
+    ];
+    set_skin(&o.state, &item(&both), skins, "weapon", 0).unwrap();
+    set_skin(&o.state, &item(&both), skins, "weapon1", 1).unwrap();
+    let side = |fury| {
+        let skin = SkinLook { model: None, fury };
+        looked_at(&o.state, items, &list("items"), 0, &both, None, skin)
+    };
+    assert!(side(None).unwrap_err().message.contains("is 0"));
+    assert!(side(Some(false)).unwrap_err().message.contains("is 0"));
+    let fury = side(Some(true)).unwrap();
+    assert_eq!(fury.parts[0].mesh, r"Item\3DO\sword.3DO");
+    assert!(
+        fury.notes
+            .iter()
+            .any(|n| n.contains("as the Union of Fury sees it"))
+    );
 }
