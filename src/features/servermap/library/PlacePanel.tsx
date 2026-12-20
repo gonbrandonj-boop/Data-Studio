@@ -2,19 +2,31 @@
 // "on this map" and "in N maps" (counted over every map of the client once, legacy_art.rs), small pictures of the models
 // drawn when shown, and each item placed by a drag into the view, or chosen and then a click on the ground. Loaded
 // when the view is; its lists when it opens. In the workspace's dock (`dock`) it is three panels, each always open and
-// filling its box: the whole library, what this map uses already, and what the user starred (workspace/favorites.ts).
+// filling its box: the whole library, what this map uses already, what the user starred (workspace/favorites.ts) and
+// what was placed last (workspace/recents.ts). Docked it is the Content Browser: a grid of pictures or a list, the
+// folders below the kind's folder to walk, the kind's figures, and a preview of the item last clicked.
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Boxes, Star } from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { BarChart3, Boxes, Eye, FileWarning, Folder, LayoutGrid, List, Upload } from "lucide-react";
 import { errorMessage } from "../../../lib/api";
 import { libraryApi, type ArtUse, type Sequences } from "../../../lib/legacy/libraryApi";
 import { formatCount } from "../../../lib/format";
+import { held as heldNow } from "../../../lib/held";
+import { useHeld } from "../../../lib/useKept";
 import { Button, cx, IconButton, Switch } from "../../../components/ui/primitives";
 import { favoriteKey, starredIn, starToggled, useFavorites } from "../../workspace/favorites";
-import { DRAG_TYPE, endDrag, startDrag, usePlace, type PlaceArgs } from "./usePlace";
-import { kindFiles } from "./kindFiles";
-import { fileItems, filtered, KINDS, mapsWords, namesHere, sequenceItems, type Item, type Kind } from "./library";
-import { THUMB, thumbnail } from "./thumbs";
+import { recentOf, useRecents } from "../../workspace/recents";
+import { usePlace, type PlaceArgs } from "./usePlace";
+import { importedBeside, noteImported } from "./imported";
+import { forgetFiles, kindFiles } from "./kindFiles";
+import { crumbs, foldersBelow, inFolder, leafOf, rowsHere, statsOf, VIEW_KEY, viewKept, viewOf, type View } from "./browse";
+import { fileItems, filtered, KINDS, namesHere, sequenceItems, type Item } from "./library";
+import type { MapRef } from "../../../lib/legacy/worldApi";
+import { IMPORT_LISTS, importedWords, pickAndImport } from "../stamps/importModel";
+import { ItemSide, type MapActs } from "./ItemSide";
+import { ItemTile } from "./ItemTile";
+
+const MissingReport = lazy(() => import("./MissingReport"));
 
 /** The most items listed at once; a search finds the others. */
 const SHOWN = 200;
@@ -25,56 +37,93 @@ export interface PlacePanelProps extends Omit<PlaceArgs, "say"> {
   entry: number;
   say: (words: string) => void;
   /** In the workspace's dock: no button of its own, always open, filling the box it is in. "all": the whole library;
-   *  "here": only what this map uses already; "favorites": only what the user starred. */
+   *  "here": only what this map uses already; "favorites": only what the user starred; "recent": what was placed
+   *  last, the newest first. */
   dock?: Dock;
+  /** The page's hands on the map: with them the docked panel finds an item's rows and replaces rows with it. */
+  acts?: MapActs;
+  /** The map, in words, for the missing-dependency report. */
+  title?: string;
+  /** The map and its client, for a model of the user's own imported into the client (stamps/importModel.ts). */
+  map?: MapRef;
 }
 
-type Dock = "all" | "here" | "favorites";
+type Dock = "all" | "here" | "favorites" | "recent";
 /** What each panel is called to a screen reader, and its list after the kind's name. */
 const NAMES: Record<Dock, readonly [string, string]> = {
   all: ["Place from the library", "in the client"],
   here: ["Place from what this map uses", "on this map"],
   favorites: ["Place from your favorites", "in your favorites"],
+  recent: ["Place from what you placed last", "placed last"],
 };
+const CHIP = "flex h-5.5 shrink-0 items-center gap-1 rounded-xs border border-line px-1.5 text-2xs text-text-1 hover:bg-bg-3";
 
-/** A model's picture, drawn once it is shown. */
-function Thumb({ archiveId, entry }: { archiveId: number; entry: number | null }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [url, setUrl] = useState<string | null | undefined>(undefined);
-  useEffect(() => {
-    const box = ref.current;
-    if (!box || entry === null) return;
-    let live = true;
-    const seen = new IntersectionObserver((at) => {
-      if (!at.some((a) => a.isIntersecting)) return;
-      seen.disconnect();
-      void thumbnail(archiveId, entry).then((u) => live && setUrl(u));
-    });
-    seen.observe(box);
-    return () => ((live = false), seen.disconnect());
-  }, [archiveId, entry]);
-  return (
-    <div ref={ref} aria-hidden className="grid shrink-0 place-items-center overflow-hidden rounded-xs border border-line bg-bg-3 text-2xs text-text-3" style={{ width: THUMB / 2 + 8, height: THUMB / 2 + 8 }}>
-      {url ? <img src={url} alt="" width={THUMB / 2 + 6} height={THUMB / 2 + 6} draggable={false} /> : url === null ? "—" : null}
-    </div>
-  );
+/** The view a panel was left in (the browser's store; a grid when none is kept). */
+function useView(panel: string): [View, (v: View) => void] {
+  const [view, setView] = useState<View>(() => {
+    try {
+      return viewOf(localStorage.getItem(VIEW_KEY), panel);
+    } catch {
+      return "grid";
+    }
+  });
+  return [view, (v) => {
+    setView(v);
+    try {
+      localStorage.setItem(VIEW_KEY, viewKept(localStorage.getItem(VIEW_KEY), panel, v));
+    } catch {
+      // Held until the panel closes only.
+    }
+  }];
 }
 
 export default function PlacePanel(p: PlacePanelProps) {
   const docked = p.dock !== undefined;
   const [opened, setOpen] = useState(false);
   const open = docked || opened;
-  const stars = useFavorites();
+  const stars = useFavorites(), recents = useRecents();
   const starred = useMemo(() => new Set(stars), [stars]);
-  // The favorites open on a kind that has some.
-  const [kindId, setKind] = useState(() => (p.dock === "favorites" ? KINDS.find((k) => starredIn(stars, k.id) > 0)?.id : undefined) ?? KINDS[0]!.id);
+  // The favorites and the ones placed last open on a kind that has some.
+  // A save reads the map again and the panel is built anew: what it showed is held by the map and the dock.
+  const held = `library:${p.archiveId}:${p.entry}:${p.dock ?? "panel"}`;
+  const [kindId, setKind] = useHeld(
+    `${held}:kind`,
+    (p.dock === "favorites" ? KINDS.find((k) => starredIn(stars, k.id) > 0)?.id : p.dock === "recent" ? KINDS.find((k) => recentOf(recents, k.id).length > 0)?.id : undefined) ?? KINDS[0]!.id,
+  );
+  const [view, setView] = useView(p.dock ?? "panel");
+  /** The folder walked to below the kind's own; null: every folder at once. */
+  const [at, setAt] = useHeld<string | null>(`${held}:at`, null);
+  const [figures, setFigures] = useHeld(`${held}:figures`, false), [previewing, setPreviewing] = useHeld(`${held}:side`, true), [report, setReport] = useHeld(`${held}:report`, false);
+  /** How many more items than the first `SHOWN` are listed. */
+  const [more, setMore] = useHeld(`${held}:more`, 0);
+  const [seenName, setSeenName] = useHeld<string | null>(`${held}:seen`, null);
   const kind = KINDS.find((k) => k.id === kindId) ?? KINDS[0]!;
-  const [text, setText] = useState(""), [here, setHere] = useState(false), [least, setLeast] = useState(0);
+  const [text, setText] = useHeld(`${held}:text`, ""), [here, setHere] = useHeld(`${held}:here`, false), [least, setLeast] = useHeld(`${held}:least`, 0);
   const [files, setFiles] = useState<{ name: string; entry: number }[] | null | undefined>(undefined);
   const [use, setUse] = useState<ArtUse | null>(null), [useProblem, setUseProblem] = useState<string | null>(null);
   const [sequences, setSequences] = useState<Sequences | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const { archiveId, entry } = p;
+  /** Counts the models imported here, so the list is read again after one. */
+  const [imports, setImports] = useState(0);
+  /** The placement list a model can be imported for with this kind; null: none. */
+  const importList = /^place\d$/.test(kind.list) && Number(kind.list.slice(5)) < IMPORT_LISTS ? Number(kind.list.slice(5)) : null;
+  const importModel = async () => {
+    if (!p.map || importList === null) return;
+    try {
+      const made = await pickAndImport(p.map, importList);
+      if (!made) return;
+      (noteImported(archiveId, kind.id, made.name), forgetFiles(archiveId, kind));
+      setImports((n) => n + 1);
+      // Shown at once: the folder, the search and the side are its own. The change list's new file has the page read
+      // the map again and build this panel anew, so what it shows is held first (lib/held.ts), then set.
+      const shown: [string, unknown, (v: never) => void][] = [["at", null, setAt], ["text", made.name, setText], ["here", false, setHere], ["least", 0, setLeast], ["seen", made.name, setSeenName]];
+      for (const [key, value, set] of shown) (heldNow.set(`${held}:${key}`, value), set(value as never));
+      p.say(`${importedWords(made)}. Click it, then the ground, to place it`);
+    } catch (e) {
+      p.say(errorMessage(e));
+    }
+  };
   const place = usePlace(p);
   const { arm } = place;
 
@@ -96,7 +145,7 @@ export default function PlacePanel(p: PlacePanelProps) {
       kindFiles(archiveId, kind).then((f) => live && setFiles(f), (e: unknown) => live && setProblem(errorMessage(e)));
     }
     return () => void (live = false);
-  }, [open, kind, archiveId, entry]);
+  }, [open, kind, archiveId, entry, imports]);
   // Closed, nothing stays chosen.
   useEffect(() => void (open || arm(null)), [open, arm]);
 
@@ -104,12 +153,23 @@ export default function PlacePanel(p: PlacePanelProps) {
     if (!p.doc) return [];
     const inMap = namesHere(p.doc, kind);
     if (kind.source === "sequences") return sequenceItems(sequences?.names ?? [], inMap);
-    return fileItems(files ?? [], inMap, use?.lists[kind.list]);
-  }, [p.doc, kind, files, sequences, use]);
-  const shown = useMemo(
-    () => filtered(p.dock === "favorites" ? items.filter((i) => starred.has(favoriteKey(kind.id, i.name))) : items, { text, here: here || p.dock === "here", least }),
-    [items, text, here, least, p.dock, starred, kind],
-  );
+    // A model imported in this run is in the client's change list: it is listed, and placed by its name.
+    const beside = importedBeside(archiveId, kind.id, files ?? []).map((name) => ({ name, label: name, entry: null, here: inMap.has(name.toLowerCase()), maps: 0 }));
+    return [...fileItems(files ?? [], inMap, use?.lists[kind.list]), ...beside];
+  }, [p.doc, kind, files, sequences, use, archiveId, imports]);
+  /** The item last clicked: what the side shows, as the lists have it now. */
+  const seen = useMemo(() => (seenName === null ? null : (items.find((i) => i.name === seenName) ?? null)), [items, seenName]);
+  const lately = useMemo(() => recentOf(recents, kind.id), [recents, kind]);
+  const shown = useMemo(() => {
+    const mine = p.dock === "favorites" ? items.filter((i) => starred.has(favoriteKey(kind.id, i.name))) : p.dock === "recent" ? items.filter((i) => lately.includes(i.name.toLowerCase())) : items;
+    const left = filtered(inFolder(mine, at), { text, here: here || p.dock === "here", least });
+    // What was placed last is read from the newest; the others from the most used.
+    return p.dock === "recent" ? left.sort((a, b) => lately.indexOf(a.name.toLowerCase()) - lately.indexOf(b.name.toLowerCase())) : left;
+  }, [items, text, here, least, p.dock, starred, kind, at, lately]);
+  const counts = useMemo(() => (p.doc ? rowsHere(p.doc, kind) : new Map<string, number>()), [p.doc, kind]);
+  const stats = useMemo(() => (figures ? statsOf(items, counts) : null), [figures, items, counts]);
+  const below = useMemo(() => (kind.folder ? foldersBelow(items, at ?? "") : []), [kind, items, at]);
+  const walked = kind.folder !== null;
   const missing = kind.source === "sequences" ? sequences?.problem : files === null ? `This client has no ${kind.folder} folder.` : null;
   const reading = !p.doc || (!problem && (kind.source === "sequences" ? sequences === null : files === undefined));
   // A docked panel with nothing to list says why.
@@ -117,6 +177,8 @@ export default function PlacePanel(p: PlacePanelProps) {
     ? null
     : p.dock === "here"
       ? items.some((i) => i.here) ? null : `This map uses nothing under ${kind.label} yet.`
+      : p.dock === "recent"
+        ? shown.length > 0 ? null : lately.length === 0 ? `Nothing under ${kind.label} was placed yet: what you place from any panel is listed here, the newest first.` : `None of what you placed last under ${kind.label} is listed: this client does not have it, or the search and filters leave it out.`
       : p.dock !== "favorites" || shown.length > 0
         ? null
         : starredIn(stars, kind.id) === 0
@@ -130,18 +192,18 @@ export default function PlacePanel(p: PlacePanelProps) {
 
   const count = (
     <p role="status" className={cx("text-2xs text-text-2", docked && "ml-auto shrink-0")}>
-      {files === undefined && kind.source !== "sequences" && !problem ? "Reading the client's folder…" : `${formatCount(shown.length)} of ${formatCount(items.length)}${shown.length > SHOWN ? `; the first ${SHOWN} are listed, search for the others` : ""}`}
+      {files === undefined && kind.source !== "sequences" && !problem ? "Reading the client's folder…" : `${formatCount(shown.length)} of ${formatCount(items.length)}${shown.length > SHOWN + more ? `; the first ${formatCount(SHOWN + more)} are listed` : ""}`}
     </p>
   );
-  const body = open && (
-    <div role="group" aria-label={name} className={docked ? "flex h-full min-h-0 w-full flex-col gap-1.5 p-2 text-xs text-text-1" : "flex max-h-[60vh] w-[22rem] flex-col gap-2 rounded-md border border-line bg-bg-0/95 p-2 text-xs text-text-1"}>
+  const main = open && (
+    <div role="group" aria-label={name} className={docked ? "flex h-full min-h-0 min-w-0 flex-1 flex-col gap-1.5 text-xs text-text-1" : "flex max-h-[60vh] w-[22rem] flex-col gap-2 rounded-md border border-line bg-bg-0/95 p-2 text-xs text-text-1"}>
       {/* Docked, the box is wide and low: the controls are one line, and the count is at its end. */}
       <div className={docked ? "flex flex-wrap items-center gap-x-3 gap-y-1" : "contents"}>
         <label className="flex items-center gap-2">
-          <span className="shrink-0">Kind</span>
-          <select aria-label="Kind" value={kind.id} onChange={(e) => (setKind(e.target.value), arm(null))} className="h-6 min-w-0 flex-1 rounded-sm border border-line bg-bg-0 px-1 text-xs">
+          <span className="shrink-0">Category</span>
+          <select aria-label="Category" value={kind.id} onChange={(e) => (setKind(e.target.value), setAt(null), setSeenName(null), setMore(0), arm(null))} className="h-6 min-w-0 flex-1 rounded-sm border border-line bg-bg-0 px-1 text-xs">
             {KINDS.map((k) => (
-              <option key={k.id} value={k.id}>{p.dock === "favorites" ? `${k.label} (${starredIn(stars, k.id)})` : k.label}</option>
+              <option key={k.id} value={k.id}>{p.dock === "favorites" ? `${k.label} (${starredIn(stars, k.id)})` : p.dock === "recent" ? `${k.label} (${recentOf(recents, k.id).length})` : k.label}</option>
             ))}
           </select>
         </label>
@@ -158,8 +220,50 @@ export default function PlacePanel(p: PlacePanelProps) {
             )}
           </div>
         )}
+        {docked && (
+          <div className="flex items-center gap-0.5" role="group" aria-label="How the items are shown">
+            <IconButton icon={LayoutGrid} label="Show pictures in a grid" aria-pressed={view === "grid"} onClick={() => setView("grid")} className={cx("h-6! w-6!", view === "grid" && "text-gold!")} />
+            <IconButton icon={List} label="Show a list with what is known of each" aria-pressed={view === "list"} onClick={() => setView("list")} className={cx("h-6! w-6!", view === "list" && "text-gold!")} />
+            <IconButton icon={BarChart3} label="The figures of this category: how much of it this map and the client's maps use" aria-pressed={figures} onClick={() => setFigures(!figures)} className={cx("h-6! w-6!", figures && "text-gold!")} />
+            <IconButton icon={Eye} label="The side for the item last clicked: its preview, the rows and maps that name it, and replacing with it" aria-pressed={previewing} onClick={() => setPreviewing(!previewing)} className={cx("h-6! w-6!", previewing && "text-gold!")} />
+            {p.map && importList !== null && <IconButton icon={Upload} label={`Import a .glb or an .obj of your own as one of the ${kind.label.toLowerCase()}: it goes into the client's change list and is listed here`} onClick={() => void importModel()} className="h-6! w-6!" />}
+            {p.doc && <IconButton icon={FileWarning} label="The missing-dependency report: what this map names that the client does not have" aria-pressed={report} onClick={() => setReport(!report)} className={cx("h-6! w-6!", report && "text-gold!")} />}
+          </div>
+        )}
         {docked && count}
       </div>
+      {docked && walked && (
+        <nav aria-label="Folders" className="flex shrink-0 flex-wrap items-center gap-1">
+          <button type="button" aria-pressed={at === null} onClick={() => setAt(null)} className={cx(CHIP, at === null && "border-gold/70 text-text-0")} title="The items of every folder below this category's, together">Every folder</button>
+          {crumbs(kind.folder ?? "", at ?? "").map((c, n, all) => (
+            <button key={c.path} type="button" aria-current={at !== null && n === all.length - 1 ? "location" : undefined} onClick={() => setAt(c.path)} className={cx(CHIP, at !== null && n === all.length - 1 && "border-gold/70 text-text-0")} title={`The items in ${c.path ? `${kind.folder}\\${c.path}` : kind.folder} itself`}>
+              {n > 0 && <span aria-hidden className="text-text-3">›</span>}
+              {c.name}
+            </button>
+          ))}
+          {below.map((f) => (
+            <button key={f.path} type="button" onClick={() => setAt(f.path)} className={CHIP} title={`Open ${f.path}: ${formatCount(f.count)} in it and below`}>
+              <Folder aria-hidden className="size-3 text-text-2" />
+              {f.name}
+              <span className="text-text-3 tabular">{formatCount(f.count)}</span>
+            </button>
+          ))}
+        </nav>
+      )}
+      {stats && (
+        <section aria-label={`Figures of ${kind.label}`} className="shrink-0 rounded-xs border border-line bg-bg-1 px-2 py-1 text-2xs text-text-1">
+          <p>
+            {formatCount(stats.files)} in the client · {formatCount(stats.here)} on this map, in {formatCount(stats.rows)} {stats.rows === 1 ? "row" : "rows"}
+            {stats.unused !== null && <> · {formatCount(stats.unused)} in no map of the client</>}
+            {stats.strays > 0 && <span className="text-warn"> · {formatCount(stats.strays)} {stats.strays === 1 ? "row names" : "rows name"} something the client does not have</span>}
+          </p>
+          {stats.top.length > 0 && (
+            <p className="text-text-2">
+              Most placed on this map: {stats.top.map(([label, n]) => `${leafOf(label)} (${formatCount(n)})`).join(", ")}
+            </p>
+          )}
+        </section>
+      )}
       {kind.note && <p title={docked ? kind.note : undefined} className={cx("text-2xs text-text-2", docked && "shrink-0 truncate")}>{kind.note}</p>}
       {kind.source === "sequences" && sequences?.file && <p className="text-2xs text-text-2">The sequences of Effect\{sequences.file}, the map's effect file.</p>}
       {place.armed && (
@@ -169,51 +273,48 @@ export default function PlacePanel(p: PlacePanelProps) {
       )}
       {(problem || missing || useProblem) && <p role="note" className="text-warn">{problem ?? missing ?? useProblem}</p>}
       {none && <p className="text-text-2">{none}</p>}
-      <ul aria-label={`${kind.label} ${listed}`} className={cx("min-h-0 flex-1 overflow-y-auto", docked && "grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] content-start gap-x-3")}>
-        {shown.slice(0, SHOWN).map((i) => (
-          <ItemRow
-            key={i.name} archiveId={archiveId} kind={kind} item={i} dock={p.dock} chosen={place.armed?.item.name === i.name} onChoose={() => arm(place.armed?.item.name === i.name ? null : { kind, item: i })}
-            starred={starred.has(favoriteKey(kind.id, i.name))} onStar={() => star(i)}
-          />
-        ))}
-      </ul>
+      {docked && report && p.doc ? (
+        <Suspense fallback={<p className="text-2xs text-text-2">Loading the report…</p>}>
+          <MissingReport archiveId={archiveId} entry={p.entry} doc={p.doc} title={p.title ?? "This map"} take={p.acts?.take} say={p.say} />
+        </Suspense>
+      ) : (
+        <ul aria-label={`${kind.label} ${listed}`} className={cx("min-h-0 flex-1 overflow-y-auto", docked && view === "grid" && "grid grid-cols-[repeat(auto-fill,minmax(5.75rem,1fr))] content-start gap-1", docked && view === "list" && "flex flex-col")}>
+          {shown.slice(0, SHOWN + more).map((i) => (
+            <ItemTile
+              key={i.name} archiveId={archiveId} kind={kind} item={i} view={docked ? view : "narrow"} rows={counts.get(i.name.toLowerCase()) ?? 0} seen={docked && seen?.name === i.name}
+              chosen={place.armed?.item.name === i.name} onChoose={() => (setSeenName(i.name), arm(place.armed?.item.name === i.name ? null : { kind, item: i }))}
+              starred={starred.has(favoriteKey(kind.id, i.name))} onStar={() => star(i)}
+            />
+          ))}
+          {shown.length > SHOWN + more && (
+            <li className="col-span-full py-1">
+              <Button tone="ghost" onClick={() => setMore(more + SHOWN)}>Show {formatCount(Math.min(SHOWN, shown.length - SHOWN - more))} more of {formatCount(shown.length)}</Button>
+            </li>
+          )}
+        </ul>
+      )}
       {!docked && count}
     </div>
   );
-  if (docked) return body;
+  // Docked, the item last clicked has a side of the box's whole height: the box is wide and low.
+  if (docked)
+    return (
+      <div className="flex h-full min-h-0 w-full gap-2 p-2">
+        {main}
+        {previewing && seen && <ItemSide archiveId={archiveId} kind={kind} item={seen} doc={p.doc} read={p.read} acts={p.acts} say={p.say} />}
+        {previewing && !seen && (
+          <aside aria-label="The item last clicked" className="w-56 shrink-0 border-l border-line pl-2 text-2xs text-text-2">
+            Click an item to see it here: its preview to turn and zoom, the rows and maps that name it, and the buttons that replace rows with it.
+          </aside>
+        )}
+      </div>
+    );
   return (
     <div className="flex max-w-md flex-col gap-1.5">
       <Button icon={Boxes} aria-pressed={open} onClick={() => setOpen(!open)} title="The client's buildings, trees, objects, effects, music and sounds: drag one into the view, or choose one and click the ground">
         Place
       </Button>
-      {body}
+      {main}
     </div>
-  );
-}
-
-function ItemRow({ archiveId, kind, item, dock, chosen, onChoose, starred, onStar }: { archiveId: number; kind: Kind; item: Item; dock: Dock | undefined; chosen: boolean; onChoose: () => void; starred: boolean; onStar: () => void }) {
-  const maps = mapsWords(item.maps);
-  return (
-    <li className="flex min-w-0 items-center gap-0.5">
-      <button
-        type="button"
-        draggable
-        aria-pressed={chosen}
-        title={`${item.label}: drag it into the view, or click here and then the ground`}
-        onClick={onChoose}
-        onDragStart={(e) => (e.dataTransfer.setData(DRAG_TYPE, item.name), (e.dataTransfer.effectAllowed = "copy"), startDrag(kind, item))}
-        onDragEnd={endDrag}
-        className={cx("flex min-w-0 flex-1 items-center gap-2 rounded-xs px-1 py-0.5 text-left hover:bg-bg-3", chosen && "bg-gold/20")}
-      >
-        {kind.source === "models" && <Thumb archiveId={archiveId} entry={item.entry} />}
-        {/* Docked, an item is a tile: its name over what is known of it. In the "here" panel every item is on this map. */}
-        <span className={dock ? "flex min-w-0 flex-1 flex-col" : "contents"}>
-          <span className="min-w-0 flex-1 truncate">{item.label}</span>
-          <span className={cx("shrink-0 text-2xs text-text-2", dock && "truncate")}>{[item.here && dock !== "here" ? "on this map" : null, maps].filter(Boolean).join(" · ")}</span>
-        </span>
-      </button>
-      {/* Beside the item, not in it: a button holds no button. */}
-      <IconButton icon={Star} label={starred ? `Remove ${item.label} from favorites` : `Add ${item.label} to favorites`} aria-pressed={starred} onClick={onStar} className={cx("h-6! w-6! shrink-0", starred && "text-gold! [&>svg]:fill-current")} />
-    </li>
   );
 }

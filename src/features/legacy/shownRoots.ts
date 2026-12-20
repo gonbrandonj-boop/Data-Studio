@@ -6,8 +6,8 @@ import type { Root } from "./setup";
 
 export const useShownRoots = create<Record<number, Root>>(() => ({}));
 
-/** In place of the Client root's tree (null): Client folder, Tables or Maps. */
-export type Beside = "folder" | "tables" | "maps" | null;
+/** In place of the Client root's tree (null): Client folder, Tables, Maps or Effects. */
+export type Beside = "folder" | "tables" | "maps" | "effects" | null;
 /** What each client's tab shows there, kept the same way: a table opened from Tables and its tab left come back to it. The
  *  sidebar marks the page shown. */
 export const useShownBeside = create<Record<number, Beside>>(() => ({}));
@@ -28,6 +28,7 @@ export const CLIENT_PAGES: readonly { to: Exclude<Beside, null>; label: string }
   { to: "tables", label: "Tables" },
   { to: "folder", label: "Client folder" },
   { to: "maps", label: "Maps" },
+  { to: "effects", label: "Effects" },
 ];
 /** A page the sidebar asks a client's tab to show; its view shows it, as its own buttons do, and clears the ask. */
 export const usePageAsk = create<{ asked: { id: number; to: Beside } | null }>(() => ({ asked: null }));

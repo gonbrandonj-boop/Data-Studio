@@ -28,6 +28,16 @@ export interface ClientCheck {
   flagged: Group[];
   /** Files no reader here judged: never counted as fine. */
   notChecked: Group[];
+  /** The file names that stand in more than one folder, counted apart: none of those files is damaged. */
+  sameNames: SameNames;
+}
+
+/** `names`: how many file names stand in more than one folder; `byMaps`: those with a file in a folder a map's files
+ *  are read from; `listed`: the files of those, each with where its namesakes stand. */
+export interface SameNames {
+  names: number;
+  byMaps: number;
+  listed: Group;
 }
 
 interface Checked {

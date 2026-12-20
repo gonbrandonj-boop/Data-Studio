@@ -29,9 +29,10 @@ export interface StageProps {
   typing: (on: boolean) => void;
   /** Saves the file, as Ctrl+S does. */
   save: () => void;
-  /** One step of the table back and again, as Ctrl+Z and Ctrl+Y: with the other half of a gesture of both. */
-  undo: () => void;
-  redo: () => void;
+  /** One step of the table back and again, as Ctrl+Z and Ctrl+Y: with the other half of a gesture of both. Answered
+   *  once the step is done and shown, or refused. */
+  undo: () => Promise<unknown>;
+  redo: () => Promise<unknown>;
   /** Shows the list of keys. */
   shortcuts: () => void;
 }

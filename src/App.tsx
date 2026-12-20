@@ -19,7 +19,7 @@ import { FileDrop } from "./components/FileDrop";
 import { FindLayer } from "./components/FindLayer";
 import { isServerMap } from "./lib/tableNames";
 import { LegacyFile, LegacyHome } from "./features/legacy/route";
-import { useShownRoots } from "./features/legacy/shownRoots";
+import { useShownBeside, useShownRoots } from "./features/legacy/shownRoots";
 
 // The screens load on first use, so they do not weigh on startup.
 const MapTab = lazy(() => import("./features/servermap/MapTab"));
@@ -55,7 +55,6 @@ function TableTab({ tabKey, tableId }: { tabKey: string; tableId: number }) {
 function Workspace() {
   const tabs = useApp((s) => s.tabs);
   const activeTab = useApp((s) => s.activeTab);
-  const project = useApp((s) => s.project);
   const tab = tabs.find((t) => t.key === activeTab);
   if (!tab) return null;
   switch (tab.kind) {
@@ -81,12 +80,10 @@ function Workspace() {
         </Suspense>
       );
     case "settings":
-      return project ? (
+      return (
         <Suspense fallback={<Loading />}>
           <Settings />
         </Suspense>
-      ) : (
-        <Dashboard />
       );
     case "changelog":
       return (
@@ -106,7 +103,9 @@ export function App() {
   const front = useApp((s) => s.tabs.find((t) => t.key === s.activeTab));
   // An old client's tab shows the inspector beside its Client root only, not its Server or Databases page.
   const onClientRoot = useShownRoots((r) => front?.archiveId === undefined || (r[front.archiveId] ?? "client") === "client");
-  const showInspector = front?.kind === "archive" && onClientRoot;
+  // Its effect workspace has an inspector of its own, of the effect chosen, and takes the room.
+  const onEffects = useShownBeside((b) => front?.archiveId !== undefined && b[front.archiveId] === "effects");
+  const showInspector = front?.kind === "archive" && onClientRoot && !onEffects;
   const activeKey = useApp((s) => s.activeTab);
 
   useEffect(() => {

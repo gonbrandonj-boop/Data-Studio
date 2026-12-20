@@ -218,6 +218,7 @@ const LOG_KEEP = 1000;
 export { losses } from "./losses";
 import { losses } from "./losses";
 import { clientKey, heldHalves } from "../lib/drafts";
+import { forgetKept, NOT_FORGOTTEN } from "../lib/legacy/unsavedKept";
 
 let toastId = 0;
 let openFailure = 0;
@@ -285,10 +286,11 @@ export const useApp = create<AppStore>((set, get) => ({
     const before = get().project;
     const reset = fresh || project === null || project.dir !== before?.dir;
     // Table files on the disk and the clients opened directly are the app's, not the project's: their tabs stay open (and
-    // in front) across the reset, as the backend keeps their documents.
+    // in front) across the reset, as the backend keeps their documents. So does Settings: it is the studio's own page,
+    // open with or without a project, and shows the project's part for the project there is.
     const files = Object.fromEntries(Object.entries(get().tables).filter(([, t]) => t.file));
     const clients = get().archives;
-    const kept = get().tabs.filter((t) => (t.tableId !== undefined && t.tableId in files) || (t.kind === "archive" && t.archiveId !== undefined && t.archiveId in clients));
+    const kept = get().tabs.filter((t) => (t.tableId !== undefined && t.tableId in files) || (t.kind === "archive" && t.archiveId !== undefined && t.archiveId in clients) || t.kind === "settings");
     const has = (key: string) => key === DASHBOARD.key || kept.some((t) => t.key === key);
     const still = <T>(byTab: Record<string, T>) => Object.fromEntries(Object.entries(byTab).filter(([key]) => has(key)));
     set(() => ({
@@ -387,6 +389,9 @@ export const useApp = create<AppStore>((set, get) => ({
     // A server map's client half (its .wld edits) closes with its table.
     const halves = heldHalves(ids, get().pending);
     const proceed = () => {
+      // What the closing map tabs kept of their unsaved edits on the disk goes with them: saved, or given up here.
+      // Before their tables and client close in the backend, which is how a map's folder is found.
+      const forgotten = forgetKept(ids).then((why) => void (why && get().toast("warn", NOT_FORGOTTEN(why), true)));
       const docs = { ...get().assetDocs };
       const pending = { ...get().pending };
       const drafts = { ...get().drafts };
@@ -408,13 +413,14 @@ export const useApp = create<AppStore>((set, get) => ({
       const rest = { ...get().tables };
       for (const t of affected) {
         delete rest[t.tableId];
-        if (tab.kind === "table") void api.tableClose(t.tableId).catch((e) => get().toast("error", errorMessage(e), true));
+        if (tab.kind === "table") void forgotten.then(() => api.tableClose(t.tableId)).catch((e) => get().toast("error", errorMessage(e), true));
       }
       const gone = new Set([...affected.map((t) => `table:${t.tableId}`), ...assetTabs.map((t) => t.key)]);
       const current = get().tabs;
       const i = current.findIndex((t) => t.key === key);
       if (tab.archiveId !== undefined && tab.kind === "archive") {
-        void api.archiveClose(tab.archiveId);
+        const closing = tab.archiveId;
+        void forgotten.then(() => api.archiveClose(closing)).catch((e) => get().toast("error", `The client was not closed in the studio's own part, so its files stay held: ${errorMessage(e)}`, true));
         const archives = { ...get().archives };
         delete archives[tab.archiveId];
         set({ archives, inspector: get().inspector?.archiveId === tab.archiveId ? null : get().inspector });

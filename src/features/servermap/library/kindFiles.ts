@@ -15,7 +15,7 @@ export function kindFiles(archiveId: number, kind: Kind): Promise<{ name: string
     files = (async () => {
       const nodes = await legacyApi.tree(archiveId), at = kind.folder ? folderOf(nodes, kind.folder) : null;
       if (at === null) return null;
-      const folders = foldersUnder(nodes, at).filter((f) => !kind.skip || (f.path.toLowerCase() !== kind.skip.toLowerCase() && !f.path.toLowerCase().startsWith(`${kind.skip.toLowerCase()}\\`)));
+      const folders = foldersUnder(nodes, at);
       const rows = await Promise.all(folders.map(async (f) => (await legacyApi.folder(archiveId, f.index)).map((r: ClientRow) => ({ row: r, name: f.path ? `${f.path}\\${r.name}` : r.name }))));
       return rows.flat().filter((r) => !r.row.mark && fileFits(r.row, kind.source)).map((r) => ({ name: r.name, entry: r.row.index }));
     })();
@@ -24,3 +24,6 @@ export function kindFiles(archiveId: number, kind: Kind): Promise<{ name: string
   }
   return files;
 }
+
+/** Reads `kind`'s files again at the next asking: a model was imported into its folder. */
+export const forgetFiles = (archiveId: number, kind: Kind): void => void filesOf.delete(`${archiveId}:${kind.folder}:${kind.source}`);

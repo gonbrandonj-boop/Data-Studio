@@ -3,8 +3,8 @@
 // client's change list. Every write goes through the map's tools (useMapTools' `write`): one undo step of each half.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorMessage, type ServerMapView } from "../../../lib/api";
-import { keepChanges } from "../../../lib/legacy/editApi";
+import { errorMessage, type ServerMapView } from "../../../lib/api";
+import { importedWords, pickAndImport } from "./importModel";
 import type { MapDraft, MapOp } from "../../../lib/legacy/mapEditApi";
 import type { MapRef } from "../../../lib/legacy/worldApi";
 import { STAMPS_CHANGED, stampsApi, stampsChanged, type LinkedCopy, type Stamp } from "../../../lib/legacy/stampsApi";
@@ -17,6 +17,9 @@ import { joinedFrom } from "../tools/clientRows";
 import { brokenLink, clientSeen, copyPicks, followedBy, ownChanges, relocated, serverSeen, type CopyRows, type NowRows, type Reader } from "./linkedRows";
 import { listRecs, serverRow, serverRows } from "./stampRead";
 import { shown } from "../../../lib/keyBindings";
+import { KINDS } from "../library/library";
+import { kindFiles } from "../library/kindFiles";
+import { checked, checkedWords, groupsOf, needsOf, needsWords, type Group, type Thing } from "./prefab";
 import { clientEdits, landed, landedServer, layerOf, relative, serverParts, unlanded, unpairedStamp, type Body, type ClientRow, type Floor, type ServerRow, type Spot } from "./stampRows";
 
 export interface StampArgs {
@@ -107,14 +110,17 @@ export function useStamps(a: StampArgs) {
     return server.length + client.length ? { server, client } : "Nothing chosen can be kept in a stamp";
   };
 
-  /** A new stamp of what is chosen, or with `id` a new version of that stamp. */
-  const save = async (name: string, id: number | null, marked: (b: Body) => Body, picture: (b: Body) => string | null) => {
+  /** A new stamp of what is chosen, or with `id` a new version of that stamp. `kind`: what it is; null leaves a
+   *  stamp's kind as it is. */
+  const save = async (name: string, id: number | null, marked: (b: Body) => Body, picture: (b: Body) => string | null, kind: string | null = null) => {
     const l = latest.current;
     try {
       const read = await bodyOfPicks();
       if (typeof read === "string") return void l.say(read);
       const body = marked(read);
-      setStamps(await stampsApi.save(l.map, id, name, picture(body), body));
+      const saved = await stampsApi.save(l.map, id, name, picture(body), body, kind), now = latest.current.map;
+      // (Another map opened meanwhile has its own list: this answer is the earlier map's.)
+      if (now.tableId === l.map.tableId && now.archiveId === l.map.archiveId && now.entry === l.map.entry) setStamps(saved);
       l.announce(id === null ? `Stamp "${name.trim()}" saved: ${words(body.server.length + body.client.length, "row")}` : `Stamp "${name.trim()}" saved again: its linked copies follow it`);
       stampsChanged();
     } catch (e) {
@@ -253,11 +259,9 @@ export function useStamps(a: StampArgs) {
   const importModel = async (list: number): Promise<Body | null> => {
     const l = latest.current;
     try {
-      const [path] = await api.pickFiles("A model to put on the map", ["glb", "obj"]);
-      if (!path) return null;
-      const made = await stampsApi.modelImport(l.map, path, list);
-      keepChanges(made.changes);
-      l.announce(`${made.name} (${made.vertices} vertices, ${words(made.triangles, "triangle")}) is in the client's change list${made.notes.length ? `: ${made.notes.join("; ")}` : ""}`);
+      const made = await pickAndImport(l.map, list);
+      if (!made) return null;
+      l.announce(importedWords(made));
       const values = { x: "0", y: "0", z: "0", forwardX: "0", forwardY: "0", forwardZ: "1", upX: "0", upY: "1", upZ: "0" };
       return { server: [], client: [{ layer: "place", list, name: made.name, values }] };
     } catch (e) {
@@ -266,6 +270,37 @@ export function useStamps(a: StampArgs) {
     }
   };
 
+  // ---- prefabs: what a stamp needs of the client, and the groups standing together on this map ----
+  /** What `stamp` needs and what of it this client lacks, in two lines. Each kind's files are read once (kindFiles). */
+  const needs = async (stamp: Stamp): Promise<{ needs: string; check: string; missing: number }> => {
+    const body = newest(stamp), n = needsOf(body ?? { server: [], client: [] }), has = new Map<string, Set<string>>();
+    await Promise.all([...new Set(n.files.map((f) => f.kind))].map(async (id) => {
+      const kind = KINDS.find((k) => k.id === id);
+      const archive = latest.current.map.archiveId;
+      const files = kind && archive !== null ? await kindFiles(archive, kind).catch(() => null) : null;
+      if (files) has.set(id, new Set(files.map((f) => f.name.toLowerCase())));
+    }));
+    const c = checked(n, has);
+    return { needs: needsWords(n), check: checkedWords(n, c), missing: c.missing.length };
+  };
+  /** The placements of this map standing together: buildings and shapes, or trees (`what`), within `reach` of each other. */
+  const groups = (what: "built" | "trees", reach: number, least: number): Group[] => {
+    const doc = latest.current.doc, kinds = what === "trees" ? ["trees"] : ["buildings", "shapes"];
+    if (!doc) return [];
+    const things: Thing[] = [];
+    doc.placements.forEach((list, k) => {
+      const kind = KINDS.find((x) => x.list === `place${k}`);
+      if (kind && kinds.includes(kind.id)) list.rows.forEach((r, row) => things.push({ layer: kind.layer, row, x: r.placement.position.x, z: r.placement.position.z, kind: kind.id }));
+    });
+    return groupsOf(things, reach, least);
+  };
+  /** A group's rows chosen on the map, to be looked at and saved as a stamp. */
+  const chooseGroup = (g: Group) => {
+    const l = latest.current;
+    l.choose(g.things.map((t): Picked => ({ half: "client", layer: t.layer, row: t.row })));
+    l.announce(`${words(g.things.length, "row")} chosen: save them as a stamp`);
+  };
+
   const behind = copies.filter((c) => !c.cut && (stamps.find((s) => s.id === c.stamp)?.version ?? 0) > c.version);
-  return { stamps, copies, behind, reload, save, remove, drop, changesOf, followAll, toStamp, select, unlink, importModel, newest };
+  return { stamps, copies, behind, reload, save, remove, drop, changesOf, followAll, toStamp, select, unlink, importModel, newest, needs, groups, chooseGroup };
 }

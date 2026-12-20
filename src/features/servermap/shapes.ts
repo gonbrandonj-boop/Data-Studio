@@ -11,7 +11,12 @@ export interface Shape { list: Kind; row: number; text: string; boxes: Box[]; at
 export interface Layer { list: Kind; /** Its rows in the file, also the ones without a shape. */ count: number; on: boolean; shapes: Shape[] }
 export interface Hit { list: Kind; row: number; /** The ground it covers. */ size: number; /** Where the ray meets it, in steps along the ray. */ far: number }
 /** What is asked of the client's map (`ClientMap`). */
-export interface Floor { field: boolean; floor: (x: number, z: number, below: number) => number | null }
+export interface Floor {
+  field: boolean;
+  floor: (x: number, z: number, below: number) => number | null;
+  /** The heights shown, when a dungeon's storey is shown alone: what lies outside them is not drawn, so not met. */
+  band?: readonly [number, number] | null;
+}
 
 /** How high a fence stands over the ground, and the least height of a box in a dungeon. */
 export const FENCE = 5;
@@ -52,6 +57,30 @@ export function layersOf(view: ServerMapView, visible: ReadonlySet<Kind>): Layer
 }
 
 export const shapeOf = (shapes: Shape[], row: number): Shape | null => shapes.find((s) => s.row === row) ?? null;
+
+// ---- a monster area's mark ----------------------------------------------------------------------------------------
+
+/** A monster area's mark in the picture: over the middle of its first box, with what the area gives in a few words. */
+export interface SpawnMark { row: number; at: Place; text: string }
+
+/** What a mark says: the area's first monster and how many of it, then how many other kinds. `text` is the area's line
+ *  in the view ("Wolf x2, Boar x1"), `kinds` how many kinds of monster it lists. */
+export function spawnText(text: string, kinds: number): string {
+  if (kinds <= 0) return "No monsters";
+  if (!text.trim()) return kinds === 1 ? "1 kind of monster" : `${kinds} kinds of monster`;
+  const first = /^(.*? x\d+)(?:, |$)/.exec(text)?.[1] ?? text;
+  return kinds > 1 ? `${first} +${kinds - 1} more` : first;
+}
+
+/** The marks of the monster areas that have a shape: one an area, where its middle stands on the ground. */
+export function spawnMarks(layers: readonly Layer[], view: ServerMapView, map: Floor): SpawnMark[] {
+  const areas = layers.find((l) => l.list === "monster_areas")?.shapes ?? [];
+  return areas.flatMap((s) => {
+    const b = s.boxes[0], area = view.areas[s.row];
+    if (!b || !area) return [];
+    return [{ row: s.row, at: markAt(map, [(b.x0 + b.x1) / 2, b.y0, (b.z0 + b.z1) / 2], false), text: spawnText(s.text, area.monsters.length) }];
+  });
+}
 
 // ---- where monsters stand -----------------------------------------------------------------------------------------
 
@@ -257,10 +286,15 @@ export function hitsOf(ray: Ray, layers: Layer[], map: Floor, pixel: number): Hi
   };
   const marks: (Hit & { off: number; away: number })[] = [], areas: Hit[] = [];
   let near: (Hit & { off: number }) | null = null;
+  // A storey shown alone: only what reaches into its heights is drawn.
+  const band = map.band, shown = (low: number, high: number) => !band || (high >= band[0] && low <= band[1]);
   for (const l of layers)
-    for (const { list, row, boxes, at: place, guard } of l.on ? l.shapes : []) {
+    for (const { list, row, boxes: all, at: place, guard } of l.on ? l.shapes : []) {
+      const boxes = band ? all.filter((b) => shown(b.y0, topOf(b))) : all;
       if (place) {
-        const [x, y, z] = footOf(map, place, guard), pixels = Math.min(...[3, 2, 1, 0].map((n) => off([x, y + (MARK * n) / 3, z], BODY)));
+        const [x, y, z] = footOf(map, place, guard);
+        if (!shown(y, y + MARK)) continue;
+        const pixels = Math.min(...[3, 2, 1, 0].map((n) => off([x, y + (MARK * n) / 3, z], BODY)));
         if (pixels <= CLOSE) marks.push({ list, row, size: 0, far: pass(ray, [x, y, z]).t, off: pixels, away: Math.hypot(x - from[0], y - from[1], z - from[2]) });
         continue;
       }

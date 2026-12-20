@@ -4,8 +4,9 @@
 import type { LayerDef, MapSel, WorldDoc } from "../../world/mapModel.ts";
 import { objectBox, objectPoint } from "../../world/mapModel.ts";
 import type { ServerMapView } from "../../../lib/api.ts";
+import type { ServerNpc } from "../../../lib/legacy/mapEditApi.ts";
 import type { Kind, Layer } from "../shapes.ts";
-import { pairsOf } from "../halves.ts";
+import { pairsOf, serverNpc } from "../halves.ts";
 import { laddersOutOfPair } from "./ladders.ts";
 
 export type Picked = { half: "server"; list: Kind; row: number } | { half: "client"; layer: string; row: number };
@@ -112,6 +113,20 @@ export function withHalves(picks: readonly Picked[], view: ServerMapView, doc: W
     if (p.half === "client" && p.layer === "objects" && view.ladders[p.row] && !laddersOutOfPair(view, doc)) add(serverPick("ladders", p.row));
     const npc = pairs.find((q) => q.kind === "npcs" && (p.half === "server" ? p.list === "npcs" && q.server === p.row : p.layer === "npcs" && q.client === p.row));
     if (npc) add(p.half === "server" ? { half: "client", layer: "npcs", row: npc.client } : serverPick("npcs", npc.server));
+  }
+  return out;
+}
+
+/** The client NPCs of `picks` whose server half is in `picks` too (a delete of one adds its other, `withHalves`), each
+ *  by its row with the server's NPC as its edit names it: only these leave the middle of the client's list
+ *  (clientRows.ts `removedMany`). */
+export function npcHalves(picks: readonly Picked[], view: ServerMapView, doc: WorldDoc): Map<number, ServerNpc> {
+  const out = new Map<number, ServerNpc>();
+  const has = (p: Picked) => picks.some((q) => samePick(q, p));
+  for (const pair of pairsOf(view, doc)) {
+    if (pair.kind !== "npcs" || !has(serverPick("npcs", pair.server)) || !has({ half: "client", layer: "npcs", row: pair.client })) continue;
+    const npc = serverNpc(view, pair.server);
+    if (npc) out.set(pair.client, npc);
   }
   return out;
 }

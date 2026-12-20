@@ -81,6 +81,15 @@ interface Particle {
   meshClock: number;
 }
 
+/** The entries of what is played without those of the emitters in `hidden` (by their number in the file). */
+export const playedOf = <E extends { effectId: number }>(entries: readonly E[], hidden?: ReadonlySet<number>): readonly E[] =>
+  hidden?.size ? entries.filter((e) => !hidden.has(e.effectId)) : entries;
+
+/** The size of a picture whose emitter has no size keys, in world units across. The game's own: Episode 6's `Game.exe`
+ *  stores the float at 0x748344 (0.3) into a new particle when the emitter's size-key count is zero (0x5906a5 to
+ *  0x5906ad; the mesh particle's twin at 0x591551), and draws a quad half of the size to each side (0x58d9b2). The
+ *  other episodes' games were not read. */
+export const NO_KEYS_SIZE = 0.3;
 /** The picture moves in steps of this many seconds, so a time always shows the same picture. */
 export const TICK = 1 / 60;
 /** How long an effect that never ends is shown before it starts again. */
@@ -225,7 +234,7 @@ export class Emitter {
     const velocity = AXES.map((a) => this.sample(r.minimumVelocity[a], r.maximumVelocity[a])) as V3;
     const position = AXES.map((a) => r.position[a] + this.sample(-r.spawnHalfExtents[a], r.spawnHalfExtents[a])) as V3;
     const first = r.sizeKeys[0];
-    const size = first ? this.sample(first.minimum, first.maximum) : 0.3;
+    const size = first ? this.sample(first.minimum, first.maximum) : NO_KEYS_SIZE;
     const spinSpeed = r.randomSpin !== 0 ? this.sample(0, r.spinSpeed) : r.spinSpeed;
     let [lower, upper] = [r.minimumAngleDegrees, r.maximumAngleDegrees];
     if (lower > upper) {

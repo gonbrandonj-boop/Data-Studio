@@ -352,5 +352,5 @@ export function useGameView(game: boolean, number: number, box: RefObject<HTMLDi
     const camera = where();
     return camera ? startPoint(camera, now.current.side) : null;
   }, [where]);
-  return { look, seen: game ? showing : null, draws: game ? draws : null, refused: game ? refused : null, again: start, drawn, picture, setPicture: setChosen, hit, pointAt, card, cardDrawn, closeCard: () => (setCard(null), setNote(null)), note, choose, save, started, aimAt } as const;
+  return { look, seen: game ? showing : null, counters: game ? (seen?.counters ?? null) : null, draws: game ? draws : null, refused: game ? refused : null, again: start, drawn, picture, setPicture: setChosen, hit, pointAt, card, cardDrawn, closeCard: () => (setCard(null), setNote(null)), note, choose, save, started, aimAt } as const;
 }

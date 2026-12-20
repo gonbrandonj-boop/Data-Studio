@@ -4,13 +4,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { ServerMapView } from "../../src/lib/api.ts";
-import { NO_DRAFT, undoStep, type MapDraft } from "../../src/lib/legacy/mapEditApi.ts";
+import { NO_DRAFT, undoStep, type MapDraft, type MapOp } from "../../src/lib/legacy/mapEditApi.ts";
+import { serverStillHolds } from "../../src/features/servermap/halves.ts";
 import { OTHER_READING, TAKEN_OUT, withMoves } from "../../src/features/legacy/move3d.ts";
 import { withObjects } from "../../src/features/servermap/tools/ladders.ts";
 import type { WorldDoc } from "../../src/features/world/mapModel.ts";
 import { layersOf } from "../../src/features/servermap/shapes.ts";
-import { boundsOf, grabbable, inRect, likeThis, serverPick, toggled, unpaired, withHalves, type Picked } from "../../src/features/servermap/tools/picked.ts";
-import { copiedRows, groundBox, movedRows, newArea, pointAdded, pointRemoved, removedRows } from "../../src/features/servermap/tools/serverRows.ts";
+import { boundsOf, grabbable, inRect, likeThis, npcHalves, serverPick, toggled, unpaired, withHalves, type Picked } from "../../src/features/servermap/tools/picked.ts";
+import { copiedRows, groundBox, movedRows, newArea, pointAdded, pointRemoved, removedRows, usualHeight } from "../../src/features/servermap/tools/serverRows.ts";
 import { copiedMany, joinedFrom, movedMany, radiusSet, removedMany, resizedBox } from "../../src/features/servermap/tools/clientRows.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -83,6 +84,23 @@ test("a new area is a box on the ground in whole steps; a respawn area needs one
   assert.deepEqual(box, { x0: 2, z0: 0, x1: 10, z1: 2 });
   const area = newArea(view(), "monster_areas", box, null, flat);
   assert.ok(typeof area !== "string" && area.kind === "add" && area.duplicate === null);
+  // An empty new area is as high as most of the map's own areas (the one there is 5 high); in a map with none, 2.
+  const heights = (v: ServerMapView) => {
+    const made = newArea(v, "monster_areas", box, null, { field: true, floor: () => 3 });
+    return typeof made === "string" ? [] : ["y0", "y1"].map((key) => made.edits.find((e) => e.path[0] === key)?.text);
+  };
+  assert.deepEqual(heights(view()), ["3", "8"]);
+  assert.deepEqual(heights({ ...view(), areas: [] } as ServerMapView), ["3", "5"]);
+  const three = view().areas[0]!, flatOne = { ...three, box: { ...three.box, y1: 0 } };
+  assert.equal(usualHeight({ ...view(), areas: [three, flatOne, flatOne] } as ServerMapView), 0);
+  // Heights that differ in their last places only are one height: the file's are differences of two short numbers.
+  const high = (y0: number, y1: number) => ({ ...three, box: { ...three.box, y0: Math.fround(y0), y1: Math.fround(y1) } });
+  const nearlyTwo = [high(10, 12.0000038), high(20, 21.9999905), high(1, 3)], seven = [high(1, 8), high(2, 9)];
+  assert.notEqual(nearlyTwo[0]!.box.y1! - nearlyTwo[0]!.box.y0!, nearlyTwo[1]!.box.y1! - nearlyTwo[1]!.box.y0!);
+  assert.equal(usualHeight({ ...view(), areas: [...seven, ...nearlyTwo] } as ServerMapView), 2);
+  // A respawn area copies the row it is like; it never takes the monster areas' height.
+  const lost = newArea(view(), "respawn_areas", box, 7, { field: true, floor: () => 3 });
+  assert.deepEqual(typeof lost === "string" ? [] : lost.edits.filter((e) => /^y/.test(String(e.path.at(-1)))).map((e) => e.text), ["3", "3"]);
   assert.match(String(newArea({ ...view(), respawns: [] } as ServerMapView, "respawn_areas", box, null, flat)), /copy of one/);
   const respawn = newArea(view(), "respawn_areas", box, 0, flat);
   assert.ok(typeof respawn !== "string" && respawn.kind === "add" && respawn.edits.every((e) => e.path[0] === "boxes"));
@@ -114,10 +132,94 @@ test("a client gesture of many is one Undo; copies and deletes keep the client's
   const copied = copiedMany(d, "sha", d, [{ layer: "pl:0", row: 1 }, { layer: "npcs", row: 0 }], { x: 3, y: 0, z: 0 }, () => 0)(NO_DRAFT);
   assert.deepEqual(copied.ops.map((o) => o.op), ["add", "appendRow", "set"]);
   assert.deepEqual(copied.ops[0], { op: "add", list: "place0", name: "house.smod", like: null, place: [5, 0, 2, 0, 0, 1, 0, 1, 0] });
-  assert.throws(() => copiedMany(d, "sha", d, [{ layer: "effects", row: 0 }], { x: 1, y: 0, z: 0 })(NO_DRAFT), /keep their count/);
+  // An effect's copy plays its sequence at the new place; a row of a list the client keeps the count of is refused.
+  const effect = copiedMany(d, "sha", d, [{ layer: "effects", row: 0 }], { x: 1, y: 0, z: 0 })(NO_DRAFT);
+  assert.deepEqual(effect.ops, [{ op: "add", list: "effects", name: "0", like: null, place: [2, 0, 1, 0, 0, 1, 0, 1, 0] }]);
+  assert.equal(withMoves(d, effect.ops).effects.length, 2);
+  assert.throws(() => copiedMany(d, "sha", d, [{ layer: "effects", row: 7 }], { x: 1, y: 0, z: 0 })(NO_DRAFT), /no effect 7/);
+  assert.throws(() => copiedMany(d, "sha", d, [{ layer: "mani", row: 0 }], { x: 1, y: 0, z: 0 })(NO_DRAFT), /keep their count/);
+  // An effect is taken out from anywhere, and the map is drawn without it.
+  const three = withMoves(d, [...effect.ops, { op: "add", list: "effects", name: "4", like: null, place: [9, 0, 9, 0, 0, 1, 0, 1, 0] }]);
+  const less = removedMany(three, "sha", [{ layer: "effects", row: 1 }, { layer: "effects", row: 0 }])(NO_DRAFT);
+  assert.deepEqual(less.ops, [{ op: "removeRow", list: "effects", row: 1 }, { op: "removeRow", list: "effects", row: 0 }]);
+  assert.deepEqual(withMoves(three, less.ops).effects.map((e) => e.sequence), [4]);
+  assert.equal(undoStep(less).ops.length, 0);
+  assert.throws(() => removedMany(d, "sha", [{ layer: "mani", row: 0 }]), /keep their count/);
   const gone = removedMany(d, "sha", [{ layer: "pl:0", row: 0 }, { layer: "pl:0", row: 1 }])(NO_DRAFT);
   assert.deepEqual(gone.ops.map((o) => o.op === "removeRow" && o.row), [1, 0]);
   assert.throws(() => removedMany({ ...d, npcs: [...d.npcs, ...d.npcs] }, "sha", [{ layer: "npcs", row: 0 }]), /Only the last NPCs/);
+});
+
+test("an NPC leaves the middle of the client's list only with its row of the server's map", () => {
+  const npc = (id: number, x: number) => ({ type: 1, id, position: v3(x, 0, x) });
+  const d: WorldDoc = { ...doc(), npcs: [npc(2, 30), npc(3, 40), npc(4, 50)] };
+  const v = { ...view(), npcs: [30, 40, 50].map((x, i) => ({ ...view().npcs[0]!, ...mark(x, x), kind: 1, id: i + 2 })) } as ServerMapView;
+  // Both halves chosen (the delete adds each thing's other half): the client's rows that go with a server row.
+  const picks: Picked[] = [serverPick("npcs", 1), { half: "client", layer: "npcs", row: 1 }];
+  const withServer = npcHalves(picks, v, d);
+  assert.deepEqual([...withServer], [[1, { kind: 1, id: 3, x: 40, z: 40 }]]);
+  const gone = removedMany(d, "sha", [{ layer: "npcs", row: 1 }], withServer)(NO_DRAFT);
+  assert.deepEqual(gone.ops, [{ op: "removeRow", list: "npcs", row: 1, withServer: { kind: 1, id: 3, x: 40, z: 40 } }]);
+  assert.deepEqual(withMoves(d, gone.ops).npcs.map((n) => n.id), [2, 4]);
+  assert.equal(undoStep(gone).ops.length, 0);
+  // The client's row alone is not in it, and is still refused, in words that say what would take it out.
+  assert.equal(npcHalves([{ half: "client", layer: "npcs", row: 1 }], v, d).size, 0);
+  assert.throws(() => removedMany(d, "sha", [{ layer: "npcs", row: 1 }]), /Only the last NPCs.*with its row of the server's map/);
+  assert.throws(() => removedMany(d, "sha", [{ layer: "npcs", row: 1 }], new Map()), /Only the last NPCs/);
+  // The last goes without one, and a middle one with it, in one step: from the last row back.
+  const two = removedMany(d, "sha", [{ layer: "npcs", row: 0 }, { layer: "npcs", row: 2 }], npcHalves([serverPick("npcs", 0), { half: "client", layer: "npcs", row: 0 }], v, d))(NO_DRAFT);
+  assert.deepEqual(two.ops, [{ op: "removeRow", list: "npcs", row: 2 }, { op: "removeRow", list: "npcs", row: 0, withServer: { kind: 1, id: 2, x: 30, z: 30 } }]);
+  assert.deepEqual(two.joined, [1]);
+  // Another row's server half does not let a row go: 2 goes with its own, and 0 is still not the last.
+  assert.throws(() => removedMany(d, "sha", [{ layer: "npcs", row: 0 }, { layer: "npcs", row: 2 }], npcHalves([serverPick("npcs", 2), { half: "client", layer: "npcs", row: 2 }], v, d)), /Only the last NPCs/);
+  // The two last ones go without any, as before.
+  assert.deepEqual(removedMany(d, "sha", [{ layer: "npcs", row: 2 }, { layer: "npcs", row: 1 }])(NO_DRAFT).ops, [{ op: "removeRow", list: "npcs", row: 2 }, { op: "removeRow", list: "npcs", row: 1 }]);
+  // A portal is not an NPC: its other half does not let it leave the middle.
+  assert.equal(npcHalves([serverPick("portals", 0), { half: "client", layer: "portals", row: 0 }], v, d).size, 0);
+});
+
+test("the client's map is not saved while the server's map still holds an NPC taken out with it", () => {
+  const v = view();
+  const gone: MapOp = { op: "removeRow", list: "npcs", row: 0, withServer: { kind: 1, id: 2, x: 30, z: 30 } };
+  // The server's map as saved still holds the NPC (its delete was undone alone): refused, in words.
+  const why = serverStillHolds([gone], v);
+  assert.match(why ?? "", /type 1, id 2/);
+  assert.match(why ?? "", /still holds/);
+  assert.match(why ?? "", /was not saved/);
+  // Gone from the server's map, moved away, or another NPC there: saved.
+  assert.equal(serverStillHolds([gone], { ...v, npcs: [] } as ServerMapView), null);
+  assert.equal(serverStillHolds([gone], { ...v, npcs: [{ ...v.npcs[0]!, x: 31 }] } as ServerMapView), null);
+  assert.equal(serverStillHolds([gone], { ...v, npcs: [{ ...v.npcs[0]!, id: 9 }] } as ServerMapView), null);
+  // Edits without such a row ask nothing of the server's map.
+  assert.equal(serverStillHolds([{ op: "removeRow", list: "npcs", row: 0 }, { op: "appendRow", list: "npcs", like: null }], v), null);
+  // Two of a kind taken out at one place while one is still there: said once for the one that is left.
+  const twin = serverStillHolds([gone, gone], v);
+  assert.match(twin ?? "", /type 1, id 2/);
+  // One of that type and id with no place cannot be told from the one that went: the save waits, in words.
+  const unplaced = serverStillHolds([gone], { ...v, npcs: [{ ...v.npcs[0]!, x: null }] } as ServerMapView);
+  assert.match(unplaced ?? "", /with no place, its row 0/);
+  assert.match(unplaced ?? "", /was not saved/);
+  assert.equal(serverStillHolds([gone], { ...v, npcs: [{ ...v.npcs[0]!, id: 9, x: null }] } as ServerMapView), null, "another NPC's missing place is not asked about");
+  // The save asks before it writes, on the server's map as it is saved: not while the server's map has an edit of its
+  // own (asked in the store, as it is now), and then on the map itself.
+  const half = read("src/features/servermap/clientHalf.ts");
+  assert.match(half, /serverStillHolds\(d\.ops, await api\.serverMapView\(tableId\)\)/);
+  assert.ok(half.indexOf("serverStillHolds(") < half.indexOf("mapEditApi.save("), "asked before the save");
+  assert.match(half, /if \(useApp\.getState\(\)\.tables\[tableId\]\?\.state\.dirty !== false\)\s+throw new Error\("These edits take an NPC out/);
+  assert.ok(half.indexOf("state.dirty !== false") < half.indexOf("serverStillHolds("), "the server's map is saved first");
+  assert.match(read("src/features/table/useSave.ts"), /const dirty = useApp\.getState\(\)\.tables\[tableId\]\?\.state\.dirty \?\? info\.state\.dirty;\s+if \(half && !dirty\) return saveHalf\(\);/);
+  // The Edit view's own Save writes the client's map alone: held until the server's map is saved, and asked the same;
+  // its copy is asked too, and neither is written with no server map open.
+  const edit = read("src/features/legacy/LegacyMapEdit.tsx");
+  assert.match(edit, /if \(d\.ops\.some\(\(op\) => op\.op === "removeRow" && op\.withServer\)\) \{\s+if \(table === null\) throw new Error\("[^"]*no server map is open[^"]*"\);\s+if \(!asNew && useApp\.getState\(\)\.tables\[table\]\?\.state\.dirty !== false\)\s+throw new Error/);
+  assert.ok(edit.indexOf("serverStillHolds(d.ops, await api.serverMapView(table))") < edit.indexOf("mapEditApi.save(archiveId, entry"), "asked before the Edit view's save");
+  assert.ok(edit.indexOf("serverStillHolds(d.ops, await api.serverMapView(table))") > 0);
+  // "Save as…" writes both copies or neither: asked before the server's copy is written.
+  const copy = read("src/features/servermap/saveAs.ts");
+  assert.ok(copy.indexOf("serverStillHolds(d.ops, await api.serverMapView(tableId))") > 0);
+  // (The first `tableSaveCopy` is the map with no client half known: it has no client edits to ask about.)
+  assert.ok(copy.indexOf("serverStillHolds(d.ops") < copy.lastIndexOf("api.tableSaveCopy("), "asked before either copy is written");
+  assert.ok(copy.indexOf("serverStillHolds(d.ops") < copy.indexOf("mapEditApi.targetFree("), "and before the copy's own name is asked about");
 });
 
 test("a copy of a portal or ladder takes its other half, and waits while the halves' counts differ", () => {

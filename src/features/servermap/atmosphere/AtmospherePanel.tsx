@@ -1,53 +1,30 @@
-// The map tab's Atmosphere and sound: the client's world\<n>.wld fog and sky names, its music zones and ambient sounds
-// (which file, the radius, the boxes), each change an edit of the tab's client draft as the 3D view's moves are
-// (useMove3D), saved with the server map. The Studio view draws the fog while "Draw the map's fog" is on; Game draws
-// it with "As players see it". The map's .env (Episode 8: time of day, light, weather) opens in its own tab, whose Edit
-// view edits it. What no reader names is shown, not edited, and listed. Loaded when it opens (MapPage).
+// The map tab's Atmosphere and sound: the client's world\<n>.wld music zones and ambient sounds (which file, the
+// radius, the boxes), each change an edit of the tab's client draft as the 3D view's moves are (useMove3D), saved with
+// the server map. Its fog, sky, clouds and water are the Water and environment window's (water/WaterPanel.tsx). The
+// map's .env (Episode 8: time of day, light, weather) opens in its own tab, whose Edit view edits it. What no reader
+// names is shown, not edited, and listed. Loaded when it opens (MapPage).
 
-import { useEffect, useMemo, useState, type RefObject } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Eye } from "lucide-react";
 import { errorMessage } from "../../../lib/api";
 import { editInTurn, markOf, NO_DRAFT, mapEditApi, type MapDraft, type MapOp } from "../../../lib/legacy/mapEditApi";
 import { mapsApi } from "../../../lib/legacy/mapsApi";
 import { clientKey } from "../../../lib/drafts";
 import { useApp } from "../../../stores/app";
-import { Button, IconButton, Switch, TextInput } from "../../../components/ui/primitives";
+import { Button, IconButton } from "../../../components/ui/primitives";
 import type { MapSel, WorldDoc } from "../../world/mapModel";
 import { showWorldTab } from "../../legacy/openMap";
-import type { StageHandle } from "../MapStage";
 import { Floating } from "../../workspace/Floating";
-import { atmosphereOf, fogWhy, NO_MUSIC, setOp, skyOp, HEARD_TIMES } from "./atmosphere";
+import { atmosphereOf, NO_MUSIC, setOp, HEARD_TIMES } from "./atmosphere";
+import { NumberCell } from "./NumberCell";
 
-const SKY = ["Dome", "Lower cloud", "Upper cloud"];
 const BOX = [["minX", "minimum", "x"], ["minZ", "minimum", "z"], ["minY", "minimum", "y"], ["maxX", "maximum", "x"], ["maxZ", "maximum", "z"], ["maxY", "maximum", "y"]] as const;
 /** What the panel shows and does not edit, and why. */
 const READ_ONLY = [
-  "The map's three colours: no reader says what the game does with them (Episode 8 takes its colours from the .env).",
   "A sound zone's sounds: their count is stored before them, so another sound would move every byte after it.",
   "A .env step's third colour and its lighting values f0, f1, f2 and f5: the reader names them unused.",
   "A .env step's four sky names: each is stored after its length, so a new one would move every byte after it.",
 ];
-
-/** A number typed in place: kept on Enter or leaving the field, when it is a number and not the one shown. */
-function NumberCell({ label, value, disabled, onCommit }: { label: string; value: number; disabled: boolean; onCommit: (v: number) => void }) {
-  const [text, setText] = useState(String(value));
-  useEffect(() => setText(String(value)), [value]);
-  const keep = () => {
-    const v = Number(text);
-    if (text.trim() !== "" && Number.isFinite(v) && Math.fround(v) !== Math.fround(value)) onCommit(v);
-    else setText(String(value));
-  };
-  return (
-    <TextInput aria-label={label} title={label} value={text} disabled={disabled} inputMode="decimal" className="h-7 w-20 font-mono text-xs" onChange={(e) => setText(e.target.value)} onBlur={keep} onKeyDown={(e) => e.key === "Enter" && keep()} />
-  );
-}
-
-function NameCell({ label, value, disabled, onCommit }: { label: string; value: string; disabled: boolean; onCommit: (v: string) => void }) {
-  const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
-  const keep = () => (text !== value ? onCommit(text) : undefined);
-  return <TextInput aria-label={label} value={text} disabled={disabled} placeholder="(none)" className="h-7 min-w-0 flex-1 font-mono text-xs" onChange={(e) => setText(e.target.value)} onBlur={keep} onKeyDown={(e) => e.key === "Enter" && keep()} />;
-}
 
 const selectClass = "h-7 min-w-0 flex-1 rounded-sm border border-line-strong bg-bg-2 px-1 text-xs text-text-0 focus:border-gold/70 focus:outline-none";
 
@@ -69,12 +46,11 @@ export interface AtmosphereProps {
   read: string;
   file: WorldDoc;
   draft: MapDraft | null;
-  handle: RefObject<StageHandle | null>;
   select: (s: MapSel) => void;
   onClose: () => void;
 }
 
-export default function AtmospherePanel({ tableId, archiveId, number, entry, read, file, draft, handle, select, onClose }: AtmosphereProps) {
+export default function AtmospherePanel({ tableId, archiveId, number, entry, read, file, draft, select, onClose }: AtmosphereProps) {
   const toast = useApp((s) => s.toast);
   const key = clientKey(tableId);
   const d = draft ?? NO_DRAFT;
@@ -82,7 +58,6 @@ export default function AtmospherePanel({ tableId, archiveId, number, entry, rea
   const stale = !!d.base && d.base !== read;
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
-  const [drawFog, setDrawFog] = useState(true);
   const [env, setEnv] = useState<number | null | undefined>(undefined);
 
   useEffect(() => {
@@ -90,16 +65,6 @@ export default function AtmospherePanel({ tableId, archiveId, number, entry, rea
     mapsApi.files(archiveId, [`World\\${number}.env`]).then(([e]) => live && setEnv(e ?? null), () => live && setEnv(null));
     return () => void (live = false);
   }, [archiveId, number]);
-
-  // The map's own fog in the Studio view while the switch is on and the fog is one the game draws.
-  const fog = drawFog && fogWhy(doc.fogStart, doc.fogEnd) === null ? ([doc.fogStart, doc.fogEnd] as [number, number]) : null;
-  useEffect(() => {
-    const s = handle.current;
-    if (!s) return;
-    s.mapFog = fog;
-    s.draw();
-    return () => ((s.mapFog = null), s.draw());
-  }, [handle, fog?.[0], fog?.[1]]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const store = useMemo(
     () => ({
@@ -117,7 +82,6 @@ export default function AtmospherePanel({ tableId, archiveId, number, entry, rea
       .finally(() => setBusy(false));
   };
   const off = busy || stale;
-  const why = fogWhy(doc.fogStart, doc.fogEnd);
 
   const boxFields = (list: string, row: number, z: { minimum: WorldDoc["musicZones"][number]["minimum"]; maximum: WorldDoc["musicZones"][number]["maximum"] }) => (
     <div className="grid grid-cols-3 gap-1 pl-2">
@@ -135,36 +99,7 @@ export default function AtmospherePanel({ tableId, archiveId, number, entry, rea
     <div className="flex w-96 flex-col gap-2 p-2 text-xs text-text-1">
       {stale && <p role="note" className="text-warn">The tab's edits began on another reading of this file: nothing is edited here until they are saved or taken back.</p>}
 
-      <Section title="Fog">
-        <div className="flex items-center gap-2">
-          <span>From</span>
-          <NumberCell label="Fog start" value={doc.fogStart} disabled={off} onCommit={(v) => commit(setOp("fog", 0, "start", v))} />
-          <span>to</span>
-          <NumberCell label="Fog end" value={doc.fogEnd} disabled={off} onCommit={(v) => commit(setOp("fog", 0, "end", v))} />
-          <span>units</span>
-        </div>
-        {why && <p role="note" className="text-warn">The game draws its own fog here: {why}.</p>}
-        <Switch on={drawFog} onChange={setDrawFog} title="The Studio view draws the map's fog over a field; Game draws it with As players see it">
-          Draw the map's fog
-        </Switch>
-      </Section>
-
-      <Section title="Sky">
-        {doc.skyClouds.length === 0 && <p className="text-text-2">This dungeon names no sky.</p>}
-        {doc.skyClouds.map((n, i) => (
-          <label key={i} className="flex items-center gap-2">
-            <span className="w-20 shrink-0">{SKY[i] ?? `Name ${i + 1}`}</span>
-            <NameCell label={SKY[i] ?? `Sky ${i + 1}`} value={n} disabled={off} onCommit={(v) => commit(skyOp(i, v))} />
-          </label>
-        ))}
-        <p className="text-2xs text-text-2">Each is found by its base name in a folder named Sky; an empty dome means no sky.</p>
-      </Section>
-
-      <Section title="Colours (shown, not edited)">
-        {doc.colors.map((c, i) => (
-          <p key={i} className="font-mono" data-selectable>{`Colour ${i + 1}: ${c.x}, ${c.y}, ${c.z}`}</p>
-        ))}
-      </Section>
+      <p className="text-text-2">The map's fog, sky, clouds and water are in the Water and environment window.</p>
 
       <Section title="Time of day, weather and seasons">
         {env === undefined ? (

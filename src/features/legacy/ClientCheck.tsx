@@ -5,11 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import { api, errorMessage } from "../../lib/api";
 import { checkApi, type ClientCheck as Check, type Group } from "../../lib/legacy/checkApi";
+import { assetsApi, type AssetsSummary } from "../../lib/legacy/assetsApi";
 import { useApp } from "../../stores/app";
 import { Button } from "../../components/ui/primitives";
 import { Modal } from "../../components/Modal";
+import { formatCount } from "../../lib/format";
 import { OperationProgress, OperationNote } from "./OperationUI";
-import { LISTED, checkProgressText, checkSums, moreText } from "./check";
+import { LISTED, checkProgressText, checkSums, folderLines, foldersText, moreText, sameNamesText } from "./check";
 
 export default function ClientCheck({ archiveId, onClose }: { archiveId: number; onClose: () => void }) {
   const name = useApp((s) => s.archives[archiveId]?.client?.name ?? "");
@@ -25,6 +27,14 @@ export default function ClientCheck({ archiveId, onClose }: { archiveId: number;
     const off = checkApi.onChecked(({ jobId: id, check }) => setChecks((c) => ({ ...c, [id]: check })));
     return () => void off.then((f) => f());
   }, []);
+
+  // The client's asset index, made as the client opened: shown at once, before and beside the check.
+  const [index, setIndex] = useState<AssetsSummary | string | null>(null);
+  useEffect(() => {
+    let live = true;
+    assetsApi.summary(archiveId).then((s) => live && setIndex(s), (e) => live && setIndex(errorMessage(e)));
+    return () => void (live = false);
+  }, [archiveId]);
 
   // A double click on Check starts one check, not two.
   const starting = useRef(false);
@@ -67,6 +77,8 @@ export default function ClientCheck({ archiveId, onClose }: { archiveId: number;
           This check reads data.saf without unsaved changes and nothing is written to the client. Each reader flags damaged or unusual files with a reason. Unsupported files count as unchecked, never as fine.
         </OperationNote>
         {problem && <p role="alert" className="text-sm break-words text-err">{problem}</p>}
+        {typeof index === "string" && <p role="alert" className="text-xs break-words text-warn">The client's folders could not be listed: {index}</p>}
+        {index !== null && typeof index !== "string" && <Folders index={index} />}
         {jobId !== null && !check && (
           <>
             <OperationProgress label="Check client" job={job}>
@@ -80,10 +92,42 @@ export default function ClientCheck({ archiveId, onClose }: { archiveId: number;
             {check.flagged.length === 0 && <p className="text-xs text-ok">No file is flagged.</p>}
             {check.flagged.map((g) => <Listed key={g.title} group={g} tone="text-warn" />)}
             {check.notChecked.map((g) => <Listed key={g.title} group={g} tone="text-text-2" note="Not checked: " />)}
+            {sameNamesText(check) && <p className="text-xs text-text-2">{sameNamesText(check)}. None of them is counted as flagged.</p>}
+            {check.sameNames.listed.files.length > 0 && <Listed group={check.sameNames.listed} tone="text-text-2" note="Not damage: " />}
           </>
         )}
       </div>
     </Modal>
+  );
+}
+
+/** The folders the game reads its files from, as this client has them: how it spells each, and its files. */
+function Folders({ index }: { index: AssetsSummary }) {
+  return (
+    <details className="rounded-sm border border-line bg-bg-1 px-3 py-2.5 open:bg-[var(--raised)]">
+      <summary className="cursor-pointer text-sm text-text-1">The folders the game reads from ({foldersText(index)})</summary>
+      <p className="mt-1 text-xs text-text-2">
+        A file is found by its kind's folder and its name, in any letter case. A file of the right name in another folder is not used in its place.
+      </p>
+      <table className="mt-2 w-full text-xs">
+        <thead>
+          <tr className="text-left text-text-2">
+            <th scope="col" className="py-1 pr-3 font-normal">Folder</th>
+            <th scope="col" className="py-1 pr-3 font-normal">As this client spells it</th>
+            <th scope="col" className="py-1 text-right font-normal">Files</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line">
+          {folderLines(index).map((l) => (
+            <tr key={l.folder}>
+              <th scope="row" className="py-1 pr-3 text-left font-mono font-normal text-text-0" data-selectable>{l.folder}</th>
+              <td className={`py-1 pr-3 font-mono break-all ${l.missing ? "text-text-3" : "text-text-1"}`} data-selectable>{l.spelled}</td>
+              <td className="py-1 text-right tabular text-text-1">{formatCount(l.files)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
   );
 }
 

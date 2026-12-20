@@ -151,7 +151,7 @@ export default function LegacyMap3D({ archiveId, entry, side, file, unread, tabK
           <Suspense fallback={null}>
             <TerrainPanel
               terrain={terrain} handle={stage} canvas={() => box.current?.querySelector("canvas")} archiveId={archiveId} entry={entry} read={read} draft={draft} edit={mv.edit} deselect={() => onSelect(null)}
-              doc={asRead} lists={[]} undo={mv.undo} edits={mv.edits} redo={mv.redo} redos={mv.redos}
+              doc={asRead} lists={[]} undo={() => void mv.undo()} edits={mv.edits} back={mv.back} redo={mv.redo} redos={mv.redos}
             />
           </Suspense>
         )}
@@ -196,10 +196,10 @@ export default function LegacyMap3D({ archiveId, entry, side, file, unread, tabK
       <GameViewSwitch game={game} why={why} onGame={setChosen} />
       {editable && tabKey && (
         <>
-          <Button icon={Undo2} disabled={!mv.edits || mv.busy} onClick={mv.undo} title={`Takes the last edit back (${shown("undo")})`}>
+          <Button icon={Undo2} disabled={(!mv.edits && !mv.back) || mv.busy} onClick={() => void mv.undo()} title={mv.edits || !mv.back ? `Takes the last edit back (${shown("undo")})` : `Steps back over the last save, then takes its last edit back (${shown("undo")}): the change list holds the map as it was before that save, and its edits are here again, not saved`}>
             Undo
           </Button>
-          {mv.redos > 0 && <Button icon={Redo2} disabled={mv.busy} onClick={mv.redo} title={`Makes the edit Undo took back again (${shown("redo")})`}>Redo</Button>}
+          {mv.redos > 0 && <Button icon={Redo2} disabled={mv.busy} onClick={() => void mv.redo()} title={`Makes the edit Undo took back again (${shown("redo")})`}>Redo</Button>}
           <span className="text-2xs text-text-2" role="status">
             {mv.edits ? `${formatCount(mv.edits)} edit${mv.edits === 1 ? "" : "s"}, not saved: Save is in the Edit view` : "No edits"}
           </span>

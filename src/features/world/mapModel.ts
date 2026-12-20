@@ -134,7 +134,8 @@ export interface WorldDoc {
   /** `levels`: an old client's portals only, the lowest and the highest. */
   portals: { minimum: V3; maximum: V3; radius: number; destinationMap: number; faction: number; levels?: [number, number]; destination: V3 }[];
   namedBoxes: { minimum: V3; maximum: V3; angle: number; name: string; type: number }[];
-  npcs: { type: number; id: number; position: V3 }[];
+  /** `angle` and `patrol`: the row's bytes 20 to 23 and its patrol points as stored; no reader of the game was found for them. */
+  npcs: { type: number; id: number; position: V3; angle: number; patrol: V3[] }[];
   skyClouds: string[];
   colors: V3[];
   fogStart: number;
@@ -275,7 +276,7 @@ export function readMapValue(kind: MapKind, value: unknown): MapDoc | null {
         }),
         npcs: arr(o.npcs).map((r) => {
           const y = obj(r);
-          return { type: num(y.type), id: num(y.id), position: v3(y.position) };
+          return { type: num(y.type), id: num(y.id), position: v3(y.position), angle: num(y.angle), patrol: arr(y.patrol).map(v3) };
         }),
         skyClouds: arr(o.skyClouds).map(text),
         colors: arr(o.colors).map(v3),
@@ -812,7 +813,7 @@ export function describe(doc: MapDoc, sel: MapSel, lists: PlacementListInfo[]): 
     case "npcs": {
       const n = doc.npcs[r];
       return n
-        ? { title: `NPC type ${fmt(n.type)} id ${fmt(n.id)}`, subtitle: `NPC row ${r}`, values: [["Type", fmt(n.type)], ["Id", fmt(n.id)], ["Position", fmtV3(n.position)]] }
+        ? { title: `NPC type ${fmt(n.type)} id ${fmt(n.id)}`, subtitle: `NPC row ${r}`, values: [["Type", fmt(n.type)], ["Id", fmt(n.id)], ["Position", fmtV3(n.position)], ["Bytes 20 to 23 (facing, as the studio writes it)", fmt(n.angle)], ["Patrol points", n.patrol.length ? n.patrol.map(fmtV3).join("; ") : "(none)"]] }
         : null;
     }
     case "portals": {

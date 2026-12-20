@@ -15,7 +15,12 @@ test("an old world file goes to the legacy reader by its own extension, and no c
   for (const name of ["world\\1.SData", "world", "readme.txt"]) assert.ok(!isLegacyWorld(name), name);
   const world = /^\s*world: \[([^\]]*)\]/m.exec(read("src/features/assets.ts"))?.[1] ?? "";
   for (const id of ["legacy-wld", "legacy-zon", "legacy-wtr", "legacy-mani", "legacy-env"]) assert.ok(world.includes(`"${id}"`), `${id} opens as a world file`);
-  assert.match(read("src/features/AssetTab.tsx"), /if \(type === "world" && isLegacyWorld\(title\)\)/);
+  // A world tab is the legacy reader's whatever its name: a map kept under another name is known by its first bytes,
+  // which the Rust side reads, and only a file whose name opens no viewer is asked that way.
+  assert.match(read("src/features/AssetTab.tsx"), /if \(type === "world"\)\s+return \(\s+<Suspense fallback=\{<Loading \/>\}>\s+<LegacyMap /);
+  const open = read("src/features/legacy/openFile.ts");
+  assert.match(open, /if \(none\) void openByBytes\(archiveId, row, none\);/);
+  assert.match(open, /if \(format === "legacy-wld"\) openEntryEditor\(archiveId, row\.index, format, row\.name\);\s+else useApp\.getState\(\)\.toast\("info", none\);/);
 });
 
 test("the world view loads on first use, draws with the map inspector's layers, and sends what the Rust commands take", () => {

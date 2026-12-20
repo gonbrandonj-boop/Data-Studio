@@ -85,6 +85,27 @@ function ArchiveOverview({ archive }: { archive: ArchiveView }) {
           {client && !client.folder ? "data.saf" : "Size"}
           <span className="font-mono text-text-0">{formatBytes(client?.safBytes ?? archive.totalSize)}</span>
         </div>
+        {client && (
+          <details className="mt-2 border-t border-line pt-2 text-xs text-text-2">
+            <summary className="flex cursor-pointer items-center justify-between" title="The rules this client's files are read and written by. Open it for what differs from the other profile.">
+              Format profile
+              <span className="text-text-0">{client.profile?.name ?? `Not known (index version ${client.version})`}</span>
+            </summary>
+            {client.profile ? (
+              <dl className="mt-2 flex flex-col gap-1.5" data-selectable>
+                {client.profile.differences.map((d) => (
+                  <div key={d.format}>
+                    <dt className="font-mono text-2xs text-text-0">{d.format}</dt>
+                    <dd className="text-2xs leading-snug">{d.rule}</dd>
+                  </div>
+                ))}
+                <div className="text-2xs leading-snug text-text-3">Every other map, model and effect format is read by one rule in both profiles. A table (.SData) has its own form in each of Episodes 4, 5, 6 and 8, chosen table by table.</div>
+              </dl>
+            ) : (
+              <p className="mt-2 text-2xs leading-snug">The number after SAH in this client's index is one no known client has, so its maps and models are shown by the rule that reads them and are not written.</p>
+            )}
+          </details>
+        )}
       </div>
       <div className="p-4">
         {entries.length > 0 && (

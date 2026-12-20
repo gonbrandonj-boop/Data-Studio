@@ -72,7 +72,7 @@ export function FolderHeader({ archive }: { archive: ArchiveView }) {
       <div className="studio-toolstrip flex flex-col gap-2 border-b border-line px-3 py-2.5">
         <div className="flex items-center gap-3">
           {item("Folder", archive.path, `${archive.path}\n${formatCount(c.files)} files, ${formatCount(c.folders)} folders, ${formatBytes(c.safBytes)}`)}
-          {item("Format", `Extracted folder, ${c.version === 1 ? "Episode 8" : "Episode 4 to 6"}`, "An old client's files, extracted: no data.sah or data.saf, so no offsets and no index hash. Its episode is kept with the folder: the client it was extracted from, its files, or your answer when it first opened.")}
+          {item("Format", `Extracted folder, ${c.profile?.name ?? `index version ${c.version}`}`, "An old client's files, extracted: no data.sah or data.saf, so no offsets and no index hash. Its episode is kept with the folder: the client it was extracted from, its files, or your answer when it first opened.")}
           <span className="hidden shrink-0 gap-3 font-mono text-2xs text-text-2 @min-[820px]:flex">
             <span>{formatCount(c.files)} files</span>
             <span>{formatCount(c.folders)} folders</span>

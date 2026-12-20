@@ -34,7 +34,8 @@ test("every placement list, the objects, effects, music and sounds have a kind, 
   const lists = KINDS.map((k) => k.list);
   assert.deepEqual(lists, ["place0", "place1", "place2", "place3", "place4", "place5", "place6", "objects", "effects", "music", "sounds"]);
   assert.equal(kind("vani3").folder, kind("vani0").folder);
-  assert.equal(kind("sounds").skip, "Back");
+  // Music and sounds are offered from the folders the clients keep their maps' music and sound files in.
+  assert.deepEqual([kind("music").folder, kind("sounds").folder], ["Sound\\Music", "Sound\\Back"]);
   assert.ok(fileFits({ category: "model", extension: "smod" }, "models"));
   assert.ok(fileFits({ category: "animation", extension: "VANI" }, "models"));
   assert.ok(!fileFits({ category: "texture", extension: "dds" }, "models"));
@@ -115,7 +116,7 @@ test("the panel is on the map tab's 3D view and the .wld page's, loaded when the
   assert.match(wld, /const PlacePanel = lazy\(\(\) => import\("\.\.\/servermap\/library\/PlacePanel"\)\)/);
   const panel = read("src/features/servermap/library/PlacePanel.tsx");
   assert.match(panel, /if \(!open \|\| use\) return;/);
-  assert.match(panel, /IntersectionObserver/);
+  assert.match(read("src/features/servermap/library/ItemTile.tsx"), /IntersectionObserver/);
   const thumbs = read("src/features/servermap/library/thumbs.ts");
   assert.match(thumbs, /kept\.get\(sha\)/);
   assert.match(read("src-tauri/src/lib.rs"), /legacy_art::legacy_art_use/);

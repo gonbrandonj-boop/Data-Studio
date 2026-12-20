@@ -13,7 +13,7 @@ test("the client's edits are listed as gestures, the newest first, each where a 
   assert.deepEqual(words(h), [opWords(op(4)), `${opWords(op(2))}, and 1 more with it`, opWords(op(1))]);
   assert.deepEqual(h.steps.map((s) => s.at), [3, 2, 1]);
   assert.equal(h.done, 3);
-  assert.deepEqual(historyOf({ draft: null }), { steps: [], done: 0, notes: ["The server map's own steps are not listed: this page is not told of them."] });
+  assert.deepEqual(historyOf({ draft: null }), { steps: [], done: 0, savedAt: [], notes: ["The server map's own steps are not listed: this page is not told of them."] });
 });
 
 test("the list is cut where Undo cuts, and what Undo took back is listed in Redo's order", () => {

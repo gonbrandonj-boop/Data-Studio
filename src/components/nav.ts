@@ -10,6 +10,8 @@ export const NAV: NavGroup[] = [
   {
     title: "Studio",
     items: [
+      // Opens with or without a project: the owner opens archives and folders and keeps no projects.
+      { id: "settings", label: "Settings", kind: "settings" },
       { id: "keys", label: "Keys", dialog: "keys" },
     ],
   },

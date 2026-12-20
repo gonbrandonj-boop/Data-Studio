@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   Archive, Download, FileArchive, FilePlus, Files, FolderInput, FolderOpen, GitCompare,
-  Hammer, Link2, ListChecks, Map as MapIcon, PackageOpen, PackagePlus, Plug, Plus, Save, ShieldCheck, Table2, Unlink, Unplug,
+  Hammer, Link2, ListChecks, Map as MapIcon, PackageOpen, PackagePlus, Plug, Plus, Save, ShieldCheck, Sparkles, Table2, Unlink, Unplug,
   type LucideIcon,
 } from "lucide-react";
 import { Button, cx, WithReason } from "../../components/ui/primitives";
@@ -16,7 +16,7 @@ const ICONS: Record<RootAction, LucideIcon> = {
   open: Archive, extract: Download, rebuild: Hammer, build: PackageOpen, new: PackagePlus,
   patch: FileArchive, openPatch: FolderOpen, applyPatches: ListChecks,
   choose: FolderOpen, unlink: Unlink, add: Plus, connect: Plug, disconnect: Unplug,
-  importFiles: FilePlus, importFolder: FolderInput, save: Save, tables: Table2, maps: MapIcon,
+  importFiles: FilePlus, importFolder: FolderInput, save: Save, tables: Table2, maps: MapIcon, effects: Sparkles,
   check: ShieldCheck, links: Link2, files: Files, compare: GitCompare,
 };
 const SEPARATE = new Set<RootAction>(["patch", "importFiles", "tables"]);

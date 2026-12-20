@@ -92,7 +92,7 @@ export default function ToolRow({ t, focusMap }: { t: Tools; focusMap: () => voi
         <button type="button" className={icon} disabled={none} onClick={then(t.duplicate)} aria-label="Duplicate" title={`Duplicate. ${shown("duplicate")}: beside it`}>
           <CopyPlus size={14} aria-hidden />
         </button>
-        <button type="button" className={icon} disabled={none} onClick={then(t.remove)} aria-label="Delete" title={`Delete. ${shown("remove")}: with the other halves. Portals, NPCs of the client and ladders go only from the end`}>
+        <button type="button" className={icon} disabled={none} onClick={then(t.remove)} aria-label="Delete" title={`Delete. ${shown("remove")}: with the other halves. Portals and ladders go only from the end of their lists; an NPC of the client goes from anywhere with its NPC of the server's map, and only from the end without one`}>
           <Trash2 size={14} aria-hidden />
         </button>
         {t.many.length > 0 && (

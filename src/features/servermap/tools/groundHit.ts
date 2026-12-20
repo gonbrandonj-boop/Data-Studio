@@ -5,9 +5,20 @@ import type { Aimed } from "../useDrag";
 /** Looked no further along a ray than this, in steps. */
 const FAR = 12_000;
 
-/** Where a ray meets the ground: a field's, or a dungeon's floor under where it points. */
-export function groundUnder({ ray }: Aimed, map: { floor: (x: number, z: number, below: number) => number | null }): { x: number; y: number; z: number } | null {
+/** The ground a ray is followed to: a field's height under a place, or a dungeon's floors, which the ray is tried
+ *  against themselves (`rayFloor`: the first floor it meets from above, of those shown). */
+export interface Ground {
+  floor: (x: number, z: number, below: number) => number | null;
+  rayFloor?: ((from: readonly [number, number, number], way: readonly [number, number, number]) => { x: number; y: number; z: number } | null) | null;
+}
+
+/** Where a ray meets the ground: a field's, or the floor of a dungeon it points at. */
+export function groundUnder({ ray }: Aimed, map: Ground): { x: number; y: number; z: number } | null {
   const { from, way } = ray;
+  if (map.rayFloor) {
+    const on = map.rayFloor(from, way);
+    return on && { x: on.x, y: on.y, z: on.z };
+  }
   const over = (t: number) => {
     const x = from[0] + way[0] * t, z = from[2] + way[2] * t, floor = map.floor(x, z, from[1] + way[1] * t + 1);
     return floor === null ? null : from[1] + way[1] * t - floor;

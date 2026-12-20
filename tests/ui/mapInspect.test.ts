@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { RefView, ServerMapView } from "../../src/lib/api";
 import { readMapValue, type V3, type WorldDoc } from "../../src/features/world/mapModel.ts";
-import { fileOf, mapsUsing, materialPlan, materialsOf, placeRefs, rowRefs, rowsLike, sequenceSlots } from "../../src/features/servermap/inspect.ts";
+import { assetIndex, assetLines, fileMissing, fileOf, fileWord, filesNamed, mapsUsing, materialPlan, materialsOf, placeRefs, rowRefs, rowsLike, sequenceSlots } from "../../src/features/servermap/inspect.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const v = (x: number, y: number, z: number): V3 => ({ x, y, z });
@@ -146,7 +146,9 @@ test("the sections are mounted in the card and the panel, read with commands the
   const sections = read("src/features/servermap/InspectSections.tsx");
   assert.match(read("src/features/servermap/ClientCard.tsx"), /\{inspect && <PlaceInspect \{\.\.\.inspect\} \/>\}/);
   assert.match(read("src/features/servermap/MapPanel.tsx"), /<RowRefs view=\{view\} list=\{list\} row=\{row\} \/>/);
-  assert.match(read("src/features/servermap/MapPage.tsx"), /inspect=\{cp\.sel && archiveId !== null \? \{ archiveId, doc: cp\.doc, sel: cp\.sel, picks: t\.picks, onAll: drawn \? t\.selectLike : undefined \} : null\}/, "the page's own Choose all like this");
+  const page = read("src/features/servermap/MapPage.tsx");
+  assert.match(page, /cardInspect = useMemo\(\(\) => \(cardSel && archiveId !== null && cardDoc \? \{ archiveId, doc: cardDoc, sel: cardSel, picks: cardPicks, onAll: cardDrawn \? cardLike : undefined \} : null\)/, "the page's own Choose all like this, the same object until what it reads changes");
+  assert.match(page, /inspect=\{cardInspect\}/);
   assert.match(sections, /picks\.length === 1 && samePick\(picks\[0\]!, clientPick\(sel\)\)/, "offered only while that action would start from this place");
   assert.match(sections, /mapsApi\.files\(archiveId, \[plan\.path\]\)/, "the model or effect file is looked up in the client");
   assert.match(sections, /modelsApi\.effect\(archiveId, entry\)/);
@@ -155,4 +157,61 @@ test("the sections are mounted in the card and the panel, read with commands the
   assert.match(sections, /api\.modelClose\(info\.modelId\)/, "the document opened to read them is closed");
   assert.match(sections, /libraryApi\.use\(archiveId\)/, "the library's own count of maps");
   assert.doesNotMatch(sections, /mapEditApi|setDraft|tableSet|tableInsert|tableRemove|<input/, "nothing is written");
+});
+
+// ---- the Details panel's lines on a row's file: its path, its number, whether the client has it ----
+const audio = (name: string, music: boolean) => (music ? [`Sound\\Music\\${name}`, `Sound\\${name}`] : [`Sound\\${name}`]);
+const known = (missing: string[] = [], isKnown = true, problem: string | null = null) => ({ missing: new Set(missing), known: isKnown, problem });
+
+test("every file a map's rows can name is asked for once, by the layer whose names hold it", () => {
+  const files = filesNamed(doc(), audio);
+  const of = (layer: string) => files.filter((f) => f.layer === layer).map((f) => f.name);
+  assert.deepEqual(of("pl:0"), ["house.smod", "tower.smod"], "two spellings of one file are one file");
+  assert.deepEqual(of("objects"), ["ladder.smod"], "a row that names nothing asks for nothing");
+  assert.deepEqual(files.find((f) => f.layer === "pl:1")?.paths, ["Entity\\Shape\\sub\\rock.smod"]);
+  assert.deepEqual(files.find((f) => f.layer === "music")?.paths, ["Sound\\Music\\field.wav", "Sound\\field.wav"], "the paths looked in, in order");
+  assert.deepEqual(files.find((f) => f.layer === "effects"), { layer: "effects", name: "", paths: ["Effect\\map7.eft"] });
+  assert.equal(new Set(files.map((f) => fileWord(f.layer, f.name))).size, files.length, "each has its own word");
+  assert.equal(filesNamed({ ...doc(), effectFile: "" }, audio).some((f) => f.layer === "effects"), false);
+});
+
+test("a row is missing its file when the client does not have it, or when a placed model's number names none", () => {
+  const d = doc(), missing = new Set([fileWord("pl:0", "tower.smod"), fileWord("objects", "ladder.smod"), fileWord("sounds", "bird.wav")]);
+  assert.deepEqual([0, 1, 2, 3].map((r) => fileMissing(d, "pl:0", r, missing)), [false, true, false, true], "row 3's number is outside the names");
+  assert.equal(fileMissing(d, "mani", 0, missing), true, "a MANI row moves building 1 of list 0: the tower");
+  assert.deepEqual([0, 1, 2].map((r) => fileMissing(d, "objects", r, missing)), [true, true, false], "a row that names nothing is missing nothing");
+  assert.equal(fileMissing(d, "sounds", 0, missing), true);
+  assert.deepEqual([fileMissing(d, "music", 0, missing), fileMissing(d, "music", 1, missing)], [false, false], "no music is the zone's own choice");
+  assert.equal(fileMissing(d, "npcs", 0, missing), false, "an NPC names no file of the map");
+  assert.equal(fileMissing(d, "effects", 0, new Set([fileWord("effects", "")])), true, "every effect row lacks the map's one effect file");
+  assert.deepEqual([fileMissing(d, "pl:0", -1, missing), fileMissing(d, "pl:0", 99, missing), fileMissing(d, "pl:9", 0, missing)], [false, false, false]);
+});
+
+test("the number a row names its file by, and how many names its list has", () => {
+  const d = doc();
+  assert.deepEqual(assetIndex(d, sel("pl:0", 2)), { index: 2, of: 3, what: "name" });
+  assert.deepEqual(assetIndex(d, sel("pl:0", 3)), { index: 9, of: 3, what: "name" }, "a number outside the names is said as it is");
+  assert.deepEqual(assetIndex(d, sel("mani")), { index: 1, of: 3, what: "name" });
+  assert.deepEqual(assetIndex(d, sel("music", 1)), { index: 0xffffffff, of: 1, what: "name" });
+  assert.deepEqual(assetIndex(d, sel("sounds")), { index: 0, of: 1, what: "name" });
+  assert.deepEqual(assetIndex(d, sel("effects", 2)), { index: 4, of: null, what: "sequence" });
+  assert.deepEqual([assetIndex(d, sel("objects")), assetIndex(d, sel("portals")), assetIndex(d, sel("pl:0", 50))], [null, null, null], "an object holds its file's name itself");
+});
+
+test("the card's lines: the path, the number, and whether the client has the file, asked or not", () => {
+  const d = doc();
+  assert.deepEqual(assetLines(d, sel("pl:0", 1), known(), audio), { lacks: false, lines: [["Asset path", "Entity\\Building\\Tower.smod"], ["Asset index", "1 (the list has 3 names)"], ["Asset file", "in the client"]] });
+  const gone = assetLines(d, sel("pl:0", 1), known([fileWord("pl:0", "tower.smod")]), audio);
+  assert.deepEqual([gone.lacks, gone.lines.at(-1)], [true, ["Asset file", "NOT in the client"]]);
+  const outside = assetLines(d, sel("pl:0", 3), known(), audio);
+  assert.deepEqual([outside.lacks, outside.lines], [true, [["Asset index", "9 (the list has 3 names)"], ["Asset file", "none: its number is outside the list's names"]]]);
+  assert.deepEqual(assetLines(d, sel("pl:0", 1), known([], false), audio).lines.at(-1), ["Asset file", "asking the client…"]);
+  assert.deepEqual(assetLines(d, sel("pl:0", 1), known([], false, "the list could not be read"), audio).lines.at(-1), ["Asset file", "not asked: the list could not be read"]);
+  assert.deepEqual(assetLines(d, sel("music"), known(), audio).lines[0], ["Asset path", "Sound\\Music\\field.wav  or  Sound\\field.wav"]);
+  assert.deepEqual(assetLines(d, sel("music", 1), known(), audio), { lacks: false, lines: [["Asset index", `${0xffffffff} (the list has 1 name)`]] }, "no music: nothing is missing");
+  assert.deepEqual(assetLines(d, sel("effects", 2), known(), audio).lines.slice(0, 2), [["Asset path", "Effect\\map7.eft"], ["Sequence", "4"]]);
+  const noFile = assetLines({ ...d, effectFile: "" }, sel("effects"), known(), audio);
+  assert.deepEqual([noFile.lines.at(-1), noFile.lacks], [["Asset file", "none: the map names no effect file"], true], "a sequence of no file lacks its file: the list's filter finds it");
+  assert.deepEqual(assetLines(d, sel("objects"), known(), audio).lines, [["Asset path", "Entity\\Object\\ladder.smod"], ["Asset file", "in the client"]]);
+  assert.deepEqual(assetLines(d, sel("portals"), known(), audio), { lines: [], lacks: false }, "a portal names no file");
 });

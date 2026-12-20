@@ -44,7 +44,7 @@ test("the client in front is the old client of the tab in front", async () => {
 
 test("the sidebar lists Tables, Client folder and Maps under the client in front; each asks its tab for that page", async () => {
   const { CLIENT_PAGES } = await import("../../src/features/legacy/shownRoots.ts");
-  assert.deepEqual(CLIENT_PAGES.map((p) => `${p.to}: ${p.label}`), ["tables: Tables", "folder: Client folder", "maps: Maps"]);
+  assert.deepEqual(CLIENT_PAGES.map((p) => `${p.to}: ${p.label}`), ["tables: Tables", "folder: Client folder", "maps: Maps", "effects: Effects"]);
   const shell = read("src/components/Shell.tsx");
   assert.match(shell, /\{t\.archiveId === front && <ClientPages tabKey=\{t\.key\} archiveId=\{front\} \/>\}/);
   assert.match(shell, /activate\(tabKey\);\s*usePageAsk\.setState\(\{ asked: \{ id: archiveId, to \} \}\);/);

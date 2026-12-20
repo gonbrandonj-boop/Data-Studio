@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readMapValue, type V3, type WorldDoc } from "../../src/features/world/mapModel.ts";
+import { KINDS } from "../../src/features/servermap/library/library.ts";
 import { atmosphereOf, clientAt, fogWhy, loudness, musicAt, MOST_SOUNDS, NO_MUSIC, over, pathsOf, setOp, skyOp, soundZoneAt, soundsAt } from "../../src/features/servermap/atmosphere/atmosphere.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -72,9 +73,11 @@ test("an ambient sound is heard within radius x 20, louder nearer, the loudest f
   assert.equal(soundsAt(many, v(0, 0, 0)).length, MOST_SOUNDS);
 });
 
-test("a name is looked for where the client keeps sounds, music in Sound\\Back first; the camera's z is negated", () => {
-  assert.deepEqual(pathsOf("bg_mzone004.wav", true), ["Sound\\Back\\bg_mzone004.wav", "Sound\\bg_mzone004.wav", "bg_mzone004.wav"]);
-  assert.deepEqual(pathsOf("a/b.wav", false), ["Sound\\a\\b.wav", "Sound\\Back\\a\\b.wav", "a\\b.wav"]);
+test("a name is looked for where the clients keep it, music in Sound\\Music and a sound in Sound\\Back first; the camera's z is negated", () => {
+  assert.deepEqual(pathsOf("bgm_frt01.wav", true), ["Sound\\Music\\bgm_frt01.wav", "Sound\\Back\\bgm_frt01.wav", "Sound\\bgm_frt01.wav", "bgm_frt01.wav"]);
+  assert.deepEqual(pathsOf("a/b.wav", false), ["Sound\\Back\\a\\b.wav", "Sound\\a\\b.wav", "a\\b.wav"]);
+  // The Place panel offers each from the same folder.
+  assert.deepEqual(["music", "sounds"].map((id) => KINDS.find((k) => k.id === id)?.folder), ["Sound\\Music", "Sound\\Back"]);
   assert.deepEqual(clientAt(v(1, 2, 3)), v(1, 2, -3));
 });
 
@@ -93,7 +96,7 @@ test("the page loads the panel and the audio only when used, Hear the map is off
   assert.match(page, /name="Hear the map"/);
   assert.match(page, /heard\.current\?\.\(at\[0\]\)/);
   assert.match(read("src/features/servermap/atmosphere/useAtmosphere.ts"), /const \[hear, setHear\] = useState\(false\)/);
-  assert.match(read("src/features/servermap/MapStage.tsx"), /stage\.mapFog \?\? \[CLEAR/);
+  assert.match(read("src/features/servermap/MapStage.tsx"), /stage\.mapFog \? stage\.mapFog\[0\] : CLEAR/);
   const panel = read("src/features/servermap/atmosphere/AtmospherePanel.tsx");
   assert.match(panel, /editInTurn\(key, store, add, call\)/);
   assert.match(panel, /No old client's files hold seasons/);

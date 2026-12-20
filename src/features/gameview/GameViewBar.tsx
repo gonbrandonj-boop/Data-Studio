@@ -19,7 +19,7 @@ export function GameViewBar({ look, onLook, onSave, saveWhy, actors }: { look: G
   const set = (change: Partial<GameViewLook>) => onLook({ ...look, ...change });
   return (
     <div role="group" aria-label="The game's picture" className="studio-hud flex max-h-[30vh] flex-wrap items-center gap-x-2 gap-y-1 overflow-y-auto rounded-md p-1.5">
-      <div role="group" aria-label="Light" className="flex shrink-0 gap-0.5 rounded-sm border border-line bg-bg-1 p-0.5">
+      <div role="group" aria-label="Light" title="The sun, the sky's colour and the hours of the day are the studio's own in every light: an old client's map holds none of them. Original is the plainest" className="flex shrink-0 gap-0.5 rounded-sm border border-line bg-bg-1 p-0.5">
         {LIGHTING.map(([value, name]) => (
           <button key={value} type="button" aria-pressed={look.lighting === value} onClick={() => set({ lighting: value })} className={cx("h-7 rounded-xs px-2.5 text-xs font-medium", look.lighting === value ? "bg-bg-3 text-gold" : "text-text-1 hover:bg-bg-3 hover:text-text-0")}>
             {name}
@@ -27,7 +27,7 @@ export function GameViewBar({ look, onLook, onSave, saveWhy, actors }: { look: G
         ))}
       </div>
       <div className="flex items-center gap-1.5 text-xs">
-          <Switch on={look.minute !== null} onChange={(on) => set({ minute: on ? NOON : null })} title="On: the light of the time the slider sets, in every light. Off: noon">
+          <Switch on={look.minute !== null} onChange={(on) => set({ minute: on ? NOON : null })} title="On: the light of the time the slider sets, in every light. Off: noon. The day is the studio's own: sunrise at 6:00, sunset at 18:00">
             Time
           </Switch>
           <input
@@ -38,12 +38,12 @@ export function GameViewBar({ look, onLook, onSave, saveWhy, actors }: { look: G
           <span className="w-12 font-mono tabular">{clock(look.minute ?? NOON)}</span>
         </div>
       <select
-        aria-label="Season" value={look.season} onChange={(e) => set({ season: e.target.value as GameViewLook["season"] })}
+        aria-label="Season" title="The studio's own picture of a season: frost before and after it, snow in it, on the ground that faces up. No old client's files hold seasons, and how the game shows one was not found" value={look.season} onChange={(e) => set({ season: e.target.value as GameViewLook["season"] })}
         className="h-7 rounded-sm border border-line-strong bg-bg-2 px-2 text-sm text-text-0 focus:border-gold/70 focus:outline-none"
       >
         {SEASONS.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
       </select>
-      <Switch on={look.snow} onChange={(snow) => set({ snow })} title="The snow theme">Snow</Switch>
+      <Switch on={look.snow} onChange={(snow) => set({ snow })} title="The snow theme: the studio's own white cover on the ground that faces up, and a colder light">Snow</Switch>
       <Switch on={look.as_players} onChange={(as_players) => set({ as_players })} title="The players' view distance and fade, from the point the camera looks at; off: the whole map">
         As players see it
       </Switch>

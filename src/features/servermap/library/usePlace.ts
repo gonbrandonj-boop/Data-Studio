@@ -9,23 +9,32 @@ import { ndcAt } from "../splitViews.ts";
 import type { MapDraft, MapOp } from "../../../lib/legacy/mapEditApi";
 import type { MapSel, WorldDoc } from "../../world/mapModel";
 import type { GameStage } from "../../gameview/useGameView";
-import { groundUnder } from "../tools/groundHit";
+import { groundUnder, type Ground } from "../tools/groundHit";
 import { placedAt, withOp, type Item, type Kind, type Spot } from "./library";
+import { favoriteKey } from "../../workspace/favorites";
+import { usedNow } from "../../workspace/recents";
+import { useGhost } from "./useGhost";
 
 /** What a drag from the panel carries; its item is kept here, as a drop's data cannot be read before it lands. */
 export const DRAG_TYPE = "application/x-studio-library";
 let dragged: { kind: Kind; item: Item } | null = null;
 export const startDrag = (kind: Kind, item: Item) => void (dragged = { kind, item });
 export const endDrag = () => void (dragged = null);
+/** What is dragged from a panel now. */
+export const draggedNow = () => dragged;
 /** The panel whose item is chosen. The docked panels each have their hands on the same view: one item is chosen at a
  *  time, whichever panel chose it, so a click on the ground places one thing. */
 let chosenIn: ((none: null) => void) | null = null;
 
 export interface PlaceArgs {
+  /** The client whose files are placed: the ghost of what would be placed reads its model. */
+  archiveId: number;
   handle: RefObject<GameStage | null>;
   canvas: () => HTMLCanvasElement | null | undefined;
   /** The ground or floor under (x, z), below `below`; null where there is none. In the client's space. */
   floor: ((x: number, z: number, below: number) => number | null) | null;
+  /** A dungeon's floors, tried against the pointer's ray themselves (tools/groundHit.ts); without, `floor` is. */
+  rayFloor?: Ground["rayFloor"];
   /** The file with the tab's edits drawn over it. */
   doc: WorldDoc | null;
   /** The SHA-256 of the file as read. */
@@ -39,13 +48,13 @@ export interface PlaceArgs {
 }
 
 /** Where the pointer at (`clientX`, `clientY`) meets the ground, in the client's space (the scene's z is negated). */
-function spotAt(camera: THREE.Camera, canvas: HTMLCanvasElement, at: { clientX: number; clientY: number }, floor: NonNullable<PlaceArgs["floor"]>): Spot | null {
+function spotAt(camera: THREE.Camera, canvas: HTMLCanvasElement, at: { clientX: number; clientY: number }, ground: Ground): Spot | null {
   const ndc = ndcAt(canvas, at), caster = new THREE.Raycaster();
   if (!ndc) return null; // on a look-only view
   camera.updateMatrixWorld();
   caster.setFromCamera(new THREE.Vector2(...ndc), camera);
   const { origin: o, direction: d } = caster.ray;
-  return groundUnder({ ray: { from: [o.x, o.y, -o.z], way: [d.x, d.y, -d.z] }, pixel: 0 }, { floor });
+  return groundUnder({ ray: { from: [o.x, o.y, -o.z], way: [d.x, d.y, -d.z] }, pixel: 0 }, ground);
 }
 
 export function usePlace(p: PlaceArgs) {
@@ -58,11 +67,11 @@ export function usePlace(p: PlaceArgs) {
   now.current = p;
 
   const place = useCallback(async (kind: Kind, item: Item, at: { clientX: number; clientY: number }) => {
-    const { handle, canvas, floor, doc, read, edit, select, say, ladder } = now.current;
-    const camera = handle.current?.eye, c = canvas();
+    const { handle, canvas, floor, rayFloor, doc, read, edit, select, say, ladder } = now.current;
+    const camera = handle.current?.eye ?? handle.current?.camera, c = canvas(); // the .wld page's view has one camera only
     if (!camera || !c || !doc) return false;
     if (!floor) return say("This view has no ground to place on: open the map from its map tab, or a field's .wld."), false;
-    const spot = spotAt(camera, c, at, floor);
+    const spot = spotAt(camera, c, at, { floor, rayFloor });
     if (!spot) return say("Nothing is placed there: the pointer is not over the ground."), false;
     const { op, sel } = placedAt(doc, kind, item, spot);
     if (kind.list === "objects" && ladder) {
@@ -72,6 +81,8 @@ export function usePlace(p: PlaceArgs) {
       if (kind.list === "objects") say(`${item.label} is placed on the client's map only: no server map is linked here, so no server ladder row is added for it`);
     }
     select(sel);
+    // What was placed is first among the ones placed last, in every panel.
+    usedNow(favoriteKey(kind.id, item.name));
     return true;
   }, []);
 
@@ -125,6 +136,16 @@ export function usePlace(p: PlaceArgs) {
     return () => (host.removeEventListener("dragover", over), host.removeEventListener("drop", drop));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [place, p.doc !== null]);
+
+  // What a click or a drop would place is drawn see-through where it would stand (useGhost.ts).
+  useGhost({
+    archiveId: p.archiveId, handle: p.handle, canvas: p.canvas, armed, dragged: draggedNow,
+    carries: (e) => !!e.dataTransfer?.types.includes(DRAG_TYPE),
+    spot: (at) => {
+      const { handle, canvas, floor, rayFloor } = now.current, camera = handle.current?.eye ?? handle.current?.camera, c = canvas();
+      return camera && c && floor ? spotAt(camera, c, at, { floor, rayFloor }) : null;
+    },
+  });
 
   return { armed, arm };
 }

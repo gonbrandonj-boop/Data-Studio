@@ -5,13 +5,16 @@
 // The facing is the basis the scene loader builds from forward and up; a turn rotates both about the
 // vertical, so their lengths and their angle stay. Each finished move or turn is one edit of that row.
 // Ctrl snaps a move to whole steps and a turn to 15 degrees; End puts a place on the ground or floor under it.
+// The handles and what a drag of one does: gizmo3d.ts; a turn about any axis: turn3d.ts.
 
 import type { MapDraft, MapOp } from "../../lib/legacy/mapEditApi";
 import { objectBox, objectFileRow, objectPoint, objectShownRow, withoutObjectRow, yawDegrees, type LayerDef, type MapSel, type V3, type WorldDoc } from "../world/mapModel.ts";
 import { withEffect, withNamedBox } from "../servermap/library/added.ts";
+import { withReplaced } from "../servermap/library/replace.ts";
 import { atmosphereOf } from "../servermap/atmosphere/atmosphere.ts";
 import { arrowWay } from "../servermap/steps.ts";
 import { matches, type CommandId } from "../../lib/keyBindings.ts";
+import { carried, spun, stepped, Y, type Facing, type Spin } from "./turn3d.ts";
 
 /** A box's list and its cells (layout.rs `boxed!`), by the 3D view's layer. */
 export const BOX_LISTS: Record<string, string> = { portals: "portals", soundZones: "soundZones", music: "music", labels: "areas", boxes: "areas" };
@@ -93,19 +96,27 @@ export function placeOp(list: string, row: number, was: Place, now: Place): MapO
   return first ? { op: "set", list, row, ...first, ...(also.length ? { also } : {}) } : null;
 }
 
-/** A move or a turn: the client's x, y, z, and a turn about the vertical (radians, clockwise seen from above). `snap`
- *  (Ctrl): the axes moved end on whole steps, and the turn is whole 15 degrees. */
-export type Change = { dx: number; dy: number; dz: number; turn: number; snap?: boolean };
+/** A move or a turn: the client's x, y, z, and a turn about the vertical (radians, clockwise seen from above). `spin`:
+ *  a turn about any axis as well (turn3d.ts). `about`: the turns carry the place round this point too (a pivot that is
+ *  not the place). `snap` (Ctrl, the Snap switch): the axes moved end on whole steps of `grid` (1 unless given), and a
+ *  turn is whole steps of `step` (15 degrees unless given). `facing`: the forward and up written as given, after the
+ *  rest, on a place that has them: the repair of a rotation the client cannot make (turn3d `repaired`). */
+export type Change = { dx: number; dy: number; dz: number; turn: number; snap?: boolean; spin?: Spin; about?: V3; grid?: number; step?: number; facing?: Facing };
 /** Ctrl turns by whole steps of this: 15 degrees. */
 export const TURN_STEP = Math.PI / 12;
 /** End looks for a floor from this far over the place: one standing on it finds it. */
 const REACH = 1;
 
 export function moveBy(p: Place, c: Change): Place {
-  if (!c.snap) return turned(shifted(p, c.dx, c.dy, c.dz), c.turn);
-  const to = (from: number, by: number) => (by === 0 ? from : Math.round(from + by));
-  const { x, y, z } = p.position;
-  return turned({ ...p, position: { x: to(x, c.dx), y: to(y, c.dy), z: to(z, c.dz) } }, Math.round(c.turn / TURN_STEP) * TURN_STEP);
+  const grid = c.grid && c.grid > 0 ? c.grid : 1, step = c.snap ? (c.step && c.step > 0 ? c.step : TURN_STEP) : undefined;
+  const to = (from: number, by: number) => (by === 0 || !c.snap ? from + by : Math.round((from + by) / grid) * grid);
+  const { x, y, z } = p.position, moved = { ...p, position: { x: to(x, c.dx), y: to(y, c.dy), z: to(z, c.dz) } };
+  // The turn about the vertical first, then the one about any axis: both carry the place round the pivot.
+  const round = (now: Place, spin: Spin, facing: Place): Place => ({ ...facing, position: c.about ? carried(now.position, c.about, spin) : now.position });
+  const yaw = stepped(c.turn, step), spin = c.spin && { axis: c.spin.axis, angle: stepped(c.spin.angle, step) };
+  const level = yaw ? round(moved, { axis: Y, angle: yaw }, turned(moved, yaw)) : moved;
+  const out = spin?.angle ? round(level, spin, spun(level, spin)) : level;
+  return c.facing && out.forward && out.up ? { ...out, forward: c.facing.forward, up: c.facing.up } : out;
 }
 
 /** A value of a place typed in its card: a position cell, or its yaw in degrees (mapModel `yawDegrees`). */
@@ -188,6 +199,11 @@ export function withMoves(doc: WorldDoc, ops: readonly MapOp[]): WorldDoc {
       out = withRow(out, op);
       continue;
     }
+    if (op.op === "replace") {
+      // A music zone's or a sound's is drawn with the atmosphere's rows (atmosphereOf).
+      out = withReplaced(out, op);
+      continue;
+    }
     if (op.op !== "set") continue;
     if (op.list === "portals" || op.list === "areas") {
       out = withBox(out, op);
@@ -222,10 +238,11 @@ function withRow(doc: WorldDoc, op: Extract<MapOp, { op: "add" | "appendRow" | "
     if (at >= 0) return { ...doc, placements: doc.placements.map((p, i) => (i === at ? { ...p, rows: without(p.rows, op.row) } : p)) };
     if (op.list === "objects") return withoutObjectRow(doc, op.row);
     if (op.list === "portals") return { ...doc, portals: without(doc.portals, op.row) };
+    if (op.list === "effects") return { ...doc, effects: without(doc.effects, op.row) };
     return op.list === "npcs" ? { ...doc, npcs: without(doc.npcs, op.row) } : doc;
   }
   if (op.op === "appendRow") {
-    if (op.list === "npcs") return { ...doc, npcs: [...doc.npcs, (op.like === null ? null : doc.npcs[op.like]) ?? { type: 0, id: 0, position: { x: 0, y: 0, z: 0 } }] };
+    if (op.list === "npcs") return { ...doc, npcs: [...doc.npcs, (op.like === null ? null : doc.npcs[op.like]) ?? { type: 0, id: 0, position: { x: 0, y: 0, z: 0 }, angle: 0, patrol: [] }] };
     if (op.list !== "portals") return doc;
     const zero = { x: 0, y: 0, z: 0 }, like = op.like === null ? null : doc.portals[op.like];
     return { ...doc, portals: [...doc.portals, like ?? { minimum: zero, maximum: zero, radius: 0, destinationMap: 0, faction: 0, levels: [0, 999], destination: zero }] };
@@ -321,26 +338,10 @@ export function onLevel(ray: Ray, y: number): { x: number; z: number } | null {
   return t > 0 && Number.isFinite(t) ? { x: ray.from.x + ray.way.x * t, z: ray.from.z + ray.way.z * t } : null;
 }
 
-/** The height on the vertical line through `at` nearest to `ray`; null when the ray runs along it. */
-export function heightOn(ray: Ray, at: V3): number | null {
-  const { from: o, way: d } = ray, wx = at.x - o.x, wy = -o.y, wz = at.z - o.z;
-  const c = d.x * d.x + d.y * d.y + d.z * d.z, b = d.y, e = d.x * wx + d.y * wy + d.z * wz, under = c - b * b;
-  if (under < 1e-9 * c) return null;
-  return (b * e - c * wy) / under;
-}
-
-/** The angle around `at` (yaw, as `turned` counts it) where `ray` meets its level. */
-export function angleOn(ray: Ray, at: V3): number | null {
-  const hit = onLevel(ray, at.y);
-  return hit ? Math.atan2(hit.x - at.x, hit.z - at.z) : null;
-}
-
 /** A client point on the screen, in pixels; null when it is not in front of the camera. */
 export type Screen = (p: V3) => { x: number; y: number } | null;
 /** How near the pointer must be to a marker or a handle, in pixels. */
 export const PICK = 8;
-/** The ring's radius, and the vertical handle's height, as parts of the handles' size. */
-export const RING = 0.6;
 
 /** The client places under a click at `at`, in the order clicks on the same spot take them: the marks within `PICK`
  *  pixels, nearest first; then, with `boxes`, the boxes `ray` passes through, smallest first. */
@@ -388,32 +389,6 @@ export function throughBox(ray: Ray, b: { minimum: V3; maximum: V3; angle: numbe
 export function nextHit(hits: readonly MapSel[], current: MapSel | null, again: boolean): MapSel | null {
   const was = again && current ? hits.findIndex((h) => h.layer === current.layer && h.row === current.row) : -1;
   return hits[(was + 1) % (hits.length || 1)] ?? null;
-}
-
-/** The handle under the pointer at `at` for a place at `place` with handles of `size`: the vertical handle's grip, the
- *  place itself, or (with a facing) the ring around it. */
-export function gripAt(at: { x: number; y: number }, place: V3, size: number, turns: boolean, screen: Screen): "height" | "ground" | "turn" | null {
-  const near = (p: V3) => {
-    const s = screen(p);
-    return s ? Math.hypot(s.x - at.x, s.y - at.y) : Infinity;
-  };
-  // Seen from straight above or below, the vertical handle lies on the place and a drag along the view says no height:
-  // the press is the place's.
-  const top = screen({ ...place, y: place.y + size }), foot = screen(place), endOn = !!top && !!foot && Math.hypot(top.x - foot.x, top.y - foot.y) <= PICK;
-  if (!endOn && near({ ...place, y: place.y + size }) <= PICK) return "height";
-  if (near(place) <= PICK) return "ground";
-  if (!turns) return null;
-  const ring = (i: number) => screen({ x: place.x + Math.sin(i) * RING * size, y: place.y, z: place.z + Math.cos(i) * RING * size });
-  for (let k = 0; k < 48; k++) {
-    const a = ring((k / 48) * 2 * Math.PI), b = ring(((k + 1) / 48) * 2 * Math.PI);
-    if (a && b && toSegment(at, a, b) <= PICK) return "turn";
-  }
-  return null;
-}
-
-function toSegment(p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }): number {
-  const dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
-  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
 }
 
 /** Throws the words why the tab's edits `d` let no row of the file read as `read` change: they take a file out (the

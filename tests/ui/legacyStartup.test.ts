@@ -71,7 +71,8 @@ test("the route names the legacy main view LegacyHome; the inspector stands besi
   const app = read("src/App.tsx");
   assert.match(app, /<LegacyHome key=\{tab\.key\} archiveId=\{tab\.archiveId\} \/>/);
   assert.match(app, /const onClientRoot = useShownRoots\(\(r\) => front\?\.archiveId === undefined \|\| \(r\[front\.archiveId\] \?\? "client"\) === "client"\);/);
-  assert.match(app, /const showInspector = front\?\.kind === "archive" && onClientRoot;/);
+  // The effect workspace beside the Client root has an inspector of its own.
+  assert.match(app, /const showInspector = front\?\.kind === "archive" && onClientRoot && !onEffects;/);
   const home = read("src/features/legacy/LegacyHome.tsx");
   assert.match(home, /useState<Root>\(\(\) => useShownRoots\.getState\(\)\[archiveId\] \?\? "client"\)/);
   assert.match(home, /useEffect\(\(\) => useShownRoots\.setState\(\{ \[archiveId\]: root \}\), \[archiveId, root\]\);/);

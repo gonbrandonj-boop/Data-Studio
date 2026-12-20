@@ -5,7 +5,7 @@ import type { AssetType } from "../lib/api";
 import type { ClientPart, ClientRow, ClientTarget } from "../lib/legacy/stageApi";
 import { useApp } from "../stores/app";
 import { LegacyClip, LegacyEffect, LegacyMap, LegacyModel } from "./legacy/route";
-import { isLegacyClip, isLegacyEffect, isLegacyMlx, isLegacyWorld, readerOfName } from "./legacy/meshNames";
+import { isLegacyClip, isLegacyEffect, isLegacyMlx, readerOfName } from "./legacy/meshNames";
 
 const TextureEditor = lazy(() => import("./TextureEditor").then((m) => ({ default: m.TextureEditor })));
 const AudioEditor = lazy(() => import("./AudioEditor").then((m) => ({ default: m.AudioEditor })));
@@ -36,7 +36,8 @@ export function AssetTab({ tabKey, type, archiveId, entry, alpha, look, parts, c
         <LegacyEffect tabKey={tabKey} archiveId={archiveId} entry={entry} />
       </Suspense>
     );
-  if (type === "world" && isLegacyWorld(title))
+  // A world file by its name, or a map known by its signature under another name (openFile).
+  if (type === "world")
     return (
       <Suspense fallback={<Loading />}>
         <LegacyMap tabKey={tabKey} archiveId={archiveId} entry={entry} />
@@ -64,7 +65,6 @@ export function AssetTab({ tabKey, type, archiveId, entry, alpha, look, parts, c
         )
       );
     case "effect":
-    case "world":
       return null;
   }
 }

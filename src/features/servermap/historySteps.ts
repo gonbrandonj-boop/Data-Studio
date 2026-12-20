@@ -6,7 +6,7 @@
 
 import { formatCount } from "../../lib/format.ts";
 import { opWords, type labelsOf, type MapDraft, type MapOp } from "../../lib/legacy/mapEditApi.ts";
-import type { Log } from "./tools/gestureLog.ts";
+import { next as nextGesture, type Log } from "./tools/gestureLog.ts";
 
 /** What the page knows of the server table's own steps: a `TableState` fits. */
 export interface ServerSteps {
@@ -14,6 +14,8 @@ export interface ServerSteps {
   canRedo: boolean;
   /** Undo steps since the last save. */
   unsaved?: number;
+  /** Whether the table differs from its last save. */
+  dirty?: boolean;
   undoGroup?: { name: string } | null;
   redoGroup?: { name: string } | null;
 }
@@ -29,6 +31,8 @@ export interface HistoryOf {
   server?: ServerSteps | null;
   /** How the client's lists and columns are named (`labelsOf(view)`); by their keys without. */
   labels?: ReturnType<typeof labelsOf>;
+  /** The server map's steps are listed beside these (`tableHistory`): nothing is said of them here. */
+  serverListed?: boolean;
 }
 
 export interface HistoryStep {
@@ -40,11 +44,14 @@ export interface HistoryStep {
   both: boolean;
   /** How many steps are done once the history stands at this one: what a click on it asks for. */
   at: number;
+  /** It is in a save of the tab's edits (`MapDraft.past`): Undo reaches it by stepping back over that save. */
+  saved?: boolean;
 }
 
-/** `steps`: the newest first, those undone (the last Redo would make first) above those done. `done`: how many are done
- *  now. `notes`: what the list does not hold, in sentences. */
-export interface History { steps: HistoryStep[]; done: number; notes: string[] }
+/** `steps`: the newest first, those undone (the last Redo would make first) above those done, and under those the
+ *  steps of the saves Undo can step back over. `done`: how many are done now, the saved ones counted. `savedAt`: how
+ *  many steps were done at each of those saves, the oldest first. `notes`: what the list does not hold, in sentences. */
+export interface History { steps: HistoryStep[]; done: number; savedAt: number[]; notes: string[] }
 
 /** Edits as they were asked, as gestureLog.ts:31 compares them: what a row held is filled in by a later reading. */
 const asked = (ops: readonly MapOp[]) => JSON.stringify(ops, (key, value: unknown) => (key === "held" ? undefined : value));
@@ -61,12 +68,56 @@ function serverNotes(server: ServerSteps | null | undefined): string[] {
   return notes.length ? notes : ["The server map has no steps of its own to undo or redo."];
 }
 
-export function historyOf({ draft, log, revision, server, labels }: HistoryOf): History {
+/** A table's own steps in words, as `table_steps` answers (lib/api.ts `TableSteps`). */
+export interface StepsOf { undo: string[]; redo: string[]; undoCount: number; redoCount: number; most: number; savedAt: number | null }
+
+/** How many gestures of both halves the page keeps to step whole (tools/gestureLog.ts `MOST`). */
+export const MOST_GESTURES = 100;
+
+/** The server map's own steps as a history, each with the words its table gives it: those Redo makes again above
+ *  those done, the newest first. The line "saved" stands where the last save was. What is not listed, and where Undo
+ *  stops, is said in `notes`. */
+export function tableHistory(t: StepsOf): History {
+  const again: HistoryStep[] = t.redo.map((words, i) => ({ key: `redo ${t.redoCount - i}`, words, undone: true, both: false, at: t.undoCount + i + 1 }));
+  const done: HistoryStep[] = t.undo.map((words, i) => ({ key: `undo ${t.undoCount - i}`, words, undone: false, both: false, at: t.undoCount - i }));
+  const notes: string[] = [];
+  const older = t.undoCount - t.undo.length, later = t.redoCount - t.redo.length;
+  if (older > 0) notes.push(`${formatCount(older)} older step${older === 1 ? " is" : "s are"} not listed; “Before these steps” still takes every one back.`);
+  if (later > 0) notes.push(`${formatCount(later)} more step${later === 1 ? "" : "s"} to redo ${later === 1 ? "is" : "are"} not listed.`);
+  notes.push(`The server map keeps its last ${formatCount(t.most)} steps: past that the oldest is let go, and Undo stops there.${t.undoCount >= t.most ? " It holds that many now." : ""}`);
+  if (t.savedAt === null && t.undoCount + t.redoCount > 0) notes.push("No step here leads back to the map as it was last saved.");
+  return { steps: [...again.reverse(), ...done], done: t.undoCount, savedAt: t.savedAt === null ? [] : [t.savedAt], notes };
+}
+
+/** The steps of the list's folders and labels (outline.ts `OutlineSteps`: `undo` the oldest first, `redo` the next
+ *  last) as a history. `most`: how many the page keeps. */
+export function listHistory(s: { undo: readonly { about: string }[]; redo: readonly { about: string }[] }, most: number): History {
+  const again: HistoryStep[] = s.redo.map((x, j) => ({ key: `redo ${j}`, words: x.about, undone: true, both: false, at: s.undo.length + (s.redo.length - j) }));
+  const done: HistoryStep[] = s.undo.map((x, k) => ({ key: `undo ${k}`, words: x.about, undone: false, both: false, at: k + 1 }));
+  const notes = [`Kept in the studio's own folder for the map at each change, never in the game's files: there is nothing to save. The last ${formatCount(most)} steps made since the map was shown are kept; Undo stops there.`];
+  return { steps: [...again, ...done.reverse()], done: s.undo.length, savedAt: [], notes };
+}
+
+export function historyOf({ draft, log, revision, server, labels, serverListed }: HistoryOf): History {
   const ops = draft?.ops ?? [], joined = new Set(draft?.joined ?? []), undone = draft?.undone ?? [];
-  const notes = serverNotes(server);
+  const notes = serverListed ? [] : serverNotes(server);
+
+  // The saves Undo can step back over, the oldest first: each one's edits cut into gestures where Undo will cut them
+  // once they are the tab's own again. A gesture of both halves is not told from the others there: the log's places
+  // are those of the tab's list now.
+  const done: HistoryStep[] = [], savedAt: number[] = [];
+  (draft?.past ?? []).forEach((save, n) => {
+    const with_ = new Set(save.joined ?? []);
+    for (let from = 0; from < save.ops.length; ) {
+      let to = from + 1;
+      while (to < save.ops.length && with_.has(to)) to++;
+      done.push({ key: `saved ${n} ${from}`, words: wordsOf(save.ops.slice(from, to), labels), undone: false, both: false, at: done.length + 1, saved: true });
+      from = to;
+    }
+    savedAt.push(done.length);
+  });
 
   // Done: a gesture of both halves is its log's edits; any other is cut where Undo cuts (mapEditApi.ts:115).
-  const done: HistoryStep[] = [];
   let top: Log["done"][number] | undefined;
   for (let from = 0; from < ops.length; ) {
     const start = from;
@@ -97,7 +148,32 @@ export function historyOf({ draft, log, revision, server, labels }: HistoryOf): 
       length += mine.length;
     } else break;
   }
-  return { steps: [...again.reverse(), ...done.reverse()], done: done.length, notes };
+  if (savedAt.length) notes.push("Steps under a “saved” line are in a save: Undo steps back over that save first (the change list holds the map as it was before it, and its edits are in this tab again, not saved).");
+  // The caps, in words: the tab's own edits have none; a gesture of both halves is stepped whole while the page keeps it.
+  if ((log?.done.length ?? 0) + (log?.undone.length ?? 0) >= MOST_GESTURES) notes.push(`Of the gestures that changed both halves the last ${formatCount(MOST_GESTURES)} are stepped whole; an older one steps each half alone.`);
+  return { steps: [...again.reverse(), ...done.reverse()], done: done.length, savedAt, notes };
+}
+
+/** What the next Undo of the client's map takes back and the next Redo makes again, in the steps' own words (those
+ *  the History panel lists); absent when there is none. `overSave`: that Undo steps back over a save first.
+ *  `bothUndo`, `bothRedo`: the step is a gesture of both halves, taken whole whichever half is stepped. Worked
+ *  out from the ends of the tab's lists alone: the page asks at every picture, for its buttons' titles. */
+export function nextWords({ draft, log, revision, labels }: HistoryOf): { undo?: string; redo?: string; overSave: boolean; bothUndo?: true; bothRedo?: true } {
+  const d = draft ?? { base: null, seen: null, ops: [], list: null };
+  /** The last gesture of `ops`: the edit Undo drops, with those joined to it (mapEditApi.ts `undoStep`). */
+  const last = (ops: readonly MapOp[], joined: readonly number[] | undefined) => {
+    const with_ = new Set(joined ?? []);
+    let from = ops.length - 1;
+    while (from > 0 && with_.has(from)) from--;
+    return wordsOf(ops.slice(from), labels);
+  };
+  const save = d.ops.length ? undefined : d.past?.at(-1);
+  // A gesture of both halves is one step whichever half the page steps: its own words name it.
+  const whole = { undo: (d.ops.length && log && nextGesture(log, "Undo", revision, d)?.about) || undefined, redo: (log && nextGesture(log, "Redo", revision, d)?.about) || undefined };
+  const undo = d.ops.length ? whole.undo || last(d.ops, d.joined) : save?.ops.length ? last(save.ops, save.joined) : undefined;
+  const again = d.undone?.at(-1);
+  const redo = whole.redo || (again?.length ? wordsOf(again, labels) : undefined);
+  return { ...(undo ? { undo } : {}), ...(redo ? { redo } : {}), overSave: !!save && !!undo, ...(whole.undo ? { bothUndo: true } : {}), ...(whole.redo ? { bothRedo: true } : {}) };
 }
 
 /** A walk to the step where `goal` steps are done, one Undo or Redo at a time. `from`: how many were done when the last

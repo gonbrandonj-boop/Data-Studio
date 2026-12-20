@@ -41,9 +41,10 @@ export function useTableActions(a: {
   shown.current = path;
   // The selection follows the rows only when the row count did not change (a changed count shifts document indexes). Rows
   // moved in a list above the one shown: its path names another row now, so the editor leaves it (afterStep).
-  const stepHistory = (op: typeof api.tableUndo, done: string, said?: string) => {
+  /** Answered once the step is done and shown, or refused: a walk through the steps (History) waits for it. */
+  const stepHistory = (op: typeof api.tableUndo, done: string, said?: string): Promise<unknown> => {
     let same = true, told = true;
-    void run(
+    return run(
       async () => {
         // Never throws: once the step has happened, its state must be applied.
         const counts = () => Promise.all([...listsAbove(path), path].map((list) => api.tableView(tableId, list, 0, 1, "", []).then((v) => v.count, () => null)));
@@ -74,13 +75,10 @@ export function useTableActions(a: {
       () => same,
     ).then((ok) => ok && told && announce(done));
   };
-  /** A step another half takes with the table's (stepLinks.ts), taken whole; false when the next step is the table's own. */
-  const linked = (verb: "Undo" | "Redo") => {
-    const take = stepLinks.get(tableId)?.(verb);
-    return take ? (void take(), true) : false;
-  };
-  const undo = () => linked("Undo") || stepHistory(api.tableUndo, "Undone");
-  const redo = () => linked("Redo") || stepHistory(api.tableRedo, "Redone");
+  /** A step another half takes with the table's (stepLinks.ts), taken whole; null when the next step is the table's own. */
+  const linked = (verb: "Undo" | "Redo"): Promise<unknown> | null => stepLinks.get(tableId)?.(verb)?.() ?? null;
+  const undo = (): Promise<unknown> => linked("Undo") ?? stepHistory(api.tableUndo, "Undone");
+  const redo = (): Promise<unknown> => linked("Redo") ?? stepHistory(api.tableRedo, "Redone");
   /** Takes back one change of the list of unsaved changes read at `seen`, or all of them: a new undo step, which can add or
    *  remove rows above the list shown as Undo can. */
   const revert = (seen: number, change: TableChange | null) =>

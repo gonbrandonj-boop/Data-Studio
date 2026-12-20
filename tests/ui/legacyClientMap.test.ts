@@ -47,13 +47,13 @@ test("its 3D ground is the client's own world\\<n>.wld, and the map says what is
   const ground = read("src/features/servermap/legacyGround.ts");
   assert.match(ground, /await mapsApi\.world\(archiveId, number\)/);
   assert.match(ground, /await mapsApi\.terrain\(archiveId, entry\)/);
-  for (const words of [/The client has no \$\{file\}/, /has no whole height grid \(a dungeon has none\)/, /could not be read/, /its effects and moving parts are not drawn for an old client/]) assert.match(ground, words);
+  for (const words of [/The client has no \$\{file\}/, /has no whole height grid, so this map has no ground here/, /A dungeon has no ground: its floors are those of its layout/, /could not be read/, /its effects are marked by points here, not played/]) assert.match(ground, words);
   assert.doesNotMatch(ground, /its textures, water, buildings and trees are not drawn/);
   // Its textures, water and models are drawn now; the models load behind the ground, and the stage says what is missing.
   assert.match(ground, /mapsApi\.groundTextures\(archiveId, entry\)/);
   assert.match(ground, /groundMaterial\(textures, field\.materials, field\.side, true, own\)/);
   assert.match(ground, /if \(doc\?\.water\) groupOf\("water"\)\.add\(waterPlane\(field\.extent, own\)\);/);
-  assert.match(ground, /void placeModels\(archiveId, doc, groupOf, own, miss, quit\.signal, on\)/);
+  assert.match(ground, /live = liveModels\(archiveId, doc, groupOf, own, miss, quit\.signal, on, /);
   assert.match(stage, /Loading the models: \$\{models\.done\} of \$\{models\.total\}/);
   assert.match(stage, /<summary className="cursor-pointer text-warn">\{missingText\(missing\)\}<\/summary>/);
   assert.match(page, /name="Grass"/);

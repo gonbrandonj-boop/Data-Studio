@@ -67,15 +67,37 @@ export function groundBox(a: { x: number; z: number }, b: { x: number; z: number
   return x1 > x0 && z1 > z0 ? { x0, z0, x1, z1 } : null;
 }
 
+/** How high a monster area drawn in a map that has none is: what 11,828 of the 14,197 monster areas of the Episode 6
+ *  client's server maps and 12,998 of the 15,794 of Episode 8's hold between their two heights (counted by the real
+ *  test in client_map_real_tests.rs). The game client reads the two heights and does not use them (FORMAT_SPEC.md). */
+const AREA_HIGH = 2;
+
+/** Heights are told apart to this part of a step: the file's are differences of two short numbers, so those of areas
+ *  made alike differ in their last places (2, 1.9999905, 2.0000038 in the real maps). */
+const HEIGHT_PARTS = 1000;
+
+/** How high most of the map's monster areas are, which a new one is too: the file's own, else [`AREA_HIGH`]. */
+export function usualHeight(view: ServerMapView): number {
+  const seen = new Map<number, number>();
+  for (const { box } of view.areas) {
+    const high = Math.round(Math.abs((box.y1 ?? 0) - (box.y0 ?? 0)) * HEIGHT_PARTS) / HEIGHT_PARTS;
+    seen.set(high, (seen.get(high) ?? 0) + 1);
+  }
+  let most = AREA_HIGH, times = 0;
+  for (const [high, n] of seen) if (n > times) [most, times] = [high, n];
+  return most;
+}
+
 /** A new monster or respawn area over `box`, after the last: a copy of row `like` (its monsters or faction), or for a
- *  monster area an empty one. The height is the floor's at its middle. Refused in words when it cannot be made. */
+ *  monster area an empty one. Its foot is the floor's height at its middle; it is as high as the row it copies, an
+ *  empty one as most of the map's are. Refused in words when it cannot be made. */
 export function newArea(view: ServerMapView, list: "monster_areas" | "respawn_areas", box: { x0: number; z0: number; x1: number; z1: number }, like: number | null, map: Floor): RowsEdit | string {
   if (!view.editable.includes(list)) return "Areas cannot be added to this map here";
   if (list === "respawn_areas" && like === null) return "A respawn area is made as a copy of one: this map has none to copy. Add one in the table first";
   const inside = list === "respawn_areas" ? ["boxes", 0] : [];
   const was = like === null ? null : stored(view, { list, row: like });
   const floor = map.floor((box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2, Infinity) ?? was?.now.y0 ?? 0;
-  const high = was ? Math.abs((was.now.y1 ?? 0) - (was.now.y0 ?? 0)) : 0;
+  const high = was ? Math.abs((was.now.y1 ?? 0) - (was.now.y0 ?? 0)) : list === "monster_areas" ? usualHeight(view) : 0;
   const values: Record<string, number> = { ...box, y0: Math.fround(floor), y1: Math.fround(floor + high) };
   const edits = Object.entries(values).map(([key, v]) => ({ path: [...inside, key], text: String(Math.fround(v)) }));
   return { kind: "add", list: [list], duplicate: like, edits };

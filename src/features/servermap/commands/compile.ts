@@ -13,7 +13,7 @@ import { movedList, moveInTurn, OTHER_READING } from "../../legacy/move3d.ts";
 import { layersOf, resized, type Floor, type Kind } from "../shapes.ts";
 import { npcTurned } from "../steps.ts";
 import { CELL } from "../place.ts";
-import { clientPick, serverPick, spotOf, unpaired, withHalves, type Picked, type Spot } from "../tools/picked.ts";
+import { clientPick, npcHalves, serverPick, spotOf, unpaired, withHalves, type Picked, type Spot } from "../tools/picked.ts";
 import { copiedRows, countOf, movedRows, newArea, removedRows, type RowsEdit, type Seen } from "../tools/serverRows.ts";
 import { BOX_LISTS, copiedMany, movedMany, removedMany, resizedBox, unmoved } from "../tools/clientRows.ts";
 import { dab, joined, paintDab, paintOp, strokeOp, type Box as GroundBox, type Field } from "../terrain/brush.ts";
@@ -163,7 +163,7 @@ function remove(c: Ctx, things: Thing[]): Compiled {
   const all = c.doc ? withHalves(got.picks, c.view, c.doc) : got.picks, marks: Marks = { lines: got.spots.flatMap((s) => [[[s.x - 2, s.z - 2], [s.x + 2, s.z + 2]], [[s.x - 2, s.z + 2], [s.x + 2, s.z - 2]]] as [number, number][][]), rings: [] };
   let next: ((d: MapDraft) => MapDraft) | null = null;
   try {
-    next = clientOf(all).length && c.doc ? removedMany(c.doc, c.read, clientOf(all)) : null;
+    next = clientOf(all).length && c.doc ? removedMany(c.doc, c.read, clientOf(all), npcHalves(all, c.view, c.doc)) : null;
   } catch (e) {
     return refused(e instanceof Error ? e.message : String(e), marks);
   }

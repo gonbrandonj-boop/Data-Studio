@@ -1,29 +1,39 @@
-// The terrain brushes on a field's samples: raise, lower, smooth, flatten, ramp and paint. A stroke works on the
-// field's own arrays, so the ground drawn and its floor follow it, and ends as one edit of a box of samples. Pure.
+// The terrain brushes on a field's samples: raise, lower, smooth, flatten, ramp and paint (the others are in
+// sculpt.ts). A stroke works on the field's own arrays, so the ground drawn and its floor follow it, and ends as one
+// edit of a box of samples. Pure.
 
 import type { GroundOp } from "../../../lib/legacy/groundApi";
 import { CELL } from "../place.ts";
+import { CIRCLE, outOf, reachOf, weightAt, type Shape } from "./shape.ts";
 
 /** A stored height step: the game's y is `h * STEP - 200`. */
 export const STEP = 0.02;
-const LOW = -200, HIGH = 65535 * STEP - 200;
+export const LOW = -200, HIGH = 65535 * STEP - 200;
 /** The most one stroke moves a height: an i16 of steps. */
 const MOST_RISE = 32767;
 /** Game units a raise or lower dab moves the ground at full strength and the brush's middle. */
-const RATE = 1.5;
+export const RATE = 1.5;
 /** A slot value that leaves a sample as it is. */
 export const KEEP = 255;
 
-export type Sculpt = "raise" | "lower" | "smooth" | "flatten" | "ramp";
-export type Tool = Sculpt | "paint" | "road" | "scatter";
+/** The brushes of this file, and all that shape the ground (sculpt.ts has the rest). */
+export type Plain = "raise" | "lower" | "smooth" | "flatten";
+export type Sculpt = Plain | "ramp" | "level" | "plateau" | "terrace" | "noise" | "erode" | "slope";
+export type Tool = Sculpt | "paint" | "road" | "scatter" | "spline" | "measure";
 
 /** The field a brush works on: its side of samples, each sample's game y, and each sample's slot. */
 export interface Field { side: number; heights: Float32Array; materials: Uint8Array }
 /** A box of samples, from (x, z), w across and h along. */
 export interface Box { x: number; z: number; w: number; h: number }
 
-/** The brush: its radius in game units and its strength, 0 to 1. */
-export interface Brush { size: number; strength: number }
+/** The brush: its half-width in game units and its strength, 0 to 1; how much of the way to its edge it falls off
+ *  over (1, the whole way, when not said) and its shape (a circle when not said). */
+export interface Brush { size: number; strength: number; falloff?: number; shape?: Shape }
+
+/** How much of a dab of `b` reaches (dx, dz) from its middle, 0 to 1, before its strength. */
+export const weightOf = (b: Brush, dx: number, dz: number) => weightAt(dx, dz, b.size, b.falloff ?? 1, b.shape ?? CIRCLE);
+/** The samples a dab of `b` at (x, z) can reach. */
+export const boxOf = (side: number, x: number, z: number, b: Brush) => boxAround(side, x, z, reachOf(b.size, b.shape ?? CIRCLE));
 
 /** How much of a dab reaches `d` from its middle: 1 there, 0 at the edge, smooth between. */
 export const falloff = (d: number, radius: number) => (d >= radius ? 0 : 0.5 * (1 + Math.cos((Math.PI * d) / radius)));
@@ -39,10 +49,10 @@ export function boxAround(side: number, x: number, z: number, radius: number): B
 export const joined = (a: Box | null, b: Box | null): Box | null =>
   !a ? b : !b ? a : { x: Math.min(a.x, b.x), z: Math.min(a.z, b.z), w: Math.max(a.x + a.w, b.x + b.w) - Math.min(a.x, b.x), h: Math.max(a.z + a.h, b.z + b.h) - Math.min(a.z, b.z) };
 
-const clampY = (y: number) => Math.min(HIGH, Math.max(LOW, y));
+export const clampY = (y: number) => Math.min(HIGH, Math.max(LOW, y));
 
 /** The middle height of the 3 by 3 samples around (c, r). */
-function around(f: Field, c: number, r: number): number {
+export function around(f: Field, c: number, r: number): number {
   let sum = 0, n = 0;
   for (let dr = -1; dr <= 1; dr++)
     for (let dc = -1; dc <= 1; dc++) {
@@ -55,13 +65,13 @@ function around(f: Field, c: number, r: number): number {
 }
 
 /** One dab of `tool` at (x, z) on `f`'s heights; `level`: flatten's height. The box it touched. */
-export function dab(f: Field, tool: Exclude<Sculpt, "ramp">, x: number, z: number, b: Brush, level = 0): Box | null {
-  const box = boxAround(f.side, x, z, b.size);
+export function dab(f: Field, tool: Plain, x: number, z: number, b: Brush, level = 0): Box | null {
+  const box = boxOf(f.side, x, z, b);
   if (!box) return null;
   const smoothed = tool === "smooth" ? new Map<number, number>() : null;
   for (let r = box.z; r < box.z + box.h; r++)
     for (let c = box.x; c < box.x + box.w; c++) {
-      const k = r * f.side + c, w = falloff(Math.hypot(c * CELL - x, r * CELL - z), b.size) * b.strength, y = f.heights[k]!;
+      const k = r * f.side + c, w = weightOf(b, c * CELL - x, r * CELL - z) * b.strength, y = f.heights[k]!;
       if (w <= 0) continue;
       if (smoothed) smoothed.set(k, y + (around(f, c, r) - y) * w);
       else f.heights[k] = clampY(tool === "raise" ? y + RATE * w : tool === "lower" ? y - RATE * w : y + (level - y) * w);
@@ -94,12 +104,16 @@ export function ramp(f: Field, a: [number, number, number], b: [number, number, 
   return box;
 }
 
-/** One dab of paint: the samples within the brush's radius take `slot`. The box it touched. */
-export function paintDab(f: Field, x: number, z: number, size: number, slot: number): Box | null {
-  const box = boxAround(f.side, x, z, size);
+/** Half of a mask's full value: where a mask reaches at least this, a sample is painted. */
+const MASK_ON = 0.5;
+
+/** One dab of paint: the samples within the brush (a circle when no shape is given) take `slot`. The box it touched. */
+export function paintDab(f: Field, x: number, z: number, size: number, slot: number, shape: Shape = CIRCLE): Box | null {
+  const box = boxAround(f.side, x, z, reachOf(size, shape));
   if (!box) return null;
+  const inside = (dx: number, dz: number) => (shape.kind === "mask" ? weightAt(dx, dz, size, 0, shape) >= MASK_ON : outOf(dx, dz, size, shape) <= 1);
   for (let r = box.z; r < box.z + box.h; r++)
-    for (let c = box.x; c < box.x + box.w; c++) if (Math.hypot(c * CELL - x, r * CELL - z) <= size) f.materials[r * f.side + c] = slot;
+    for (let c = box.x; c < box.x + box.w; c++) if (inside(c * CELL - x, r * CELL - z)) f.materials[r * f.side + c] = slot;
   return box;
 }
 

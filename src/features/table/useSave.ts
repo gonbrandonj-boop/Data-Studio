@@ -55,7 +55,10 @@ export function useSave(a: {
     // A server map's tab also keeps its client half's edits: they are staged after the map's own save.
     const half = !!useApp.getState().pending[clientKey(tableId)];
     const saveHalf = async () => (await import("../servermap/clientHalf")).saveClientHalf(tableId, say);
-    if (half && !info.state.dirty) return saveHalf();
+    // Read in the store, not in what was drawn last: a value may have been written just now, and the client's half
+    // must not go ahead of a server map that is not saved (clientHalf.ts holds it too).
+    const dirty = useApp.getState().tables[tableId]?.state.dirty ?? info.state.dirty;
+    if (half && !dirty) return saveHalf();
     // An old client's table in another form than the client's own file is saved when the user says so.
     if (!info.file && info.formats) {
       const format = await import("./formatApi");

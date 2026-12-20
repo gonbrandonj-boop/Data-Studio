@@ -12,6 +12,9 @@ export interface LegacyMap {
   layout: string;
   /** What the reading noted: the other episode's rule read it, when its own did not. */
   notes: string[];
+  /** Why the file is shown and not edited (it is among `notes` too): a map with bytes after its last list, or one
+   *  whose spawn counts do not fit. Null for a file read as the game reads it. */
+  readOnly: string | null;
   /** The SHA-256 of the bytes read, as the Edit view's `base` names the file its edits begin on. */
   sha256: string;
 }

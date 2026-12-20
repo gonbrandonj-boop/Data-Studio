@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { NO_DRAFT, UNSAVED, broughtBack, editInTurn, entryNamed, folderOf, foldersUnder, inTurn, keptAfter, markOf, onBase, afterSave, redoStep, undoStep, type MapDraft, type MapEdit, type MapOp } from "../../src/lib/legacy/mapEditApi.ts";
 import type { ClientRow, FolderNode } from "../../src/lib/legacy/openApi.ts";
 import { withGesture, withoutGesture } from "../../src/features/servermap/tools/gestureLog.ts";
+import { withKept } from "../../src/features/table/virtual.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 
@@ -33,12 +34,15 @@ test("a name opens the entry of its folder and file, in any case, through folder
 test("the Edit view loads on first use, only for a client's world, timeline or zone file in a tab", () => {
   const map = read("src/features/legacy/LegacyMap.tsx");
   assert.match(map, /const LegacyMapEdit = lazy\(\(\) => import\("\.\/LegacyMapEdit"\)\);/);
-  assert.match(map, /const edits = kind === "world" \|\| kind === "tacticsZones" \|\| kind === "environmentPhases";/);
+  // A map read only by passing over what the game would not (bytes after its last list, spawn counts that do not
+  // fit) is shown with the reason and has no Edit view.
+  assert.match(map, /const edits = \(kind === "world" \|\| kind === "tacticsZones" \|\| kind === "environmentPhases"\) && !read\?\.readOnly;/);
+  assert.match(map, /<Badge tone="warn" title=\{read\.readOnly \?\? "Read as the client reads it;/);
   assert.match(read("src/features/AssetTab.tsx"), /<LegacyMap tabKey=\{tabKey\} archiveId=\{archiveId\} entry=\{entry\} \/>/);
   const edit = read("src/features/legacy/LegacyMapEdit.tsx");
   assert.match(edit, /openClientFile\(archiveId, row\)/, "the Client folder's own open path");
   assert.match(edit, /setDraft\(tabKey, d, markOf\(d\)\)/, "the tab keeps each answer's edits, also when the view closes");
-  assert.match(edit, /return \(\) => \{\s*commitNow\.current\(\);/, "a value being typed when the view closes is kept");
+  assert.match(edit, /return \(\) => \{\s*void commitNow\.current\(\);/, "a value being typed when the view closes is kept");
   assert.match(edit, /counted\(editInTurn\(tabKey, store, \(d\) => onBase\(next\(d\), shownView\.current\?\.base \?\? null\), call, labelsOf\(shownView\.current\)\)\)/, "edits in turn");
   assert.match(edit, /This tab's edits are kept/, "edits that no longer apply stay kept, with a choice");
   assert.doesNotMatch(edit, /were dropped/, "returning to the view never drops the list");
@@ -127,7 +131,7 @@ test("an edit the file as it is now refused stays listed, through later answers 
   await editInTurn("t3", store, (d) => ({ ...d, ops: [], refused: [] }), answer);
   assert.equal(markOf(kept), null);
   const page = read("src/features/legacy/LegacyMapEdit.tsx");
-  assert.match(page, /store\.set\(afterSave\(d\)\)/, "a save keeps them listed (afterSave)");
+  assert.match(page, /store\.set\(afterSave\(d, stepOf\(r\)\)\)/, "a save keeps them listed (afterSave)");
   assert.deepEqual(afterSave({ ...kept, ops: [typed("1")] }).refused, kept.refused);
   assert.match(page, /setNotApplied\(d\.refused \?\? \[\]\)/, "the view lists them");
 });
@@ -185,9 +189,10 @@ test("Redo makes the gesture Undo took back again, exactly, and any other edit e
   assert.deepEqual(redoStep(none), one);
   assert.deepEqual(redoStep(redoStep(none)), full, "no trace is left once all is made again");
   assert.equal(redoStep(full), full, "nothing taken back: nothing changes");
-  // Saved to the change list: nothing is left to take back or to make again; what was refused stays listed.
+  // Saved to the change list: no edit is left to save; what Undo took back before the save can still be made again,
+  // and what was refused stays listed (Undo over the save itself: undoAfterSave.test.ts).
   const refusedOne = [{ at: 0, why: "x" }] as unknown as MapDraft["refused"];
-  assert.deepEqual(afterSave({ ...one, list: "place0", refused: refusedOne }), { base: null, seen: null, ops: [], list: "place0", refused: refusedOne });
+  assert.deepEqual(afterSave({ ...one, list: "place0", refused: refusedOne }), { base: null, seen: null, ops: [], list: "place0", undone: one.undone, refused: refusedOne });
   assert.deepEqual(afterSave(full), { base: null, seen: null, ops: [], list: null });
 
   // In the tab: Undo and Redo keep what can be made again; a new edit ends it.
@@ -255,5 +260,39 @@ test("the edits a stopped save kept come back as the tab's own, on the file they
   const edit = readFileSync(new URL("../../src/features/legacy/LegacyMapEdit.tsx", import.meta.url), "utf8");
   assert.match(edit, /useEffect\(\(\) => void askLeft\(false\), \[askLeft\]\)/);
   assert.match(edit, /inTurn\(tabKey, async \(\) => \{\s*const back = broughtBack\(store\.get\(\), l\);\s*if \(back\) store\.set\(back\);/);
-  assert.match(edit, /back \? load\(\)\.then\(\(\) => askLeft\(true\)\) : toast\("warn"/);
+  // What was kept on the disk is forgotten only once the file took the edits: a reading that failed keeps it there.
+  // So does a reading that took only some of them: the others are only listed in the tab.
+  assert.match(edit, /load\(\)\.then\(\(read\) => \(read && \(store\.get\(\)\.refused\?\.length \?\? 0\) <= back \? askLeft\(true\) : toast\("warn", read \? "The kept edits are this tab's now, and some do not apply to the file as it is: they are listed here, and all of them stay kept on the disk too/);
+  assert.match(edit, /: "The kept edits are this tab's now, and they do not apply to the file as it is: they stay kept on the disk too/);
+  assert.match(edit, /shown\(v, now\);\s*return true;\s*\} catch \(e\) \{\s*if \(!live\.current\) return false;/);
+});
+
+test("a value being typed in the Edit table is not lost when its row scrolls away or another cell is opened", () => {
+  const edit = readFileSync(new URL("../../src/features/legacy/LegacyMapEdit.tsx", import.meta.url), "utf8");
+  // The row being typed in stays in the page however far the list is scrolled, so its field is never taken away
+  // with a value in it (withKept, as the tile view keeps its picked row).
+  assert.match(edit, /const typedRow = cell && !\("names" in cell\) \? cell\.row : undefined;/);
+  assert.match(edit, /rangeExtractor: \(r: Range\) => withKept\(defaultRangeExtractor\(r\), \[typedRow\], rows\.length\)/);
+  assert.deepEqual(withKept([40, 41, 42], [3], 100), [3, 40, 41, 42], "a row far above the window is drawn with it");
+  assert.deepEqual(withKept([40, 41, 42], [undefined], 100), [40, 41, 42]);
+  // Another cell opened hands the one still open on first; none opens while an edit is on its way.
+  assert.match(edit, /const openCell = \(next: Cell\) => \{\s*if \(busy\) return;\s*if \(typing\.current\) void commit\(\);\s*type\(next\);\s*\};/);
+  // A name's pencil opens its field the same way.
+  assert.match(edit, /onClick=\{\(\) => openCell\(\{ names: names\.key, at: i, text: n \}\)\}/);
+  assert.doesNotMatch(edit, /onClick=\{\(\) => type\(\{/);
+  // A value that is refused, and not kept listed, goes back into its field, marked; left as it is, it is not sent again.
+  assert.match(edit, /if \(!kept && live\.current && typing\.current === null && \(store\.get\(\)\.refused\?\.length \?\? 0\) === listed\) type\(\{ \.\.\.cell, refused: cell\.text \}\);/);
+  assert.match(edit, /if \(cell\.refused === cell\.text\) return Promise\.resolve\(true\);/);
+  assert.equal(edit.match(/\{\.\.\.refusedIn\(cell\)\}/g)?.length, 2, "the row's field and the name's field both say it");
+  // A save with a value still in its field hands it on first, and stops when it is refused.
+  assert.match(edit, /if \(open && open\.refused === open\.text\) return say\("warn", `"\$\{open\.text\}" was not kept and is still in its field/);
+  assert.match(edit, /if \(e\.key === "Enter" && typing\.current\?\.refused !== typing\.current\?\.text\) void commit\(\);/);
+  assert.match(edit, /if \(open && !\(await commitNow\.current\(\)\)\) return false;\s*\/\/ Nothing to write[^\n]*\n\s*if \(!shownView\.current\?\.changed\)/);
+  // A file taken out lets its name go with the click, and no file is taken out or added while an edit is on its way:
+  // a second click would act on the file that moved into the slot.
+  assert.match(edit, /const at = picked\.name;\s*if \(at === null \|\| taking\.current\) return;\s*taking\.current = true;\s*setPicked\(\(p\) => \(\{ \.\.\.p, name: null \}\)\);\s*void ask\(\(d\) => \(\{ \.\.\.d, ops: \[\.\.\.d\.ops, \{ op: "delete", list: current\.key, at \}\] \}\)\)\.finally\(\(\) => void \(taking\.current = false\)\);/);
+  assert.match(edit, /icon=\{Trash2\}\s*disabled=\{busy\}\s*onClick=\{\(\) => \{\s*\/\/ One at a time/);
+  assert.match(edit, /onClick=\{\(\) => openCell\(\{ row: r, column: k, text: rows\[r\]\?\.\[k\] \?\? "" \}\)\}/);
+  // A tab closed with edits that change nothing is told so, not that they do not apply.
+  assert.match(edit, /"Its edits leave the file as it is, so there is nothing to save: undo them in its Edit view, or change something\."/);
 });

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { MapBox, ServerMapView } from "../../src/lib/api.ts";
-import { after, beside, blockSize, cornersOf, footOf, gripOf, hitsOf, layersOf, monstersOf, moved, onLevel, resized, shapeOf, spots, standsAt, sunk, under, type Kind } from "../../src/features/servermap/shapes.ts";
+import { after, beside, blockSize, cornersOf, footOf, gripOf, hitsOf, layersOf, monstersOf, moved, onLevel, resized, shapeOf, spawnMarks, spawnText, spots, standsAt, sunk, under, type Kind } from "../../src/features/servermap/shapes.ts";
 
 const box = (x0: number | null, z0: number, x1: number, z1: number, y0 = 0, y1 = 0): MapBox => ({ x0, z0, x1, z1, y0, y1 });
 const area = (b: MapBox, text = "") => ({ text, box: b, count: 1, monsters: [[1, 0]] as [number, number][] });
@@ -135,6 +135,17 @@ test("in a dungeon a box counts at its own height", () => {
   const dungeon = { field: false, floor: () => null };
   const rows = (y: number) => hitsOf({ from: [0, y, 15], way: [1, 0, 0] }, layers, dungeon, 0.001).map((h) => h.row);
   assert.deepEqual([rows(1), rows(55), rows(30)], [[0], [1], []]);
+});
+
+test("with a dungeon's storey shown alone, only the boxes and marks that reach into its heights are met", () => {
+  // Two areas one over the other, and an NPC standing on each floor: its mark hangs over its place.
+  const layers = layersOf(view({ areas: [area(box(10, 10, 20, 20, 0, 0)), area(box(10, 10, 20, 20, 50, 60))], npcs: [npc(15, 0, 15), npc(15, 50, 15)] }), all);
+  const down = (band: readonly [number, number] | null) =>
+    hitsOf({ from: [15, 1000, 15], way: [0, -1, 0] }, layers, { field: false, floor: () => null, band }, 0.001).map((h) => `${h.list} ${h.row}`).sort();
+  assert.deepEqual(down(null), ["monster_areas 0", "monster_areas 1", "npcs 0", "npcs 1"]);
+  assert.deepEqual(down([-1, 10]), ["monster_areas 0", "npcs 0"]);
+  assert.deepEqual(down([45, 70]), ["monster_areas 1", "npcs 1"]);
+  assert.deepEqual(down([20, 40]), []);
 });
 
 test("from far away the pointer only has to be near: the nearest mark, or the nearest area where it is on none", () => {
@@ -352,4 +363,31 @@ test("each point of an NPC moves on its own, in one edit", () => {
   const down = (x: number, z: number) => ({ from: [x, 100, z] as const, way: [0, -1, 0] as const });
   assert.equal(gripOf(down(12, 3), shape, flat, 0.001, true)?.point, 2);
   assert.equal(gripOf(down(5.5, 6), shape, flat, 0.001, true)?.point ?? 0, 0);
+});
+
+test("a spawn's mark names its first monster and how many other kinds the area lists", () => {
+  assert.equal(spawnText("", 0), "No monsters");
+  assert.equal(spawnText("Wolf x2", 1), "Wolf x2");
+  assert.equal(spawnText("Wolf x2, Boar x1, Bear x40", 3), "Wolf x2 +2 more");
+  // A name with a comma or an x and a number in it is not cut there.
+  assert.equal(spawnText("Kanos, the Guard x1, Boar x3", 2), "Kanos, the Guard x1 +1 more");
+  assert.equal(spawnText("Wolf x2 Elite x1, Boar x1", 2), "Wolf x2 Elite x1 +1 more");
+  // A line that is not the view's form is said whole.
+  assert.equal(spawnText("monster 7", 1), "monster 7");
+  // No words for an area that lists monsters: how many kinds, never an empty label.
+  assert.equal(spawnText("", 1), "1 kind of monster");
+  assert.equal(spawnText(" ", 3), "3 kinds of monster");
+});
+
+test("each monster area with a shape has one mark, over the ground at the middle of its box", () => {
+  const hill = { field: true, floor: (x: number) => x };
+  const areas = [{ ...area(box(10, 10, 20, 30), "Wolf x2, Boar x1"), monsters: [[2, 1], [1, 2]] as [number, number][] }, area(box(null, 0, 0, 0), "Bear x1"), { ...area(box(40, 40, 44, 44)), monsters: [] }];
+  const v = view({ areas });
+  const marks = spawnMarks(layersOf(v, new Set<Kind>(["monster_areas"])), v, hill);
+  assert.deepEqual(marks.map((m) => [m.row, m.text]), [[0, "Wolf x2 +1 more"], [2, "No monsters"]]);
+  const [first] = marks;
+  assert.deepEqual([first!.at[0], first!.at[2]], [15, 20]);
+  assert.ok(first!.at[1] > 15, "over the ground there, which is 15 high");
+  // Without the monster areas' layer there are no marks.
+  assert.deepEqual(spawnMarks(layersOf(v, new Set<Kind>(["monster_areas"])).filter((l) => l.list !== "monster_areas"), v, hill), []);
 });

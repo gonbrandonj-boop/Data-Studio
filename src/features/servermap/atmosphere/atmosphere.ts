@@ -4,13 +4,17 @@
 import type { MapOp } from "../../../lib/legacy/mapEditApi";
 import type { V3, WorldDoc } from "../../world/mapModel";
 import { withSound } from "../library/added.ts";
+import { withReplacedSound } from "../library/replace.ts";
 
 /** No music: a music zone's file index (`MusicZone.asset`). */
 export const NO_MUSIC = 0xffffffff;
 /** An ambient sound is heard while the camera is nearer than its radius times this (`AmbientSound`). */
 export const HEARD_TIMES = 20;
 
-type Rows = Pick<WorldDoc, "fogStart" | "fogEnd" | "skyClouds" | "musicAssets" | "musicZones" | "soundAssets" | "soundZones" | "sounds">;
+type Rows = Pick<WorldDoc, "fogStart" | "fogEnd" | "colors" | "water" | "skyClouds" | "musicAssets" | "musicZones" | "soundAssets" | "soundZones" | "sounds">;
+
+/** The third of the map's three colours is the fog's (world_write/atmosphere.rs `FOG_COLOUR`). */
+const FOG_COLOUR = 2, CHANNEL = { red: "x", green: "y", blue: "z" } as const;
 
 const BOX = { minX: ["minimum", "x"], minY: ["minimum", "y"], minZ: ["minimum", "z"], maxX: ["maximum", "x"], maxY: ["maximum", "y"], maxZ: ["maximum", "z"] } as const;
 
@@ -29,6 +33,8 @@ function withSet(rows: Rows, op: Extract<MapOp, { op: "set" }>): Rows {
     const v = num(value);
     if (!Number.isFinite(v)) continue;
     if (op.list === "fog" && op.row === 0 && (column === "start" || column === "end")) out = { ...out, [column === "start" ? "fogStart" : "fogEnd"]: v };
+    else if (op.list === "fogColour" && op.row === 0 && column in CHANNEL && out.colors[FOG_COLOUR])
+      out = { ...out, colors: out.colors.map((c, i) => (i === FOG_COLOUR ? { ...c, [CHANNEL[column as keyof typeof CHANNEL]]: v } : c)) };
     else if (op.list === "music" && out.musicZones[op.row]) {
       const z = out.musicZones[op.row]!, next = column === "file" ? { ...z, asset: v } : column === "angle" ? { ...z, angle: v } : boxCell(z, column, v);
       out = { ...out, musicZones: out.musicZones.map((r, i) => (i === op.row ? next : r)) };
@@ -49,7 +55,10 @@ export function atmosphereOf<D extends Rows>(doc: D, ops: readonly MapOp[]): D {
   for (const op of ops) {
     if (op.op === "set") out = withSet(out, op);
     else if (op.op === "add" || op.op === "addBox" || op.op === "removeRow") out = withSound(out, op);
+    else if (op.op === "replace") out = withReplacedSound(out, op);
     else if (op.op === "rename" && op.names === "sky") out = { ...out, skyClouds: renamed(out.skyClouds, op.at, op.name) };
+    else if (op.op === "rename" && op.names === "water" && op.at === 0) out = { ...out, water: op.name };
+    else if (op.op === "water") out = { ...out, water: op.to };
     else if (op.op === "rename" && op.names === "music") out = { ...out, musicAssets: renamed(out.musicAssets, op.at, op.name) };
     else if (op.op === "rename" && op.names === "sounds") out = { ...out, soundAssets: renamed(out.soundAssets, op.at, op.name) };
   }
@@ -121,13 +130,21 @@ export function soundsAt(doc: Pick<WorldDoc, "sounds" | "soundAssets">, p: V3): 
 }
 
 /** The client's paths a map's music or sound name may be at, in the order looked in. shortcut: the folders are those the
- *  clients keep their sounds in (`Sound\Back\` for music zones, as `bg_mzone004.wav`); a name found in neither is said
+ *  clients at hand keep them in: every music name of the Episode 6 sample's maps 0, 1, 2, 18 and 45 is a file of
+ *  `Sound\Music` (`bgm_frt01.wav`) and every sound name one of `Sound\Back` (`bg_mzone003.wav`), and the Episode 4, 5
+ *  and 8 samples have both folders (assets.rs `Category::Music`, `Category::SoundBack`). A name found in none is said
  *  to be missing. Upgrade once the client's own sound loader is read. */
 export function pathsOf(name: string, music: boolean): string[] {
   const clean = name.replace(/\//g, "\\");
   const back = `Sound\\Back\\${clean}`, own = `Sound\\${clean}`;
-  return music ? [back, own, clean] : [own, back, clean];
+  return music ? [`Sound\\Music\\${clean}`, back, own, clean] : [back, own, clean];
 }
 
 /** The camera's place in client space: the scene draws the client's z negated. */
 export const clientAt = (camera: V3): V3 => ({ x: camera.x, y: camera.y, z: -camera.z });
+
+/** The number `text` spells, a comma taken as the decimal point; null when it spells none. */
+export function numberTyped(text: string): number | null {
+  const t = text.trim(), v = Number(t.includes(".") ? t : t.replace(",", "."));
+  return t !== "" && Number.isFinite(v) ? v : null;
+}

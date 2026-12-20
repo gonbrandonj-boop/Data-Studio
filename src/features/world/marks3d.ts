@@ -33,13 +33,15 @@ function pushSphere(out: number[], c: V3, r: number) {
   }
 }
 
-/** The layers' places as dots in client space, and the selected one (and a selected terrain point) in white. */
-export function markersOf(doc: WorldDoc, shownLayers: readonly LayerDef[], selection: MapSel | null, terrain: TerrainData | null): TerrainMarkers[] {
+/** The layers' places as dots in client space, and the selected one (and a selected terrain point) in white. `skip`: a
+ *  place left out of its layer's dots (one that is drawn apart while it is dragged). */
+export function markersOf(doc: WorldDoc, shownLayers: readonly LayerDef[], selection: MapSel | null, terrain: TerrainData | null, skip: MapSel | null = null): TerrainMarkers[] {
   const out: TerrainMarkers[] = [];
   for (const l of shownLayers) {
     if (AREA_LAYERS.has(l.id)) continue;
-    const pts: number[] = [];
+    const pts: number[] = [], not = skip?.layer === l.id ? skip.row : -1;
     for (const row of l.rows) {
+      if (row === not) continue;
       const p = objectPoint(doc, { layer: l.id, row });
       if (p && finite3(p)) pts.push(p.x, p.y, p.z);
     }
@@ -58,19 +60,20 @@ export function markersOf(doc: WorldDoc, shownLayers: readonly LayerDef[], selec
   return out;
 }
 
-/** The areas' boxes and the sounds' spheres (heard within radius x 20) of the layers in client space, and the selected one's in white. */
-export function linesOf(doc: WorldDoc, shownLayers: readonly LayerDef[], selection: MapSel | null): TerrainLines[] {
+/** The areas' boxes and the sounds' spheres (heard within radius x 20) of the layers in client space, and the selected
+ *  one's in white. `skip`: a place left out of its layer's (as `markersOf`). */
+export function linesOf(doc: WorldDoc, shownLayers: readonly LayerDef[], selection: MapSel | null, skip: MapSel | null = null): TerrainLines[] {
   const out: TerrainLines[] = [];
   for (const l of shownLayers) {
-    const segs: number[] = [];
+    const segs: number[] = [], not = skip?.layer === l.id ? skip.row : -1;
     if (AREA_LAYERS.has(l.id)) {
       for (const row of l.rows) {
-        const b = objectBox(doc, { layer: l.id, row });
+        const b = row === not ? null : objectBox(doc, { layer: l.id, row });
         if (b) pushBox(segs, b.minimum, b.maximum, b.angle);
       }
     } else if (l.id === "sounds") {
       for (const row of l.rows) {
-        const s = doc.sounds[row];
+        const s = row === not ? undefined : doc.sounds[row];
         if (s) pushSphere(segs, s.center, Math.abs(s.radius * 20));
       }
     }

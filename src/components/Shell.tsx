@@ -209,7 +209,11 @@ export function TopRow() {
   );
 }
 
-const NAV_ICON: Record<string, LucideIcon> = { home: House, keys: KeyRound };
+const NAV_ICON: Record<string, LucideIcon> = {
+  home: House,
+  settings: Settings,
+  keys: KeyRound,
+};
 
 const NAV_ROW = "nav-row flex h-9 w-full shrink-0 items-center gap-[11px] rounded-sm border px-2.5 text-left text-sm font-medium";
 
@@ -264,7 +268,7 @@ function UpdatesButton() {
   );
 }
 
-const PAGE_ICON = { tables: Table2, folder: FolderOpen, maps: MapIcon };
+const PAGE_ICON = { tables: Table2, folder: FolderOpen, maps: MapIcon, effects: Sparkles };
 
 /** The client in front's pages, under its name: each opens its tab on that page, as the buttons above the tab do. */
 function ClientPages({ tabKey, archiveId }: { tabKey: string; archiveId: number }) {

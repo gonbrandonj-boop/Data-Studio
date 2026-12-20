@@ -11,6 +11,7 @@ import { useApp } from "../stores/app";
 import { Button, cx, KeyValue, Panel, Switch, WithReason } from "../components/ui/primitives";
 import { SettingsPage } from "../components/ui/SettingsPage";
 import { GameViewSettings } from "./GameViewSettings";
+import { HistoryMemorySetting } from "./servermap/HistoryMemorySetting";
 
 const CodePages = lazy(() => import("./table/CodePages"));
 
@@ -111,14 +112,16 @@ function TextEditorFont() {
 
 
 
+/** The studio's settings. The page opens with or without a project (the owner, 2026-12-20): only "Old client" is a
+ *  project's own, and is shown with one. */
 export function Settings() {
-  const project = useApp((s) => s.project)!;
+  const project = useApp((s) => s.project);
   const autoSave = useApp((s) => s.autoSave);
   const autoSaveLocked = useApp((s) => s.autoSaveLocked);
   const setAutoSave = useApp((s) => s.setAutoSave);
   return (
-    <SettingsPage title="Project settings" subtitle={project.manifest.name}>
-        <OldClient project={project} />
+    <SettingsPage title="Settings" subtitle={project ? project.manifest.name : "The studio's own, kept on this PC"}>
+        {project && <OldClient project={project} />}
 
         <Panel title="Table editor">
           <div className="flex items-center gap-3">
@@ -138,7 +141,11 @@ export function Settings() {
           <TextEditorFont />
         </Panel>
 
-        {/* Also on Home, without a project. */}
+        <Panel title="Undo after a save">
+          <HistoryMemorySetting />
+        </Panel>
+
+        {/* Also on Home. */}
         <Panel title="Open from Windows">
           <OpenFromWindows />
         </Panel>

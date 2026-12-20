@@ -5,6 +5,14 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ArchiveView, CutOff, FormatCategory, KeptFile } from "../api";
 import type { ClientChanges } from "./editApi";
 
+/** A client's format profile: the named rules its files are read and written by, and its rule for each format the
+ *  two profiles read differently. */
+export interface ClientProfile {
+  id: "ep4-6" | "ep8";
+  name: string;
+  differences: { format: string; rule: string }[];
+}
+
 /** What the client tree's header shows of an opened client (`ArchiveView.client`). */
 export interface ClientFacts {
   /** Its place's id: the name of its work folder in the local profile. */
@@ -13,6 +21,8 @@ export interface ClientFacts {
   name: string;
   /** The number after `SAH`: 0 in EP4 to EP6, 1 in EP8. */
   version: number;
+  /** Its format profile; `null` when its index holds a number no known client has. */
+  profile: ClientProfile | null;
   /** The game's EP8 mode its names were keyed with, when they were. */
   keyed: number | null;
   files: number;

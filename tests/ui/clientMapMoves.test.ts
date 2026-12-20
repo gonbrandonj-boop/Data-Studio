@@ -126,7 +126,7 @@ test("the .wld page's 3D view moves and sizes boxes, and picks the boxes switche
 
 test("the .wld page's 2D Map view moves the selected place with the same hook, the tab's own list and Undo", () => {
   const map = read("src/features/legacy/LegacyMap.tsx");
-  assert.match(map, /const flat = useMove3D\(\{\n\s+archiveId, entry, tabKey, editable: kind === "world" && current === "map", /);
+  assert.match(map, /const flat = useMove3D\(\{\n\s+archiveId, entry, tabKey, editable: edits && kind === "world" && current === "map", /);
   assert.match(map, /stage: NO_STAGE, floor, boxes: true,/);
   assert.match(map, /onMove=\{doc\.kind === "world" && flat\.movable \? \(dx, dz, snap\) => void flat\.move\(\{ dx, dy: 0, dz, turn: 0, \.\.\.\(snap && \{ snap \}\) \}\) : undefined\}/);
   assert.match(map, /onKey=\{doc\.kind === "world" \? \(e\) => \(flat\.movable \|\| e\.ctrlKey \|\| e\.metaKey\) && flat\.key\(e\) : undefined\}/);

@@ -3,7 +3,7 @@
 // start, the game's look at first, the names of what the pointer is on, when the map page's edits go to the game, how a
 // reload shows, and the words of Settings and of a picture not saved.
 
-import { isCommandError, type GameViewEdits, type GameViewFileView, type GameViewHit, type GameViewLook, type GameViewRect, type GameViewState } from "../../lib/api.ts";
+import { isCommandError, type GameViewCounters, type GameViewEdits, type GameViewFileView, type GameViewHit, type GameViewLook, type GameViewRect, type GameViewState } from "../../lib/api.ts";
 import { ACTOR_LIST } from "./actorPick.ts";
 
 type V3 = { x: number; y: number; z: number };
@@ -148,8 +148,9 @@ export function fieldBounds(side: number): { min: Triple; max: Triple } | null {
 export const notSaved = (path: string | null, why: string): string => `The picture was not saved${path ? ` to ${path}` : ""}: ${why}`;
 
 /** What the box says of the game view: the start it shows (`revision`, the page's own count of starts), whether that start
- *  has answered, and how it is. */
-export interface Seen { revision: number; answered: boolean; state: GameViewState["state"]; reason: string | null }
+ *  has answered, and how it is; and what the tool last measured of that start's picture (`counters`; absent until it
+ *  says so, and once it stopped). */
+export interface Seen { revision: number; answered: boolean; state: GameViewState["state"]; reason: string | null; counters?: GameViewCounters }
 
 /** `seen` after the event `e`. `starting`, `ready` and `updating` name their start's revision: another's is not this one's. A
  *  `stopped` names none, so it counts only once this start has answered: a tool that ended before it may say so late,
@@ -157,8 +158,11 @@ export interface Seen { revision: number; answered: boolean; state: GameViewStat
  *  but a `starting` of this start's revision after it is the retry of a start whose world the tool refused (edits::start),
  *  whose first tool's `stopped` came after the answer (Tauri does not order the two). */
 export function heard(seen: Seen, e: GameViewState): Seen {
+  // The tool's counters are no news of a start: they are kept beside this start's state when they are of its picture,
+  // and change nothing else. A tool that stopped draws nothing, so its last counters go with it.
+  if (e.counters) return e.counters.start === seen.revision && seen.state !== "stopped" ? { ...seen, counters: e.counters } : seen;
   if (seen.state === "stopped") return e.state === "starting" && e.revision === seen.revision ? { ...seen, state: "starting", reason: null } : seen;
-  if (e.state === "stopped") return seen.answered ? { ...seen, state: "stopped", reason: e.reason ?? null } : seen;
+  if (e.state === "stopped") return seen.answered ? { revision: seen.revision, answered: seen.answered, state: "stopped", reason: e.reason ?? null } : seen;
   return e.revision === seen.revision ? { ...seen, state: e.state, reason: null } : seen;
 }
 

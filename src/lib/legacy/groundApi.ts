@@ -4,11 +4,12 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { MapTerrain } from "../api";
+import { coverWords, type CoverOp } from "./coverApi.ts";
 import type { MapOp } from "./mapEditApi";
 
 /** One place a rule makes: game x and z, its height above the ground, its turn in radians, and whether it was placed or
- *  moved by hand (a rule run again keeps it). */
-export interface GroundSpot { x: number; z: number; lift: number; turn: number; hand: boolean }
+ *  moved by hand (a rule run again keeps it). `of`: which of the rule's models stands here (0 or none: its first). */
+export interface GroundSpot { x: number; z: number; lift: number; turn: number; hand: boolean; of?: number }
 
 export type GroundOp =
   /** What a brush stroke added to each height of the box from sample (x, z), `w` wide, row by row (-32768..32767). */
@@ -17,14 +18,17 @@ export type GroundOp =
   | { op: "paint"; x: number; z: number; w: number; slots: number[] }
   /** A road or river by its name: no points takes it away. */
   | { op: "line"; line: string; points: [number, number][]; width: number; depth: number; slot: number | null; follow: boolean }
-  /** A rule's places of `name` in placement list `list`. */
-  | { op: "scatter"; rule: string; list: string; name: string; places: GroundSpot[] };
+  /** A rule's places of `name` in placement list `list`; `more`: the other models of a rule that places a group, a
+   *  place's `of` naming which (1: the first of them). */
+  | { op: "scatter"; rule: string; list: string; name: string; places: GroundSpot[]; more?: { list: string; name: string }[]; weights?: number[] }
+  /** The coverage painted, or a ground slot changed (coverApi.ts). */
+  | CoverOp;
 
 export type LineOp = Extract<GroundOp, { op: "line" }>;
 export type RuleOp = Extract<GroundOp, { op: "scatter" }>;
 
 /** Whether `op` is an edit of the ground. */
-export const isGround = (op: MapOp): op is GroundOp => op.op === "ground" || op.op === "paint" || op.op === "line" || op.op === "scatter";
+export const isGround = (op: MapOp): op is GroundOp => op.op === "ground" || op.op === "paint" || op.op === "line" || op.op === "scatter" || op.op === "cover" || op.op === "layer";
 
 /** What `op` does, in words. */
 export function groundWords(op: GroundOp): string {
@@ -36,7 +40,10 @@ export function groundWords(op: GroundOp): string {
     case "line":
       return op.points.length ? `Line ${op.line}: ${op.points.length} points, ${op.width} wide` : `Line ${op.line}: taken away`;
     case "scatter":
-      return `Rule ${op.rule}: ${op.places.length} of ${op.name} in ${op.list}`;
+      return op.more?.length ? `Rule ${op.rule}: ${op.places.length} of ${op.more.length + 1} models (${op.name}, ...)` : `Rule ${op.rule}: ${op.places.length} of ${op.name} in ${op.list}`;
+    case "cover":
+    case "layer":
+      return coverWords(op);
   }
 }
 

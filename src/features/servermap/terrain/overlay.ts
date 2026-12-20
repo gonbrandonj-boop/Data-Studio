@@ -61,6 +61,11 @@ export function ringPoints(floor: Floor, x: number, z: number, size: number): nu
   }).flat();
 }
 
+/** A brush's outline (offsets from its middle, shape.ts `outline`) at (x, z), on the ground. */
+export function outlinePoints(floor: Floor, x: number, z: number, offsets: readonly [number, number][]): number[] {
+  return offsets.flatMap(([dx, dz]) => [x + dx, (floor(x + dx, z + dz) ?? floor(x, z) ?? 0) + ABOVE, z + dz]);
+}
+
 /** A polyline on the ground, and a dot at each of its points. */
 export function pathPoints(floor: Floor, points: readonly [number, number][]): { path: number[]; ends: number[] } {
   const path = points.slice(1).flatMap((p, i) => along(floor, points[i]!, p));

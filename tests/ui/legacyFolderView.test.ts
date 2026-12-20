@@ -37,7 +37,8 @@ test("its header says Extracted folder, with no data.saf, offset or index hash, 
   assert.match(tree, /if \(c\.folder\) return <FolderHeader archive=\{archive\} \/>;/);
   assert.match(tree, /offsets: !archive\.client\?\.folder/);
   const header = read("src/features/legacy/ExtractedHeader.tsx");
-  assert.match(header, /item\("Format", `Extracted folder, \$\{c\.version === 1 \? "Episode 8" : "Episode 4 to 6"\}`/);
+  // Its episode is its named format profile, as the studio's readers take it.
+  assert.match(header, /item\("Format", `Extracted folder, \$\{c\.profile\?\.name \?\? `index version \$\{c\.version\}`\}`/);
   assert.match(header, /c\.baseTaken && /);
   assert.doesNotMatch(header, /Index SHA-256|data\.saf"|Offset/);
   assert.match(header, /<KeptFiles archiveId=\{archive\.id\}/);
@@ -84,4 +85,13 @@ test("an open that runs past 300 ms says so in a toast, gone once it ends", () =
   assert.match(actions, /const SLOW_OPEN_MS = 300;/);
   assert.match(view, /setTimeout\(\(\) => \{\s+opening = useApp\.getState\(\)\.toast\("info", `Opening \$\{picked\}…`, true\);\s+\}, SLOW_OPEN_MS\);/);
   assert.match(view, /finally \{\s+clearTimeout\(slow\);\s+if \(opening !== undefined\) useApp\.getState\(\)\.dismissToast\(opening\);/);
+});
+
+test("a client's inspector names its format profile and what differs from the other one", () => {
+  const inspector = readFileSync(new URL("../../src/features/Inspector.tsx", import.meta.url), "utf8");
+  assert.match(inspector, /Format profile/);
+  assert.match(inspector, /client\.profile\?\.name \?\? `Not known \(index version \$\{client\.version\}\)`/);
+  assert.match(inspector, /client\.profile\.differences\.map/);
+  // A version no known client has is said, with what follows from it.
+  assert.match(inspector, /one no known client has/);
 });

@@ -31,6 +31,7 @@ export const LegacyEffect = lazy(() => import("./LegacyEffect"));
 export const LegacyMap = lazy(() => import("./LegacyMap"));
 // Every map of a client and its linked server, each opened in its map editor.
 export const LegacyMaps = lazy(() => import("./LegacyMaps"));
+export const EffectWorkspace = lazy(() => import("./effects/EffectWorkspace"));
 // A tab on one file of a client (the text editor, or hex), and the files beside data.sah.
 export const LegacyFile = lazy(() => import("./LegacyFile"));
 export const ClientFolder = lazy(() => import("./ClientFolder"));

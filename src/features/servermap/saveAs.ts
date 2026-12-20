@@ -7,6 +7,7 @@ import { clientKey } from "../../lib/drafts";
 import { inTurn, mapEditApi } from "../../lib/legacy/mapEditApi";
 import { useApp } from "../../stores/app";
 import { halfDraft } from "./clientHalf";
+import { serverStillHolds } from "./halves";
 
 /** The file's own name in a client path ("world\18.wld" is "18.wld"). */
 export const fileOf = (title: string): string => title.split(/[\\/]/).pop() || "world.wld";
@@ -25,6 +26,12 @@ export async function saveMapAs(tableId: number): Promise<void> {
     // In the draft's own turn, both files: no edit of the client's map lands between the reading and the writes.
     const said = await inTurn(clientKey(tableId), async () => {
       const d = halfDraft(tableId);
+      // The two copies are one map: an NPC taken out of the client's list with its server row is not copied out
+      // while the server's map, as this tab has it, still holds that NPC (halves.ts).
+      if (d.ops.some((op) => op.op === "removeRow" && op.withServer)) {
+        const why = serverStillHolds(d.ops, await api.serverMapView(tableId));
+        if (why) throw new Error(`${why}. Nothing was written`);
+      }
       // Read as it would be saved, before anything is written: edits that no longer apply stop the copy.
       const read = await mapEditApi.edit(half.archiveId, half.entry, d.name ?? null, d.base, d.ops, null);
       if (d.refused?.length || read.refused?.length) throw new Error("some edits of the client's map do not apply to its file as it is now: look at them in the client's map file first. Nothing was written");

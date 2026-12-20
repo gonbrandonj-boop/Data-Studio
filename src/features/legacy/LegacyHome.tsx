@@ -19,7 +19,7 @@ import ClientTables from "./ClientTables";
 import { openClient } from "./actions";
 import { openLegacyFile, openPair } from "./openFile";
 import { PAIRS } from "./pairs";
-import { ApplyPatches, BuildDialog, ClientCheck, ClientFolder, CompareClients, ExtractDialog, LegacyMaps, LinkCheck, MakePatch, ServerTree } from "./route";
+import { ApplyPatches, BuildDialog, ClientCheck, ClientFolder, CompareClients, EffectWorkspace, ExtractDialog, LegacyMaps, LinkCheck, MakePatch, ServerTree } from "./route";
 import { patchDialog, type PatchDialog } from "./patch";
 import type { BuildKind } from "./build";
 import { RootButtons, RootMenu } from "./RootMenus";
@@ -354,6 +354,7 @@ export default function LegacyHome({ archiveId }: { archiveId: number }) {
     else if (action === "disconnect") void disconnect(archiveId);
     else if (action === "tables") show("client", "tables");
     else if (action === "maps") show("client", "maps");
+    else if (action === "effects") show("client", "effects");
     else if (action === "check") setChecking("client");
     else if (action === "links" || action === "files" || action === "compare") setChecking(action);
     else if (action === "importFiles" || action === "importFolder" || action === "save") {
@@ -385,6 +386,9 @@ export default function LegacyHome({ archiveId }: { archiveId: number }) {
         </Leaf>
         <Leaf active={beside === "maps"} title="Every map of the client and its linked server, found by number or name" onClick={() => show("client", "maps")}>
           Maps
+        </Leaf>
+        <Leaf active={beside === "effects"} title="The effect workspace: every effect file of the client, played and inspected emitter by emitter" onClick={() => show("client", "effects")}>
+          Effects
         </Leaf>
       </>
     ),
@@ -458,6 +462,13 @@ export default function LegacyHome({ archiveId }: { archiveId: number }) {
                   <LegacyMaps archiveId={archiveId} />
                 </Suspense>
               </Page>
+            </div>
+          )}
+          {root === "client" && beside === "effects" && (
+            <div className="absolute inset-0">
+              <Suspense fallback={null}>
+                <EffectWorkspace archiveId={archiveId} />
+              </Suspense>
             </div>
           )}
           {root !== "client" && (

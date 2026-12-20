@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { BufferGeometry } from "three";
 import { crateSource } from "./crateSource.ts";
 import { fill } from "../../src/features/effectBuffers.ts";
-import { ENDLESS, Emitter, LONGEST, MOST_PARTS, MOST_PICTURES, MOST_VERTICES, Play, TICK, basisOf, broken, bytesOf, crtRandom, isLong, lengthOf, meshAt, meshClock, shapeOf, type Basis, type EffectMesh, type EftRecord } from "../../src/features/effectMath.ts";
+import { ENDLESS, Emitter, LONGEST, MOST_PARTS, MOST_PICTURES, MOST_VERTICES, NO_KEYS_SIZE, Play, TICK, basisOf, broken, bytesOf, crtRandom, isLong, lengthOf, meshAt, meshClock, shapeOf, type Basis, type EffectMesh, type EftRecord } from "../../src/features/effectMath.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const near = (got: ArrayLike<number>, want: number[], what = "") => {
@@ -168,6 +168,24 @@ function corners(over: Partial<EftRecord>, camera = CAMERA, steps: number[] = []
   return shapeOf(e, camera);
 }
 
+test("a picture of an emitter without size keys is 0.3 across, 0.15 to each side, as Episode 6's game draws it", () => {
+  // Game.exe: the float at 0x748344 (0.3) is stored when the size-key count is zero (0x5906a5), and the quad is half
+  // of the size to each side (0x58d9b2).
+  assert.equal(NO_KEYS_SIZE, 0.3);
+  const e = emitter({ ...ONE, minimumLifetime: 9, maximumLifetime: 9 });
+  e.update(0.5);
+  assert.equal(e.particles[0]!.size, 0.3);
+  const xs = [0, 3, 6, 9].map((i) => shapeOf(e, CAMERA).positions[i]!), ys = [1, 4, 7, 10].map((i) => shapeOf(e, CAMERA).positions[i]!);
+  near([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)], [-0.15, 0.15, -0.15, 0.15]);
+  // It keeps that size for its whole life: with no key there is nothing to grow to.
+  for (let i = 0; i < 100; i++) e.update(0.05);
+  assert.equal(e.particles[0]!.size, 0.3);
+  // One key or more: the first key's, by chance between its two numbers, and never the 0.3.
+  const keyed = emitter({ ...ONE, sizeKeys: [{ minimum: 1, maximum: 3, time: 0 }] }, chances(16383.5));
+  keyed.update(0.5);
+  assert.equal(keyed.particles[0]!.size, 2);
+});
+
 test("where a picture stands: to the camera, on the ground, upright, or as the world does", () => {
   const camera: Basis = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]]; // looks to -x
   near(corners({}, camera).positions.slice(0, 3), [0, 1, -1]);
@@ -288,9 +306,13 @@ test("every field the player reads is one the Rust reader gives", () => {
 });
 
 test("the player loads on first use, says whose picture it is, and has play, pause and a way back to the start", () => {
+  // An effect opens in its inspector, which holds the player.
   const viewer = read("src/features/ModelViewer.tsx");
-  assert.match(viewer, /const EffectPlay = lazy\(\(\) => import\("\.\/EffectPlay"\)\);/);
-  assert.match(viewer, /<EffectPlay info=\{info\} \/>/);
+  assert.match(viewer, /const EffectInspect = lazy\(\(\) => import\("\.\/effectInspect\/EffectInspect"\)\);/);
+  assert.match(viewer, /<EffectInspect info=\{info\} start=\{startSequence\} \/>/);
+  const inspect = read("src/features/effectInspect/EffectInspect.tsx");
+  assert.match(inspect, /const EffectPlay = lazy\(\(\) => import\("\.\.\/EffectPlay"\)\);/);
+  assert.match(inspect, /<EffectPlay info=\{info\} hidden=\{hidden\} start=\{start\} \/>/);
   const play = read("src/features/EffectPlay.tsx");
   assert.match(play, /The studio's own picture, worked out from the game's rules: the game may show it otherwise\./);
   assert.match(play, /<ClipBar /);

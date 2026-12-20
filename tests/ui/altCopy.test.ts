@@ -111,11 +111,12 @@ test("the copy is worked out on the row as the edits before it leave it", () => 
 test("a client copy that cannot be made is refused in words and the tab's edits are as they were", () => {
   const d = doc();
   // The client keeps the count of these in its file.
-  for (const layer of ["effects", "sounds", "mani", "soundZones"]) {
+  for (const layer of ["sounds", "mani", "soundZones"]) {
     assert.match(copyWhy(d, "sha", { layer, row: 0 }, false) ?? "", /keep their count/, layer);
     assert.throws(() => placeCopied(d, "sha", { layer, row: 0 }, { x: 1, y: 0, z: 0 })(NO_DRAFT), /keep their count/, layer);
   }
-  for (const layer of ["pl:0", "objects", "npcs", "portals"]) assert.equal(copyWhy(d, "sha", { layer, row: 0 }, false), null, layer);
+  // An effect row is copied like a placed model's: the game keeps no count of them (FORMAT_SPEC.md, section 7).
+  for (const layer of ["pl:0", "objects", "npcs", "portals", "effects"]) assert.equal(copyWhy(d, "sha", { layer, row: 0 }, false), null, layer);
   assert.match(copyWhy(d, "sha", { layer: "pl:0", row: 9 }, false) ?? "", /names no file/, "a row that is not there");
   // One thing with a server map's row, and no tool row to copy both halves: the client's half is never copied alone.
   assert.deepEqual(["npcs", "portals", "objects", "pl:0", "sounds"].map(pairs), [true, true, true, false, false]);
@@ -131,7 +132,7 @@ test("a drag without Alt is the move it was", () => {
   const d = doc(), out = moveInTurn(d, "sha", { layer: "pl:0", row: 1 }, { dx: 3, dy: 0, dz: 0, turn: 0 })(NO_DRAFT);
   assert.deepEqual(out.ops, [{ op: "set", list: "place0", row: 1, column: "x", value: "5" }]);
   const hook = read("src/features/legacy/useMove3D.ts"), gestures = read("src/features/servermap/tools/gestures.ts");
-  assert.match(hook, /const copies = x\.altKey && grip === "ground";/, "Alt copies on the place itself only: its height grip, its ring and the size dots work as without Alt");
+  assert.match(hook, /const copies = x\.altKey && typeof grip === "string" && !grip\.startsWith\("r"\);/, "Alt copies on a handle that moves the place: its rings and the size dots work as without Alt");
   assert.match(hook, /copies \? copy\(sel, copyStep\(was, change\)\) : send\(sel, change\)/);
   assert.match(gestures, /copies \? a\.copyAll\(step\.x, step\.z\) : a\.moveAll\(step\.x, step\.z\)/);
   assert.match(gestures, /const held = at\.move, copies = x\.altKey;/);

@@ -329,6 +329,12 @@ export interface ViewsOf { active: string | null; views: SavedView[]; readOnly: 
 /** An action that changed several tables or files, undone and redone as a whole (session/group.rs `StepGroup`). */
 export interface UndoGroup { id: number; name: string; tables: { id: number; title: string }[]; archives: number[] }
 
+/** A table's undo and redo steps in words (session/step_words.rs `StepsHeld`). `undo`: the newest first; `redo`:
+ *  the next first; no more of each than were asked for, the counts say how many there are. `most`: the most undo
+ *  steps a table keeps, past which the oldest is let go. `savedAt`: how many steps were done at the last save;
+ *  null when no step leads back to what was saved. */
+export interface TableSteps { undo: string[]; redo: string[]; undoCount: number; redoCount: number; most: number; savedAt: number | null }
+
 export interface TableState {
   dirty: boolean;
   canUndo: boolean;
@@ -338,6 +344,9 @@ export interface TableState {
   /** The larger action the next Undo, or Redo, is a part of; absent or null otherwise. */
   undoGroup?: UndoGroup | null;
   redoGroup?: UndoGroup | null;
+  /** What the next Undo takes back and the next Redo makes again, in the step's own words; absent when there is none. */
+  undoName?: string;
+  redoName?: string;
   /** The NPCs that the last edit gave another Key, from and to; absent when none. */
   npcMoved?: [number, number][];
   /** Undo steps since the last save. */
@@ -347,7 +356,9 @@ export interface TableState {
 }
 
 /** `liveGamePc`: this PC runs the live game, so saves into an old server's folder are refused here. */
-export interface Prefs { formatVersion: number; tableAutoSave: boolean; liveGamePc: boolean; sahKeys?: SahKeyEntry[]; sahRecipes?: SahRecipeEntry[]; }
+/** `historyMb`: the history memory (what maps' saves may hold so Undo can step back over them), in megabytes;
+ *  absent until the user sets it (the studio's own then, `legacy_map_history_held` says which). */
+export interface Prefs { formatVersion: number; tableAutoSave: boolean; liveGamePc: boolean; historyMb?: number; sahKeys?: SahKeyEntry[]; sahRecipes?: SahRecipeEntry[]; }
 
 /** A place in an encrypted data.sah: `at` bytes from its start, or (`fromEnd`) before its end. */
 export interface SahPos { at: number; fromEnd?: boolean }
@@ -459,8 +470,38 @@ export interface GameViewActorSource {
 export interface GameViewEdits { base: string | null; ops: MapOp[] }
 /** `game_view_edits`: the page's edits to the tool of its own start `start`, a new world revision of its map. */
 export type GameViewReload = { start: number; revision: number; map: number; x: number; z: number; file: GameViewFile; edits: GameViewEdits };
-/** `game-view-state`: ready = a frame of the newest revision is shown; updating = an open went to the running tool. */
-export interface GameViewState { state: "starting" | "ready" | "updating" | "stopped"; reason?: string; revision?: number }
+/** What the view tool measured of itself as it drew (`game-view-state`'s `counters`): of its last frame, but `gpu_us`
+ *  (the last frame the graphics card gave a time for) and `pick_us` (the last pick). Whole numbers; a time in
+ *  microseconds ends in `_us`, a size in bytes in `_bytes`. A value the tool did not measure is absent, never 0. */
+export interface GameViewCounters {
+  /** The page's start the picture is of (the revision its `starting` named). */
+  start: number;
+  /** The tool's count of the frame these are of. */
+  seq: number;
+  /** Microseconds the tool's process spent drawing the frame (what is in view chosen, the Direct3D calls, the copy). */
+  frame_us: number;
+  /** Microseconds the graphics card spent on a frame, by its own clock, read a frame or more later; absent until one
+   *  is read, and on a card without such a clock. */
+  gpu_us?: number;
+  /** Draw calls in the frame. */
+  draw_calls: number;
+  /** Placements sent to the graphics card in the frame, and those the map and its monsters and NPCs have. */
+  instances_drawn: number;
+  instances: number;
+  /** Triangles sent to the graphics card in the frame. */
+  triangles_drawn: number;
+  /** Textures on the graphics card, and their bytes with every mip level. */
+  textures: number;
+  texture_bytes: number;
+  /** Bytes of the vertex, index and placement buffers on the graphics card. */
+  mesh_bytes: number;
+  /** Microseconds the last pick took; absent before the first. */
+  pick_us?: number;
+}
+/** `game-view-state`: ready = a frame of the newest revision is shown; updating = an open went to the running tool. An
+ *  event with `counters` (about twice a second while the tool draws) says `ready` and names no revision: it is no news
+ *  of a start or a reload. */
+export interface GameViewState { state: "starting" | "ready" | "updating" | "stopped"; reason?: string; revision?: number; counters?: GameViewCounters }
 
 export interface ListInfo {
   field: string;
@@ -975,6 +1016,8 @@ export const api = {
   /** `over`: the token of the question the user said yes to (`outsideQuestion`). */
   tableUndo: (tableId: number, over?: string) => invoke<TableState>("table_undo", { tableId, over }),
   tableRedo: (tableId: number, over?: string) => invoke<TableState>("table_redo", { tableId, over }),
+  /** The table's undo and redo steps in words, at most `most` of each. */
+  tableSteps: (tableId: number, most: number) => invoke<TableSteps>("table_steps", { tableId, most }),
   /** What changed since the last save, a page at a time. */
   tableChanges: (tableId: number, offset: number, limit: number) => invoke<TableChanges>("table_changes", { tableId, offset, limit }),
   /** Takes back one change of the list read at revision `seen`, or all of them, as one undo step. */
@@ -984,6 +1027,8 @@ export const api = {
   prefsGet: () => invoke<Prefs>("prefs_get"),
   prefsSetTableAutoSave: (on: boolean) => invoke<Prefs>("prefs_set_table_auto_save", { on }),
   prefsSetLiveGamePc: (on: boolean) => invoke<Prefs>("prefs_set_live_game_pc", { on }),
+  /** The history memory, in megabytes (0 keeps no save); refused past the most the studio takes. In force at once. */
+  prefsSetHistoryMb: (mb: number) => invoke<Prefs>("prefs_set_history_mb", { mb }),
   prefsSetSahKeys: (keys: SahKeyEntry[]) => invoke<Prefs>("prefs_set_sah_keys", { keys }),
   prefsSetSahRecipes: (recipes: SahRecipeEntry[]) => invoke<Prefs>("prefs_set_sah_recipes", { recipes }),
   sahRecipeRead: (path: string) => invoke<SahRecipeDoc>("sah_recipe_read", { path }),

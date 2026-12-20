@@ -20,8 +20,6 @@ export interface Kind {
   source: Source;
   /** The client folder its files are in (their names are given below it). */
   folder: string | null;
-  /** A folder below `folder` whose files are another kind's. */
-  skip?: string;
   /** What the panel says of what it adds. */
   note?: string;
 }
@@ -41,8 +39,9 @@ export const KINDS: readonly Kind[] = [
     note: "A ladder pairs with the server map's ladder of the same place in its list: on a server map's page that row is added, moved and taken out with it.",
   },
   { id: "effects", label: "Effects", list: "effects", layer: "effects", source: "sequences", folder: null },
-  { id: "music", label: "Music", list: "music", layer: "music", source: "audio", folder: "Sound\\Back", note: "A music zone is added around the spot; resize it with Size." },
-  { id: "sounds", label: "Sounds", list: "sounds", layer: "sounds", source: "audio", folder: "Sound", skip: "Back" },
+  // The folders the clients at hand keep the files of their maps' music and sound names in (atmosphere.ts `pathsOf`).
+  { id: "music", label: "Music", list: "music", layer: "music", source: "audio", folder: "Sound\\Music", note: "A music zone is added around the spot; resize it with Size." },
+  { id: "sounds", label: "Sounds", list: "sounds", layer: "sounds", source: "audio", folder: "Sound\\Back" },
 ];
 
 /** One thing the panel offers. */

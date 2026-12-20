@@ -1,9 +1,10 @@
 // What the proof panels share: their props, the level a dungeon's marks stand on, and drawing a group on the stage while
 // a panel is open.
 import { useEffect, type RefObject } from "react";
-import type { ServerMapView } from "../../../lib/api";
+import type { GameViewCounters, ServerMapView } from "../../../lib/api";
 import type { MapRef } from "../../../lib/legacy/worldApi";
 import type { WorldDoc } from "../../world/mapModel";
+import type { DrawnRow } from "../livePlaces";
 import type { StageHandle } from "../MapStage";
 import type { Floor } from "../shapes";
 import type { Drawn } from "../walls/overlay";
@@ -18,6 +19,10 @@ export interface ProofProps {
   values: RowValues | null;
   /** The client's map with the tab's edits; null without one. */
   doc: WorldDoc | null;
+  /** The rows the picture draws a model for now (livePlaces.ts `drawnRows`); null without a client's map. */
+  placed: (() => DrawnRow[]) | null;
+  /** What the game's own picture last measured of itself, while it is shown (perf/PerfPanel); null: nothing yet. */
+  game?: GameViewCounters | null;
 }
 
 /** A dungeon's level: the server knows no heights, so marks stand where its areas do (as WallsTools does). */

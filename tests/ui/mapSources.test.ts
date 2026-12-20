@@ -45,8 +45,8 @@ test("a client's .svmap and the .wld page open map n's editor by the backend's c
 
 test("the server map's page draws the client's places, and keeps their moves in its own tab", () => {
   const page = read("src/features/servermap/MapPage.tsx");
-  assert.match(page, /useClientPlaces\(\{ tableId, archiveId, number, ground, handle, ready: !!map && !refused, floor: map\?\.floor, snap \}\)/);
-  assert.match(page, /const server = serverUnder\(x\);\s+if \(x\.detail <= 1 && cp\.pick\(x, down\.current, !server\)\)/, "client boxes only where no server shape is under the pointer");
+  assert.match(page, /useClientPlaces\(\{ tableId, archiveId, number, ground, handle, ready: !!map && !refused, floor: map\?\.floor, snap, hidden, locked: lockedKeys, handles: placeHandles \}\)/);
+  assert.match(page, /const server = serverUnder\(x\), mark = !!shapeAt\(server\)\?\.at;\s+if \(x\.detail <= 1 && cp\.pick\(x, down\.current, !server, !mark\)\)/, "client boxes only where no server shape is under the pointer; a model's body gives way to a server's mark");
   assert.match(page, /onPointerDownCapture=\{\(x\) => orbit\(x\) \|\| \(cp\.mv\.pointer\.onPointerDownCapture\(x\), x\.isPropagationStopped\(\) \|\| t\.onPointerDownCapture\(x\)\)\}/, "the camera's orbit first, then the .wld page's handles, then the tool row's");
   assert.match(page, /name="Client's places"/, "switched on and off");
   assert.match(page, /cp\.switches\.map\(/, "a switch per kind");
@@ -62,7 +62,9 @@ test("the server map's page draws the client's places, and keeps their moves in 
   assert.match(read("src/stores/app.ts"), /const halves = heldHalves\(ids, get\(\)\.pending\);/);
   // Save all saves a tab behind another: its .wld is named in the store, not by the mounted tab.
   const half = read("src/features/servermap/clientHalf.ts");
-  assert.match(half, /half = useApp\.getState\(\)\.halves\[tableId\]/);
+  assert.match(half, /halfNow = \(\) => useApp\.getState\(\)\.halves\[tableId\]/);
+  // Asked in the tab's turn, so an edit still on its way is saved and the tab's .wld is the one known then.
+  assert.match(half, /await inTurn\(key, async \(\) => \{\s*const d = halfDraft\(tableId\);\s*if \(!d\.ops\.length\) return null;\s*const half = halfNow\(\);/);
   assert.doesNotMatch(half, /return \(\) =>/, "unmounting the tab does not forget its .wld");
   // A reload of the page asks as closing does.
   assert.match(read("src/App.tsx"), /window\.addEventListener\("beforeunload", reload\)/);
@@ -83,4 +85,41 @@ test("both halves: a portal pairs by row, an NPC by its type and id, and a move 
   assert.equal(o?.by.x, 4);
   assert.equal(o?.by.z, 0);
   assert.equal(offerOf(pairs, view as any, doc as any, "server", "portals", 0), null, "nothing moved, nothing offered");
+});
+
+test("both halves: a copied NPC two steps beside its original pairs with its own client row, each to the nearest", () => {
+  const npc = (x: number) => ({ x, y: 0, z: 5, kind: 1, id: 3 }), row = (x: number) => ({ position: { x, y: 0, z: 5 }, type: 1, id: 3 });
+  const pairs = (server: number[], client: number[]) => pairsOf({ portals: [], npcs: server.map(npc) } as any, { portals: [], npcs: client.map(row) } as any).map((p) => [p.server, p.client]);
+  // The copy stands 2 steps east, inside NPC_NEAR of the original's client row too.
+  assert.deepEqual(pairs([5, 7], [5, 7]), [[0, 0], [1, 1]]);
+  // Two client rows as near as one another: no pair, as before.
+  assert.deepEqual(pairs([5, 20], [4.9, 5.1, 20]), [[1, 2]]);
+  // None within reach: no pair.
+  assert.deepEqual(pairs([5, 20], [9, 30]), []);
+  // A copy whose client row is not there does not take its original's: a client row is one server row's only.
+  assert.deepEqual(pairs([5, 7], [5]), [[0, 0]]);
+  assert.deepEqual(pairs([7, 5], [5]), [[1, 0]]);
+  // Two on the same spot: the first has the row.
+  assert.deepEqual(pairs([5, 5], [5]), [[0, 0]]);
+});
+
+test("the map page: the layers stand under the file they come from, and marks and models have a switch each", () => {
+  const page = read("src/features/servermap/MapPage.tsx");
+  // The two files are named over their layers, by the map's own number.
+  assert.match(page, />Client's map · \{[^<]+\}\.wld<\/h4>/);
+  assert.match(page, />Server's map · \{[^<]+\}\.svmap<\/h4>/);
+  for (const key of ["server-maps:spawn-markers", "server-maps:creature-models", "server-maps:npc-models"]) assert.ok(page.includes(`useKept("${key}", true)`), key);
+  for (const name of ["Spawn marks", "Monster models", "NPC models"]) assert.ok(page.includes(`name="${name}"`), name);
+  // Only the kinds whose models are wanted are read from the client.
+  assert.match(page, /modelsOn \? crowd\.filter\(\(c\) => !c\.npc\) : \[\]/);
+  assert.match(page, /npcModelsOn \? crowd\.filter\(\(c\) => c\.npc\) : \[\]/);
+  // A monster drawn with its model has no dot over it.
+  assert.match(page, /drawn\.onModels = \(places\) =>[^;]*monsterDots\.current\?\.leaveOut\(places\)/);
+});
+
+test("a spawn's panel: another monster for an entry is written by the picker itself, a new one by the panel", () => {
+  const panel = read("src/features/servermap/MapPanel.tsx");
+  assert.match(panel, /label=\{`Choose another monster in place of \$\{monster\}`\}/);
+  assert.match(panel, /rowPath=\{\[\.\.\.innerPath, picking\.entry \? picking\.entry\.step : inner\.count\]\}/);
+  assert.match(panel, /onPick=\{picking\.entry \? undefined : \(hit\) => void addMonster\(hit\)\}/);
 });

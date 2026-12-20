@@ -7,9 +7,6 @@ import { readFileSync } from "node:fs";
 import { editInTurn, type MapDraft, type MapEdit, type MapOp } from "../../src/lib/legacy/mapEditApi.ts";
 import { buildLayers, type V3, type WorldDoc } from "../../src/features/world/mapModel.ts";
 import {
-  angleOn,
-  gripAt,
-  heightOn,
   movedList,
   moveInTurn,
   nudgeOf,
@@ -175,14 +172,9 @@ test("the pointer's ray: on the ground plane, on the vertical handle, and its an
   assert.deepEqual(onLevel({ from: v(0, 10, 0), way: v(0, -1, 1) }, 0), { x: 0, z: 10 });
   assert.equal(onLevel({ from: v(0, 10, 0), way: v(1, 0, 0) }, 0), null, "never meets it");
   assert.equal(onLevel({ from: v(0, 10, 0), way: v(0, 1, 0) }, 0), null, "behind the camera");
-  assert.ok(Math.abs(heightOn({ from: v(10, 5, 0), way: v(-1, 0, 0) }, v(0, 0, 0))! - 5) < 1e-9);
-  assert.ok(Math.abs(heightOn({ from: v(10, 0, 3), way: v(-1, 1, 0) }, v(0, 0, 3))! - 10) < 1e-9);
-  assert.equal(heightOn({ from: v(0, 50, 0), way: v(0, -1, 0) }, v(0, 0, 0)), null, "looking straight down the handle");
-  assert.ok(Math.abs(angleOn({ from: v(1, 10, 0), way: v(0, -1, 0) }, v(0, 0, 0))! - Math.PI / 2) < 1e-9);
-  assert.ok(Math.abs(angleOn({ from: v(0, 10, 2), way: v(0, -1, 0) }, v(0, 0, 0))!) < 1e-9);
 });
 
-test("a click picks the nearest marker shown; a press finds the handle under it", () => {
+test("a click picks the nearest marker shown", () => {
   const d = doc();
   // From above: client x right, z down the screen, ten pixels a unit.
   const top = (p: V3) => ({ x: p.x * 10, y: p.z * 10 });
@@ -194,18 +186,6 @@ test("a click picks the nearest marker shown; a press finds the handle under it"
   assert.equal(pickAt(d, layers, { x: 30, y: 35 }, top), null, "nothing within 8 pixels");
   assert.equal(pickAt(d, layers.filter((l) => l.id !== "npcs"), { x: 90, y: 92 }, top), null, "a hidden layer is not picked");
   assert.equal(pickAt(d, layers, { x: 21, y: 18 }, () => null), null, "behind the camera");
-  // Seen at a slant: height up the screen, z half to the right and half down.
-  const slant = (p: V3) => ({ x: 10 * (p.x + 0.5 * p.z), y: 10 * (0.5 * p.z - p.y) });
-  const at = v(0, 0, 0);
-  assert.equal(gripAt({ x: 0, y: -100 }, at, 10, true, slant), "height");
-  assert.equal(gripAt({ x: 2, y: 1 }, at, 10, true, slant), "ground");
-  // Seen from straight above the vertical handle lies on the place: the press moves the place over the ground.
-  const above = (p: V3) => ({ x: 10 * p.x, y: 10 * p.z });
-  assert.equal(gripAt({ x: 1, y: 1 }, at, 10, true, above), "ground");
-  assert.equal(gripAt({ x: 60, y: 0 }, at, 10, true, above), "turn");
-  assert.equal(gripAt({ x: 60, y: 0 }, at, 10, true, slant), "turn");
-  assert.equal(gripAt({ x: 60, y: 0 }, at, 10, false, slant), null, "no ring without a facing");
-  assert.equal(gripAt({ x: 20, y: 5 }, at, 10, true, slant), null);
 });
 
 test("the handles are off, with words, for a read-only file, a refusal, another reading, a file taken out, or a box", () => {
@@ -291,7 +271,7 @@ test("the page and the 3D view: the page's own selection, the tab's own edit lis
 
 test("what the 3D view sends is what the Rust commands take", () => {
   const api = read("src/lib/legacy/mapEditApi.ts");
-  assert.match(api, /\{ op: "set"; list: string; row: number; column: string; value: string; also\?: \{ column: string; value: string \}\[\]; held\?: string \}/);
+  assert.match(api, /\{ op: "set"; list: string; row: number; column: string; value: string; also\?: \{ column: string; value: string \}\[\]; held\?: string; was\?: string\[\] \}/);
   const rust = read("src-tauri/src/legacy/map_edit.rs");
   assert.match(rust, /#\[serde\(default, skip_serializing_if = "Option::is_none"\)\]\s+held: Option<String>,/, "the row's bytes go and come back with the edit");
   assert.match(rust, /#\[serde\(default, skip_serializing_if = "Vec::is_empty"\)\]\s+also: Vec<Also>,/);

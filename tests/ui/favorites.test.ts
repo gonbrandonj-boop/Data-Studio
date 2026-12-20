@@ -52,13 +52,14 @@ test("a star is set and taken away, a refused one changes nothing, and what is w
 
 test("the panel docks as the whole library, this map's assets or the favorites, and stars every item in each", () => {
   const panel = read("src/features/servermap/library/PlacePanel.tsx");
-  assert.ok(/dock\?: Dock;/.test(panel) && /type Dock = "all" \| "here" \| "favorites";/.test(panel));
+  assert.ok(/dock\?: Dock;/.test(panel) && /type Dock = "all" \| "here" \| "favorites" \| "recent";/.test(panel));
   // Docked: always open, and no button of its own.
-  assert.ok(/const open = docked \|\| opened;/.test(panel) && /if \(docked\) return body;/.test(panel));
+  assert.ok(/const open = docked \|\| opened;/.test(panel) && /if \(docked\)\s+return \(/.test(panel));
   // This map's assets are the "on this map" filter, which the dock leaves no switch for.
   assert.ok(/here: here \|\| p\.dock === "here"/.test(panel) && /p\.dock !== "here" && <Switch on=\{here\}/.test(panel));
   assert.ok(/starred\.has\(favoriteKey\(kind\.id, i\.name\)\)/.test(panel));
-  assert.ok(/aria-pressed=\{starred\}/.test(panel) && /`Remove \$\{item\.label\} from favorites` : `Add \$\{item\.label\} to favorites`/.test(panel));
+  const tile = read("src/features/servermap/library/ItemTile.tsx");
+  assert.ok(/aria-pressed=\{starred\}/.test(tile) && /`Remove \$\{item\.label\} from favorites` : `Add \$\{item\.label\} to favorites`/.test(tile));
   // A star that is not kept is said.
   assert.ok(/const said = starToggled\(/.test(panel) && /if \(said\) p\.say\(said\)/.test(panel));
   // Each docked panel has its own hands on the view: one item is chosen at a time, and one drop places once.

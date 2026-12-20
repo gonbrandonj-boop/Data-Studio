@@ -51,7 +51,7 @@ export default function HistoryDialog({ map, clientHeld, onBack, onClose }: { ma
               <li key={e.id} className="flex flex-col gap-1.5 px-3 py-2 text-sm">
                 <div className="flex items-center gap-2">
                   <span className="font-medium text-text-0">{whenText(e.at)}</span>
-                  {halvesOf(e).map((h) => (
+                  {e.name ? <Badge tone="gold">Snapshot: {e.name}</Badge> : halvesOf(e).map((h) => (
                     <Badge key={h} tone="info">{HALF_SAVED[h]}</Badge>
                   ))}
                   <span className="flex-1" />
@@ -61,7 +61,7 @@ export default function HistoryDialog({ map, clientHeld, onBack, onClose }: { ma
                     </Button>
                   </WithReason>
                 </div>
-                {halvesOf(e).map((h) => (
+                {!e.name && halvesOf(e).map((h) => (
                   <ul key={h} aria-label={HALF_NAMES[h]} className="ml-2 list-disc pl-4 text-xs text-text-1" data-selectable>
                     {halfLines(e[h]!).map((line, i) => (
                       <li key={i}>

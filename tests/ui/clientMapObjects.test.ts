@@ -72,7 +72,7 @@ test("the Client map view's hook sends an object's move with its ladder and undo
   assert.match(pair, /recorded\(logOf\(h\.tableId\)/);
   assert.match(pair, /\(verb === "Undo" \? api\.tableUndo : api\.tableRedo\)\(h\.tableId\)/);
   // Redo of both halves is tried before the client's own: the gesture of both was taken back last.
-  assert.match(hook, /\(h && \(await redoBoth\(h\)\)\) \|\| \(!!store\.get\(\)\.undone\?\.length && \(await edit\(redoStep,/);
+  assert.match(hook, /\(!!h && \(await redoBoth\(h\)\)\) \|\| \(!!store\.get\(\)\.undone\?\.length && \(await edit\(redoStep,/);
 });
 
 test("the 2D map sizes a box by its gold corner dots and a sound by its ring, as the 3D view does", () => {

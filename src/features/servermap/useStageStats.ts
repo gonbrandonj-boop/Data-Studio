@@ -1,15 +1,18 @@
-// What a status bar says of the 3D picture: the pictures drawn in the last second, and the last one's triangles and
-// draw calls, read about twice a second from three.js's own count (MapStage's `info`). The stage draws only when
-// something changed, so a still picture says 0. The game's own Direct3D picture (the game view) reports no frame time
-// and no counts to the page (lib/api.ts `GameViewState`, `GameViewInfo`): while it shows, nothing is known and nothing
-// is guessed. Off, nothing is read; on, the count is only read: the stage is never made to draw.
+// What a status bar says of the 3D picture: the pictures drawn in the last second, and the last one's triangles, draw
+// calls, times and instances, read about twice a second from the stage's own count (MapStage's `info`, three.js's). The stage draws only when
+// something changed, so a still picture says 0. While the game's own Direct3D picture (the game view) shows, the
+// stage's count is of a picture that is not drawn, so nothing of it is said: the game's picture says its own
+// (lib/api.ts `GameViewCounters`, perf/gameCounters.ts). Off, nothing is read; on, the count is only read: the stage is
+// never made to draw.
 
 import { useEffect, useState, type RefObject } from "react";
 import type { StageHandle } from "./MapStage";
 
-/** null: not known. */
-export interface StageStats { fps: number | null; triangles: number | null; calls: number | null }
-const NONE: StageStats = { fps: null, triangles: null, calls: null };
+/** null: not known. `cpu`, `gpu`: the last picture's time on the page and on the graphics card, in milliseconds;
+ *  `shown` of `instances`: the placed models in view (perf/stageInfo.ts). */
+export interface StageStats { fps: number | null; triangles: number | null; calls: number | null; cpu: number | null; gpu: number | null; shown: number | null; instances: number | null; textures: number | null; geometries: number | null }
+const NONE: StageStats = { fps: null, triangles: null, calls: null, cpu: null, gpu: null, shown: null, instances: null, textures: null, geometries: null };
+const KEYS = Object.keys(NONE) as (keyof StageStats)[];
 /** How often the count is read, and over how long the pictures are counted, in ms. */
 const EVERY = 500, OVER = 1000;
 
@@ -35,13 +38,16 @@ export function useStageStats(handle: RefObject<StageHandle | null>, on: boolean
   useEffect(() => {
     if (!on) return;
     let stage: StageHandle | null = null, readings: Reading[] = [];
-    const show = (next: StageStats) => setStats((was) => (was.fps === next.fps && was.triangles === next.triangles && was.calls === next.calls ? was : next));
+    const show = (next: StageStats) => setStats((was) => (KEYS.every((k) => was[k] === next[k]) ? was : next));
     const read = () => {
-      const s = handle.current, mine = s?.mode === "studio" ? s : null; // the game's picture says nothing of itself
+      const s = handle.current, mine = s?.mode === "studio" ? s : null; // the game's picture says its own (perf/gameCounters.ts)
       if (mine !== stage) [stage, readings] = [mine, []]; // another stage counts from its own start
       if (!mine) return show(NONE);
       readings = readingsWith(readings, { at: performance.now(), frame: mine.info.frame });
-      show({ fps: fpsOf(readings), triangles: mine.info.triangles, calls: mine.info.calls });
+      const i = mine.info, tenth = (ms: number) => Math.round(ms * 10) / 10;
+      // Nothing drawn yet: its counts are of no picture.
+      if (i.frame === 0) return show({ ...NONE, fps: fpsOf(readings) });
+      show({ fps: fpsOf(readings), triangles: i.triangles, calls: i.calls, cpu: tenth(i.cpu), gpu: i.gpu === null ? null : tenth(i.gpu), shown: i.shown, instances: i.instances, textures: i.textures, geometries: i.geometries });
     };
     read();
     const timer = setInterval(read, EVERY);

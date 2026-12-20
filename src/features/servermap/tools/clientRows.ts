@@ -3,7 +3,7 @@
 // that the backend adds and takes out (map_edit_rows.rs): placements and objects anywhere and at the end, portals and NPCs
 // after the last; a placement goes from anywhere, a portal, NPC or object only from the end. Pure.
 
-import type { MapDraft, MapOp } from "../../../lib/legacy/mapEditApi.ts";
+import type { MapDraft, MapOp, ServerNpc } from "../../../lib/legacy/mapEditApi.ts";
 import { objectBox, objectFileRow, type MapSel, type V3, type WorldDoc } from "../../world/mapModel.ts";
 import { BOX_LISTS, boxShift, moveInTurn, movedList, withMoves, type Floor } from "../../legacy/move3d.ts";
 
@@ -46,8 +46,8 @@ function placed(p: { position: V3; forward: V3; up: V3 }, by: By, floor?: Floor)
   return [nx, ny, nz, p.forward.x, p.forward.y, p.forward.z, p.up.x, p.up.y, p.up.z].map(Math.fround);
 }
 
-/** Copies of `sels` (rows of `doc`) by `by`, after the last of their lists, as one step. Rows of lists the client keeps
- *  the count of are refused in words, the whole copy with them. */
+/** Copies of `sels` (rows of `doc`) by `by`, after the last of their lists, as one step: an effect's copy plays the
+ *  same sequence. Rows of lists the client keeps the count of are refused in words, the whole copy with them. */
 export function copiedMany(file: WorldDoc, read: string, doc: WorldDoc, sels: readonly MapSel[], by: By, floor?: Floor) {
   return (d: MapDraft): MapDraft => {
     const start = d.ops.length;
@@ -65,35 +65,49 @@ export function copiedMany(file: WorldDoc, read: string, doc: WorldDoc, sels: re
         const n = s.layer === "npcs" ? now.npcs.length : now.portals.length;
         push({ op: "appendRow", list: s.layer, like: s.row });
         next = s.layer === "portals" ? boxShift(file, read, n, by)(next) : moveInTurn(file, read, { layer: "npcs", row: n }, { dx: by.x, dy: by.y, dz: by.z, turn: 0 })(next);
-      } else throw new Error(`${s.layer === "effects" ? "Effects" : "These rows"} keep their count in the client's file: the studio does not add them`);
+      } else if (s.layer === "effects") {
+        const row = doc.effects[s.row];
+        if (!row) throw new Error(`The map has no effect ${s.row}: it is not copied`);
+        push({ op: "add", list: "effects", name: String(row.sequence), like: null, place: placed(row, by, floor) });
+      } else throw new Error("These rows keep their count in the client's file: the studio does not add them");
     }
     return joinedFrom(next, start);
   };
 }
 
-/** `sels` taken out, as one step: placements, sound zones and named boxes from anywhere (the save re-points the label
- *  files that name a box by its row); portals, NPCs and objects only the last ones. Refused in words otherwise, the
- *  whole delete with them. */
-export function removedMany(doc: WorldDoc, read: string, sels: readonly MapSel[]) {
+/** The lists besides the placements a row is taken out of anywhere. */
+const ANYWHERE = new Set(["effects", "soundZones", "areas"]);
+
+/** `sels` taken out, as one step: placements, effects, sound zones and named boxes from anywhere (the save re-points
+ *  the label files that name a box by its row; the game keeps no effect by its row, world_write/added.rs
+ *  `remove_effect`); portals, NPCs and objects only the last ones. Refused in words otherwise, the whole delete with
+ *  them. `withServer`: the NPCs whose server half goes in the same step, by their rows (picked.ts `npcHalves`): these
+ *  go from anywhere in the list, each edit naming its server NPC. */
+export function removedMany(doc: WorldDoc, read: string, sels: readonly MapSel[], withServer?: ReadonlyMap<number, ServerNpc>) {
   const ends: Record<string, number> = { npcs: doc.npcs.length, portals: doc.portals.length, objects: doc.objects.length };
   const lists = new Map<string, number[]>();
   for (const s of sels) {
     const list = s.layer.startsWith("pl:") ? `place${s.layer.slice(3)}` : s.layer === "labels" || s.layer === "boxes" ? "areas" : s.layer;
-    if (!list.startsWith("place") && list !== "soundZones" && list !== "areas" && ends[list] === undefined) throw new Error("These rows keep their count in the client's file: the studio does not take them out");
+    if (!list.startsWith("place") && !ANYWHERE.has(list) && ends[list] === undefined) throw new Error("These rows keep their count in the client's file: the studio does not take them out");
     lists.set(list, [...(lists.get(list) ?? []), s.row]);
   }
   for (const [list, rows] of lists) {
-    const end = ends[list];
     const sorted = [...new Set(rows)].sort((a, b) => a - b);
-    if (end !== undefined && sorted.some((r, i) => r !== end - sorted.length + i))
-      throw new Error(`Only the last ${list === "objects" ? "objects (ladders)" : list === "npcs" ? "NPCs" : "portals"} of the client's map can be taken out: the game finds them by their place in the list`);
+    // From the last row back, as the edits are made: a row goes when it is the last by then, or its server half goes too.
+    let end = ends[list];
+    for (const r of end === undefined ? [] : [...sorted].reverse()) {
+      if (r !== end! - 1 && !(list === "npcs" && withServer?.has(r)))
+        throw new Error(`Only the last ${list === "objects" ? "objects (ladders)" : list === "npcs" ? "NPCs" : "portals"} of the client's map can be taken out: the game finds them by their place in the list${list === "npcs" ? ". An NPC that is not the last is taken out with its row of the server's map: this one has none there" : ""}`);
+      end!--;
+    }
     // An object's edit names its file row: the rows the client passes over are not shown.
     lists.set(list, list === "objects" ? sorted.map((r) => objectFileRow(doc, r)) : sorted);
   }
   return (d: MapDraft): MapDraft => {
     const start = d.ops.length;
     // From the last row back, so each row number still names the row it was made on.
-    const ops: MapOp[] = [...lists].flatMap(([list, rows]) => rows.map((row) => ({ op: "removeRow" as const, list, row }))).sort((a, b) => b.row - a.row);
+    const with_ = (list: string, row: number) => (list === "npcs" ? withServer?.get(row) : undefined);
+    const ops: MapOp[] = [...lists].flatMap(([list, rows]) => rows.map((row) => ({ op: "removeRow" as const, list, row, ...(with_(list, row) ? { withServer: with_(list, row) } : {}) }))).sort((a, b) => b.row - a.row);
     return joinedFrom({ ...d, base: d.base ?? read, ops: [...d.ops, ...ops] }, start);
   };
 }

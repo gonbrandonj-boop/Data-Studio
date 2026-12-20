@@ -2,7 +2,7 @@
 // the map. What the grid does not let you change is shown only, with the grid's reason.
 
 import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { Pencil, RotateCcw, X } from "lucide-react";
 import { api, errorMessage, type CellView, type ColumnView, type FieldEdit, type GridView, type Issue, type ServerMapView, type Step, type TableState } from "../../lib/api";
 import { formatCount } from "../../lib/format";
 import { useApp } from "../../stores/app";
@@ -16,6 +16,8 @@ import type { StageProps } from "../table/useStage";
 import type { Refusal, Save } from "./draft";
 import { RowRefs } from "./InspectSections";
 import { MapField, type Drafts } from "./MapField";
+import { pathKey } from "./rowChanges";
+import { useRowChanges } from "./useRowChanges";
 import { beside, type Kind, type Layer, type Shape } from "./shapes";
 import { countOf } from "./tools/serverRows";
 
@@ -175,7 +177,9 @@ function Selected(p: PanelProps & { list: Kind; row: number }) {
   const info = useApp((s) => s.tables[tableId]);
   const toast = useApp((s) => s.toast), announce = useAnnounce();
   const { found, problem } = useRow(tableId, list, row, e.revision);
-  const [picking, setPicking] = useState<HTMLElement | null>(null); // the button the picker of monsters hangs from
+  const changed = useRowChanges(tableId, list, row, e.revision);
+  // The button the picker of monsters hangs from, and the monster of the area it picks another for (none: it adds one).
+  const [picking, setPicking] = useState<{ from: HTMLElement; entry: { step: Step } | null } | null>(null);
   const mouse = useRef(false); // the drop-down was used with the mouse
   const name = `${TITLES[list][0]} ${row}`, at = layers.find((l) => l.list === list)?.shapes.find((s) => s.row === row) ?? null;
   const cells = found?.outer.rows[0], count = found?.outer.count, first = useRef(count);
@@ -246,9 +250,22 @@ function Selected(p: PanelProps & { list: Kind; row: number }) {
     if (info.file && (await settled())) await useApp.getState().openTableFile(info.file.replace(/[^\\/]*$/, `${map}.svmap`));
   };
 
+  /** A changed value put back to what the file holds (rowChanges.ts): one undo step, after every typed value. */
+  const putBack = (path: Step[], label: string) => {
+    const c = changed.by.get(pathKey(path));
+    if (!c || !info.editable) return null;
+    const back = async () => {
+      if (!(await settled())) return;
+      if (await e.run(async () => api.tableRevert(tableId, changed.seen, { kind: c.kind, path: c.path }))) announce(`${label} put back to ${c.was === "" ? "empty" : c.was}`);
+    };
+    return <IconButton icon={RotateCcw} label={`Put ${label} back to the saved value (${c.was === "" ? "empty" : c.was})`} disabled={!fresh || changed.seen !== e.revision} onClick={() => void back()} className="absolute top-0 right-0 h-5! w-5!" />;
+  };
   const value = (key: string, column: ColumnView, cell: CellView, path: Step[], inside: boolean, label = LABELS[key] ?? key, bare = false) =>
     cell.editable && info.editable ? (
-      <MapField key={key} label={label} bare={bare} column={column} cell={cell} revision={found.revision} fresh={fresh} drafts={drafts} save={save(path, inside)} leave={p.focusMap} className={bare ? "w-16 shrink-0" : undefined} />
+      <div key={key} className={cx("relative min-w-0", bare && "w-16 shrink-0")}>
+        <MapField label={label} bare={bare} column={column} cell={cell} revision={found.revision} fresh={fresh} drafts={drafts} save={save(path, inside)} leave={p.focusMap} />
+        {!bare && putBack(path, label)}
+      </div>
     ) : (
       <div key={key} className="flex min-w-0 flex-col gap-1" title={column.note || undefined}>
         <span className={bare ? "sr-only" : "text-xs text-text-2"}>{label}</span>
@@ -302,6 +319,9 @@ function Selected(p: PanelProps & { list: Kind; row: number }) {
                     <p className="text-xs text-text-2">{cut > 0 ? mob!.label!.slice(cut + 2) : "no level known"}</p>
                   </div>
                   {value("count", inner.columns[count]!, r.cells[count]!, [...innerPath, r.step, "count"], true, `How many: ${monster}`, true)}
+                  {mob?.editable && info.editable && (
+                    <IconButton icon={Pencil} label={`Choose another monster in place of ${monster}`} disabled={!fresh} onClick={({ currentTarget }) => void settled().then((ok) => ok && setPicking({ from: currentTarget, entry: { step: r.step } }))} />
+                  )}
                   {canAdd && <IconButton icon={X} label={`Remove ${monster}`} onClick={once(() => removeMonster(r.index, monster))} />}
                 </li>
               );
@@ -309,7 +329,7 @@ function Selected(p: PanelProps & { list: Kind; row: number }) {
           </ul>
           {inner.count === 0 && <p className="text-sm text-text-2">None</p>}
           {inner.count > inner.rows.length && <p className="text-xs text-text-2">{formatCount(inner.count - inner.rows.length)} more in Table</p>}
-          {canAdd && <Button className="self-start" onClick={({ currentTarget }) => void settled().then((ok) => ok && setPicking(currentTarget))}>Add a monster</Button>}
+          {canAdd && <Button className="self-start" onClick={({ currentTarget }) => void settled().then((ok) => ok && setPicking({ from: currentTarget, entry: null }))}>Add a monster</Button>}
         </section>
       )}
       {list === "respawn_areas" && (
@@ -368,9 +388,10 @@ function Selected(p: PanelProps & { list: Kind; row: number }) {
       {picking && inner && (
         <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading the monsters" />}>
           <RefPicker
-            tableId={tableId} column={{ ...inner.columns.find((c) => c.key === "mob_id")!, refers: "monster" }} rowPath={[...innerPath, inner.count]} count={inner.count} anchor={picking.getBoundingClientRect()} run={e.run} announce={announce}
-            onPick={(hit) => void addMonster(hit)}
-            onClose={() => (setPicking(null), picking.focus())}
+            tableId={tableId} column={{ ...inner.columns.find((c) => c.key === "mob_id")!, refers: "monster" }} rowPath={[...innerPath, picking.entry ? picking.entry.step : inner.count]} count={inner.count} anchor={picking.from.getBoundingClientRect()} run={e.run} announce={announce}
+            // Another monster for an entry is written by the picker itself, as on the Table page: one undo step, the count stays.
+            onPick={picking.entry ? undefined : (hit) => void addMonster(hit)}
+            onClose={() => (setPicking(null), picking.from.focus())}
           />
         </Suspense>
       )}

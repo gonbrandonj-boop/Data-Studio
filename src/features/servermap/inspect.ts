@@ -21,7 +21,18 @@ function byIndex(names: readonly string[], rows: number, pick: (row: number) => 
 }
 const said = (rows: number, name: (row: number) => string): Named => ({ rows, name, key: name });
 
+/** What each layer's rows name, worked out once for a document: the list asks it of every row it draws, and of every
+ *  row of the map when it is filtered by missing files. A document is never changed in place (an edit makes another). */
+const NAMED = new WeakMap<WorldDoc, Map<string, Named | null>>();
 function named(doc: WorldDoc, layer: string): Named | null {
+  let of = NAMED.get(doc);
+  if (!of) NAMED.set(doc, (of = new Map()));
+  let n = of.get(layer);
+  if (n === undefined) of.set(layer, (n = namedAnew(doc, layer)));
+  return n;
+}
+
+function namedAnew(doc: WorldDoc, layer: string): Named | null {
   if (layer.startsWith("pl:")) {
     const list = doc.placements[Number(layer.slice(3))];
     return list ? byIndex(list.names, list.rows.length, (r) => list.rows[r]!.index) : null;
@@ -68,6 +79,87 @@ export function rowsLike(doc: WorldDoc, sel: MapSel): number {
   let count = 0;
   for (let r = 0; r < n.rows; r++) if (n.key(r) === key) count++;
   return count;
+}
+
+// ---- the files a map names, and the ones the client does not have -----------------------------------------------------
+
+/** The layer whose list of names a layer's rows name by number: a MANI row moves a building of list 0. */
+const namesLayer = (layer: string) => (layer === "mani" ? "pl:0" : layer);
+
+/** Every file the rows of a client's map can name, once each: the layer whose names hold it, its name in lower case,
+ *  and the paths the client may have it at, in the order looked in. `audio`: the paths of a music (true) or a sound
+ *  name (atmosphere.ts `pathsOf`). An effect row names a sequence of the map's one effect file: its name is "". */
+export function filesNamed(doc: WorldDoc, audio: (name: string, music: boolean) => string[]): { layer: string; name: string; paths: string[] }[] {
+  const out: { layer: string; name: string; paths: string[] }[] = [], seen = new Set<string>();
+  const add = (layer: string, name: string, paths: string[]) => {
+    const key = `${layer}|${name.toLowerCase()}`;
+    if (name && !seen.has(key)) (seen.add(key), out.push({ layer, name: name.toLowerCase(), paths }));
+  };
+  for (const kind of KINDS) {
+    if (!kind.folder) continue;
+    const names = kind.layer.startsWith("pl:") ? (doc.placements[Number(kind.layer.slice(3))]?.names ?? []) : kind.layer === "objects" ? doc.objects.map((o) => o.model) : kind.layer === "music" ? doc.musicAssets : kind.layer === "sounds" ? doc.soundAssets : [];
+    for (const name of names) add(kind.layer, name, kind.source === "audio" ? audio(name, kind.layer === "music") : [`${kind.folder}\\${name.replace(/\//g, "\\")}`]);
+  }
+  if (doc.effectFile) out.push({ layer: "effects", name: "", paths: [`Effect\\${doc.effectFile}`] });
+  return out;
+}
+
+/** The word a missing file is known by (`filesNamed`'s layer and name). */
+export const fileWord = (layer: string, name: string) => `${layer}|${name}`;
+
+/** Row `row` of `layer` names a file the client does not have (`missing`: `fileWord`s), or, for a placed model, no
+ *  file at all (a number outside its list's names). A row that names no file by its kind is not missing one. */
+export function fileMissing(doc: WorldDoc, layer: string, row: number, missing: ReadonlySet<string>): boolean {
+  // An effect row is a sequence of the map's one effect file: with none named it has no file to be a sequence of.
+  if (layer === "effects") return !doc.effectFile || missing.has(fileWord("effects", ""));
+  const n = named(doc, layer);
+  if (!n || layer === "npcs" || !Number.isInteger(row) || row < 0 || row >= n.rows) return false;
+  const key = n.key(row);
+  return key === null ? layer.startsWith("pl:") || layer === "mani" : missing.has(fileWord(namesLayer(layer), key));
+}
+
+/** The number a row names its file by, in which list of names, and how many names that list has; null for a row that
+ *  holds its file's name itself or names none. An effect row's number is a sequence of the map's effect file. */
+export function assetIndex(doc: WorldDoc, sel: MapSel): { index: number; of: number | null; what: "name" | "sequence" } | null {
+  const r = sel.row;
+  if (sel.layer.startsWith("pl:")) {
+    const list = doc.placements[Number(sel.layer.slice(3))], row = list?.rows[r];
+    return list && row ? { index: row.index, of: list.names.length, what: "name" } : null;
+  }
+  const mani = sel.layer === "mani" ? doc.maniRows[r] : undefined, music = sel.layer === "music" ? doc.musicZones[r] : undefined;
+  const sound = sel.layer === "sounds" ? doc.sounds[r] : undefined, effect = sel.layer === "effects" ? doc.effects[r] : undefined;
+  if (mani) return { index: mani.building, of: doc.placements[0]?.names.length ?? 0, what: "name" };
+  if (music) return { index: music.asset, of: doc.musicAssets.length, what: "name" };
+  if (sound) return { index: sound.asset, of: doc.soundAssets.length, what: "name" };
+  return effect ? { index: effect.sequence, of: null, what: "sequence" } : null;
+}
+
+/** What is known of the client's files (useMissingFiles). */
+export interface FilesKnown { missing: ReadonlySet<string>; known: boolean; problem: string | null }
+
+/** The Details panel's lines on the file a client row names: its path in the client, the number it is named by, and
+ *  whether the client has it. `lacks`: the row names a file that is not there, or none where it must name one. Empty
+ *  for a row that names no file by its kind (a portal, a named box, an NPC). */
+export function assetLines(doc: WorldDoc, sel: MapSel, files: FilesKnown, audio: (name: string, music: boolean) => string[]): { lines: [string, string][]; lacks: boolean } {
+  const file = fileOf(doc, sel), index = assetIndex(doc, sel), lines: [string, string][] = [];
+  if (!file && !index) return { lines, lacks: false };
+  if (file?.kind === "model") lines.push(["Asset path", file.path]);
+  if (file?.kind === "audio") lines.push(["Asset path", audio(file.path, sel.layer === "music").join("  or  ")]);
+  if (file?.kind === "effect") lines.push(["Asset path", file.path]);
+  if (index) lines.push([index.what === "sequence" ? "Sequence" : "Asset index", index.of === null ? String(index.index) : `${index.index} (the list has ${index.of.toLocaleString("en-US")} name${index.of === 1 ? "" : "s"})`]);
+  const unnamed = !file && sel.layer !== "effects", lacks = fileMissing(doc, sel.layer, sel.row, files.missing);
+  // No music (a number past the names) is a zone's own choice, not a file that is not there.
+  if (unnamed && !lacks) return { lines, lacks: false };
+  lines.push([
+    "Asset file",
+    unnamed ? "none: its number is outside the list's names"
+    : !file ? "none: the map names no effect file"
+    : files.problem ? `not asked: ${files.problem}`
+    : !files.known ? "asking the client…"
+    : lacks ? "NOT in the client"
+    : "in the client",
+  ]);
+  return { lines, lacks };
 }
 
 // ---- materials --------------------------------------------------------------------------------------------------------

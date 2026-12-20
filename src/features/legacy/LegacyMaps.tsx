@@ -9,6 +9,7 @@ import { Banner } from "../../components/ui/Banner";
 import { Badge, Button, TextInput } from "../../components/ui/primitives";
 import { errorMessage } from "../../lib/api";
 import { mapsApi, type MapRow } from "../../lib/legacy/mapsApi";
+import { worldApi } from "../../lib/legacy/worldApi";
 import { useHeld } from "../../lib/useKept";
 import { useSetups } from "../../lib/legacy/setupApi";
 import { useApp } from "../../stores/app";
@@ -51,6 +52,8 @@ export default function LegacyMaps({ archiveId }: { archiveId: number }) {
   const [text, setText] = useHeld(`legacy-maps:${archiveId}`, "");
   const [walked, setWalked] = useState<Map<number, WalkedRow>>(new Map());
   const [walkedProblem, setWalkedProblem] = useState<string | null>(null);
+  // The maps holding edits that were not saved when the studio last stopped (world_unsaved.rs): opening one offers them.
+  const [unsaved, setUnsaved] = useState<Set<number>>(new Set());
 
   useEffect(() => {
     let live = true;
@@ -66,6 +69,13 @@ export default function LegacyMaps({ archiveId }: { archiveId: number }) {
       (rows) => live && (setWalked(new Map(rows.map((r) => [r.number, r]))), setWalkedProblem(null)),
       (e: unknown) => live && setWalkedProblem(errorMessage(e)),
     );
+    return () => void (live = false);
+  }, [archiveId, archive]);
+
+  useEffect(() => {
+    let live = true;
+    // Not read: no mark here, and the map itself still offers them when it opens.
+    worldApi.unsavedList(archiveId).then((numbers) => live && setUnsaved(new Set(numbers)), () => live && setUnsaved(new Set()));
     return () => void (live = false);
   }, [archiveId, archive]);
 
@@ -95,6 +105,7 @@ export default function LegacyMaps({ archiveId }: { archiveId: number }) {
               </Badge>
               <Badge tone={half.tone} title={half.title}>{half.text}</Badge>
               {walkedBadge(walked.get(m.number))}
+              {unsaved.has(m.number) && <Badge tone="warn" title="Edits of this map were not saved when the studio last stopped. They are kept: open the map to bring them back or drop them">Unsaved edits kept</Badge>}
               <Button aria-label={`Open map ${m.number}`} onClick={() => void open(archiveId, m).catch((e: unknown) => useApp.getState().toast("error", errorMessage(e)))}>
                 Open
               </Button>

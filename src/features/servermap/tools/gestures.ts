@@ -10,9 +10,10 @@ import { objectBox } from "../../world/mapModel";
 import { gripOf, onLevel, shapeOf, type Ray } from "../shapes";
 import { groundBox } from "./serverRows";
 import { cornerTo, radiusSet, resizedBox, sizeOf } from "./clientRows";
-import { grabbable, inRect, rectOf, samePick, spotOf, type Picked, type Rect, type Spot } from "./picked";
+import { grabbable, rectOf, samePick, spotOf, type Picked, type Rect, type Spot } from "./picked";
+import { inLasso, inRectByBounds } from "./selection";
 import { movesWhole } from "./altCopy";
-import type { Mode, ToolArgs } from "./useMapTools";
+import type { Marquee, Mode, ToolArgs } from "./useMapTools";
 
 /** The lists a box drawn on the ground adds a row to, by the tool: the server's areas, the client's sound zones and
  *  named boxes. */
@@ -47,10 +48,20 @@ interface GestureArgs {
   /** Copies of what is chosen by this step, and what is chosen stays (useMapTools `copyAll`). */
   copyAll: (dx: number, dz: number) => void;
   drawn: (box: { x0: number; z0: number; x1: number; z1: number }, list: Drawn) => void;
+  /** How a drag over empty ground chooses: a rectangle, or a line drawn round the things. */
+  marquee: Marquee;
+  /** These are what is chosen now: one is the row selected, more are the many. */
+  taken: (found: readonly Picked[]) => Picked[];
+  /** The pivot tool's click: the handles stand at this point of the ground. */
+  setPivot: (at: Spot) => void;
 }
+
+/** A line drawn round things takes a new point once the pointer is this far from the last, in pixels. */
+const LASSO_STEP = 4;
 
 export function useGestures(a: GestureArgs) {
   const [rect, setRect] = useState<Rect | null>(null);
+  const [lasso, setLasso] = useState<{ x: number; y: number }[] | null>(null);
   const [by, setBy] = useState<{ x: number; z: number } | null>(null);
   const [box, setBox] = useState<{ x0: number; z0: number; x1: number; z1: number; y: number } | null>(null);
   const [dragged, setDragged] = useState<Spot[] | null>(null);
@@ -124,6 +135,14 @@ export function useGestures(a: GestureArgs) {
     const aimed = l.aim(x), screen = a.screenOf();
     if (!aimed || !screen) return;
 
+    // The pivot tool: the handles stand where the ground is clicked.
+    if (a.mode === "pivot") {
+      const at = groundUnder(aimed, l.map);
+      took.current = true;
+      x.stopPropagation();
+      x.preventDefault();
+      return at ? a.setPivot(at) : l.say("Click on the ground where the pivot is to stand.");
+    }
     // A new area, sound zone or named box: a box on the ground.
     if (a.mode in DRAWN) {
       const start = groundUnder(aimed, l.map);
@@ -158,25 +177,36 @@ export function useGestures(a: GestureArgs) {
     if (at && "corner" in at && sizing) return sizeCorner(x, sizing, at.corner);
     if (at && "ring" in at && sizing) return sizeRing(x, sizing, at.ring);
 
-    // A box drawn over empty ground selects what is in it.
-    if (a.pickUnder(x)) return;
+    // A box drawn over empty ground selects what is in it. With the Select tool it may begin on a client place too (its
+    // model covers ground, and it has no handles then); a press that does not move stays the click that picks it.
+    const on = a.pickUnder(x);
+    if (on && (a.mode !== "select" || on.half === "server")) return;
     const down = { x: x.clientX, y: x.clientY };
     let shown: Rect | null = null;
+    const line = [down], round = a.marquee === "lasso";
+    const clear = () => (setRect(null), setLasso(null));
     const move = (m: globalThis.PointerEvent) => {
-      if (l.busy()) return (shown = null), setRect(null);
+      if (l.busy()) return (shown = null), clear();
       if (!shown && Math.hypot(m.clientX - down.x, m.clientY - down.y) <= STILL) return;
       shown = rectOf(down, { x: m.clientX, y: m.clientY });
-      setRect(shown);
+      took.current = true; // a line drawn round things may end where it began: the click after it is no pick
+      if (!round) return setRect(shown);
+      const last = line.at(-1)!;
+      if (Math.hypot(m.clientX - last.x, m.clientY - last.y) >= LASSO_STEP) line.push({ x: m.clientX, y: m.clientY });
+      setLasso([...line]);
     };
     const done = (m: globalThis.PointerEvent) => {
-      setRect(null);
+      clear();
       const now = a.screenOf();
       if (!shown || !now || l.busy()) return;
-      const found = inRect(shown, now, l.layers, a.clientShown());
-      a.setMany(m.ctrlKey || m.shiftKey ? [...a.many, ...found.filter((f) => !a.many.some((p) => samePick(p, f)))] : found);
-      l.announce(`${found.length} thing${found.length === 1 ? "" : "s"} selected`);
+      // A rectangle takes what its box on the screen meets; a line drawn round them, the things whose place is inside it.
+      const all = { server: l.layers, client: a.clientShown() };
+      const found = round ? inLasso(line, now, all) : inRectByBounds(shown, now, all, l.corners);
+      // With Ctrl or Shift they are added to what is chosen: the many, else the one selected.
+      const got = a.taken(m.ctrlKey || m.shiftKey ? [...a.picks, ...found.filter((f) => !a.picks.some((p) => samePick(p, f)))] : found);
+      l.announce(`${got.length} thing${got.length === 1 ? "" : "s"} chosen`);
     };
-    follow(x, move, done, () => setRect(null), false);
+    follow(x, move, done, clear, false);
   };
 
   /** A corner of a client box dragged on the ground at the box's height. */
@@ -223,5 +253,5 @@ export function useGestures(a: GestureArgs) {
     return handleAt(x) !== null;
   };
 
-  return { onPointerDownCapture, holds, rect, by, box, corners, took: () => took.current };
+  return { onPointerDownCapture, holds, rect, lasso, by, box, corners, took: () => took.current };
 }

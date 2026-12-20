@@ -12,6 +12,8 @@ export type RootAction = "open" | "extract" | "rebuild" | "build" | "new" | "pat
   | "tables"
   // Every map of the client and its linked server.
   | "maps"
+  // The effect workspace: every effect file of the client, inspected and played.
+  | "effects"
   // Check client, read only.
   | "check"
   // The links of its tables that lead nowhere.
@@ -60,6 +62,7 @@ export function rootItems(root: Root, setup: Setup | undefined, unreadable = fal
         item("save", "Save changes…"),
         item("tables", "Tables"),
         item("maps", "Maps"),
+        item("effects", "Effects"),
         item("check", "Check client…"),
         item("links", "Check links…"),
         item("files", "Check files…"),

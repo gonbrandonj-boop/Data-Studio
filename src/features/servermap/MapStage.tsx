@@ -11,7 +11,9 @@ import { missingText } from "./clientScene";
 import { flyCamera } from "../gameview/flyCamera";
 import { fieldBounds, problemCovers, VIEW_FOV } from "../gameview/gameView";
 import { rendererNote } from "./renderer";
-import { pixelOf } from "./drawShapes";
+import { gpuTime, type TimerGl } from "./perf/gpuTime.ts";
+import type { StageInfo } from "./perf/stageInfo.ts";
+import { pixelOf, type BeforeView } from "./drawShapes";
 import { viewRects, VIEW_NAMES, type Split, type ViewKind } from "./splitViews.ts";
 import { VIEW_TURNS, awayAt, halfAt, viewOf, type Lens, type Projection, type ViewName } from "./cameraViews.ts";
 import type { GameStage, GameView } from "../gameview/useGameView";
@@ -34,7 +36,13 @@ export interface StageHandle extends GameStage {
    *  wide and `w` high (TransformControls' `viewport`). Always the same object; each picture sets it. */
   mainView: THREE.Vector4;
   /** `frame`, the pictures drawn so far; `calls` and `triangles`, the last one's, summed over its views (useStageStats). */
-  info: Readonly<Pick<THREE.WebGLInfo["render"], "frame" | "calls" | "triangles">>;
+  info: Readonly<StageInfo>;
+  /** How far from the camera the client's grass is drawn, in the game's steps; Infinity: however far (`setGrassFar`). */
+  grassFar: number;
+  setGrassFar: (steps: number) => void;
+  /** What the client's map drawn here says of itself (perf/PerfPanel): the number of the map, the asset requests not
+   *  answered yet, and how long its last pick and its last ground update took (null: none yet). null: no map. */
+  meters: () => { number: number | null; pending: number; pick: number | null; terrain: number | null } | null;
   /** The camera the edited view is drawn with: `camera` itself, or the orthographic one that stands where it does and
    *  looks the same way. Rays, handles and sizes on the screen are counted with it, so they agree with the picture.
    *  Read it when it is used: it is brought up to date then. */
@@ -47,6 +55,14 @@ export interface StageHandle extends GameStage {
   setView: (to: ViewName) => void;
   /** On foot: the camera stands at a person's height on the ground and the fly keys walk. */
   setWalk: (on: boolean) => void;
+  /** Shows only what lies between two heights (a dungeon's storey) in the studio's picture, in every view; null:
+   *  everything. The game's own picture always shows all. */
+  setBand: (band: readonly [number, number] | null) => void;
+  /** Takes the camera to another floor where it is: what it looks at comes to height `y` (on foot, its feet). `top`:
+   *  the height the floor above begins at, which the camera stays under, so it is inside the storey it goes to. */
+  toHeight: (y: number, top?: number) => void;
+  /** The height the camera is at, as `toHeight` counts it: of what it looks at, on foot of its feet. */
+  heightNow: () => number;
   setSpeed: (to: number) => void;
   /** Slides the camera, turned and as high as it is, until it looks at the ground at `x`, `z` (the game's): a click on
    *  a small map goes there. */
@@ -124,6 +140,10 @@ const EYE_HEIGHT = 1.7;
  *  beside and behind the place looked at is in the picture, and near enough for a ray to reach the ground
  *  (tools/groundHit.ts looks 12,000 steps along one). */
 const BACK = 4000;
+/** How far under the floor above the camera stays when it goes into a storey. */
+const HEADROOM = 0.5;
+/** Nothing is cut from the picture. */
+const NO_CUT: THREE.Plane[] = [];
 /** `b` as a three.js box; null for none. */
 const boxOf = (b: { min: [number, number, number]; max: [number, number, number] } | null) => b && new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max));
 
@@ -162,11 +182,16 @@ function makeStage(): Stage {
   camera.rotation.order = "YXZ";
   scene.add(lights);
   let frame = 0, before = 0;
-  const flat = new THREE.OrthographicCamera(), canvasSize = new THREE.Vector2(), mainView = new THREE.Vector4(0, 0, 1, 1), info = { frame: 0, calls: 0, triangles: 0 };
+  const flat = new THREE.OrthographicCamera(), canvasSize = new THREE.Vector2(), mainView = new THREE.Vector4(0, 0, 1, 1);
+  const info: StageInfo = { frame: 0, calls: 0, triangles: 0, cpu: 0, gpu: null, gpuMeasured: false, shown: null, instances: null, textures: 0, geometries: 0 };
+  const card = gpuTime(gl as unknown as TimerGl);
+  info.gpuMeasured = card.measured;
   // The edited view as an orthographic one: `camera` stays where it is and is what flies; this one is set from it.
   // `away`: how far ahead `camera` looks at what the picture is of: where a perspective picture of `half` is taken from.
   const ortho = new THREE.OrthographicCamera(), seen = { projection: "perspective" as Projection, half: 100, away: 100, walk: false }, watchers = new Set<() => void>();
 
+  /** The planes a storey shown alone is cut by (`setBand`). */
+  let cut: THREE.Plane[] = NO_CUT;
   const height = () => {
     const { x, y, z } = camera.position;
     return y - (stage.map?.floor(x, -z, y) ?? Math.min(box.min.y, y));
@@ -178,6 +203,11 @@ function makeStage(): Stage {
    *  it looks the further, to twice), or what an orthographic picture was last set to. */
   const reach = () => (seen.projection === "orthographic" ? seen.away : Math.max(NEAREST, height()) / Math.max(-ahead().y, FLATTEST));
   const focus = () => ahead().multiplyScalar(reach()).add(camera.position);
+  /** The height of what the camera looks at: of the dungeon floor its view meets (of those shown), else of `focus`. */
+  const lookedHeight = () => {
+    const { x, y, z } = camera.position, way = ahead();
+    return stage.map?.rayFloor?.([x, y, -z], [way.x, way.y, -way.z])?.y ?? focus().y;
+  };
   /** The edited view's camera, up to date. An orthographic one stands `BACK` behind `camera`. */
   const eye = () => {
     if (seen.projection === "perspective") return camera;
@@ -201,34 +231,60 @@ function makeStage(): Stage {
     flat.updateProjectionMatrix();
     return flat;
   };
+  let rectsOf: { split: Split; width: number; high: number; views: ReturnType<typeof viewRects> } = { split: "one", width: -1, high: -1, views: [] };
+  const running: (() => void)[] = [];
   const render = () => {
+    const began = performance.now();
+    card.begin();
     const ratio = Math.min(devicePixelRatio, 2);
     if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
     const split: Split = stage.mode === "game" ? "one" : stage.split; // the game's own picture has one view
-    const { x: width, y: high } = renderer.getSize(canvasSize), views = viewRects(split, width, high), main = views[0]!;
+    const { x: width, y: high } = renderer.getSize(canvasSize);
+    // The views' rectangles change only with the split and the canvas: they are not made again for each picture.
+    if (rectsOf.split !== split || rectsOf.width !== width || rectsOf.high !== high) rectsOf = { split, width, high, views: viewRects(split, width, high) };
+    const views = rectsOf.views, main = views[0]!;
     if (canvas.dataset.split !== split) canvas.dataset.split = split; // pointers are measured by it (splitViews.ts), with the camera of the same picture
     mainView.set(main.x, high - main.y - main.height, main.width, main.height);
     camera.aspect = main.width / main.height;
     const up = Math.max(0, height());
     camera.near = THREE.MathUtils.clamp(up / 50, 0.3, 30);
     camera.updateProjectionMatrix();
-    if (scene.fog instanceof THREE.Fog) [scene.fog.near, scene.fog.far] = stage.mapFog ?? [CLEAR + 2 * up, CLEAR + 2 * up + HAZE]; // from above, all is clear
+    // Set one by one here and below: a pair made to be taken apart is still a list made for every picture.
+    if (scene.fog instanceof THREE.Fog) {
+      scene.fog.near = stage.mapFog ? stage.mapFog[0] : CLEAR + 2 * up; // from above, all is clear
+      scene.fog.far = stage.mapFog ? stage.mapFog[1] : CLEAR + 2 * up + HAZE;
+    }
+    renderer.clippingPlanes = stage.mode === "game" ? NO_CUT : cut; // a storey shown alone, in the studio's picture
     const undo = stage.mode === "game" ? gameOnly(renderer, scene, stage.map) : null;
     renderer.setScissorTest(views.length > 1);
     info.calls = info.triangles = 0;
+    info.shown = info.instances = null;
     for (const v of views) {
       const from = v.kind === "main" ? eye() : lookFrom(v.kind, v.width / v.height), low = high - v.y - v.height;
-      if (from !== camera && scene.fog instanceof THREE.Fog) [scene.fog.near, scene.fog.far] = [from.far, 2 * from.far]; // from that far the air would hide the map
+      // What this view sees of the placed models is what it draws of them; the main view's count is the one said.
+      const saw = stage.map?.seen(from, stage.mode === "game" ? Infinity : stage.grassFar) ?? null;
+      if (saw && v === main) ((info.shown = saw.shown), (info.instances = saw.total));
+      if (from !== camera && scene.fog instanceof THREE.Fog) ((scene.fog.near = from.far), (scene.fog.far = 2 * from.far)); // from that far the air would hide the map
       renderer.setViewport(v.x, low, v.width, v.height);
       renderer.setScissor(v.x, low, v.width, v.height);
+      // What sets itself for the view about to be drawn (the labels: those it does not show are not drawn at all).
+      for (const child of scene.children) (child.userData.beforeView as BeforeView | undefined)?.(from, v.height);
       renderer.render(scene, from);
       info.calls += renderer.info.render.calls;
       info.triangles += renderer.info.render.triangles;
     }
     info.frame++;
     undo?.();
+    card.end();
+    info.gpu = card.ms;
+    info.textures = renderer.info.memory.textures;
+    info.geometries = renderer.info.memory.geometries;
     stage.onDrawn();
-    for (const run of [...watchers]) run();
+    // A watcher may stop itself or start another while they run: they are run from a list that is kept, not made anew.
+    running.length = 0;
+    for (const run of watchers) running.push(run);
+    for (const run of running) run();
+    info.cpu = performance.now() - began;
   };
   const tick = (now: number) => {
     frame = 0;
@@ -282,6 +338,12 @@ function makeStage(): Stage {
 
   const stage: Stage = {
     scene, camera, canvas, draw, renderer: named, info, mainView, split: "one",
+    grassFar: Infinity,
+    setGrassFar: (steps) => {
+      const far = steps > 0 ? steps : Infinity;
+      if (far !== stage.grassFar) ((stage.grassFar = far), draw());
+    },
+    meters: () => (stage.map ? { number: stage.number, pending: stage.map.pending(), pick: stage.map.timed.pick, terrain: stage.map.timed.terrain } : null),
     get eye() {
       return eye();
     },
@@ -297,6 +359,17 @@ function makeStage(): Stage {
       // Not `look`: the picture stays as large as it was made.
       camera.rotation.set(-down, round, 0);
       camera.position.copy(at).add(new THREE.Vector3(0, 0, seen.away).applyEuler(camera.rotation));
+      draw();
+    },
+    setBand: (band) => {
+      cut = band ? [new THREE.Plane(new THREE.Vector3(0, 1, 0), -band[0]), new THREE.Plane(new THREE.Vector3(0, -1, 0), band[1])] : NO_CUT;
+      draw();
+    },
+    heightNow: () => (seen.walk ? camera.position.y - EYE_HEIGHT : lookedHeight()),
+    toHeight: (y, top) => {
+      if (!Number.isFinite(y)) return;
+      const over = seen.walk ? EYE_HEIGHT : camera.position.y - lookedHeight();
+      camera.position.y = y + (top === undefined || seen.walk ? over : Math.min(over, Math.max(EYE_HEIGHT, top - y - HEADROOM)));
       draw();
     },
     setWalk: (on) => {
@@ -368,6 +441,7 @@ function makeStage(): Stage {
       stage.stop.abort();
       stage.map?.dispose();
       stage.map = stage.number = stage.source = null;
+      cut = NO_CUT; // a storey shown alone was that map's
       box.makeEmpty(); // a map gone leaves no bounds
       draw();
     },
@@ -383,6 +457,7 @@ function makeStage(): Stage {
       fly.dispose();
       stage.clear();
       canvas.remove();
+      card.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
     },

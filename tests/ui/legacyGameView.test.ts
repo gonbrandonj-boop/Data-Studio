@@ -62,8 +62,10 @@ test("the editor and the 3D view are never on together, and the editor's Save wr
   // holds them first (game_view::save_client, its Rust tests).
   const save = read("src-tauri/src/legacy/map_edit.rs");
   // (with the label files a named box taken out re-points, as one change: map_edit_labels.rs)
-  // (each staged copy read again, before the list names it and through the list)
-  assert.match(save, /let changes = match stage_files_checked\(state, id, parts, Some\(&reads_back\)\) \{/);
+  // (each staged copy read again, before the list names it and through the list; a map's own water layout the
+  // client does not hold yet is added with it, as the same change: map_edit_water.rs)
+  // (what the staging did to the list is kept, so Undo can step back over the save: map_edit_steps.rs)
+  assert.match(save, /let staged = stage_files_swap\(state, id, parts, added, Some\(&reads_back\)\);/);
   assert.match(read("src-tauri/src/commands/legacy_edit.rs"), /game_view::save_client\(/);
 });
 

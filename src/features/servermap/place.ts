@@ -14,8 +14,9 @@ export function f32(v: unknown): number {
 
 /** Steps between two samples of the ground. */
 export const CELL = 2;
-/** Cells along a patch of ground. */
-export const PATCH = 512;
+/** Cells along a patch of ground: each patch is a mesh of its own, so a view draws only the patches it sees, and a
+ *  stroke of a terrain tool writes only the patches it touches. A field 1,024 cells a side is 64 of them. */
+export const PATCH = 128;
 
 /** The normals of patch (`patchX`, `patchZ`), laid out as ground.ts `patchGeometry`'s positions, from the
  *  whole field (central differences, clamped at its edge): two patches light the edge they share alike, no seam. */

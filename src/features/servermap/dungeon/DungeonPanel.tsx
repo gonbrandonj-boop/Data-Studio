@@ -21,6 +21,7 @@ import { Button, cx, Switch } from "../../../components/ui/primitives";
 import type { StageHandle } from "../MapStage";
 import { Float } from "../../workspace/Floating";
 import { useShared } from "../../workspace/shared";
+import { DUNGEON_KEPT } from "../useDungeonPieces";
 import { kindFiles } from "../library/kindFiles";
 import { KINDS } from "../library/library";
 import { deleteOp, dungeonDraftKey, dungeonDraftOf, dungeonDraftValue, forgetOldDungeonDraft, GRIDS, moveOp, NO_DUNGEON_DRAFT, oldDungeonDraft, pieceLabel, piecesLike, placeOp, selectedAfter, turnOp, undoDungeon, withDungeonOp, type DungeonDraft } from "./dungeon";
@@ -105,6 +106,7 @@ export default function DungeonPanel({ archiveId, layout, handle, tool }: Dungeo
       if (d.ops.length) drafts.set(key, d);
       else drafts.delete(key);
       setDraftState(d);
+      window.dispatchEvent(new Event(DUNGEON_KEPT)); // the list of everything placed reads the pieces again
       return true;
     },
     [archiveId, dg, key],

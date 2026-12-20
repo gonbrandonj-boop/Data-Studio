@@ -68,10 +68,14 @@ export function Minimap({ handle, map, side, on }: { handle: RefObject<StageHand
   useLayoutEffect(() => {
     const stage = handle.current, f = fitOf(span, MINIMAP_SIZE, MINIMAP_SIZE);
     if (!shown || !stage || !f) return;
+    let was = [NaN, NaN, NaN, NaN, NaN];
     const show = () => {
-      const at = stage.lookedAt(), eye = stage.camera.position, to = toPixel(f, at.x, at.z), from = toPixel(f, eye.x, -eye.z); // three.js's z is minus the game's
+      const at = stage.lookedAt(), eye = stage.camera.position, spread = Math.tan((stage.camera.fov * Math.PI) / 360) * stage.camera.aspect;
+      // A camera that stands still moves no mark: no list and no text is made for a picture of it.
+      if (at.x === was[0] && at.z === was[1] && eye.x === was[2] && eye.z === was[3] && spread === was[4]) return;
+      const to = toPixel(f, at.x, at.z), from = toPixel(f, eye.x, -eye.z); // three.js's z is minus the game's
       if (![...to, ...from].every(Number.isFinite)) return;
-      const spread = Math.tan((stage.camera.fov * Math.PI) / 360) * stage.camera.aspect;
+      was = [at.x, at.z, eye.x, eye.z, spread];
       cone.current?.setAttribute("points", wedgeOf(from, to, spread).map((p) => p.join(",")).join(" "));
       // The line from the camera to the mark: a view as wide as it is long does not say which corner the camera is.
       for (const [name, n] of [["x1", from[0]], ["y1", from[1]], ["x2", to[0]], ["y2", to[1]]] as const) way.current?.setAttribute(name, String(n));

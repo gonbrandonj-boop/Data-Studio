@@ -32,6 +32,13 @@ test("a ground texture is stretched to one size and drawn solid; the missing fil
   assert.deepEqual([...out.slice(-4)], [10, 20, 30, 255]);
   assert.equal(missingText(["Entity\\Tree\\oak.3DO", "Terrain\\detail\\rock.dds is not in this client", "a.dds: bad"]), "1 model and 2 textures are missing");
   assert.equal(missingText(["Entity\\Tree\\oak.3DO"]), "1 model is missing");
+  // A motion file is not a model, and a model whose frames did not read is drawn: neither is called a missing model.
+  assert.equal(missingText(["entity\\mani\\wheel.mani", "entity\\mani\\lift.mani: it is not a motion the client reads", "Entity\\Tree\\oak.3DO", "a.dds: bad"]), "1 model, 2 motions and 1 texture are missing");
+  assert.equal(missingText(["entity\\vani\\flag.vani: its frames: its 9000 frames are more than a picture plays"]), "1 vertex model stands on its first frame");
+  assert.equal(missingText(["Entity\\Tree\\oak.3DO", "a.vani: its frames: x", "b.vani: its frames: y"]), "1 model is missing; 2 vertex models stand on their first frame");
+  assert.equal(missingText(["the coverage textures of 1.wld: bad", "Entity\\Tree\\oak.3DO"]), "1 model and 1 other thing are missing");
+  // A reason that names a picture does not make a model a texture.
+  assert.equal(missingText(["Entity\\Tree\\oak.3DO: its skin oak.dds is cut short", "entity\\mani\\a.mani: not like b.png"]), "1 model and 1 motion are missing");
 });
 
 test("the .wld page's 3D view draws an old client's textures, models and NPCs, Textures first", () => {

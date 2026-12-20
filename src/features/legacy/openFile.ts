@@ -1,7 +1,7 @@
 // Opens a tab on one file of an old client. Imported by the client's views only, so the startup
 // chunk does not carry it.
 
-import type { EntryRow } from "../../lib/api";
+import { api, type EntryRow } from "../../lib/api";
 import type { TextAt } from "../../lib/legacy/textApi";
 import { useApp } from "../../stores/app";
 import { pairKey, PAIRS, type PairKind } from "./pairs";
@@ -30,8 +30,16 @@ export function openClientFile(archiveId: number, row: Pick<EntryRow, "index" | 
   // A map's world\<n>.wld opens on its map's one tab when the map has a .svmap; else on its own page.
   if (/\.wld$/i.test(row.name) && mapNumberOf(row.name) !== null) return void openClientWorld(archiveId, row);
   const none = noViewer(row.name, editorHint(row.formatId, row.name));
-  if (none) useApp.getState().toast("info", none);
+  if (none) void openByBytes(archiveId, row, none);
   else openEntryEditor(archiveId, row.index, row.formatId, row.name);
+}
+
+/** A file whose name opens no viewer: its first bytes are read, and a map kept under another name (its signature is
+ *  FLD or DUN) opens as a map. Any other says `none`. */
+async function openByBytes(archiveId: number, row: Pick<EntryRow, "index" | "name">, none: string): Promise<void> {
+  const format = await api.archiveEntryDetail(archiveId, row.index).then((d) => d.format.id, () => null);
+  if (format === "legacy-wld") openEntryEditor(archiveId, row.index, format, row.name);
+  else useApp.getState().toast("info", none);
 }
 
 /** A client's .svmap: map n's editor (the linked server's map n first), or this entry when its name has no number. */

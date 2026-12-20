@@ -2,7 +2,7 @@
 // open at a time and each loaded when it opens; and the "walked since edit" mark, red after a save that changed the
 // walls, areas, portals or ground until someone presses "I walked it".
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { Camera, Flame, Footprints, GitCompare, Gauge } from "lucide-react";
+import { Activity, Box, Camera, Flame, Footprints, GitCompare, Gauge, Mountain, Network } from "lucide-react";
 import { errorMessage } from "../../../lib/api";
 import { useApp } from "../../../stores/app";
 import { Button } from "../../../components/ui/primitives";
@@ -16,15 +16,23 @@ const HeatPanel = lazy(() => import("./HeatPanel"));
 const LoadPanel = lazy(() => import("./LoadPanel"));
 const DiffPanel = lazy(() => import("./DiffPanel"));
 const SpotsPanel = lazy(() => import("./SpotsPanel"));
+const SlopePanel = lazy(() => import("./SlopePanel"));
+const CollisionPanel = lazy(() => import("./CollisionPanel"));
+const DependsPanel = lazy(() => import("./DependsPanel"));
+const PerfPanel = lazy(() => import("../perf/PerfPanel"));
 
-type Shown = "heat" | "load" | "diff" | "spots";
+type Shown = "heat" | "load" | "diff" | "spots" | "slope" | "collision" | "depends" | "perf";
 /** What is open: a panel, or "walked", the walked mark alone, which only the workspace's menus open. */
 type Open = Shown | "walked" | null;
 const PANELS: [Shown, string, typeof Flame, string][] = [
   ["heat", "Heat", Flame, "Monsters, their level, and exp and drops an hour, coloured on the ground"],
-  ["load", "Load", Gauge, "Where the most monsters, placed models or effects stand together"],
+  ["load", "Load", Gauge, "Where the most monsters, placed models or effects stand together, and what the placed models cost to draw"],
+  ["slope", "Slope", Mountain, "The ground coloured by how steep it is"],
+  ["collision", "Collision", Box, "The collision meshes of the placed models, which the game collides with and never draws"],
+  ["depends", "Dependencies", Network, "What this map's models need to be drawn, and what names each model and texture"],
   ["diff", "Changes", GitCompare, "What moved, appeared or went away between two versions, on the map"],
   ["spots", "Camera spots", Camera, "Named views of this map"],
+  ["perf", "Performance", Activity, "What the picture takes to draw, counted and timed on this computer: pictures a second, the page's and the graphics card's time, draw calls, instances, triangles, memory"],
 ];
 
 /** The map's walked mark, read again after each record of its history. */
@@ -48,7 +56,7 @@ export default function ProofTools({ tool, ...p }: ProofProps & { tool?: string 
   const [open, setOpen] = useShared<Open>(tool, null);
   const { mark, walked } = useWalked(p.map);
   const red = isRed(mark);
-  const Panel = open === "heat" ? HeatPanel : open === "load" ? LoadPanel : open === "diff" ? DiffPanel : open === "spots" ? SpotsPanel : null;
+  const Panel = open === "heat" ? HeatPanel : open === "load" ? LoadPanel : open === "diff" ? DiffPanel : open === "spots" ? SpotsPanel : open === "slope" ? SlopePanel : open === "collision" ? CollisionPanel : open === "depends" ? DependsPanel : open === "perf" ? PerfPanel : null;
   const alert = red && mark && (
     <div role="alert" className="flex flex-wrap items-center gap-2 rounded-sm border border-err/40 bg-err/10 px-2 py-1 text-err">
       <span>Not walked since {mark.what.join(", ") || "an edit"} changed{mark.edited !== null ? ` (${whenText(mark.edited)})` : ""}.</span>

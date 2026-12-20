@@ -134,7 +134,8 @@ test("an effect carries what it was worked out on, and is refused on a map that 
   assert.match(staleWhy(raised.effect.seen, 7, "abc", "older")!, /changed/);
   const hook = read("src/features/servermap/tools/useMapTools.ts");
   assert.match(hook, /seen && staleWhy\(seen, revisionOf\(l\.tableId\)/);
-  assert.match(hook, /writeServer\(parts, seen \? seen\.revision/);
+  // The table's half is written on the revision the effect was worked out on, which the gesture log keeps too.
+  assert.match(hook, /const before = seen \? seen\.revision : revisionOf\(l\.tableId\);\s+const written = await writeServer\(parts, before\);/);
 });
 
 test("row commands make the tools' parts, and are refused with their words", () => {

@@ -7,13 +7,16 @@
 // The edits of a save the program did not live to end are offered here, to bring back or drop.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { CircleAlert, FilePlus2, MapPinned, Mountain, Pencil, Plus, Redo2, Save, Trash2, Undo2 } from "lucide-react";
 import { api, errorMessage } from "../../lib/api";
 import { formatCount } from "../../lib/format";
 import { keepChanges } from "../../lib/legacy/editApi";
-import { NO_DRAFT, ROW_LISTS, afterSave, broughtBack, editInTurn, entryNamed, folderOf, foldersUnder, inTurn, isConflict, keptAfter, labelsOf, mapEditApi, markOf, onBase, redoStep, undoStep, type MapDraft, type MapEdit, type MapLeft, type MapOp, type MapRefused } from "../../lib/legacy/mapEditApi";
+import { NO_DRAFT, ROW_LISTS, afterSave, backInTurn, broughtBack, canStepBack, editInTurn, entryNamed, folderOf, foldersUnder, inTurn, isConflict, keptAfter, labelsOf, mapEditApi, markOf, onBase, redoStep, rowChange, stepOf, undoStep, type MapDraft, type MapEdit, type MapLeft, type MapOp, type MapRefused } from "../../lib/legacy/mapEditApi";
+import { withKept } from "../table/virtual";
 import { pairTableOf, redoBoth, redoesBoth, undoBoth, useRevision, type Pair } from "./ladderPair";
+import { logOf, savedOver, steppedBackOver } from "../servermap/tools/gestureLog";
+import { serverStillHolds } from "../servermap/halves";
 import { mapsApi } from "../../lib/legacy/mapsApi";
 import { legacyApi, type ClientRow } from "../../lib/legacy/openApi";
 import { useSaver, type Say } from "../../lib/savers";
@@ -25,7 +28,8 @@ import { mapNumberOf, mapOpens, openMapEditor } from "./openMap";
 const ROW = 24;
 const UNKNOWN = "The client's source does not say what this value is: it is shown as a number.";
 
-type Cell = { row: number; column: number; text: string } | { names: string; at: number; text: string };
+/** A value being typed. `refused`: the text that was handed on and not kept; it is back in its field, marked. */
+type Cell = ({ row: number; column: number; text: string } | { names: string; at: number; text: string }) & { refused?: string };
 
 /** The extension of `title`, for Save as. */
 const extOf = (title: string) => title.slice(title.lastIndexOf(".") + 1).toLowerCase();
@@ -55,6 +59,8 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
   const live = useRef(true);
   // The value being typed: taken once, so an Enter and the blur after it add one edit.
   const typing = useRef<Cell | null>(null);
+  // A file is being taken out: a second click waits for the first's answer.
+  const taking = useRef(false);
   const type = (c: Cell | null) => {
     typing.current = c;
     setCell(c);
@@ -94,7 +100,8 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
     [tabKey, store, call, counted, toast],
   );
 
-  // The tab's edits as it keeps them, on the file as it is now (`fresh`: not the file they began on). They are never
+  // The tab's edits as it keeps them, on the file as it is now (`fresh`: not the file they began on); true when the
+  // file took the reading (each edit applied, or listed with why not), false when it did not. They are never
   // dropped here: when they do not apply, they stay kept and the view says so. On the file as it is now, an edit
   // whose row no longer holds what it held is not applied, and stays listed with its words.
   const load = useCallback(
@@ -114,11 +121,13 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
             store.set(now);
             setStuck(null);
             shown(v, now);
+            return true;
           } catch (e) {
-            if (!live.current) return;
+            if (!live.current) return false;
             setNotApplied(d.refused ?? []);
             if (d.ops.length) setStuck(`The ${d.ops.length} edits of this tab do not apply to the file as it is now: ${errorMessage(e)}`);
             else setError(errorMessage(e));
+            return false;
           }
         }),
       ),
@@ -127,12 +136,12 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
   );
 
   // A value being typed when the view closes is kept as an edit (`commit`, as the last render has it).
-  const commitNow = useRef(() => {});
+  const commitNow = useRef((): Promise<boolean> => Promise.resolve(true));
   useEffect(() => {
     live.current = true;
     void load();
     return () => {
-      commitNow.current();
+      void commitNow.current();
       live.current = false;
     };
   }, [load]);
@@ -156,21 +165,54 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
       inTurn(tabKey, async () => {
         const back = broughtBack(store.get(), l);
         if (back) store.set(back);
-        return back !== null;
+        // How many edits the tab already listed as not applied: only one this brings is counted against it.
+        return back ? (back.refused?.length ?? 0) : null;
       }),
-    ).then((back) => (back ? load().then(() => askLeft(true)) : toast("warn", "This tab has edits of its own: save or undo them first. The kept edits are still kept.", "message")));
+    ).then((back) =>
+      back !== null
+        ? // Forgotten on the disk only once the file took them: when it did not, the tab has them and so does the disk.
+          // One the file did not take is only listed in this tab: the disk keeps them all until none is.
+          load().then((read) => (read && (store.get().refused?.length ?? 0) <= back ? askLeft(true) : toast("warn", read ? "The kept edits are this tab's now, and some do not apply to the file as it is: they are listed here, and all of them stay kept on the disk too, until they are saved or dropped." : "The kept edits are this tab's now, and they do not apply to the file as it is: they stay kept on the disk too, until they are saved or dropped.", "message")))
+        : toast("warn", "This tab has edits of its own: save or undo them first. The kept edits are still kept.", "message"),
+    );
 
   const current = view?.lists.find((l) => l.key === list) ?? null;
   const names = current?.names ? (view?.names.find((n) => n.key === current.names) ?? null) : null;
   const rows = view?.rows ?? [];
-  const virtual = useVirtualizer({ count: rows.length, getScrollElement: () => scroll.current, estimateSize: () => ROW, overscan: 20 });
+  // The row being typed in stays in the page however far the list is scrolled: a field taken out of the page
+  // tells nobody it lost the keyboard, and what was typed in it would be gone.
+  const typedRow = cell && !("names" in cell) ? cell.row : undefined;
+  const virtual = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scroll.current,
+    estimateSize: () => ROW,
+    overscan: 20,
+    rangeExtractor: (r: Range) => withKept(defaultRangeExtractor(r), [typedRow], rows.length),
+  });
   const ops = view?.ops ?? [];
   const add = (op: MapOp, about?: string) => void ask((d) => ({ ...d, ops: [...d.ops, op] }), about);
   // On a server map's tab a gesture may have moved both halves: Undo and Redo step both as one, as the other views do.
   const table = pairTableOf(tabKey);
   useRevision(table);
   const pair: Pair | null = table === null ? null : { tableId: table, draft: store.get, edit: ask, say: (words) => toast("warn", words, "message") };
-  const undo = async () => (pair && (await undoBoth(pair))) || (await ask(undoStep));
+  // The saves of this tab's edits Undo can step back over, once no edit of its own is left (mapEditApi `past`).
+  const past = useApp((s) => (s.drafts[tabKey] as MapDraft | undefined)?.past?.length ?? 0);
+  /** Steps back over the tab's last save: the change list holds the file as it was before it, and that save's edits
+   *  are the tab's again, not saved. False when refused, which is said. */
+  const stepBack = () => {
+    let over = -1;
+    return counted(backInTurn(tabKey, store, (s, d) => ((over = s.step), mapEditApi.stepBack(archiveId, entry, d.name ?? null, s.step)))).then(
+      (b) => {
+        if (!b) return !canStepBack(store.get());
+        if (table !== null) steppedBackOver(logOf(table), over);
+        keepChanges({ ...b.changes, replaced: [] });
+        toast("info", b.message, "message");
+        return true;
+      },
+      (e: unknown) => (toast("error", errorMessage(e), "message"), false),
+    );
+  };
+  const undo = async () => (!canStepBack(store.get()) || (await stepBack())) && ((pair && (await undoBoth(pair))) || (await ask(undoStep)));
   const redo = async () => (pair && (await redoBoth(pair))) || (!!store.get().undone?.length && (await ask(redoStep)));
 
   // A new row after the last (like the chosen row); once added, the server map's row is offered when there is one.
@@ -188,23 +230,45 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
       (e: unknown) => toast("error", errorMessage(e)),
     );
 
-  const commit = () => {
+  // Hands the typed value on. True: kept, or there was nothing to keep.
+  const commit = (): Promise<boolean> => {
     const cell = typing.current;
     type(null);
-    if (!cell || !current) return;
+    if (!cell || !current) return Promise.resolve(true);
+    // A text refused once is not handed on again as it is: leaving its field lets it go.
+    if (cell.refused === cell.text) return Promise.resolve(true);
+    let op: MapOp, about: string;
     if ("names" in cell) {
-      if (cell.text !== names?.names[cell.at]) add({ op: "rename", names: cell.names, at: cell.at, name: cell.text }, `Name ${cell.at} "${cell.text}" was not kept. `);
+      if (cell.text === names?.names[cell.at]) return Promise.resolve(true);
+      (op = { op: "rename", names: cell.names, at: cell.at, name: cell.text }), (about = `Name ${cell.at} "${cell.text}" was not kept. `);
     } else {
       const column = current.columns[cell.column]!;
-      const about = `${column.label} of row ${cell.row}: "${cell.text}" was not kept. `;
-      if (cell.text !== rows[cell.row]?.[cell.column]) add({ op: "set", list: current.key, row: cell.row, column: column.key, value: cell.text }, about);
+      if (cell.text === rows[cell.row]?.[cell.column]) return Promise.resolve(true);
+      (op = { op: "set", list: current.key, row: cell.row, column: column.key, value: cell.text }), (about = `${column.label} of row ${cell.row}: "${cell.text}" was not kept. `);
     }
+    const listed = store.get().refused?.length ?? 0;
+    return ask((d) => ({ ...d, ops: [...d.ops, op] }), about).then((kept) => {
+      // Refused, and not kept listed either: the text goes back into its field, marked, so what was typed is not
+      // lost with the message that said why. Another field opened since keeps the keyboard.
+      if (!kept && live.current && typing.current === null && (store.get().refused?.length ?? 0) === listed) type({ ...cell, refused: cell.text });
+      return kept;
+    });
   };
   useEffect(() => void (commitNow.current = commit));
+  // Opens a cell to type in. Another cell still open is handed on first, so nothing typed is dropped; and none
+  // opens while an edit is on its way, whose answer may give the rows other numbers.
+  const openCell = (next: Cell) => {
+    if (busy) return;
+    if (typing.current) void commit();
+    type(next);
+  };
   const keys = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") commit();
+    // Enter on a text that was refused keeps it in its field: it is put right, or let go with Escape.
+    if (e.key === "Enter" && typing.current?.refused !== typing.current?.text) void commit();
     if (e.key === "Escape") type(null);
   };
+  /** What a field says of a text that was refused and put back. */
+  const refusedIn = (c: Cell) => (c.refused === c.text ? { "aria-invalid": true as const, title: "Not kept as typed. Put it right, or press Escape for what the file holds." } : {});
 
   // The file a name names opens as a double-click in the Client folder opens it.
   const open = async (folder: string, name: string) => {
@@ -242,9 +306,25 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
     const saved = await counted(
       inTurn(tabKey, async () => {
         const d = store.get();
+        // An NPC taken out of the middle of the list goes only with its row of the server's map (QUESTIONS.md 13): into
+        // the change list only once the server's map is saved and no longer holds it. The tab's own Save writes the
+        // server's map first (clientHalf.ts).
+        if (d.ops.some((op) => op.op === "removeRow" && op.withServer)) {
+          if (table === null) throw new Error("These edits take an NPC out together with its row of the server's map, and no server map is open with this file: open the map from the Maps page and save there. Nothing was saved.");
+          if (!asNew && useApp.getState().tables[table]?.state.dirty !== false)
+            throw new Error("These edits take an NPC out together with its row of the server's map, and the server's map is not saved yet: save the tab (Ctrl+S), which saves the server's map first. Nothing was saved.");
+          // A copy is not the client's file, so it does not wait for the server's save; it is still not written
+          // while the server's map, as this tab has it, holds that NPC.
+          const why = serverStillHolds(d.ops, await api.serverMapView(table));
+          if (why) throw new Error(why);
+        }
         const r = await mapEditApi.save(archiveId, entry, d.name ?? view.title, d.seen ?? view.seen, d.base ?? view.base, d.ops, target);
         // The edits kept listed but not applied stay listed: they were not saved.
-        if (!asNew) store.set(afterSave(d));
+        if (!asNew) {
+          store.set(afterSave(d, stepOf(r)));
+          // On a server map's tab the gestures of both halves among the saved edits go with them (gestureLog.ts).
+          if (table !== null) savedOver(logOf(table), d.ops.length, stepOf(r));
+        }
         return r;
       }),
     ).catch((e: unknown) => void say("error", `${title} was not saved. The edits are still here. ${errorMessage(e)}`, "message"));
@@ -259,7 +339,14 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
     return true;
   };
   useSaver((view || stuck) && !busy ? tabKey : null, async (say) => {
-    if (stuck || !view?.changed) return say("warn", stuck ?? "Its edits do not apply to the file as it is now: look at them in its Edit view."), false;
+    if (stuck !== null) return say("warn", stuck), false;
+    // A value still being typed is handed on first, so the save writes what the page shows; one that is refused
+    // stops the save, and its own message says why.
+    const open = typing.current;
+    if (open && open.refused === open.text) return say("warn", `"${open.text}" was not kept and is still in its field: put it right or press Escape, then save.`), false;
+    if (open && !(await commitNow.current())) return false;
+    // Nothing to write: either its edits are listed and not applied, or they leave the file as it is.
+    if (!shownView.current?.changed) return say("warn", store.get().refused?.length ? "Its edits do not apply to the file as it is now: look at them in its Edit view." : "Its edits leave the file as it is, so there is nothing to save: undo them in its Edit view, or change something."), false;
     return save(false, say);
   });
 
@@ -334,7 +421,7 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-line bg-bg-1 px-3 py-1.5">
-        <Button icon={Undo2} disabled={!ops.length} onClick={() => void undo()} title="Takes the last edit back, or the last gesture of many, with the server's half of a gesture of both">
+        <Button icon={Undo2} disabled={busy || (!ops.length && !past)} onClick={() => void undo()} title={ops.length || !past ? "Takes the last edit back, or the last gesture of many, with the server's half of a gesture of both" : "Steps back over the last save (the change list holds the file as it was before it, and that save's edits are here again, not saved), then takes its last edit back"}>
           Undo
         </Button>
         {(redos > 0 || (pair !== null && redoesBoth(pair))) && <Button icon={Redo2} disabled={busy} onClick={() => void redo()} title="Makes the edit Undo took back again">Redo</Button>}
@@ -436,12 +523,26 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
                 {names.folder ?? "Names"}
               </span>
               {current?.files && names.folder && (
-                <Button tone="ghost" icon={FilePlus2} onClick={() => void pickFile()} title={`Adds a file of the client's ${names.folder} with one place`}>
+                <Button tone="ghost" icon={FilePlus2} disabled={busy} onClick={() => void pickFile()} title={`Adds a file of the client's ${names.folder} with one place`}>
                   Add
                 </Button>
               )}
               {current?.files && picked.name !== null && (
-                <Button tone="ghost" icon={Trash2} onClick={() => add({ op: "delete", list: current.key, at: picked.name! })} title="Takes the file out with all its places">
+                <Button
+                  tone="ghost"
+                  icon={Trash2}
+                  disabled={busy}
+                  onClick={() => {
+                    // One at a time, and the name is let go with the click: the next file moves into its slot, and
+                    // a second click, even one before the page is drawn again, would take that one out.
+                    const at = picked.name;
+                    if (at === null || taking.current) return;
+                    taking.current = true;
+                    setPicked((p) => ({ ...p, name: null }));
+                    void ask((d) => ({ ...d, ops: [...d.ops, { op: "delete", list: current.key, at }] })).finally(() => void (taking.current = false));
+                  }}
+                  title="Takes the file out with all its places"
+                >
                   Take out
                 </Button>
               )}
@@ -452,7 +553,7 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
                 <ul className="max-h-40 overflow-y-auto text-xs">
                   {choices.map((r) => (
                     <li key={r.index}>
-                      <button type="button" className="w-full truncate px-1 text-left hover:bg-bg-3" onClick={() => (setAdding(null), add({ op: "add", list: current!.key, name: r.name, like: picked.row }))}>
+                      <button type="button" disabled={busy} className="w-full truncate px-1 text-left hover:bg-bg-3 disabled:opacity-50" onClick={() => (setAdding(null), add({ op: "add", list: current!.key, name: r.name, like: picked.row }))}>
                         {r.name}
                       </button>
                     </li>
@@ -465,13 +566,13 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
                 <li key={i} className={cx("flex items-center gap-2 px-2", picked.name === i && "bg-bg-3")} onClick={() => setPicked((p) => ({ ...p, name: i }))} onDoubleClick={() => names.folder && void open(names.folder, n)}>
                   <span className="w-8 shrink-0 text-right tabular text-text-3">{i}</span>
                   {cell && "names" in cell && cell.at === i ? (
-                    <input autoFocus aria-label={`Name ${i}`} className="h-5 min-w-0 flex-1 bg-bg-0 font-mono" value={cell.text} onChange={(e) => type({ ...cell, text: e.target.value })} onBlur={commit} onKeyDown={keys} />
+                    <input autoFocus aria-label={`Name ${i}`} className="h-5 min-w-0 flex-1 bg-bg-0 font-mono" value={cell.text} {...refusedIn(cell)} onChange={(e) => type({ ...cell, text: e.target.value })} onBlur={() => void commit()} onKeyDown={keys} />
                   ) : (
                     <span className="min-w-0 flex-1 truncate font-mono" title={`${n}${names.folder ? " (double-click opens it)" : ""}`}>
                       {n || "(empty)"}
                     </span>
                   )}
-                  <button type="button" className="shrink-0 text-text-3 hover:text-text-0" aria-label={`Rename ${n || "the empty name"}`} title="Renames it in its slot: every place of it takes the new file" onClick={() => type({ names: names.key, at: i, text: n })}>
+                  <button type="button" className="shrink-0 text-text-3 hover:text-text-0" aria-label={`Rename ${n || "the empty name"}`} title="Renames it in its slot: every place of it takes the new file" onClick={() => openCell({ names: names.key, at: i, text: n })}>
                     <Pencil size={12} />
                   </button>
                 </li>
@@ -506,14 +607,20 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
             <div className="relative" style={{ height: virtual.getTotalSize() }}>
               {virtual.getVirtualItems().map((item) => {
                 const r = item.index;
+                // What the row is to the file the edits began on, by its identity: a row moved up by a remove before
+                // it is still compared with its own row of the file.
+                const change = view ? rowChange(view, r) : null;
+                const was = change && !change.added ? change.was : null;
                 return (
                   <div key={item.key} className={cx("absolute left-0 flex items-center", picked.row === r && "bg-bg-3")} style={{ top: item.start, height: ROW }} onClick={() => setPicked((p) => ({ ...p, row: r }))}>
-                    <span className="w-12 shrink-0 px-1 text-right text-text-3">{r}</span>
+                    <span className={cx("w-12 shrink-0 px-1 text-right", change?.added ? "text-ok" : "text-text-3")} title={change?.added ? "Added by this tab's edits: the file does not hold this row yet" : view?.ids[r] !== undefined && view.ids[r] !== String(r) ? `Row ${view.ids[r]} of the file as it was read` : undefined}>
+                      {change?.added ? `+${r}` : r}
+                    </span>
                     {current?.columns.map((c, k) =>
                       cell && !("names" in cell) && cell.row === r && cell.column === k ? (
-                        <input key={c.key} autoFocus aria-label={`${c.label} of row ${r}`} className="h-5 w-24 shrink-0 bg-bg-0 px-1" value={cell.text} onChange={(e) => type({ ...cell, text: e.target.value })} onBlur={commit} onKeyDown={keys} />
+                        <input key={c.key} autoFocus aria-label={`${c.label} of row ${r}`} className="h-5 w-24 shrink-0 bg-bg-0 px-1" value={cell.text} {...refusedIn(cell)} onChange={(e) => type({ ...cell, text: e.target.value })} onBlur={() => void commit()} onKeyDown={keys} />
                       ) : (
-                        <button key={c.key} type="button" className="w-24 shrink-0 truncate px-1 text-left hover:bg-bg-2" title={rows[r]?.[k]} onClick={() => type({ row: r, column: k, text: rows[r]?.[k] ?? "" })}>
+                        <button key={c.key} type="button" className={cx("w-24 shrink-0 truncate px-1 text-left hover:bg-bg-2", was?.has(k) && "bg-warn/10 text-text-0")} title={was?.has(k) ? `${rows[r]?.[k]} (the file holds ${JSON.stringify(was.get(k))})` : rows[r]?.[k]} onClick={() => openCell({ row: r, column: k, text: rows[r]?.[k] ?? "" })}>
                           {rows[r]?.[k]}
                         </button>
                       ),

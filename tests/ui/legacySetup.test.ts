@@ -11,7 +11,7 @@ const off = (items: { label: string; why: string | null }[]) => items.filter((i)
 
 test("the Client root opens, extracts, rebuilds, builds, makes, opens and applies patches, imports, saves and shows its tables", () => {
   const items = rootItems("client", EMPTY);
-  assert.deepEqual(items.map((i) => i.action), ["open", "extract", "rebuild", "build", "new", "patch", "openPatch", "applyPatches", "importFiles", "importFolder", "save", "tables", "maps", "check", "links", "files", "compare"]);
+  assert.deepEqual(items.map((i) => i.action), ["open", "extract", "rebuild", "build", "new", "patch", "openPatch", "applyPatches", "importFiles", "importFolder", "save", "tables", "maps", "effects", "check", "links", "files", "compare"]);
   assert.deepEqual(off(items), []);
 });
 

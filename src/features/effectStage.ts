@@ -7,7 +7,7 @@ import { api, type ModelInfo } from "../lib/api";
 import { modelsApi } from "../lib/legacy/modelsApi";
 import type { ViewTexture } from "../components/ModelViewport";
 import { fill } from "./effectBuffers.ts";
-import { LONGEST, MOST_PARTS, MOST_VERTICES, Play, broken, isLong, lengthOf, shapeOf, type Basis, type EffectMesh, type EftRecord, type Part } from "./effectMath.ts";
+import { LONGEST, MOST_PARTS, MOST_VERTICES, Play, broken, isLong, lengthOf, playedOf, shapeOf, type Basis, type EffectMesh, type EftRecord, type Part } from "./effectMath.ts";
 
 /** What the player reads of an emitter's summary (`RecordSummary`, eft.rs). */
 export interface Summary {
@@ -98,9 +98,10 @@ export async function readFiles(info: ModelInfo, records: Summary[], live: () =>
 /** An emitter with what draws it. */
 type DrawnPart = Part & { summary: Summary; files: Files };
 
-/** The emitters of sequence `at`, each from its time on; without one, all of them at once. */
-export function partsOf(records: Summary[], sequence: Sequence | undefined, files: Files): DrawnPart[] {
-  const entries = sequence ? sequence.entries : records.map((_, effectId) => ({ effectId, time: 0 }));
+/** The emitters of sequence `at`, each from its time on; without one, all of them at once. `hidden`: the emitters
+ *  (by their number in the file) left out of the picture. */
+export function partsOf(records: Summary[], sequence: Sequence | undefined, files: Files, hidden?: ReadonlySet<number>): DrawnPart[] {
+  const entries = playedOf(sequence ? sequence.entries : records.map((_, effectId) => ({ effectId, time: 0 })), hidden);
   return entries.slice(0, MOST_PARTS).flatMap(({ effectId, time }) => {
     const summary = records[effectId];
     return summary ? [{ summary, files, record: summary.record, delay: time, mesh: (summary.mesh !== null && files.meshes.get(summary.mesh)) || null }] : [];

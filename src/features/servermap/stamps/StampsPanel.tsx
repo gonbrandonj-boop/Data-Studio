@@ -19,6 +19,7 @@ import { Float } from "../../workspace/Floating";
 import { useShared } from "../../workspace/shared";
 import { groundUnder } from "../tools/groundHit";
 import { LINK_RULE, type OwnChange } from "./linkedRows";
+import { groupWords, PREFAB_KINDS, type Group } from "./prefab";
 import { stampPicture } from "./stampPicture";
 import type { Body, Spot } from "./stampRows";
 import { useStamps, type StampArgs } from "./useStamps";
@@ -85,13 +86,41 @@ export default function StampsPanel(p: StampsPanelProps) {
   const [turn, setTurn] = useState(0);
   const [linked, setLinked] = useState(true);
   const [list, setList] = useState(0);
+  // Prefabs: what the stamp saved next is, the kind the list shows, what the chosen stamp needs of the client, and
+  // the groups found standing together on this map.
+  const [kind, setKind] = useState("");
+  const [shownKind, setShownKind] = useState("");
+  const [needs, setNeeds] = useState<{ id: number; version: number; needs: string; check: string; missing: number } | null>(null);
+  // (The groups found are of the map's rows as they stood then, `of`: after any edit they are found again, never chosen
+  // by row numbers that now name other rows.)
+  const [grouped, setGrouped] = useState<{ what: "built" | "trees"; reach: number; found: Group[] | null; of?: unknown }>({ what: "built", reach: 40, found: null });
+  const found = grouped.of === p.doc ? grouped.found : null;
   const s = useStamps({ map: p.map, view: p.view, layers: p.layers, floor: p.ground?.floor ?? null, doc: p.doc, read: p.read, ...p.tools, say: p.say, announce: p.announce });
 
   const marked = (b: Body): Body => ({ ...b, server: b.server.map((r) => (r.list === "monster_areas" && anyMonster ? { ...r, anyMonster: true } : r)) });
   const save = (id: number | null) => {
     const stamp = id === null ? null : s.stamps.find((x) => x.id === id);
-    void s.save(name || stamp?.name || "", id, marked, stampPicture);
+    // A new stamp takes the kind typed (none: not said); a stamp saved again keeps its own unless one is typed.
+    void s.save(name || stamp?.name || "", id, marked, stampPicture, id === null ? kind : kind.trim() ? kind : null);
   };
+  // What the chosen stamp needs of the client, and what of it this client lacks: asked when it is chosen or saved again.
+  const heldId = held?.stamp?.id ?? null, heldVersion = heldId === null ? 0 : (s.stamps.find((x) => x.id === heldId)?.version ?? 0);
+  useEffect(() => {
+    const stamp = heldId === null ? null : s.stamps.find((x) => x.id === heldId);
+    if (!stamp) return setNeeds(null);
+    let live = true;
+    void s.needs(stamp).then((n) => live && setNeeds({ id: stamp.id, version: stamp.version, ...n }));
+    return () => void (live = false);
+    // The stamps themselves change with every reading: the chosen one's id and version say when to ask again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [heldId, heldVersion]);
+  const kinds = [...new Set([...PREFAB_KINDS, ...s.stamps.flatMap((t) => (t.kind ? [t.kind] : []))])];
+  // A kind is shown only while a stamp has it: with its last stamp gone the list is every kind's again.
+  const showing = s.stamps.some((t) => (shownKind === "(none)" ? !t.kind : t.kind === shownKind)) ? shownKind : "";
+  useEffect(() => {
+    if (showing !== shownKind) setShownKind("");
+  }, [showing, shownKind]);
+  const listed = showing ? s.stamps.filter((t) => (showing === "(none)" ? !t.kind : t.kind === showing)) : s.stamps;
 
   const putDown = (at: Spot, h = held) => {
     if (!h) return p.say("Choose a stamp first");
@@ -158,6 +187,8 @@ export default function StampsPanel(p: StampsPanelProps) {
 
         <div className="flex flex-col gap-1" role="group" aria-label="Save what is chosen">
           <TextInput value={name} onChange={(x) => setName(x.target.value)} placeholder="The stamp's name" maxLength={80} aria-label="The stamp's name" />
+          <TextInput value={kind} onChange={(x) => setKind(x.target.value)} placeholder="What it is: a village, a camp... (optional)" maxLength={40} list="prefab-kinds" aria-label="What the stamp is" />
+          <datalist id="prefab-kinds">{kinds.map((k) => <option key={k} value={k} />)}</datalist>
           <Switch on={anyMonster} onChange={setAnyMonster} title="Each time it is put down, a monster area gets one of its own monsters, chosen at random, with all of their count">
             Random monster of the area's kinds
           </Switch>
@@ -173,8 +204,18 @@ export default function StampsPanel(p: StampsPanelProps) {
           </div>
         </div>
 
+        {s.stamps.some((t) => t.kind) && (
+          <label className="flex items-center gap-1">
+            <span>Show</span>
+            <select value={showing} onChange={(x) => setShownKind(x.target.value)} aria-label="The kind of stamps shown" className="h-7 rounded-sm border border-line-strong bg-bg-2 px-1 text-text-0">
+              <option value="">Every kind ({s.stamps.length})</option>
+              {kinds.filter((k) => s.stamps.some((t) => t.kind === k)).map((k) => <option key={k} value={k}>{k} ({s.stamps.filter((t) => t.kind === k).length})</option>)}
+              {s.stamps.some((t) => !t.kind) && <option value="(none)">Not said ({s.stamps.filter((t) => !t.kind).length})</option>}
+            </select>
+          </label>
+        )}
         <ul aria-label="The client's stamps" className="grid grid-cols-3 gap-1">
-          {s.stamps.map((t) => (
+          {listed.map((t) => (
             <li key={t.id}>
               <button
                 type="button"
@@ -185,20 +226,27 @@ export default function StampsPanel(p: StampsPanelProps) {
                   if (body) setHeld({ stamp: t, body });
                 }}
                 aria-pressed={held?.stamp?.id === t.id}
-                title={`${t.name}, version ${t.version}: click to choose it, or drag it onto the map`}
+                title={`${t.name}${t.kind ? ` (${t.kind})` : ""}, version ${t.version}: click to choose it, or drag it onto the map`}
                 className={`flex w-full flex-col items-center gap-0.5 rounded-sm border p-1 ${held?.stamp?.id === t.id ? "border-gold" : "border-line"}`}
               >
                 {t.picture ? <img src={t.picture} alt="" className="h-16 w-16" /> : <Boxes className="h-16 w-16 text-text-3" aria-hidden />}
                 <span className="w-full truncate text-center">{t.name}</span>
+                {t.kind && <span className="w-full truncate text-center text-2xs text-text-2">{t.kind}</span>}
               </button>
             </li>
           ))}
           {s.stamps.length === 0 && <li className="col-span-3 text-text-2">No stamps yet: choose things on the map and save them.</li>}
+          {s.stamps.length > 0 && listed.length === 0 && <li className="col-span-3 text-text-2">No stamp of that kind.</li>}
         </ul>
 
         {held && (
           <div className="flex flex-col gap-1 rounded-sm border border-line p-1" role="group" aria-label="Put it down">
-            <span className="text-text-0">{held.stamp ? held.stamp.name : held.name}</span>
+            <span className="text-text-0">{held.stamp ? `${held.stamp.name}${held.stamp.kind ? ` (${held.stamp.kind})` : ""}` : held.name}</span>
+            {held.stamp && needs?.id === held.stamp.id && (
+              <p aria-label="What the stamp needs of the client" className="text-2xs text-text-2">
+                Needs {needs.needs}. {needs.check && <span className={needs.missing ? "text-warn" : undefined}>{needs.check}</span>}
+              </p>
+            )}
             <div className="flex flex-wrap items-center gap-1">
               <Button icon={RotateCw} onClick={() => setTurn((turn + 1) % 4)} title="Turns it a quarter, clockwise seen from above">
                 {turn * 90}°
@@ -221,6 +269,34 @@ export default function StampsPanel(p: StampsPanelProps) {
             </div>
           </div>
         )}
+
+        <div className="flex flex-col gap-1" role="group" aria-label="Groups on this map">
+          <h3 className="font-medium text-text-0">Groups on this map</h3>
+          <p className="text-2xs text-text-2">The client's own villages, camps and woods: placements standing together, each one a stamp waiting to be saved. Choose one, look at it, and save it above.</p>
+          <div className="flex flex-wrap items-center gap-1">
+            <select value={grouped.what} onChange={(x) => setGrouped({ ...grouped, what: x.target.value as "built" | "trees", found: null })} aria-label="What is grouped" className="h-7 rounded-sm border border-line-strong bg-bg-2 px-1 text-text-0">
+              <option value="built">Buildings and shapes</option>
+              <option value="trees">Trees</option>
+            </select>
+            <label className="flex items-center gap-1">
+              <span>within</span>
+              <input type="number" min={2} max={500} step={1} value={grouped.reach} aria-label="How near two things of a group stand" onChange={(x) => Number.isFinite(x.target.valueAsNumber) && setGrouped({ ...grouped, reach: Math.min(500, Math.max(2, x.target.valueAsNumber)), found: null })} className="h-7 w-16 rounded-sm border border-line-strong bg-bg-2 px-1 font-mono text-text-0" />
+            </label>
+            <Button onClick={() => setGrouped({ ...grouped, found: s.groups(grouped.what, grouped.reach, 3), of: p.doc })} title="Finds the placements of this map that stand within that distance of each other, three or more together">Find</Button>
+          </div>
+          {found && (
+            <ul aria-label="The groups found" className="flex max-h-40 flex-col gap-0.5 overflow-y-auto">
+              {found.slice(0, 60).map((g, i) => (
+                <li key={i} className="flex items-center gap-1">
+                  <span className="flex-1">{groupWords(g)}</span>
+                  <Button onClick={() => (s.chooseGroup(g), setKind((k) => (k.trim() ? k : g.guess)))} title="Chooses its rows on the map and, where no kind is written above, writes what it looks like there: save it as a stamp, or choose more or fewer first">Choose</Button>
+                </li>
+              ))}
+              {found.length === 0 && <li className="text-text-2">None: nothing of that kind stands three or more together within {grouped.reach} units.</li>}
+              {found.length > 60 && <li className="text-text-2">and {found.length - 60} smaller ones: take a longer distance to join them.</li>}
+            </ul>
+          )}
+        </div>
 
         <div className="flex flex-col gap-1" role="group" aria-label="Linked copies on this map">
           <h3 className="font-medium text-text-0">Linked copies here</h3>

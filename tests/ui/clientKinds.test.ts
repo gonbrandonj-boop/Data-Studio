@@ -72,16 +72,18 @@ test("Look at it: a mark's place, a box's middle, turned about its minimum corne
 test("the page's hook: kept switches, End's floor, the card and boxes picked only when the page asks", () => {
   const hook = read("src/features/servermap/useClientPlaces.ts");
   assert.match(hook, /useKept<Record<string, boolean>>\(CLIENT_KEPT, \{\}\)/);
-  assert.match(hook, /floor,\n\s+\}\);/, "End's floor reaches the handles");
-  assert.match(hook, /mv\.pick\(x, down, boxes\)/);
+  assert.match(hook, /snap, floor, \.\.\.handles,\n/, "End's floor reaches the handles");
+  assert.match(hook, /mv\.pick\(x, down, boxes, byModel\)/, "boxes and models' bodies only when the page asks");
   assert.match(hook, /keptAfter\(s, was\.doc, doc\)/);
   // The card writes nothing itself: a number typed in it is a move of the handles' own hook (move3d `typedChange`).
   const card = read("src/features/servermap/ClientCard.tsx");
   assert.doesNotMatch(card, /invoke\(|mapEditApi|<input/, "no edit of its own");
   assert.match(card, /=> onMove\(\(was\) => typedChange\(was, field, text\)\)/, "worked out on the row in its turn");
-  assert.match(card, /kept \|\| setText\(\(now\) => now \?\? text\)/, "a refused value comes back to its field");
+  const typed = read("src/features/servermap/TypedNumber.tsx");
+  assert.match(typed, /kept \|\| setText\(\(now\) => now \?\? text\)/, "a refused value comes back to its field");
+  assert.doesNotMatch(typed, /useEffect|invoke\(/, "the field writes nothing and is never wiped by a render");
   assert.match(card, /key=\{of \+ "yaw"\}/, "the yaw's text is its place's too");
   assert.doesNotMatch(card, /useEffect/, "what is typed is never wiped by a render");
   assert.match(card, /key=\{of \+ k\}/, "a field's text never moves to another place");
-  assert.match(hook, /place: sel && mv\.movable \? placeOf\(mv\.doc, sel\) : null/, "typed only where the handles move it");
+  assert.match(hook, /const place = useMemo\(\(\) => \(sel && movable \? placeOf\(shownDoc, sel\) : null\), \[sel, movable, shownDoc\]\)/, "typed only where the handles move it");
 });

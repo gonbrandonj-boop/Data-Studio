@@ -19,7 +19,7 @@ import { BodyBar, isWorn, useTextures, viewMeshes } from "./modelParts";
 /** An old client's row in a model tab: its parts and the clips that move them. */
 type Moves = Pick<ClientTarget, "archiveId" | "parts" | "clips" | "worn">;
 
-const EffectPlay = lazy(() => import("./EffectPlay"));
+const EffectInspect = lazy(() => import("./effectInspect/EffectInspect"));
 const EffectEditor = lazy(() => import("./effectEdit/EffectEditor"));
 
 /** A table row's model in a tab. `alpha`: the row's alpha byte; `parts`: what it draws from its client; `look`: of a worn
@@ -100,10 +100,11 @@ function Header({ info, extra, edit }: { info: ModelInfo; extra: [string, string
 }
 
 /** The view for `info`; an old client's effect (legacy/LegacyEffect) is shown with it too. `tabKey`: its tab, which keeps
- *  an effect's edits; without one it is not edited. `alpha`: the alpha byte of the row that draws the model. */
-export function Viewer({ info, tabKey, alpha, moves }: { info: ModelInfo; tabKey?: string; alpha?: number; moves?: Moves }) {
+ *  an effect's edits; without one it is not edited. `alpha`: the alpha byte of the row that draws the model.
+ *  `sequence`: the sequence an effect's preview opens on. */
+export function Viewer({ info, tabKey, alpha, moves, sequence }: { info: ModelInfo; tabKey?: string; alpha?: number; moves?: Moves; sequence?: number }) {
   if (info.view === "animation") return <AnimationView info={info} />;
-  if (info.view === "effect" && info.effect?.kind !== "threeDe") return <EffectView info={info} tabKey={tabKey} />;
+  if (info.view === "effect" && info.effect?.kind !== "threeDe") return <EffectView info={info} tabKey={tabKey} startSequence={sequence} />;
   return <MeshView info={info} alpha={alpha} moves={moves} />;
 }
 
@@ -420,7 +421,7 @@ function AnimationView({ info }: { info: ModelInfo }) {
 type Rec = Record<string, unknown>;
 const str = (v: unknown): string => (v === null || v === undefined ? "—" : typeof v === "object" && v && "text" in v ? String((v as Rec).text) : String(v));
 
-function EffectView({ info, tabKey }: { info: ModelInfo; tabKey?: string }) {
+function EffectView({ info, tabKey, startSequence }: { info: ModelInfo; tabKey?: string; startSequence?: number }) {
   const [editing, setEditing] = useKept(`${tabKey}:edit`, tabKey !== undefined && useApp.getState().drafts[tabKey] !== undefined);
   const e = info.effect as Rec;
   const records = (e.records as Rec[] | undefined) ?? [];
@@ -464,63 +465,8 @@ function EffectView({ info, tabKey }: { info: ModelInfo; tabKey?: string }) {
           {info.effect?.kind === "effect" ? (
             <>
               <Suspense fallback={null}>
-                <EffectPlay info={info} />
+                <EffectInspect info={info} start={startSequence} />
               </Suspense>
-              <h3 className="mb-2 text-base font-semibold tracking-tight">Emitters</h3>
-              <table className="w-full border-collapse text-xs">
-                <thead className="text-left text-2xs text-text-3">
-                  <tr className="border-b border-line">
-                    {["#", "Name", "Draws", "Emission", "Blend", "Lifetime (s)", "Textures", "Warnings"].map((h) => (
-                      <th key={h} className="py-1.5 pr-3 font-normal">
-                        {h}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {records.map((r, i) => {
-                    const blend = r.blend as Rec | undefined;
-                    const frames = (r.textureFrames as (number | null)[] | undefined) ?? [];
-                    const warnings = (r.warnings as Rec[] | undefined) ?? [];
-                    const life = r.lifetimeRange as [number | null, number | null] | undefined;
-                    return (
-                      <tr key={i} className="border-b border-line/60 align-top hover:bg-bg-1">
-                        <td className="py-1.5 pr-3 font-mono text-text-3">{str(r.index)}</td>
-                        <td className="py-1.5 pr-3 font-mono text-text-0">{str(r.name)}</td>
-                        <td className="py-1.5 pr-3 text-text-1">
-                          {str(r.draw)}
-                          {r.mesh !== null && r.mesh !== undefined && (
-                            <span className={cx("ml-1 font-mono text-2xs", info.meshRefs[r.mesh as number]?.resolved ? "text-text-2" : "text-warn")} title={info.meshRefs[r.mesh as number]?.resolved ? "" : "Mesh missing: the client draws billboards instead"}>
-                              ({info.meshRefs[r.mesh as number]?.name ?? `mesh ${str(r.mesh)}`})
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-1.5 pr-3 text-text-1">{str(r.emission)}</td>
-                        <td className="py-1.5 pr-3 font-mono text-2xs text-text-1">
-                          {blend ? `${str(blend.sourceName)} / ${str(blend.destinationName)}${blend.additive ? " (additive)" : ""}${blend.drawnAs === null ? " · skipped" : ""}` : "—"}
-                        </td>
-                        <td className="py-1.5 pr-3 font-mono text-text-1 tabular">{life ? `${str(life[0])}–${str(life[1])}` : "—"}</td>
-                        <td className="py-1.5 pr-3 font-mono text-2xs">
-                          {frames.length === 0
-                            ? "—"
-                            : frames.map((f, k) => (
-                                <span key={k} className={cx("mr-1", f === null ? "text-text-3" : info.textures[f]?.resolved ? "text-text-1" : "text-warn")}>
-                                  {f === null ? "·" : info.textures[f]?.name ?? f}
-                                </span>
-                              ))}
-                        </td>
-                        <td className="py-1.5 pr-3 text-2xs text-warn">
-                          {warnings.map((w) => (
-                            <div key={str(w.code)} title={str(w.message)}>
-                              {str(w.code)}
-                            </div>
-                          ))}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
               {sequences.length > 0 && (
                 <>
                   <h3 className="mt-5 mb-2 text-2xs font-medium text-text-3">Sequences</h3>
@@ -528,6 +474,12 @@ function EffectView({ info, tabKey }: { info: ModelInfo; tabKey?: string }) {
                     {sequences.map((s, i) => (
                       <li key={i} className="font-mono text-text-1">
                         {str(s.line)}
+                        {/* The file's count of warnings above takes these in: each is said where it belongs. */}
+                        {((s.warnings as { code: string; message: string }[] | undefined) ?? []).map((w) => (
+                          <div key={w.code} className="font-sans text-2xs text-warn">
+                            Warning: {w.message}
+                          </div>
+                        ))}
                       </li>
                     ))}
                   </ul>

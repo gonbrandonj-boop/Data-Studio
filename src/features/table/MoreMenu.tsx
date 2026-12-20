@@ -77,7 +77,7 @@ export default function MoreMenu(p: MoreProps) {
               on={p.autoSave}
               onChange={p.setAutoSave}
               disabled={p.autoSaveLocked !== null}
-              title={p.autoSaveLocked ?? "Save this table 2 seconds after your last edit, and when you close it or switch tabs (Project settings → Table editor)"}
+              title={p.autoSaveLocked ?? "Save this table 2 seconds after your last edit, and when you close it or switch tabs (Settings → Table editor)"}
             >
               Auto-save
             </Switch>
