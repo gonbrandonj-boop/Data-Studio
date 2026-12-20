@@ -44,9 +44,10 @@ npm run typecheck
 npm run test:ui
 ```
 
-Some tests read real client files and are skipped unless you point them at a copy: `STUDIO_LEGACY_SAMPLES` names a
-folder holding the clients `EP4`, `EP5`, `EP6` and `EP8` (each with its `data.sah` and `data.saf`). Set
-`STUDIO_REQUIRE_REAL_DATA=1` to make a missing sample a failure instead of a skip.
+The tests that read real client files (144 of them) are marked `#[ignore]`: a plain `cargo test` reports them as
+ignored and says nothing about real client files. To run them, name a folder holding the clients `EP4`, `EP5`, `EP6`
+and `EP8` (each with its `data.sah` and `data.saf`) in `STUDIO_LEGACY_SAMPLES` and ask for the ignored tests
+(`BUILD.md`, "Checks"). Asked for without the folder, they fail. No test writes a client's file.
 
 ## Layout
 
@@ -65,6 +66,15 @@ folder holding the clients `EP4`, `EP5`, `EP6` and `EP8` (each with its `data.sa
 
 The 3D view of a client's maps is drawn by the studio itself with Direct3D 11 (`crates/studio-worldview`), in a
 process of its own: the studio's exe started with `--world-view`. It reads old clients only. No other program is needed.
+
+The map editor built on it (the "map tab": look around, move and place things, terrain, dungeons, water, monsters and
+NPCs, undo, safe saving) has a guide for its users: [`docs/WORLD_EDITOR.md`](docs/WORLD_EDITOR.md).
+
+## What is not the studio's own
+
+The fonts are Geist (its licence is shipped with it), IBM Plex Sans and JetBrains Mono, all under the SIL Open Font
+Licence 1.1. The interface's small icons are from `lucide-react` (ISC). The page is built with React, three.js and the
+other packages `package.json` names, and the program with the crates `Cargo.toml` names, each under its own licence.
 
 ## Proposed map changes (Claude, or any other tool)
 
