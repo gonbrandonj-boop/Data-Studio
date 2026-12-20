@@ -104,7 +104,10 @@ pub async fn legacy_open_folder(
     path: PathBuf,
     episode8: Option<bool>,
 ) -> CommandResult<ArchiveView> {
-    crate::state::on_state(&app, move |state| open_folder(state, &path, episode8)).await
+    let view =
+        crate::state::on_state(&app, move |state| open_folder(state, &path, episode8)).await?;
+    crate::commands::legacy_assets::index_in_background(&app, view.id);
+    Ok(view)
 }
 
 /// The words an extraction adds to [`crate::commands::extract_words::extract_message`]: every file that failed and every

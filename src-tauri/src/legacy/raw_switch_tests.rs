@@ -266,6 +266,7 @@ fn into_its_client_a_weapon_list_made_it2_is_the_tabs_own_file_and_a_model_list_
 /// MO2) and every Episode 8 `.ITM` into ITM, each saved as a file in a temporary folder: byte for byte what Save in
 /// another format makes of it. Each file is read from its client's data.saf; nothing is written there.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_real_model_and_weapon_list_changes_in_place_and_saves_as_the_dialog_makes_it() {
     let Some(samples) = samples() else {
         return;

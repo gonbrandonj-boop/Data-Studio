@@ -258,6 +258,7 @@ fn an_edited_name_changes_only_its_own_language() {
 /// change with the data file, and each language finds it by its German name until it is translated. The sample is only
 /// read; the change list is in a temporary profile.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_samples_item_added_in_german_reaches_all_six_languages() {
     let Some(samples) = super::real_tests::samples() else {
         return;

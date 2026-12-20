@@ -119,6 +119,26 @@ pub async fn legacy_model_pose_parts(
     .await
 }
 
+/// The poses of `parts` through the clip `clip` of the client `archive_id`, for a picture that plays it without asking
+/// for every frame: u32 poses, u32 frames of the clip (its last frame's number), u32 frames from one pose to the next,
+/// u32 meshes, each mesh's u32 vertex count; then pose after pose, mesh after mesh, the positions and then the normals
+/// (three f32 a vertex each), as `model_frame` gives them after [`legacy_model_pose_parts`]. Pose k is the game's frame
+/// `k * step`; no more than `most` poses are given.
+#[tauri::command]
+pub async fn legacy_model_clip_poses(
+    app: AppHandle,
+    archive_id: u64,
+    parts: Vec<Part>,
+    clip: String,
+    most: u32,
+) -> CommandResult<Response> {
+    on_state(&app, move |state| {
+        clip_poses(state, archive_id, &parts, &clip, most)
+    })
+    .await
+    .map(Response::new)
+}
+
 /// Opens the clip at `entry` of the old client `archive_id` (`.ANI`) in the model viewer.
 #[tauri::command]
 pub async fn legacy_clip_open(
@@ -722,6 +742,83 @@ pub(crate) fn pose_parts(
     }
     d.decoded = Decoded::Model(Box::new(model));
     Ok(animation.duration_seconds)
+}
+
+/// The most bytes [`clip_poses`] answers with: a body with more vertices is given fewer poses.
+const MOST_POSE_BYTES: usize = 24 << 20;
+
+/// How many poses of a clip of `frames` frames are given when at most `most` are wanted, and how many frames lie from one
+/// to the next: every frame while they fit, else every second, third... A clip without frames has the one pose.
+pub(crate) fn pose_steps(frames: u32, most: u32) -> (u32, u32) {
+    let (frames, most) = (frames.max(1), most.max(1));
+    let step = frames.div_ceil(most);
+    (frames.div_ceil(step), step)
+}
+
+/// [`legacy_model_clip_poses`] on the app state.
+pub(crate) fn clip_poses(
+    state: &AppState,
+    archive_id: u64,
+    parts: &[Part],
+    clip: &str,
+    most: u32,
+) -> CommandResult<Vec<u8>> {
+    let archive = client(state, archive_id)?;
+    let animation = read_clip(state, &archive, archive_id, clip)?;
+    let read = read_parts(state, &archive, archive_id, parts)?;
+    let at = |frame: u32| -> CommandResult<PreviewModel> {
+        // The game's frame `frame` is `frame / 30` seconds in (`sample`).
+        let pose = sample(&animation, frame as f32 / animation.fps);
+        let mut model = assemble(&read.assembly, Some(&pose), false)
+            .map_err(|e| not_drawn(format!("with {clip}: {e}")))?;
+        to_right_handed(&mut model);
+        Ok(model)
+    };
+    let first = at(0)?;
+    let floats: usize = first.meshes.iter().map(|m| m.positions.len()).sum();
+    if floats.saturating_mul(8) > MOST_POSE_BYTES {
+        return Err(not_drawn(format!(
+            "with {clip}: one pose of it is over {} MiB",
+            MOST_POSE_BYTES >> 20
+        )));
+    }
+    let fit = (MOST_POSE_BYTES / (floats * 8).max(1)).clamp(1, 4096) as u32;
+    let (poses, step) = pose_steps(animation.last_frame, most.min(fit));
+    let mut out = Vec::with_capacity(16 + first.meshes.len() * 4 + floats * 8 * poses as usize);
+    for word in [poses, animation.last_frame, step, first.meshes.len() as u32] {
+        out.extend_from_slice(&word.to_le_bytes());
+    }
+    for mesh in &first.meshes {
+        out.extend_from_slice(&((mesh.positions.len() / 3) as u32).to_le_bytes());
+    }
+    for k in 0..poses {
+        let posed;
+        let model = if k == 0 {
+            &first
+        } else {
+            posed = at(k * step)?;
+            &posed
+        };
+        if model.meshes.len() != first.meshes.len() {
+            return Err(not_drawn(format!(
+                "with {clip}: its poses do not all have the same meshes"
+            )));
+        }
+        for (mesh, one) in model.meshes.iter().zip(&first.meshes) {
+            if mesh.positions.len() != one.positions.len() {
+                return Err(not_drawn(format!(
+                    "with {clip}: its poses are not all the same size"
+                )));
+            }
+            // A mesh stored without normals gives none in any pose: zeros, which a picture replaces with its own.
+            let normals =
+                (0..one.positions.len()).map(|i| mesh.normals.get(i).copied().unwrap_or(0.0));
+            for v in mesh.positions.iter().copied().chain(normals) {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// [`legacy_clip_open`] on the app state.

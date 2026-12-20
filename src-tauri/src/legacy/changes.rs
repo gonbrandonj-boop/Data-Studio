@@ -12,9 +12,10 @@
 //! change names go when the list is looked at.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use studio_formats::archive::extract::write_atomically;
@@ -33,9 +34,11 @@ use crate::error::{CommandError, CommandResult};
 use crate::state::{AppState, OpenArchive};
 
 mod step;
+mod swap;
 mod undo;
 mod view;
 pub(crate) use step::{ListStep, copy_of};
+pub(crate) use swap::{Before, Swap};
 #[cfg(test)]
 pub(crate) use undo::undo;
 pub(crate) use undo::undo_as;
@@ -304,7 +307,20 @@ pub(crate) fn write(work: &Path, list: &ChangeList) -> CommandResult<()> {
     let text = serde_json::to_string_pretty(list)?;
     write_atomically(&work.join(FILE), text.as_bytes())?;
     super::row_files::forget_list(work);
+    let mut written = WRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
+    *written.entry(work.to_owned()).or_default() += 1;
     Ok(())
+}
+
+/// How many times the list of each work folder was written in this run. One small entry per client changed.
+static WRITTEN: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
+
+/// How many times the list in `work` was written in this run: what was read of a client and kept
+/// ([`super::per_client`]) is read again once its list was written since, whatever wrote it (a change staged, undone,
+/// done again, rebased, saved).
+pub(crate) fn written(work: &Path) -> u64 {
+    let written = WRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
+    written.get(work).copied().unwrap_or(0)
 }
 
 /// When the list in `work` was written, and its size; `None` when none is.

@@ -1,5 +1,6 @@
 //! Rows added to and taken out of a `.wld`'s portals and NPCs. The server finds a portal or an NPC by its row, so a
-//! new row goes after the last and only the last is taken out: no other row moves. The writers re-read every edit with
+//! new row goes after the last and only the last is taken out: no other row moves. An NPC alone leaves the middle of
+//! its list, and only with the server map's NPC that goes in the same step (`ServerNpc`). The writers re-read every edit with
 //! the client's reader, hold the NPC count to the reader's limit, and change nothing when they refuse.
 
 use studio_formats::legacy::world::read_wld;
@@ -8,7 +9,7 @@ use studio_formats::tables::text::{CodePage, parse_codepage};
 use studio_formats::world::codec::Vec3;
 use studio_formats::world::scene::Portal;
 
-use super::bad;
+use super::{ServerNpc, bad};
 use crate::error::CommandResult;
 use crate::legacy::changes::refuse;
 
@@ -69,23 +70,62 @@ pub(super) fn append(
     Ok(())
 }
 
-/// Row `row` of `list` taken out: a placement, a sound zone or a named box anywhere (the save re-points the label
-/// files, `map_edit_labels.rs`); a portal, NPC or object only when it is the last (an object: the last the client
-/// shows, only passed-over rows after it).
+/// Row `row` of `list` taken out: a placement, an effect, a sound zone or a named box anywhere (the save re-points the
+/// label files, `map_edit_labels.rs`); a portal, NPC or object only when it is the last (an object: the last the client
+/// shows, only passed-over rows after it). `with`: the server map's NPC that goes in the same step; an NPC then goes
+/// from anywhere in its list, when it is of that type and id.
 pub(super) fn remove(
     episode8: bool,
     bytes: &mut Vec<u8>,
     list: &str,
     row: usize,
+    with: Option<&ServerNpc>,
 ) -> CommandResult<()> {
     let map = ww::map(Form::World { episode8 }, bytes).map_err(bad)?;
     let rows = map.list(list).map_err(bad)?;
+    if let Some(with) = with {
+        if list != "npcs" {
+            return Err(refuse(format!(
+                "Only an NPC is taken out with a row of the server's map: row {row} of {} is not one. Nothing was changed.",
+                rows.label
+            )));
+        }
+        let at = *(rows.rows.get(row)).ok_or_else(|| {
+            refuse(format!(
+                "{} has no row {row}: it holds {}. Nothing was changed.",
+                rows.label,
+                rows.rows.len()
+            ))
+        })?;
+        let word = |at: usize| {
+            (bytes.get(at..at + 4))
+                .and_then(|b| <[u8; 4]>::try_from(b).ok())
+                .map(u32::from_le_bytes)
+        };
+        // The row's type and id, its first eight bytes (`rows_npc.rs`).
+        let (kind, id) = (word(at), word(at + 4));
+        if (kind, id) != (Some(with.kind), Some(with.id)) {
+            return Err(refuse(format!(
+                "NPC {row} of the client's map is of type {}, id {}, and the server's NPC it was to go with of type {}, id {}: they are not one NPC. Nothing was changed.",
+                kind.unwrap_or_default(),
+                id.unwrap_or_default(),
+                with.kind,
+                with.id
+            )));
+        }
+        drop(rows_npc::remove_npc_at(episode8, bytes, row).map_err(bad)?);
+        return Ok(());
+    }
     let placement = list.starts_with("place") && rows.files;
     if placement {
         return ww::remove_place(episode8, bytes, list, row).map_err(bad);
     }
     if ww::BOX_LISTS.contains(&list) {
         return ww::remove_box(episode8, bytes, list, row).map_err(bad);
+    }
+    // The game keeps no effect by its row (`remove_effect`).
+    if list == "effects" {
+        return ww::remove_effect(episode8, bytes, row).map_err(bad);
     }
     if !matches!(list, "portals" | "npcs" | "objects") {
         return Err(only_rows(rows.label));
@@ -97,8 +137,13 @@ pub(super) fn remove(
         && (rows.rows[row + 1..].iter()).all(|&at| passed_over(&map, bytes, at));
     if row + 1 != count && !shown_last {
         return Err(refuse(format!(
-            "Only the last row of {} is taken out, so no other row moves: row {row} is not the last of its {count}",
-            rows.label
+            "Only the last row of {} is taken out, so no other row moves: row {row} is not the last of its {count}{}",
+            rows.label,
+            if list == "npcs" {
+                ". An NPC that is not the last is taken out with its row of the server's map, on the server map's page"
+            } else {
+                ""
+            }
         )));
     }
     match list {

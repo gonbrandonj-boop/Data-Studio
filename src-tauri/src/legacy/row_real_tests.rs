@@ -97,6 +97,7 @@ fn run(state: &AppState, id: u64, entry: usize, pose: bool, out: &mut Counts) {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_mon_record_of_each_sample_finds_its_parts_and_clips_or_names_why_the_game_draws_nothing() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

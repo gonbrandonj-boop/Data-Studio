@@ -17,6 +17,7 @@ compile_error!(
 );
 
 use serde::Serialize;
+use studio_formats::archive::assets::{AssetIndex, Category};
 use studio_formats::file_name::{decode_ansi, fold, name_problem};
 use studio_formats::legacy;
 use studio_formats::sah::{Folder, Sah, SahFile, name_hash, name_text};
@@ -56,6 +57,7 @@ pub(crate) enum Flag {
     EmptyMlx,
     QuestTexts,
     World,
+    Terrain,
     NoReader,
 }
 
@@ -77,6 +79,7 @@ impl Flag {
             Self::EmptyMlx => "Empty .MLX files",
             Self::QuestTexts => "Quest texts that do not fit their quests",
             Self::World => "Maps, zones and skies the game cannot load or hold",
+            Self::Terrain => "Maps whose terrain names a texture the client does not have",
             Self::NoReader => "Bytes no reader takes",
         }
     }
@@ -117,6 +120,103 @@ pub struct ClientCheck {
     pub flagged: Vec<Group>,
     /// Files no reader here judged, by reason.
     pub not_checked: Vec<Group>,
+    /// The file names that stand in more than one folder: counted apart, as none of those files is damaged and each
+    /// of them can be fine.
+    pub same_names: SameNames,
+}
+
+/// The file names of a client that stand in more than one of its folders.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SameNames {
+    /// How many file names stand in more than one folder.
+    pub names: usize,
+    /// How many of them have a file in a folder a map's files are read from ([`MAP_FOLDERS`]).
+    pub by_maps: usize,
+    /// The files of those, name by name (a terrain texture's first), each with where its namesakes stand.
+    pub listed: Group,
+}
+
+/// The folders a map's own names are read from: a file of the right name in the wrong one of them is not found.
+const MAP_FOLDERS: [Category; 16] = [
+    Category::TerrainDetail,
+    Category::Dungeon,
+    Category::Building,
+    Category::Shape,
+    Category::Tree,
+    Category::Grass,
+    Category::MovingModel,
+    Category::MovingBuilding,
+    Category::Object,
+    Category::EntityTexture,
+    Category::Water,
+    Category::Effect,
+    Category::Sky,
+    Category::Sound,
+    Category::Music,
+    Category::SoundBack,
+];
+
+/// The most files [`same_names`] lists; the names are all counted.
+const SAME_LISTED: usize = 2000;
+/// The most namesakes said of one listed file; the rest are counted.
+const ALSO_AT: usize = 5;
+
+/// The file names of `assets` that stand in more than one folder; `paths`: each entry as the client's tree shows it.
+fn same_names(assets: &AssetIndex, paths: &[String]) -> SameNames {
+    let of = |categories: &[Category]| -> HashSet<usize> {
+        (categories.iter())
+            .flat_map(|c| assets.entries(*c).iter().copied())
+            .collect()
+    };
+    let (by_maps, terrain) = (of(&MAP_FOLDERS), of(&[Category::TerrainDetail]));
+    let mut named: Vec<_> = (assets.duplicates().iter())
+        .filter(|d| d.files.iter().any(|(e, _)| by_maps.contains(e)))
+        .collect();
+    // A stable sort: the names of terrain textures first, each part in the client's order.
+    named.sort_by_cached_key(|d| !d.files.iter().any(|(e, _)| terrain.contains(e)));
+    let path = |entry: usize| paths.get(entry).cloned().unwrap_or_default();
+    // Held to a size: a client can have one name in every folder it has.
+    let files: Vec<Found> = (named.iter())
+        .flat_map(|d| {
+            d.files.iter().map(|&(entry, _)| {
+                let others = d.files.iter().filter(move |(other, _)| *other != entry);
+                let said: Vec<String> = others.take(ALSO_AT).map(|(o, _)| path(*o)).collect();
+                // Every file of a name is one entry: the others are all but this one.
+                let more = match (d.files.len() - 1).saturating_sub(said.len()) {
+                    0 => String::new(),
+                    more => format!(" and {more} more"),
+                };
+                Found {
+                    entry,
+                    path: path(entry),
+                    why: Some(format!("Also at {}{more}", said.join(", "))),
+                }
+            })
+        })
+        .take(SAME_LISTED)
+        .collect();
+    let names = assets.duplicates().len();
+    let all: usize = named.iter().map(|d| d.files.len()).sum();
+    let cut = match all > files.len() {
+        true => format!(" Their first {} files of {all} are listed.", files.len()),
+        false => String::new(),
+    };
+    let why = format!(
+        "{names} file names stand in more than one folder of this client. Listed are the {} with a file in a folder a \
+         map's files are read from (terrain textures first).{cut} None of them is damage: the game reads a file by its \
+         path, from the folder of its kind, so a file of the right name in another folder is not found in its place.",
+        named.len()
+    );
+    SameNames {
+        names,
+        by_maps: named.len(),
+        listed: Group {
+            title: "File names that stand in more than one folder".to_owned(),
+            why: Some(why),
+            files,
+        },
+    }
 }
 
 /// The not-checked reasons that are the same for every file of their group.
@@ -178,7 +278,12 @@ impl Findings {
         group.1.push((entry, Some(why)));
     }
 
-    fn into_check(mut self, client: String, paths: &[String]) -> ClientCheck {
+    fn into_check(
+        mut self,
+        client: String,
+        paths: &[String],
+        same_names: SameNames,
+    ) -> ClientCheck {
         let found = |entry: usize, why: Option<String>| Found {
             entry,
             path: paths.get(entry).cloned().unwrap_or_default(),
@@ -209,6 +314,7 @@ impl Findings {
             fine: self.fine,
             flagged,
             not_checked,
+            same_names,
         }
     }
 }
@@ -264,6 +370,8 @@ pub(super) fn check_some(
     let named: HashSet<usize> = found.flags.iter().map(|(_, i, _)| *i).collect();
     let episode8 = index.version == 1;
     let ids: HashSet<u64> = archive.pack.entries().iter().map(|e| e.id).collect();
+    // The client as it is, as every file here is read: its change list is not asked.
+    let assets = crate::commands::legacy_assets::assets_of(state, id)?;
     for (i, (name, file)) in files.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
@@ -275,7 +383,7 @@ pub(super) fn check_some(
                 &archive,
                 i,
                 (name, file),
-                (episode8, &ids),
+                (episode8, &ids, &assets),
                 flagged,
                 &mut found,
             );
@@ -283,7 +391,8 @@ pub(super) fn check_some(
         tell(i + 1, files.len());
     }
     let name = super::places::client_name(archive.pack.path());
-    Ok(Some(found.into_check(name, &paths)))
+    let same_names = same_names(&assets, &paths);
+    Ok(Some(found.into_check(name, &paths, same_names)))
 }
 
 /// The files Episode 8's game cannot find, as a file of another folder has their number ([`Sah::twins`]).
@@ -490,7 +599,7 @@ fn content(
     archive: &OpenArchive,
     i: usize,
     (name, file): (&[u8], &SahFile),
-    (episode8, ids): (bool, &HashSet<u64>),
+    (episode8, ids, assets): (bool, &HashSet<u64>, &AssetIndex),
     flagged: bool,
     found: &mut Findings,
 ) {
@@ -535,16 +644,23 @@ fn content(
         Ok(bytes) => bytes,
         Err(e) => return found.unread(i, e.to_string()),
     };
+    let mut flagged = flagged;
     let own = match extension.as_str() {
         "dds" => dds(&bytes),
         "wav" => sound(&bytes),
         "wld" | "zon" | "env" => {
+            // A map's terrain is said beside what else the game cannot load of it.
+            if let Some((flag, why)) =
+                super::check_world::terrain(archive, &bytes, episode8, assets)
+            {
+                found.flag(flag, i, why);
+                flagged = true;
+            }
             let path = archive.pack.display_name(i);
             super::check_world::problem(archive, &path, &bytes, (episode8, ids))
         }
         _ => None,
     };
-    let mut flagged = flagged;
     if let Some((flag, why)) = own {
         found.flag(flag, i, why);
         if flag != Flag::NotDds {

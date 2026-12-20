@@ -487,6 +487,7 @@ fn a_server_map_finds_the_client_linked_to_its_folder() {
 /// is (Step one: Episode 6's, 8 rows apart in text bytes), and KillStatus.SData, the same in Episodes 4 to 6. Each client
 /// is read in place, the server's files too: nothing is written into either.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_servers_npc_quest_is_episode_6s() {
     let Some(samples) = samples() else { return };
     let Some(server) = std::env::var_os("STUDIO_LEGACY_SERVER").map(PathBuf::from) else {

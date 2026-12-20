@@ -6,11 +6,11 @@
 //! are not rebuilt: the studio has no evidence of how the game makes them, so they show the ground as it was.
 
 use serde::{Deserialize, Serialize};
-use studio_formats::legacy::world_write::Form;
 use studio_formats::legacy::world_write::ground::{
     self as g, Area, CELL, KEEP, STEP, add_places, ground, height_at, lift_places, set_heights_in,
     set_slots_in,
 };
+use studio_formats::legacy::world_write::{Form, check_name};
 use studio_formats::tables::text::{CodePage, parse_codepage};
 use tauri::AppHandle;
 use tauri::ipc::Response;
@@ -81,10 +81,30 @@ pub struct Spot {
     pub turn: f32,
     #[serde(default)]
     pub hand: bool,
+    /// Which of the rule's models stands here: 0 its first (`list`, `name`), k the one before `more[k]`'s end.
+    #[serde(default, skip_serializing_if = "is_first")]
+    pub of: u8,
 }
 
+fn is_first(of: &u8) -> bool {
+    *of == 0
+}
+
+/// One more model of a rule that places several: its placement list and file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Asset {
+    pub list: String,
+    pub name: String,
+}
+
+/// The most models one rule places.
+const MOST_ASSETS: usize = 16;
+
 /// The places rule `rule` makes of file `name` in placement list `list`, each standing on the ground as it is after
-/// every other edit.
+/// every other edit. A rule of a group of models names the others in `more`; each place says which it is (`Spot::of`).
+/// `weights` are how often the rule took each model when it was run (its first, then `more`'s): nothing here reads
+/// them but the check, and the tool that runs the rule again takes them, so that the same seed gives the same places.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Rule {
@@ -92,6 +112,10 @@ pub struct Rule {
     pub list: String,
     pub name: String,
     pub places: Vec<Spot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<Asset>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weights: Vec<f64>,
 }
 
 /// Brush stroke `s` applied.
@@ -99,8 +123,21 @@ pub(super) fn stroke(episode8: bool, bytes: &mut Vec<u8>, s: &Stroke) -> Command
     let was = ground(episode8, bytes).map_err(bad)?;
     let area = Area::of(was.side, s.x, s.z, s.w, s.rise.len()).map_err(bad)?;
     let mut now = was.heights.clone();
+    // A stroke says what it adds to each height. On the ground it was made on, none of its heights leaves the
+    // ground's range (the brush stops there); on other ground one may, and it is refused: never rounded into it.
     for (k, rise) in samples(area, was.side).zip(&s.rise) {
-        now[k] = (i32::from(now[k]) + i32::from(*rise)).clamp(0, i32::from(u16::MAX)) as u16;
+        let raised = i32::from(now[k]) + i32::from(*rise);
+        now[k] = u16::try_from(raised).map_err(|_| {
+            refuse(format!(
+                "The stroke would put the ground at {:.2} at sample {}, {}: its heights go from {} to {}. The ground \
+                 is not as it was when the stroke was made",
+                f64::from(raised) * f64::from(STEP) - 200.0,
+                k % was.side,
+                k / was.side,
+                g::LOWEST,
+                g::HIGHEST
+            ))
+        })?;
     }
     let boxed: Vec<u16> = samples(area, was.side).map(|k| now[k]).collect();
     set_heights_in(episode8, bytes, area, &boxed).map_err(bad)?;
@@ -123,7 +160,7 @@ fn samples(area: Area, side: usize) -> impl Iterator<Item = usize> {
 }
 
 /// The latest edit of each line and each rule, in the order each was first made.
-fn latest(ops: &[Op]) -> (Vec<&Line>, Vec<&Rule>) {
+pub(super) fn latest(ops: &[Op]) -> (Vec<&Line>, Vec<&Rule>) {
     let (mut lines, mut rules): (Vec<&Line>, Vec<&Rule>) = (Vec::new(), Vec::new());
     for op in ops {
         match op {
@@ -159,7 +196,8 @@ pub(super) fn layers(
         line(episode8, bytes, l)
             .map_err(|e| refuse(format!("The line {}: {}", l.line, e.message)))?;
     }
-    for r in rules.into_iter().filter(|r| !r.places.is_empty()) {
+    // A rule emptied (taken away) is checked as any other: what the tab keeps of it is what was sent.
+    for r in rules {
         rule(episode8, page, bytes, r)
             .map_err(|e| refuse(format!("The rule {}: {}", r.rule, e.message)))?;
     }
@@ -246,7 +284,14 @@ fn line(episode8: bool, bytes: &mut Vec<u8>, l: &Line) -> CommandResult<()> {
         };
         let here = f32::from(was.heights[k]) * STEP - 200.0;
         let y = here + (target - here) * weight;
-        now[k] = ((y + 200.0) / STEP).round().clamp(0.0, f32::from(u16::MAX)) as u16;
+        // A level the ground cannot stand at, or one that is no number, is refused: never rounded into its range.
+        now[k] = g::raw_height(y).map_err(|why| {
+            refuse(format!(
+                "{why}, where the line would put it at sample {}, {}. Give the line less depth there",
+                k % side,
+                k / side
+            ))
+        })?;
         if d <= half {
             slots[n] = l.slot.unwrap_or(KEEP);
         }
@@ -263,23 +308,68 @@ fn line(episode8: bool, bytes: &mut Vec<u8>, l: &Line) -> CommandResult<()> {
 /// Rule `r`'s places added, each standing on the ground.
 fn rule(episode8: bool, page: CodePage, bytes: &mut Vec<u8>, r: &Rule) -> CommandResult<()> {
     checked_name(&r.rule, "rule")?;
-    if !(r.list.starts_with("place") && r.list.len() == 6) {
+    if r.more.len() >= MOST_ASSETS {
+        return Err(refuse(format!(
+            "A rule places at most {MOST_ASSETS} models"
+        )));
+    }
+    // The rule's models: its first, then the others, each with the list it goes in.
+    let assets: Vec<(&str, &str)> = std::iter::once((r.list.as_str(), r.name.as_str()))
+        .chain(r.more.iter().map(|a| (a.list.as_str(), a.name.as_str())))
+        .collect();
+    if (assets.iter()).any(|(list, _)| !(list.starts_with("place") && list.len() == 6)) {
         return Err(refuse("A rule places models of a placement list"));
     }
     if r.places.len() > MOST_PLACES {
         return Err(refuse(format!("A rule makes at most {MOST_PLACES} places")));
     }
+    if (r.places.iter()).any(|s| usize::from(s.of) >= assets.len()) {
+        return Err(refuse("a place of it names a model the rule does not have"));
+    }
+    if !r.weights.is_empty()
+        && (r.weights.len() != assets.len() || r.weights.iter().any(|w| !w.is_finite() || *w < 0.0))
+    {
+        return Err(refuse(
+            "its weights are not one for each model, each 0 or more",
+        ));
+    }
+    // Every model's name, one no place uses too: the rule is kept as sent, and run again it may place that one.
+    let mut names = Vec::with_capacity(assets.len());
+    for (_, name) in &assets {
+        let name = parse_codepage(name, page).map_err(bad)?;
+        if name.is_empty() {
+            return Err(refuse("a model of it has no name"));
+        }
+        check_name(&name, false).map_err(bad)?;
+        names.push(name);
+    }
+    if r.places.is_empty() {
+        return Ok(());
+    }
     let now = ground(episode8, bytes).map_err(bad)?;
-    let places = (r.places.iter())
-        .map(|s| {
-            let y = height_at(now.side, &now.heights, s.x, s.z)?;
-            let (sin, cos) = s.turn.sin_cos();
-            Some([s.x, y + s.lift, s.z, sin, 0.0, cos, 0.0, 1.0, 0.0])
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| refuse("a place of it is outside the field"))?;
-    let name = parse_codepage(&r.name, page).map_err(bad)?;
-    add_places(episode8, bytes, &r.list, &name, &places).map_err(bad)?;
+    // Everything is checked before a row is added: a refused rule changes nothing.
+    let mut adds = Vec::with_capacity(assets.len());
+    for (k, ((list, _), name)) in assets.iter().zip(names).enumerate() {
+        let places = (r.places.iter())
+            .filter(|s| usize::from(s.of) == k)
+            .map(|s| {
+                let y = height_at(now.side, &now.heights, s.x, s.z)?;
+                let (sin, cos) = s.turn.sin_cos();
+                Some([s.x, y + s.lift, s.z, sin, 0.0, cos, 0.0, 1.0, 0.0])
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| refuse("a place of it is outside the field"))?;
+        if !places.is_empty() {
+            adds.push((*list, name, places));
+        }
+    }
+    let was = bytes.clone();
+    for (list, name, places) in &adds {
+        if let Err(e) = add_places(episode8, bytes, list, name, places) {
+            *bytes = was; // a list that takes no more rows: none of the rule's are kept
+            return Err(bad(e));
+        }
+    }
     Ok(())
 }
 

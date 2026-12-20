@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use serde::Deserialize;
+use studio_formats::file_name::plain_name;
 
 use super::GameFile;
 /// The game view's one sweep of folders left over a day ago, a pair's and an edits' alike.
@@ -18,7 +19,7 @@ pub(super) use super::data_root::sweep;
 use super::protocol::{Answer, Hello, OpenArgs};
 use super::service::{OLD_TOOL, Service};
 use crate::error::{CommandError, CommandResult};
-use crate::legacy::map_edit::{Op, edited_bytes};
+use crate::legacy::map_edit::{Op, edited_bytes, water};
 use crate::state::AppState;
 
 /// The page's edit list of a world file: the reading its edits began on (`base`, its SHA-256) and the edits, as the
@@ -50,6 +51,36 @@ pub fn edited(state: &AppState, file: GameFile, edits: &Edits) -> CommandResult<
     edited_bytes(state, file.archive_id, file.entry, base, edits.ops.clone()).map(Some)
 }
 
+/// What the game is handed for a world file with the page's edits: the file's bytes ([`edited`]) and, to stand beside
+/// it, the water layout that map names as Save would write it or the change list holds it
+/// ([`crate::legacy::map_edit::water::handed`]), which the client itself may not hold so yet.
+#[derive(Debug)]
+pub struct Handed {
+    world: Vec<u8>,
+    layout: Option<(String, Vec<u8>)>,
+}
+
+/// [`Handed`] for `file` with `edits`; `None` when the game draws the client's own file. A layout Save would refuse
+/// is refused here in Save's words, as the edits are.
+pub fn handed(state: &AppState, file: GameFile, edits: &Edits) -> CommandResult<Option<Handed>> {
+    let Some(world) = edited(state, file, edits)? else {
+        return Ok(None);
+    };
+    let layout = water::handed(state, file.archive_id, file.entry, &world, &edits.ops)?;
+    Ok(Some(Handed { world, layout }))
+}
+
+impl Handed {
+    /// The files written under `root` for map `map`, which go when the answer is dropped.
+    fn write(&self, root: &Path, map: u16) -> CommandResult<TempWorld> {
+        let mut world = TempWorld::write(root, map, &self.world)?;
+        if let Some((name, bytes)) = &self.layout {
+            world.beside(name, bytes)?;
+        }
+        Ok(world)
+    }
+}
+
 /// What a start with the page's edits answers.
 #[derive(Debug)]
 pub struct Started {
@@ -72,8 +103,8 @@ pub fn start(
 ) -> CommandResult<Started> {
     let map = args.map;
     let write = |file, edits: &Edits| {
-        let bytes = edited(state, file, edits)?;
-        bytes.map(|b| TempWorld::write(root, map, &b)).transpose()
+        let files = handed(state, file, edits)?;
+        files.map(|h| h.write(root, map)).transpose()
     };
     let (world, mut refused) = match edits {
         None => (None, None),
@@ -118,9 +149,9 @@ pub fn reload(
     edits: &Edits,
     root: &Path,
 ) -> CommandResult<Answer> {
-    let bytes = edited(state, file, edits)?;
+    let files = handed(state, file, edits)?;
     let map = args.map;
-    let world = || bytes.map(|b| TempWorld::write(root, map, &b)).transpose();
+    let world = || files.map(|h| h.write(root, map)).transpose();
     service.reload(start, args, world)
 }
 
@@ -134,12 +165,15 @@ pub fn root() -> PathBuf {
 /// The `<k>` of the last folder made.
 pub(super) static LAST: AtomicU64 = AtomicU64::new(0);
 
-/// A world file the view tool reads: `<root>\<studio pid>-<k>\<map>.wld`, in a folder made for it alone. Dropped, the file
-/// goes, then its folder; never through a link.
+/// A world file the view tool reads: `<root>\<studio pid>-<k>\<map>.wld`, in a folder made for it alone, with the
+/// map's own water layout beside it when it has one ([`TempWorld::beside`]). Dropped, the files go, then their
+/// folder; never through a link.
 #[derive(Debug)]
 pub struct TempWorld {
     folder: PathBuf,
     file: PathBuf,
+    /// The files written beside it.
+    more: Vec<PathBuf>,
 }
 
 fn io(path: &Path, e: std::io::Error) -> CommandError {
@@ -197,6 +231,7 @@ impl TempWorld {
         let world = Self {
             file: folder.join(format!("{map}.wld")),
             folder,
+            more: Vec::new(),
         };
         let mut out = std::fs::OpenOptions::new()
             .write(true)
@@ -210,6 +245,26 @@ impl TempWorld {
 
     pub fn path(&self) -> &Path {
         &self.file
+    }
+
+    /// `bytes` written beside the world file as `name`, a plain file name no file there has: refused otherwise, with
+    /// nothing written.
+    pub fn beside(&mut self, name: &str, bytes: &[u8]) -> CommandResult<()> {
+        if !plain_name(name.as_bytes()) {
+            return Err(CommandError::new(
+                "refused",
+                format!("{name} is not a file's name: the game view writes no file by it."),
+            ));
+        }
+        let path = self.folder.join(name);
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|e| io(&path, e))?;
+        // Listed before it is filled, so a write that fails leaves no file behind once this is dropped.
+        self.more.push(path.clone());
+        out.write_all(bytes).map_err(|e| io(&path, e))
     }
 }
 
@@ -235,6 +290,9 @@ impl Drop for TempWorld {
             _ => {}
         };
         gone(&self.file, std::fs::remove_file(&self.file));
+        for path in &self.more {
+            gone(path, std::fs::remove_file(path));
+        }
         gone(&self.folder, std::fs::remove_dir(&self.folder));
     }
 }

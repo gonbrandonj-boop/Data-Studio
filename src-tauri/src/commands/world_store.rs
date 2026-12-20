@@ -1,5 +1,5 @@
 //! An old client's map tab (its server `.svmap` and its client `.wld`): its history, saved copies, take back, bring
-//! back, problems and notes ([`studio_world`]). Everything is kept in `%LOCALAPPDATA%\Data Studio\world\<client>\map-<n>`,
+//! back, problems, notes and outline ([`studio_world`]). Everything is kept in `%LOCALAPPDATA%\Data Studio\world\<client>\map-<n>`,
 //! never in the client's or the server's files.
 
 use std::collections::BTreeSet;
@@ -11,17 +11,17 @@ use studio_formats::crypto::sha256;
 use studio_formats::tables::{TableDocument, server_map};
 use studio_formats::world::scene::WorldModel;
 use studio_formats::world::svmap;
-use studio_world::{Entry, Half, Note, Notes, Problem, Store};
+use studio_world::{Entry, Half, Note, Notes, Outline, Outlines, Problem, Store};
 use tauri::AppHandle;
 
 use crate::commands::table_files::FileFormat;
 use crate::commands::tables::{TableState, state_of, with_doc, with_edit};
 use crate::error::{CommandError, CommandResult};
 use crate::legacy::changes::ClientChanges;
-use crate::legacy::map_edit::{Op, edited_bytes};
+use crate::legacy::map_edit::{Op, edited_bytes, stage_kept};
 use crate::legacy::places;
 use crate::legacy::route::bytes_now;
-use crate::legacy::tables::{Part, stage_files};
+use crate::legacy::tables::Part;
 use crate::server_maps::number_of;
 use crate::state::{AppState, on_state};
 
@@ -104,7 +104,11 @@ pub(crate) fn folder(state: &AppState, m: MapRef) -> CommandResult<PathBuf> {
 }
 
 /// The server half as its table holds it; with `saved`, `None` while it has edits that are not saved.
-fn server_now(state: &AppState, table_id: u64, saved: bool) -> CommandResult<Option<Vec<u8>>> {
+pub(crate) fn server_now(
+    state: &AppState,
+    table_id: u64,
+    saved: bool,
+) -> CommandResult<Option<Vec<u8>>> {
     with_doc(state, table_id, |doc| {
         let file = doc
             .file
@@ -193,7 +197,7 @@ fn ready_client(
     m: MapRef,
     client_held: bool,
     bytes: Vec<u8>,
-) -> CommandResult<Option<(u64, Part)>> {
+) -> CommandResult<Option<(u64, Part, Vec<u8>)>> {
     if client_held {
         return Err(refuse(CLIENT_HELD));
     }
@@ -203,7 +207,7 @@ fn ready_client(
     let now = bytes_now(state, id, entry)?;
     Ok((now != bytes).then(|| {
         let was = sha256(&now);
-        (id, Part { entry, was, bytes })
+        (id, Part { entry, was, bytes }, now)
     }))
 }
 
@@ -232,9 +236,11 @@ fn put_back(
         partial: false,
     };
     let mut words = Vec::new();
+    // What the list held before the version took its place, kept as a save of the map keeps it.
+    let mut kept = String::new();
     if let Some(part) = client {
-        if let Some((id, part)) = part {
-            out.changes = stage_files(state, id, vec![part])?;
+        if let Some((id, part, now)) = part {
+            (out.changes, kept) = stage_kept(state, id, part, &now)?;
         }
         out.applied.push(Half::Client);
         words.push(
@@ -247,7 +253,7 @@ fn put_back(
             Err(e) if !out.applied.is_empty() => {
                 out.partial = true;
                 out.message = format!(
-                    "The client's map is back as it was, in the change list, but the server map was not brought back: {}",
+                    "The client's map is back as it was, in the change list, but the server map was not brought back: {}{kept}",
                     e.message
                 );
                 return Ok(out);
@@ -261,8 +267,32 @@ fn put_back(
             false => "The server map is back as it was: Save writes it.",
         });
     }
-    out.message = words.join(" ");
+    out.message = format!("{}{kept}", words.join(" "));
     Ok(out)
+}
+
+/// Puts `bytes`, a server map kept outside the history (the edits a tab had not saved, world_unsaved.rs), in the table
+/// as an edit to save; refused while the table has edits that are not saved.
+pub(crate) fn put_server_bytes(
+    state: &AppState,
+    m: MapRef,
+    bytes: &[u8],
+) -> CommandResult<BroughtBack> {
+    let ready = ready_server(state, m.table_id, bytes)?;
+    let (table, walls) = put_server(state, m.table_id, ready)?;
+    let message = match walls {
+        true => {
+            "The server map's edits are back, but for its size and walls, which stay as the file has them: Save writes them."
+        }
+        false => "The server map's edits are back: Save writes them.",
+    };
+    Ok(BroughtBack {
+        message: message.to_owned(),
+        table: Some(table),
+        changes: None,
+        applied: vec![Half::Server],
+        partial: false,
+    })
 }
 
 /// Every record of the map, newest first.
@@ -317,6 +347,78 @@ pub(crate) fn record(state: &AppState, map: MapRef) -> CommandResult<Recorded> {
         }
     }
     Ok(Recorded { entry, note })
+}
+
+/// Keeps a snapshot named `name`: the map as saved now, both halves, as a record of its own that stays when the
+/// oldest saves go. What changed since the last record is recorded first, as a save's is. The history, newest first.
+#[tauri::command]
+pub async fn world_snapshot(
+    app: AppHandle,
+    map: MapRef,
+    name: String,
+) -> CommandResult<Vec<Entry>> {
+    on_state(&app, move |state| snapshot(state, map, &name)).await
+}
+
+/// [`world_snapshot`] on the app state.
+pub(crate) fn snapshot(state: &AppState, map: MapRef, name: &str) -> CommandResult<Vec<Entry>> {
+    let store = Store::new(folder(state, map)?);
+    // Asked first: a snapshot that is refused keeps nothing, the save's record before it included.
+    store.snapshot_allowed(name).map_err(refuse)?;
+    let server = server_now(state, map.table_id, true)?;
+    let client = client_now(state, map)?;
+    if server.is_none() && client.is_none() {
+        return Err(refuse("There is nothing of this map to keep"));
+    }
+    record(state, map)?;
+    store
+        .snapshot(now_ms(), [server.as_deref(), client.as_deref()], name)
+        .map_err(refuse)?;
+    let mut entries = store.entries().map_err(refuse)?;
+    entries.reverse();
+    Ok(entries)
+}
+
+/// Gives the snapshot `id` another name, or with an empty name makes it a record like any other (it then goes with
+/// the oldest when the history is full). The history, newest first.
+#[tauri::command]
+pub async fn world_snapshot_name(
+    app: AppHandle,
+    map: MapRef,
+    id: u64,
+    name: String,
+) -> CommandResult<Vec<Entry>> {
+    on_state(&app, move |state| {
+        let mut entries = Store::new(folder(state, map)?)
+            .name_snapshot(id, &name)
+            .map_err(refuse)?;
+        entries.reverse();
+        Ok(entries)
+    })
+    .await
+}
+
+/// What the map's history holds on the disk: its saves' records, its snapshots, the copies and their size.
+#[tauri::command]
+pub async fn world_kept(app: AppHandle, map: MapRef) -> CommandResult<studio_world::Usage> {
+    on_state(&app, move |state| {
+        Store::new(folder(state, map)?).usage().map_err(refuse)
+    })
+    .await
+}
+
+/// Keeps the newest `keep` saves of the map's history, every snapshot, and each half as it was just before the
+/// oldest save left; the older saves' records and copies are removed. What the history holds after.
+#[tauri::command]
+pub async fn world_trim(
+    app: AppHandle,
+    map: MapRef,
+    keep: usize,
+) -> CommandResult<studio_world::Usage> {
+    on_state(&app, move |state| {
+        Store::new(folder(state, map)?).trim(keep).map_err(refuse)
+    })
+    .await
 }
 
 /// What changed in each half from version `id` to the map now (the server map with its edits not saved).
@@ -391,15 +493,17 @@ pub(crate) fn take_back(
         .iter()
         .find(|e| e.id == id)
         .ok_or_else(|| refuse("That save is not in the history any more"))?;
+    if !entry.name.is_empty() {
+        return Err(refuse(
+            "A snapshot is not a save: there is nothing to take back. Versions brings a snapshot back.",
+        ));
+    }
     let mut wanted = Vec::new();
     for half in Half::BOTH {
         let Some(saved) = entry.half(half) else {
             continue;
         };
-        let before = id
-            .checked_sub(1)
-            .and_then(|was| Store::sha_at(&entries, was, half));
-        let before = before.ok_or_else(|| {
+        let before = Store::sha_before(&entries, id, half).ok_or_else(|| {
             refuse(format!(
                 "This is the first copy of {}: there is nothing before it to go back to",
                 half.name()
@@ -417,7 +521,7 @@ pub(crate) fn take_back(
     put_back(state, map, &store, &wanted, client_held)
 }
 
-fn capital(words: &str) -> String {
+pub(crate) fn capital(words: &str) -> String {
     let mut c = words.chars();
     c.next()
         .map(|f| f.to_uppercase().chain(c).collect())
@@ -541,6 +645,32 @@ pub async fn world_note_set(
 ) -> CommandResult<Vec<Note>> {
     on_state(&app, move |state| {
         notes_of(state, map)?.set(id, done, remove).map_err(refuse)
+    })
+    .await
+}
+
+fn outline_of(state: &AppState, map: MapRef) -> CommandResult<Outlines> {
+    Ok(Outlines::new(folder(state, map)?))
+}
+
+/// The map's outline as the user arranged it: its folders, labels and grouping.
+#[tauri::command]
+pub async fn world_outline(app: AppHandle, map: MapRef) -> CommandResult<Outline> {
+    on_state(&app, move |state| {
+        outline_of(state, map)?.list().map_err(refuse)
+    })
+    .await
+}
+
+/// Keeps `outline` as the map's, and gives back what was written.
+#[tauri::command]
+pub async fn world_outline_set(
+    app: AppHandle,
+    map: MapRef,
+    outline: Outline,
+) -> CommandResult<Outline> {
+    on_state(&app, move |state| {
+        outline_of(state, map)?.set(outline).map_err(refuse)
     })
     .await
 }

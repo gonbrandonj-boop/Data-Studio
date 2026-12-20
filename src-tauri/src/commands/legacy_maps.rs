@@ -31,6 +31,8 @@ pub struct LegacyMap {
     pub view: MapView,
     pub layout: String,
     pub notes: Vec<String>,
+    /// Why the file is shown and not edited (`world::Opened::read_only`): the Edit view is not offered for it.
+    pub read_only: Option<String>,
     /// The SHA-256 of the bytes read, as `map_edit` names the file its edits begin on (`base`).
     pub sha256: String,
 }
@@ -79,7 +81,9 @@ pub(crate) fn read_entry(
         )));
     }
     let title = archive.pack.display_name(entry);
-    if world::kind_of(&title).is_none() {
+    let bytes = read_bytes(&archive, entry, state.staged_replacement(archive_id, entry))?;
+    // A map is known by its signature whatever it is named; any other world file by its name.
+    if world::kind_by(&title, &bytes).is_none() {
         return Err(CommandError::new(
             "unsupported",
             format!(
@@ -87,7 +91,6 @@ pub(crate) fn read_entry(
             ),
         ));
     }
-    let bytes = read_bytes(&archive, entry, state.staged_replacement(archive_id, entry))?;
     let episode8 = archive.pack.client().index().version == 1;
     let opened = world::read(&title, &bytes, episode8)?;
     let sha = hex::encode(sha256(&bytes));
@@ -155,6 +158,7 @@ pub(crate) fn open_map(
         view,
         layout: opened.layout,
         notes: opened.notes,
+        read_only: opened.read_only,
         sha256,
     })
 }

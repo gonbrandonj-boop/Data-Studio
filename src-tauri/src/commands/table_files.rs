@@ -573,7 +573,9 @@ fn write_over(files: Vec<(&mut DiskFile, Vec<u8>)>, state: &AppState) -> Command
     Ok(())
 }
 
-/// Puts `bytes` in the file's place in one step while the disk still holds what the studio last read or wrote there.
+/// Puts `bytes` in the file's place in one step while the disk still holds what the studio last read or wrote there,
+/// and reads the file again: one that does not hold `bytes` then gives its place back to what was there just before
+/// (`file.original`: for a write that takes an earlier one back, that is the earlier one's bytes).
 pub(super) fn replace(file: &DiskFile, bytes: &[u8]) -> CommandResult<()> {
     if read(&file.path)?[..] != file.original[..] {
         return Err(CommandError::new(
@@ -585,7 +587,25 @@ pub(super) fn replace(file: &DiskFile, bytes: &[u8]) -> CommandResult<()> {
         ));
     }
     studio_formats::archive::extract::write_atomically(&file.path, bytes)?;
-    Ok(())
+    // Read again from the disk: it holds what was saved, or what it held before is put back. A file that cannot be
+    // read again is not known to hold it, so it is put back too: the save is all or nothing.
+    let found = match read(&file.path) {
+        Ok(back) if back[..] == bytes[..] => return Ok(()),
+        Ok(_) => "did not hold what was saved when it was read again".to_owned(),
+        Err(e) => format!("could not be read again after it was saved ({})", e.message),
+    };
+    let back = studio_formats::archive::extract::write_atomically(&file.path, &file.original);
+    let then = match back {
+        Ok(()) => "it was put back to what it held just before this write".to_owned(),
+        Err(e) => format!(
+            "and what it held just before this write could not be put back ({e}): close the file's tab without \
+             saving and open it again"
+        ),
+    };
+    Err(CommandError::new(
+        "io",
+        format!("{} {found}: {then}", file.shown()),
+    ))
 }
 
 /// Keeps `bytes` as `<file>.bak`, or `<file>.2.bak` and so on: a backup is never replaced, and one that holds the same

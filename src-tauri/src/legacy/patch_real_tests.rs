@@ -1,4 +1,4 @@
-//! A patch of a real EP4 sample (`STUDIO_LEGACY_SAMPLES`; unset, the test skips), on two mini clients of it: 50
+//! A patch of a real EP4 sample (`STUDIO_LEGACY_SAMPLES`; ignored unless asked for), on two mini clients of it: 50
 //! files changed and saved in one, the patch made of them, opened, and applied to the other. The sample is only read.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -36,6 +36,7 @@ fn opened(sah: &Path, profile: &Path) -> (AppState, u64, String) {
 /// exactly those 50 with the bytes the client holds; applied to a second copy and saved, those 50 are the same there
 /// and every other file keeps its place and bytes.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn fifty_ep4_files_patched_opened_and_applied_to_a_copy() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

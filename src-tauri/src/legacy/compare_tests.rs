@@ -387,11 +387,10 @@ fn a_list_of_another_index_is_found_again_and_stays_as_it_is_on_the_disk() {
 
 /// What it finds between four real clients is printed; they are the same after it. Needs `STUDIO_LEGACY_SAMPLES`.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_sample_clients_are_compared() {
     let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(PathBuf::from) else {
-        let required = std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1");
-        assert!(!required, "STUDIO_LEGACY_SAMPLES is not set");
-        return;
+        panic!("STUDIO_LEGACY_SAMPLES is not set");
     };
     let work = tempfile::tempdir().unwrap();
     let state = state(work.path());

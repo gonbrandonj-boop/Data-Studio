@@ -204,6 +204,7 @@ fn rows_of(
 /// or listed with the reason; the counts are printed for the report. The first drawn row of each list opens as one
 /// model viewer document. Nothing is written beside a client.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_item_and_monster_row_of_each_sample_draws_from_its_own_archive_or_says_why() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);
@@ -252,6 +253,7 @@ type Worn = BTreeMap<(String, &'static str), (usize, usize, BTreeMap<String, (us
 /// it misses. Counts per client and kind are printed and pinned. The first row of each kind that draws opens, and is
 /// posed by its body's idle clip. Nothing is written beside a client.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_armour_costume_and_cloak_row_draws_on_its_first_body_or_names_its_missing_part() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

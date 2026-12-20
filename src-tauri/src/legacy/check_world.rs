@@ -4,12 +4,14 @@
 
 use std::collections::HashSet;
 
+use studio_formats::archive::assets::{AssetIndex, Category};
 use studio_formats::file_name::{decode_ansi, encode_ansi};
 use studio_formats::legacy::world::{self, BROKEN_SPAWNS, read_wld};
 use studio_formats::legacy::world_write::{self as ww, Form, ZONE_TEXT};
 use studio_formats::world::scene::{WorldKind, WorldModel};
 
 use super::check::Flag;
+use crate::commands::legacy_map_draw::details_missing;
 use crate::commands::legacy_models::ids_of;
 use crate::state::OpenArchive;
 
@@ -33,13 +35,65 @@ pub(super) fn problem(
     bytes: &[u8],
     (episode8, ids): (bool, &HashSet<u64>),
 ) -> Option<(Flag, String)> {
-    let words = match world::kind_of(path)? {
+    let words = match world::kind_by(path, bytes)? {
         WorldKind::World => map(archive, bytes, episode8, ids),
         WorldKind::TacticsZones => zones(bytes),
         WorldKind::EnvironmentPhases => sky(path, bytes, episode8),
         _ => None,
     }?;
     Some((Flag::World, words))
+}
+
+/// The detail textures the terrain of the map `bytes` names that the client's terrain detail folder does not have, in
+/// words; `None` when it lacks none, or when `bytes` do not read as a map (its reader says why). `assets`: the
+/// client's files by category, as a file of the same name in another folder is not a terrain texture.
+pub(super) fn terrain(
+    archive: &OpenArchive,
+    bytes: &[u8],
+    episode8: bool,
+    assets: &AssetIndex,
+) -> Option<(Flag, String)> {
+    // The client's own rule first, as the studio opens the map.
+    let read = [episode8, !episode8]
+        .into_iter()
+        .find_map(|rule| read_wld(bytes, rule).ok())?;
+    let has = |dds: &[u8]| assets.resolve(Category::TerrainDetail, dds).is_some();
+    let missing = details_missing(archive, assets, &read.layers, has);
+    if missing.is_empty() {
+        return None;
+    }
+    let said: Vec<String> = (missing.iter().take(SAID))
+        .map(|m| {
+            let slots: Vec<String> = m.slots.iter().map(usize::to_string).collect();
+            let slot = if slots.len() == 1 { "slot" } else { "slots" };
+            let elsewhere = match m.elsewhere.as_slice() {
+                [] => String::new(),
+                [only] => format!("; a file of that name is at {only}"),
+                [first, more @ ..] => {
+                    format!(
+                        "; files of that name are at {first} and {} more",
+                        more.len()
+                    )
+                }
+            };
+            format!("{} ({slot} {}{elsewhere})", m.path, slots.join(", "))
+        })
+        .collect();
+    let more = match missing.len().saturating_sub(SAID) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    Some((
+        Flag::Terrain,
+        format!(
+            "Its terrain names {}{more}, which the client does not have. A terrain texture is read from {} only: one \
+             of the same name in another folder is not it. The studio draws those slots without a texture; what the \
+             game does with a terrain texture it does not find is not known. Add the files to that folder, or give \
+             the slots a texture the client has.",
+            said.join(", "),
+            Category::TerrainDetail.folder()
+        ),
+    ))
 }
 
 fn map(_archive: &OpenArchive, bytes: &[u8], episode8: bool, ids: &HashSet<u64>) -> Option<String> {

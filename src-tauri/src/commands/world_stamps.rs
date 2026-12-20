@@ -45,19 +45,21 @@ pub async fn world_stamps(app: AppHandle, map: MapRef) -> CommandResult<Vec<Stam
     .await
 }
 
-/// A new stamp of `rows`, or with `id` a new version of that stamp.
+/// A new stamp of `rows`, or with `id` a new version of that stamp. `kind`: what it is (a village, a camp); none
+/// leaves a stamp's kind as it is.
 #[tauri::command]
 pub async fn world_stamp_save(
     app: AppHandle,
     map: MapRef,
     id: Option<u64>,
     name: String,
+    kind: Option<String>,
     picture: Option<String>,
     rows: Value,
 ) -> CommandResult<Vec<Stamp>> {
     on_state(&app, move |state| {
         (stamps_of(state, map)?)
-            .save(id, &name, picture, rows, now_ms())
+            .save_of_kind(id, &name, kind.as_deref(), picture, rows, now_ms())
             .map_err(refuse)
     })
     .await

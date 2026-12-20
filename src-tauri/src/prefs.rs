@@ -271,6 +271,10 @@ pub struct Prefs {
         deserialize_with = "if_it_fits"
     )]
     pub window: Option<crate::window_place::Place>,
+    /// The history memory, in megabytes: how much a map's saves may hold so Undo can step back over them
+    /// ([`crate::legacy::map_edit::steps`]). None: that module's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_mb: Option<u32>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -294,6 +298,7 @@ impl Default for Prefs {
             sah_keys: Vec::new(),
             sah_recipes: Vec::new(),
             window: None,
+            history_mb: None,
             extra: Map::new(),
         }
     }

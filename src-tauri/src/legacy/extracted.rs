@@ -331,11 +331,12 @@ pub(super) fn save(
         tracing::warn!("extracted folder: {} could not be removed", left.display());
     }
     let mut message = format!(
-        "Saved {} change(s) into the folder: {} file(s) written, {} removed. Every file it replaced or removed was kept \
-         first in {}: Kept files… lists them.",
+        "Saved {} change(s) into the folder: {} file(s) written, {} removed. {} Every file it replaced or removed was \
+         kept first in {}: Kept files… lists them.",
         list.changes.len() - went.len(),
         written.files.len(),
         written.deleted.len(),
+        read_back_words(written.read_back),
         work.display()
     );
     let missing: Vec<String> = (planned.folders.iter())
@@ -384,6 +385,20 @@ pub(super) fn save(
         message,
         true,
     )
+}
+
+/// What a save says of the files it read again ([`studio_formats::archive::folder_write`]'s check): each was opened
+/// again before it took its place and once more in it, and held the saved bytes, or the save had stopped.
+fn read_back_words(files: usize) -> String {
+    match files {
+        0 => "No file needed writing.".to_owned(),
+        1 => "The file written was opened again, before it took its place and in it, and holds the saved bytes."
+            .to_owned(),
+        n => format!(
+            "Each of the {n} files written was opened again, before it took its place and in it, and holds the saved \
+             bytes."
+        ),
+    }
 }
 
 /// Opens the folder again under `id` after a save that `saved` or wrote nothing, and tells what the list holds now: a

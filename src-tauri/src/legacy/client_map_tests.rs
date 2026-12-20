@@ -7,13 +7,14 @@
 
 use std::path::Path;
 
+use studio_formats::tables::Session;
 use studio_formats::world::svmap;
 use tauri::async_runtime::block_on;
 
 use super::changes::{self, Change, ChangeList};
 use super::changes_more1_tests::work;
 use super::changes_tests::{AT, copies, file_of, kept, seen};
-use super::client_map::world_file;
+use super::client_map::{stage_made, world_file};
 use super::real_tests::{listing, samples};
 use super::route::tests::{client_of, entry, state};
 use super::save::save;
@@ -168,6 +169,130 @@ fn a_clients_map_saved_from_its_client_folder_stages_one_replace_until_the_list_
     );
 }
 
+/// What is done to a file to save before it is offered.
+type Damage = fn(&mut Vec<u8>);
+
+/// What a save is given to save, damaged: the client's map as edited with `damage` done to it.
+fn damaged(damage: Damage) -> impl Fn(&Session, &[u8]) -> crate::error::CommandResult<Vec<u8>> {
+    move |session, opened| {
+        let mut bytes = crate::server_maps::written(session, opened)?;
+        damage(&mut bytes);
+        Ok(bytes)
+    }
+}
+
+/// A file to save that is cut short, that is longer, or that has a byte changed (one that makes it unreadable, and
+/// one it still reads with) is refused before anything is written: the change list and its folder are as they were,
+/// data.sah and data.saf are untouched, and the edit stays in the map, whose own file is then saved.
+#[test]
+fn a_cut_a_longer_and_a_damaged_file_to_save_are_refused_and_nothing_is_staged() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(&dir.path().join("profile"));
+    let original = map(8);
+    let sah = client_of(
+        &dir.path().join("EP6"),
+        &[("world", vec![("0.svmap", original.clone())])],
+    );
+    let before = pair(&sah);
+    let id = open(&state, &sah).unwrap().id;
+    let at = entry(&state, id, MAP);
+    let table = opened(&state, id, MAP).table_id;
+    set(&state, table, &COUNT, "5");
+
+    let cases: [(&str, Damage, &str); 5] = [
+        ("cut", |b| b.truncate(b.len() - 3), "does not read"),
+        ("cut to nothing", Vec::clear, "does not read"),
+        ("longer", |b| b.extend([0; 4]), "does not read"),
+        // The first list's count made huge: nothing reads after it.
+        ("a count changed", |b| b[4 + 8 + 3] = 0x7f, "does not read"),
+        // A monster's count is another number: the file still reads, as another map.
+        (
+            "a value changed",
+            |b| *b = with_count(b, 9),
+            "is not the map as it was edited",
+        ),
+    ];
+    for (name, damage, said) in cases {
+        let why = stage_made(&state, table, &damaged(damage)).unwrap_err();
+        assert!(why.message.contains(said), "{name}: {why:?}");
+        assert!(kept(&state, id).changes.is_empty(), "{name}");
+        assert!(copies(&state, id).is_empty(), "{name}");
+        assert!(dirty(&state, table), "{name}");
+        assert_eq!(pair(&sah), before, "{name}");
+        assert_eq!(super::route::bytes_now(&state, id, at).unwrap(), original);
+    }
+
+    // The map's own file goes through, with the edit and nothing else.
+    stage(&state, table).unwrap();
+    let list = kept(&state, id);
+    assert_eq!(replaced(&state, id, &list, at), with_count(&original, 5));
+    assert!(!dirty(&state, table));
+}
+
+/// A spawn put in and saved is looked at apart from the ones the map had: the staged file holds the new area as it
+/// was typed, after the old ones, each of which, and every other list, is what the client's file held.
+#[test]
+fn a_new_spawn_saved_is_checked_apart_from_the_ones_the_map_had() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(&dir.path().join("profile"));
+    let original = map(8);
+    let sah = client_of(
+        &dir.path().join("EP6"),
+        &[("world", vec![("0.svmap", original.clone())])],
+    );
+    let id = open(&state, &sah).unwrap().id;
+    let at = entry(&state, id, MAP);
+    let table = opened(&state, id, MAP).table_id;
+    with_edit(&state, table, |doc| {
+        let row = doc
+            .session
+            .insert_row(&steps(&["monster_areas"]), None, None)?;
+        assert_eq!(row, 1, "after the last");
+        Ok(())
+    })
+    .unwrap();
+    for (key, value) in [
+        ("x0", "2"),
+        ("z0", "2"),
+        ("x1", "6"),
+        ("z1", "7"),
+        ("y1", "3"),
+    ] {
+        set(&state, table, &["monster_areas", "1", key], value);
+    }
+    with_edit(&state, table, |doc| {
+        let monsters = steps(&["monster_areas", "1", "monsters"]);
+        Ok(doc.session.insert_row(&monsters, None, None).map(drop)?)
+    })
+    .unwrap();
+    set(
+        &state,
+        table,
+        &["monster_areas", "1", "monsters", "0", "mob_id"],
+        "2",
+    );
+    set(
+        &state,
+        table,
+        &["monster_areas", "1", "monsters", "0", "count"],
+        "4",
+    );
+    stage(&state, table).unwrap();
+
+    let saved = replaced(&state, id, &kept(&state, id), at);
+    let (was, mut now) = (
+        svmap::read(&original).unwrap(),
+        svmap::read(&saved).unwrap(),
+    );
+    // The new one, by itself.
+    let new = now.areas.pop().unwrap();
+    assert_eq!(new.corners, [2.0, 0.0, 2.0, 6.0, 3.0, 7.0]);
+    assert_eq!(new.monsters, [(2, 4)]);
+    // The ones the map had and every other list: the client's own bytes once the new area is taken out.
+    assert_eq!(now.areas.len(), was.areas.len());
+    assert_eq!(svmap::write(&now), original);
+}
+
 /// A save of a map whose entry the change list replaced since it opened is refused: nothing is staged over the
 /// list's replacement, and the edits stay in the map. A map put back as it was opened adds nothing to the list.
 #[test]
@@ -254,6 +379,7 @@ fn a_maps_ground_is_the_wld_of_its_number_in_the_same_client() {
 /// `world\<n>.wld` read by the world reader: a field as wide as the map for 30 and 45, a dungeon for 26 and 51, and two
 /// of Episode 8's that the reader refuses (printed).
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_svmap_of_the_ep6_and_ep8_clients_opens_and_saves_unchanged() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

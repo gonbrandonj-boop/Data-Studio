@@ -343,6 +343,7 @@ mod tests {
     /// Four real clients (`STUDIO_LEGACY_SAMPLES`, read only): each has faces, every one of them decodes, and the
     /// Portrait models of its NPCs are what those faces are named by.
     #[test]
+    #[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
     fn the_samples_npcs_name_faces_of_their_own_client() {
         let Some(samples) = crate::legacy::real_tests::samples() else {
             return;

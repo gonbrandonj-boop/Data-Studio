@@ -14,10 +14,10 @@ use studio_formats::crypto::sha256;
 use studio_formats::tables::server_map;
 use studio_formats::tables::{Issue, Session};
 
-use super::changes::{self, Change, Which};
-use super::changes_table::copy;
+use super::changes;
 use super::map_names::OwnNames;
 use super::route;
+use super::tables::{Part, stage_held};
 use crate::commands::table_files::{DiskFile, FileFormat, TableFile};
 use crate::commands::tables::{StageResult, TableInfo, code_page, info, state_of, with_doc};
 use crate::error::{CommandError, CommandResult};
@@ -131,6 +131,17 @@ pub(crate) fn refuse_file(doc: &TableDoc) -> CommandResult<()> {
 /// other table. One Replace of its entry, the list held meanwhile, so no other save or change of it runs; refused,
 /// nothing is staged and the edits stay in the map.
 pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<StageResult>> {
+    stage_made(state, table_id, &server_maps::written)
+}
+
+/// [`stage`], the file to save made by `make` and let through only when it is the map whole
+/// ([`server_maps::candidate`]). The copy is read again from the disk before the list names it and once more through
+/// the list, and must be that map both times ([`stage_held`]); when it is not, the list is as it was and no copy stays.
+pub(super) fn stage_made(
+    state: &AppState,
+    table_id: u64,
+    make: server_maps::Maker<'_>,
+) -> CommandResult<Option<StageResult>> {
     let of = with_doc(state, table_id, |doc| {
         Ok(is_client_map(doc).then_some((doc.archive_id, doc.entry)))
     })?;
@@ -159,7 +170,8 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<Sta
             )));
         }
         let file = (doc.file.as_ref()).ok_or_else(|| refuse(NOT_A_FILE.to_owned()))?;
-        let bytes = server_maps::bytes_of(&doc.session, file.map_base(&doc.session))?;
+        let base = file.map_base(&doc.session);
+        let bytes = server_maps::candidate(&doc.session, base, make)?;
         let (new, _) = check::before_save(&file.data.opened, &bytes)?;
         let mut warnings = doc.session.validate();
         warnings.retain(|i| i.severity != "error");
@@ -174,18 +186,15 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<Sta
                 "{shown} holds these values already: nothing was added to the change list."
             )));
         } else {
-            let mut list = list;
-            let n = changes::reserve(&mut list);
-            let copy = copy(&work, n, &bytes)?;
-            let which = Which::at(&index.files(), entry);
-            let change = Change::Replace {
+            let part = Part {
                 entry,
-                path,
-                copy: copy.clone(),
-                which,
+                was: sha256(&was),
+                bytes: bytes.clone(),
             };
-            let view = changes::commit(&work, &archive, id, list, vec![(n, change)], &[copy.file])?;
-            warnings.extend(view.note.map(note));
+            let reads = |_: usize, back: &[u8]| server_map::verify(&doc.session.doc, base, back);
+            let parts = (vec![part], Vec::new());
+            let view = stage_held(state, id, &archive, &work, list, parts, Some(&reads))?;
+            warnings.extend(view.and_then(|v| v.note).map(note));
             doc.on_disk = Some(sha256(&bytes));
             doc.from_staged = true;
         }

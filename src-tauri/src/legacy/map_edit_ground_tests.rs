@@ -53,6 +53,8 @@ fn rule(places: Vec<Spot>) -> Op {
         list: "place1".into(),
         name: "rock.smod".into(),
         places,
+        more: Vec::new(),
+        weights: Vec::new(),
     })
 }
 
@@ -63,6 +65,7 @@ fn spot(x: f32, hand: bool) -> Spot {
         lift: 0.5,
         turn: 0.0,
         hand,
+        of: 0,
     }
 }
 
@@ -104,8 +107,71 @@ fn a_stroke_adds_to_its_box_and_lifts_the_building_standing_there() {
     .unwrap();
     assert_eq!(building_y(&kept), 0.0);
     let mut outside = big();
-    assert!(stroke(false, &mut outside, &Stroke { x: 8, ..s }).is_err());
+    assert!(stroke(false, &mut outside, &Stroke { x: 8, ..s.clone() }).is_err());
     assert_eq!(outside, big());
+    // A stroke that would take a height out of the ground's range is refused with nothing changed, never rounded
+    // into it: one made on other ground than it is applied to.
+    for rise in [i16::MIN, i16::MAX] {
+        let mut far = big();
+        let over = Stroke {
+            rise: vec![rise; 4],
+            ..s.clone()
+        };
+        // Twice up leaves the range; once down does.
+        let mut last = stroke(false, &mut far, &over);
+        if rise > 0 {
+            let once = far.clone();
+            last = last.and_then(|()| stroke(false, &mut far, &over));
+            assert_eq!(far, once, "the refused stroke changed nothing");
+        } else {
+            assert_eq!(far, big());
+        }
+        let words = last.unwrap_err().message;
+        assert!(
+            words.contains("The stroke would put the ground at")
+                && words.contains("its heights go from -200 to 1110.7"),
+            "{words}"
+        );
+    }
+}
+
+#[test]
+fn a_line_that_would_leave_the_grounds_range_is_refused_and_changes_nothing() {
+    // The ground lowered to 100 under the game's 0: a line 200 below it is under the lowest level a height holds.
+    let mut bytes = big();
+    let low = Stroke {
+        x: 0,
+        z: 0,
+        w: SIDE,
+        rise: vec![-5000; SIDE * SIDE],
+        follow: false,
+    };
+    stroke(false, &mut bytes, &low).unwrap();
+    let deep = Op::Line(Line {
+        line: "pit".into(),
+        points: vec![[4.0, 4.0], [8.0, 8.0]],
+        width: 4.0,
+        depth: 200.0,
+        slot: None,
+        follow: false,
+    });
+    let mut after = bytes.clone();
+    let refused = layers(
+        Form::World { episode8: false },
+        CodePage::default(),
+        &mut after,
+        &[deep],
+    )
+    .unwrap_err();
+    assert_eq!(after, bytes);
+    assert!(
+        refused
+            .message
+            .starts_with("The line pit: The ground cannot stand at")
+            && refused.message.contains("Give the line less depth there"),
+        "{}",
+        refused.message
+    );
 }
 
 #[test]
@@ -221,6 +287,102 @@ fn a_rule_run_again_keeps_the_places_made_by_hand() {
     assert_eq!(
         laid(&bytes, &[rule(vec![spot(2.0, false)]), rule(vec![])]),
         bytes
+    );
+}
+
+#[test]
+fn a_rule_of_several_models_puts_each_place_in_its_own_models_list() {
+    let bytes = big();
+    let group = |places: Vec<Spot>| {
+        Op::Scatter(Rule {
+            rule: "wood".into(),
+            list: "place1".into(),
+            name: "rock.smod".into(),
+            places,
+            more: vec![
+                Asset {
+                    list: "place2".into(),
+                    name: "oak.smod".into(),
+                },
+                Asset {
+                    list: "place2".into(),
+                    name: "pine.smod".into(),
+                },
+            ],
+            weights: vec![3.0, 1.0, 0.5],
+        })
+    };
+    let of = |x: f32, of: u8| Spot {
+        of,
+        ..spot(x, false)
+    };
+    let made = laid(
+        &bytes,
+        &[group(vec![of(2.0, 0), of(4.0, 2), of(6.0, 1), of(8.0, 2)])],
+    );
+    let w = read_wld(&made, false).unwrap();
+    assert_eq!(w.placements[1].names, [b"rock.smod".to_vec()]);
+    assert_eq!(w.placements[1].rows.len(), 1);
+    // A model no place names is not added to its list's names.
+    assert_eq!(
+        w.placements[2].names,
+        [b"oak.smod".to_vec(), b"pine.smod".to_vec()]
+    );
+    let xs = |name: usize| -> Vec<f32> {
+        (w.placements[2].rows.iter())
+            .filter(|r| r.index as usize == name)
+            .map(|r| r.placement.position.x)
+            .collect()
+    };
+    assert_eq!(xs(0), [6.0]);
+    assert_eq!(xs(1), [4.0, 8.0]);
+    // Run again with nothing, the file is as it was.
+    assert_eq!(
+        laid(&bytes, &[group(vec![of(2.0, 1)]), group(vec![])]),
+        bytes
+    );
+    // A place that names a model the rule does not have is refused, and so is a model outside the placement lists.
+    let mut b = bytes.clone();
+    let wrong = [group(vec![of(2.0, 3)])];
+    let form = Form::World { episode8: false };
+    assert!(layers(form, CodePage::default(), &mut b, &wrong).is_err());
+    assert_eq!(b, bytes, "a refused rule changes nothing");
+    // A model no place uses is checked as the others are, and so is a rule with no place at all (one taken away): the
+    // tab keeps what was sent, and the rule run again would place it.
+    for text in [
+        r#"[{"op":"scatter","rule":"wood","list":"place2","name":"oak.smod","places":[{"x":2,"z":2}],"more":[{"list":"place2","name":""}]}]"#,
+        r#"[{"op":"scatter","rule":"wood","list":"place2","name":"oak.smod","places":[{"x":2,"z":2}],"more":[{"list":"place2","name":"a\u0001b.smod"}]}]"#,
+        r#"[{"op":"scatter","rule":"wood","list":"place2","name":"oak.smod","places":[],"weights":[1,2,3]}]"#,
+        r#"[{"op":"scatter","rule":"wood","list":"sky","name":"oak.smod","places":[]}]"#,
+    ] {
+        let mut b = bytes.clone();
+        let ops: Vec<Op> = serde_json::from_str(text).unwrap();
+        assert!(
+            layers(form, CodePage::default(), &mut b, &ops).is_err(),
+            "{text}"
+        );
+        assert_eq!(b, bytes, "{text}");
+    }
+    let sent = r#"{"op":"scatter","rule":"wood","list":"place2","name":"oak.smod","places":[{"x":1,"z":1,"of":1}],"more":[{"list":"place3","name":"fern.smod"}]}"#;
+    let op: Op = serde_json::from_str(sent).unwrap();
+    assert!(matches!(&op, Op::Scatter(r) if r.more[0].name == "fern.smod" && r.places[0].of == 1));
+    // The weights it was run with are kept as sent, and ones that are not one for each model are refused.
+    let kept = serde_json::to_string(&group(vec![])).unwrap();
+    assert!(kept.contains(r#""weights":[3.0,1.0,0.5]"#), "{kept}");
+    for weights in [vec![1.0], vec![1.0, 1.0, -1.0], vec![1.0, f64::NAN, 1.0]] {
+        let Op::Scatter(mut r) = group(vec![of(2.0, 1)]) else {
+            unreachable!()
+        };
+        r.weights = weights;
+        let mut b = bytes.clone();
+        assert!(layers(form, CodePage::default(), &mut b, &[Op::Scatter(r)]).is_err());
+        assert_eq!(b, bytes);
+    }
+    // A rule of one model is written as it always was: no new field.
+    let one = serde_json::to_string(&rule(vec![spot(2.0, false)])).unwrap();
+    assert!(
+        !one.contains("more") && !one.contains("\"of\"") && !one.contains("weights"),
+        "{one}"
     );
 }
 

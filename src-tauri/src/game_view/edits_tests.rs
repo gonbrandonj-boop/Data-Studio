@@ -62,6 +62,7 @@ pub(super) fn moved(state: &AppState, file: GameFile) -> Edits {
             value: "5.5".into(),
             also: Vec::new(),
             held: None,
+            was: Vec::new(),
         }],
     }
 }
@@ -206,6 +207,46 @@ fn edits_without_their_base_are_refused() {
             .contains("which reading of the file they began on"),
         "{}",
         e.message
+    );
+}
+
+/// A file written beside the world file (the map's own water layout) stands in its folder while it is held and goes
+/// with it; a name that is not a plain file's, or one a file there has, writes nothing.
+#[test]
+fn a_file_beside_the_world_file_goes_with_it_and_only_a_plain_new_name_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("temp").join("game-view");
+    let mut world = TempWorld::write(&root, 7, b"world").unwrap();
+    let folder = world.path().parent().unwrap().to_path_buf();
+    world.beside("7_water.wtr", b"layout").unwrap();
+    assert_eq!(
+        std::fs::read(folder.join("7_water.wtr")).unwrap(),
+        b"layout"
+    );
+    for name in [
+        r"..\out.wtr",
+        "in/out.wtr",
+        r"C:\out.wtr",
+        "c:out.wtr",
+        "",
+        ".",
+    ] {
+        let why = world.beside(name, b"x").unwrap_err();
+        assert_eq!(why.code, "refused", "{name:?}");
+    }
+    // The world file's own name, and the layout's a second time, are never written over.
+    assert_eq!(world.beside("7.wld", b"x").unwrap_err().code, "io");
+    assert_eq!(world.beside("7_water.wtr", b"x").unwrap_err().code, "io");
+    assert_eq!(std::fs::read(world.path()).unwrap(), b"world");
+    assert_eq!(
+        std::fs::read(folder.join("7_water.wtr")).unwrap(),
+        b"layout"
+    );
+    assert_eq!(tree(&root).len(), 2, "nothing else was written");
+    drop(world);
+    assert!(
+        !folder.exists() && empty(&root),
+        "both files and their folder are gone"
     );
 }
 

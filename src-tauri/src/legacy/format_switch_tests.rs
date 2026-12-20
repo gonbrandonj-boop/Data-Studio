@@ -193,6 +193,7 @@ fn ep8_items(samples: &Path, dir: &Path) -> PathBuf {
 /// Real (`STUDIO_LEGACY_SAMPLES`; unset, it skips): the Episode 8 client's legacy item table changed to 81 bytes a row
 /// in place: Save's words name EP8 by its index; Undo gives back the table exactly and the words go.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_real_episode_8_client_says_it_reads_134_bytes_a_row() {
     let Some(samples) = samples() else { return };
     let dir = tempfile::tempdir().unwrap();

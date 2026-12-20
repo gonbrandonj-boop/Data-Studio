@@ -632,6 +632,7 @@ mod tests {
     /// are not 0 are listed (none). EP5's `Item.SData` goes through the tool on a copy in a temporary folder. The sample
     /// folders list the same before and after.
     #[test]
+    #[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
     fn every_enveloped_sample_sdata_round_trips() {
         let Some(samples) = samples() else { return };
         let before = clients(&samples);

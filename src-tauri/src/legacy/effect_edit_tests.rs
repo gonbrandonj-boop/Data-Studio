@@ -49,6 +49,7 @@ fn a_texture_is_looked_for_where_the_game_does() {
 
 /// Needs `STUDIO_LEGACY_SAMPLES`; what is found is printed.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_effects_of_the_four_clients_are_looked_for_in_their_tables() {
     let Some(samples) = samples() else {
         eprintln!("skipped: set STUDIO_LEGACY_SAMPLES");

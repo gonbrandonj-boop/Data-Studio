@@ -78,6 +78,7 @@ fn entries(state: &AppState, id: u64, every: bool) -> Vec<(usize, String)> {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn a_sample_of_every_kind_in_each_client_is_named_by_its_reader() {
     name_each_client(false);
 }

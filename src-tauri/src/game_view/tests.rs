@@ -29,7 +29,9 @@ use crate::state::AppState;
 /// whether its world file was there, and one at x 666 ends the tool unanswered. `actors` (as `draws`, and its
 /// hello says `actors`: an `actors` list is answered at once with a frame of the shown revision, list 99 is refused, and
 /// each list's `actors` event waits for the next `show`) and `noactors` (as `draws`, refusing `actors` as an unknown op);
-/// both put in each answer how many `actors` lines they read ([`super::actors_tests`]).
+/// both put in each answer how many `actors` lines they read ([`super::actors_tests`]). `counts` (as `answers`, and
+/// around each open's first frame it says its counters: once before the frame, then after it once with every value
+/// and once without those a tool may not have measured).
 #[test]
 fn fake_tool() {
     let Ok(fake) = std::env::var(FAKE) else {
@@ -127,6 +129,23 @@ fn fake_tool() {
                                 .map(|pair| hold_for_reading(&source.with_extension(pair))),
                         );
                     }
+                }
+                if behaviour == "counts" {
+                    let counters = |seq: u64| {
+                        json!({"seq": seq, "frame_us": 812, "draw_calls": 212, "instances_drawn": 4166,
+                            "instances": 13625, "triangles_drawn": 5_000_000_000u64, "textures": 500,
+                            "texture_bytes": 173_254_504, "mesh_bytes": 64_602_552})
+                    };
+                    say(&json!({ "counters": counters(2 * n) }));
+                    say(&answer);
+                    say(
+                        &json!({"frame": {"slot": 1, "seq": 2 * n + 1, "n": n, "revision": revision}}),
+                    );
+                    let mut all = counters(2 * n + 1);
+                    (all["gpu_us"], all["pick_us"]) = (json!(1934), json!(41));
+                    say(&json!({ "counters": all }));
+                    say(&json!({ "counters": counters(2 * n + 1) }));
+                    continue;
                 }
                 if behaviour == "stale" {
                     say(&json!({"n": n - 1, "ok": false, "error": "a stale answer was taken"}));
@@ -744,4 +763,122 @@ fn a_tool_that_said_stopped_is_not_asked_again() {
     let second = pids(&state);
     assert!(second.len() == 1 && second != first, "{first:?} {second:?}");
     service.stop();
+}
+
+/// The tool's counters line reads with and without the values a tool may not have measured, and no other line is
+/// taken for one.
+#[test]
+fn a_counters_line_reads_and_what_it_leaves_out_stays_out() {
+    let line = r#"{"counters":{"seq":7,"frame_us":812,"gpu_us":1934,"draw_calls":212,"instances_drawn":4166,"instances":13625,"triangles_drawn":5000000000,"textures":96,"texture_bytes":6000000000,"mesh_bytes":7000000000,"pick_us":41}}"#;
+    let Event::Counters(all) = serde_json::from_str::<Event>(line).unwrap() else {
+        panic!("not a counters line");
+    };
+    assert_eq!(
+        (all.seq, all.frame_us, all.gpu_us, all.pick_us),
+        (7, 812, Some(1934), Some(41))
+    );
+    assert_eq!(
+        (all.triangles_drawn, all.texture_bytes, all.mesh_bytes),
+        (5_000_000_000, 6_000_000_000, 7_000_000_000)
+    );
+    // Written again it is the tool's own line.
+    assert_eq!(serde_json::to_string(&Event::Counters(all)).unwrap(), line);
+    let line = r#"{"counters":{"seq":7,"frame_us":812,"draw_calls":212,"instances_drawn":4166,"instances":13625,"triangles_drawn":8,"textures":1,"texture_bytes":84,"mesh_bytes":312}}"#;
+    let Event::Counters(some) = serde_json::from_str::<Event>(line).unwrap() else {
+        panic!("not a counters line");
+    };
+    assert_eq!((some.gpu_us, some.pick_us), (None, None));
+    assert_eq!(serde_json::to_string(&Event::Counters(some)).unwrap(), line);
+    // A measured 0 is a measurement, and stays.
+    let zero = line.replace(r#""frame_us":812,"#, r#""frame_us":812,"gpu_us":0,"#);
+    let Event::Counters(zero) = serde_json::from_str::<Event>(&zero).unwrap() else {
+        panic!("not a counters line");
+    };
+    assert_eq!((zero.gpu_us, zero.pick_us), (Some(0), None));
+    // One that lacks a counter every tool measures is no counters line, and so no event at all.
+    let short = line.replace(r#""draw_calls":212,"#, "");
+    assert!(serde_json::from_str::<Event>(&short).is_err());
+}
+
+/// The tool's counters reach the page in a `game-view-state` event of their own, with the page's start, only once a
+/// frame of the newest revision is shown; what the tool did not measure is not in the event.
+#[test]
+fn counters_reach_the_page_with_their_start_once_its_picture_shows() {
+    let state = AppState::default();
+    let (service, said) = fake("counts");
+    let sink = start(&service, &state, 5);
+    let counted = |said: &Said| said.all().iter().filter(|s| s.counters.is_some()).count();
+    until("the counters after the first frame", || counted(&said) == 2);
+    assert_eq!(sink.seen(), ["adapter 0x182e9", "show 1"]);
+    // Those said before the first frame were dropped: the picture they are of was not shown.
+    assert_eq!(
+        said.states(),
+        [
+            (ViewState::Starting, Some(5)),
+            (ViewState::Ready, Some(5)),
+            (ViewState::Ready, None),
+            (ViewState::Ready, None),
+        ]
+    );
+    let events: Vec<Value> = (said.all().iter())
+        .map(|s| serde_json::to_value(s).unwrap())
+        .collect();
+    assert_eq!(events[1], json!({"state": "ready", "revision": 5}));
+    assert_eq!(
+        events[2],
+        json!({"state": "ready", "counters": {"start": 5, "seq": 3, "frame_us": 812, "gpu_us": 1934,
+            "draw_calls": 212, "instances_drawn": 4166, "instances": 13625,
+            "triangles_drawn": 5_000_000_000u64, "textures": 500, "texture_bytes": 173_254_504,
+            "mesh_bytes": 64_602_552, "pick_us": 41}})
+    );
+    assert_eq!(
+        events[3],
+        json!({"state": "ready", "counters": {"start": 5, "seq": 3, "frame_us": 812,
+            "draw_calls": 212, "instances_drawn": 4166, "instances": 13625,
+            "triangles_drawn": 5_000_000_000u64, "textures": 500, "texture_bytes": 173_254_504,
+            "mesh_bytes": 64_602_552}})
+    );
+
+    // Another start over the running tool: its counters name it, and again none before its first frame.
+    let again = Recorder::default();
+    service
+        .start(&state, &tool(), args(6), Box::new(again))
+        .unwrap();
+    until("the counters of the second start", || counted(&said) == 4);
+    let all = said.all();
+    assert_eq!(
+        said.states()[4..],
+        [
+            (ViewState::Updating, Some(6)),
+            (ViewState::Ready, Some(6)),
+            (ViewState::Ready, None),
+            (ViewState::Ready, None),
+        ]
+    );
+    assert!(
+        (all[6..].iter()).all(|s| s
+            .counters
+            .is_some_and(|c| c.start == 6 && c.counters.seq == 5)),
+        "{:?}",
+        &all[6..]
+    );
+
+    // A refused open leaves the tool on its map: the counters are again of the start before.
+    let mut refused = args(7);
+    refused.map = 999;
+    let sink = Recorder::default();
+    assert!(
+        service
+            .start(&state, &tool(), refused, Box::new(sink))
+            .is_err()
+    );
+    service.request(Op::Open(args(8))).unwrap();
+    until("the counters after the reload", || counted(&said) == 6);
+    assert!(
+        (said.all().iter().rev().take(2)).all(|s| s.counters.is_some_and(|c| c.start == 6)),
+        "a reload is of the same start"
+    );
+    service.stop();
+    // Once it stopped nothing more is said of it.
+    assert_eq!(said.all().last().unwrap().state, ViewState::Stopped);
 }

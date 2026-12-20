@@ -6,29 +6,36 @@
 use std::collections::HashMap;
 
 use serde::Serialize;
-use studio_formats::file_name::{basename, fold};
+use studio_formats::archive::assets::{AssetIndex, Category};
+use studio_formats::file_name::decode_ansi;
 use studio_formats::legacy::looks::{self, Part};
 use studio_formats::model::texture_ref::original_dds_name;
 use studio_formats::tables::labels::{Target, read_rows};
 use studio_formats::tables::{Step, rules_for};
 use studio_formats::texture::codec::decode_level;
 use studio_formats::texture::ktx2::level_size;
-use studio_formats::world::scene::WorldModel;
+use studio_formats::world::scene::{TerrainLayer, WorldModel};
 use tauri::AppHandle;
 use tauri::ipc::Response;
 
+use crate::commands::legacy_assets::assets_of;
 use crate::commands::legacy_maps::read_entry;
-use crate::commands::legacy_models::find;
 use crate::commands::legacy_stage::{client_table, resolve};
 use crate::commands::models::read_bytes;
 use crate::commands::textures::load;
 use crate::error::CommandResult;
 use crate::legacy::map_names::naming;
-use crate::legacy::row_files::entry_now;
+use crate::legacy::row_files::{entry_now, renamed_now};
 use crate::state::{AppState, OpenArchive, on_state};
 
 /// The largest side of a ground texture sent: a smaller level of its chain is taken, so the transfer stays small.
 pub(crate) const GROUND_SIDE: u32 = 256;
+/// The most pictures [`legacy_map_pictures`] gives at once, and the largest side it gives.
+const MOST_PICTURES: usize = 64;
+const PICTURE_SIDE: u32 = 1024;
+/// The most bytes of pictures one answer carries: a layout's 32 frames at 128 a side are 2 MiB, a sky's three
+/// pictures at 1024 are 12; what would go over it is listed as not drawn.
+const MOST_PICTURE_BYTES: usize = 64 << 20;
 /// The game's repeat for a layer that names none (`TerrainLayer.tile_size` 0).
 const DEFAULT_TILE: f32 = 8.0;
 /// The most slots, paths or creatures one call takes.
@@ -110,11 +117,11 @@ pub(crate) fn ground_textures(
         return Ok(Vec::new());
     };
     let archive = state.archive(archive_id)?;
+    let assets = assets_of(state, archive_id)?;
     let layers = &world.layers[..world.layers.len().min(MOST_ASKED)];
     let mut out = Vec::new();
     out.extend_from_slice(&(layers.len() as u32).to_le_bytes());
     let mut missing = Vec::new();
-    let mut by_name: Option<HashMap<Vec<u8>, usize>> = None;
     for layer in layers {
         let tile = if layer.tile_size > 0.0 && layer.tile_size.is_finite() {
             layer.tile_size
@@ -122,66 +129,240 @@ pub(crate) fn ground_textures(
             DEFAULT_TILE
         };
         out.extend_from_slice(&tile.to_le_bytes());
-        let picture = if layer.texture.is_empty() {
-            None
-        } else {
-            let dds = original_dds_name(&layer.texture, 5);
-            let shown = studio_formats::file_name::decode_ansi(&dds);
-            let found = detail_entry(&archive, &dds, &layer.texture, &mut by_name);
-            match found.map(|e| small_level(state, &archive, archive_id, e)) {
-                Some(Ok(p)) => Some(p),
-                Some(Err(e)) => {
-                    missing.push(format!(r"Terrain\detail\{shown}: {}", e.message));
-                    None
-                }
-                None => {
-                    missing.push(format!(r"Terrain\detail\{shown} is not in this client"));
-                    None
-                }
-            }
-        };
-        let (w, h, rgba) = picture.unwrap_or((0, 0, Vec::new()));
-        out.extend_from_slice(&w.to_le_bytes());
-        out.extend_from_slice(&h.to_le_bytes());
-        out.extend_from_slice(&rgba);
+        let texture = &layer.texture;
+        push_detail(
+            state,
+            &archive,
+            archive_id,
+            texture,
+            &assets,
+            &mut out,
+            &mut missing,
+        );
     }
     out.extend_from_slice(missing.join("\n").as_bytes());
     Ok(out)
 }
 
-/// Where the renderer finds a layer's texture: `Terrain\detail\<name>.dds` (under `data` too), else the first file of
-/// the client with its last name, or with the layer's own name's.
-fn detail_entry(
+/// Adds the detail texture a slot names as `texture` to `out` as u32 width, u32 height and the RGBA (0 and 0 with none:
+/// the slot names none, or it is not drawn, and then `missing` says why).
+fn push_detail(
+    state: &AppState,
     archive: &OpenArchive,
-    dds: &[u8],
-    own: &[u8],
-    by_name: &mut Option<HashMap<Vec<u8>, usize>>,
-) -> Option<usize> {
-    let path = [b"Terrain\\detail\\".as_slice(), dds].concat();
-    if let Some(e) = find(&archive.pack, &path) {
-        return Some(e);
-    }
-    let names = by_name.get_or_insert_with(|| {
-        let mut names = HashMap::new();
-        for (i, e) in archive.pack.entries().iter().enumerate() {
-            if e.id != 0 {
-                names.entry(fold(basename(&e.name))).or_insert(i);
+    archive_id: u64,
+    texture: &[u8],
+    assets: &AssetIndex,
+    out: &mut Vec<u8>,
+    missing: &mut Vec<String>,
+) {
+    let picture = if texture.is_empty() {
+        None
+    } else {
+        let dds = original_dds_name(texture, 5);
+        let shown = decode_ansi(&dds);
+        let found = detail_entry(state, archive, assets, &dds);
+        match found.map(|e| level_within(state, archive, archive_id, e, GROUND_SIDE)) {
+            Some(Ok(p)) => Some(p),
+            Some(Err(e)) => {
+                missing.push(format!(r"Terrain\detail\{shown}: {}", e.message));
+                None
+            }
+            None => {
+                let elsewhere = detail_elsewhere(archive, assets, &dds, texture);
+                missing.push(format!(
+                    r"Terrain\detail\{shown} is not in this client{elsewhere}"
+                ));
+                None
             }
         }
-        names
-    });
-    [dds, own]
-        .iter()
-        .find_map(|n| names.get(&fold(basename(n))).copied())
+    };
+    let (w, h, rgba) = picture.unwrap_or((0, 0, Vec::new()));
+    out.extend_from_slice(&w.to_le_bytes());
+    out.extend_from_slice(&h.to_le_bytes());
+    out.extend_from_slice(&rgba);
+}
+
+/// The detail textures the client `archive_id` draws for the names `names`, as a ground slot would name them: u32
+/// count, then for each u32 width, u32 height (0 and 0: not drawn) and the RGBA, no side over 256; then, as UTF-8, one
+/// line per texture not drawn and why. The ground's palette asks it for a slot given another texture in the tab.
+#[tauri::command]
+pub async fn legacy_map_details(
+    app: AppHandle,
+    archive_id: u64,
+    names: Vec<String>,
+) -> CommandResult<Response> {
+    on_state(&app, move |state| {
+        let archive = state.archive(archive_id)?;
+        let assets = assets_of(state, archive_id)?;
+        let names = &names[..names.len().min(MOST_ASKED)];
+        let (mut out, mut missing) = (Vec::new(), Vec::new());
+        out.extend_from_slice(&(names.len() as u32).to_le_bytes());
+        for name in names {
+            let texture = name.as_bytes();
+            push_detail(
+                state,
+                &archive,
+                archive_id,
+                texture,
+                &assets,
+                &mut out,
+                &mut missing,
+            );
+        }
+        out.extend_from_slice(missing.join("\n").as_bytes());
+        Ok(out)
+    })
+    .await
+    .map(Response::new)
+}
+
+/// The pictures the client `archive_id` has at `paths` (as the game reads them: any case, under a root `data` too, a
+/// file its change list replaces by its copy): u32 count, then for each u32 width, u32 height (0 and 0: not drawn) and
+/// the RGBA, no side over `most`; then, as UTF-8, one line per picture not drawn and why. A water layout's frames and
+/// a map's sky and clouds are asked here.
+#[tauri::command]
+pub async fn legacy_map_pictures(
+    app: AppHandle,
+    archive_id: u64,
+    paths: Vec<String>,
+    most: u32,
+) -> CommandResult<Response> {
+    on_state(&app, move |state| {
+        let archive = state.archive(archive_id)?;
+        let paths = &paths[..paths.len().min(MOST_PICTURES)];
+        let most = most.clamp(1, PICTURE_SIDE);
+        let (mut out, mut missing) = (Vec::new(), Vec::new());
+        out.extend_from_slice(&(paths.len() as u32).to_le_bytes());
+        for path in paths {
+            let room = MOST_PICTURE_BYTES.saturating_sub(out.len());
+            let picture = match entry_now(state, &archive, path) {
+                None => Err(format!("{path} is not in this client")),
+                Some(e) => level_within(state, &archive, archive_id, e, most)
+                    .map_err(|e| format!("{path}: {}", e.message))
+                    .and_then(|picture| match picture.2.len() <= room {
+                        true => Ok(picture),
+                        false => Err(format!(
+                            "{path}: not sent, the answer holds as many pictures as one answer carries"
+                        )),
+                    }),
+            };
+            let (w, h, rgba) = picture.unwrap_or_else(|why| {
+                missing.push(why);
+                (0, 0, Vec::new())
+            });
+            out.extend_from_slice(&w.to_le_bytes());
+            out.extend_from_slice(&h.to_le_bytes());
+            out.extend_from_slice(&rgba);
+        }
+        out.extend_from_slice(missing.join("\n").as_bytes());
+        Ok(out)
+    })
+    .await
+    .map(Response::new)
+}
+
+/// The entry of the detail texture a terrain layer names, `dds` being the layer's name with `dds` for its last three
+/// characters: the file of that name in the client's terrain detail folder ([`Category::TerrainDetail`]: any case,
+/// under a root `data` too), one the client's change list renames into that folder by its new name. A file of that
+/// name in any other folder is not the layer's texture: the game reads a layer's texture from that one folder.
+pub(crate) fn detail_entry(
+    state: &AppState,
+    archive: &OpenArchive,
+    assets: &AssetIndex,
+    dds: &[u8],
+) -> Option<usize> {
+    let folder = Category::TerrainDetail.folder().as_bytes();
+    let path = [folder, b"\\", dds].concat();
+    renamed_now(state, archive, &path).or_else(|| assets.resolve(Category::TerrainDetail, dds))
+}
+
+/// The most namesakes of a missing texture said by their paths.
+const NAMESAKES_SAID: usize = 3;
+
+/// For a detail texture the terrain detail folder lacks (`dds`, which the layer spells `own`): where the client has
+/// files of either name, in words to end the sentence that says it is missing; empty when it has none.
+fn detail_elsewhere(archive: &OpenArchive, assets: &AssetIndex, dds: &[u8], own: &[u8]) -> String {
+    let namesakes = namesakes(archive, assets, dds, own);
+    if namesakes.is_empty() {
+        return String::new();
+    }
+    let said = &namesakes[..namesakes.len().min(NAMESAKES_SAID)];
+    let more = match namesakes.len() - said.len() {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    format!(
+        " (a file of that name stands at {}{more}, where the game does not read a terrain texture)",
+        said.join(", ")
+    )
+}
+
+/// The client's files with the last name of `dds` or of `own` (a detail texture's name as the game reads it and as
+/// its layer spells it), in whatever folder, in the client's order. They are named so that the file can be put where
+/// the game reads it, never drawn in its place.
+fn namesakes(archive: &OpenArchive, assets: &AssetIndex, dds: &[u8], own: &[u8]) -> Vec<String> {
+    let mut entries = [assets.named(dds), assets.named(own)].concat();
+    entries.sort_unstable();
+    entries.dedup();
+    (entries.iter())
+        .map(|&e| archive.pack.display_name(e))
+        .collect()
+}
+
+/// A detail texture a map's terrain names that the client's terrain detail folder does not have.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetailMissing {
+    /// The terrain slots that name it, rising.
+    pub slots: Vec<usize>,
+    /// The name as the map spells it.
+    pub name: String,
+    /// The file the game reads for it.
+    pub path: String,
+    /// The client's files of that name in other folders, where the game does not read a terrain texture.
+    pub elsewhere: Vec<String>,
+}
+
+/// The detail textures `layers` name that the client lacks, each once, in slot order. `found`: whether the client has
+/// the file a layer's name stands for (the name with `dds` for its last three characters), asked of the terrain
+/// detail folder alone.
+pub(crate) fn details_missing(
+    archive: &OpenArchive,
+    assets: &AssetIndex,
+    layers: &[TerrainLayer],
+    found: impl Fn(&[u8]) -> bool,
+) -> Vec<DetailMissing> {
+    let mut missing: Vec<(Vec<u8>, DetailMissing)> = Vec::new();
+    for (slot, layer) in layers.iter().enumerate() {
+        let dds = original_dds_name(&layer.texture, 5);
+        if layer.texture.is_empty() || found(&dds) {
+            continue;
+        }
+        let key = dds.to_ascii_uppercase();
+        if let Some((_, known)) = missing.iter_mut().find(|(k, _)| *k == key) {
+            known.slots.push(slot);
+            continue;
+        }
+        let folder = Category::TerrainDetail.folder();
+        let one = DetailMissing {
+            slots: vec![slot],
+            name: decode_ansi(&layer.texture),
+            path: format!("{folder}\\{}", decode_ansi(&dds)),
+            elsewhere: namesakes(archive, assets, &dds, &layer.texture),
+        };
+        missing.push((key, one));
+    }
+    missing.into_iter().map(|(_, one)| one).collect()
 }
 
 /// The first level of the texture at `entry` (its staged replacement when there is one) no side of which is over
-/// [`GROUND_SIDE`], as RGBA.
-fn small_level(
+/// `most`, as RGBA.
+pub(crate) fn level_within(
     state: &AppState,
     archive: &OpenArchive,
     archive_id: u64,
     entry: usize,
+    most: u32,
 ) -> CommandResult<(u32, u32, Vec<u8>)> {
     let bytes = read_bytes(archive, entry, state.staged_replacement(archive_id, entry))?;
     let (_, t) = load(&bytes, &archive.pack.display_name(entry))?;
@@ -189,7 +370,7 @@ fn small_level(
     let level = (0..=last)
         .find(|&i| {
             let (w, h) = level_size(t.width, t.height, i as u32);
-            w <= GROUND_SIDE && h <= GROUND_SIDE
+            w <= most && h <= most
         })
         .unwrap_or(last);
     let (w, h) = level_size(t.width, t.height, level as u32);
@@ -198,7 +379,7 @@ fn small_level(
     })?;
     let mut picture = (w, h, decode_level(t.format, w, h, data)?);
     // A file without its smaller levels is halved here.
-    while picture.0.min(picture.1) > 0 && picture.0.max(picture.1) > GROUND_SIDE {
+    while picture.0.min(picture.1) > 0 && picture.0.max(picture.1) > most {
         picture = halved(picture);
     }
     Ok(picture)

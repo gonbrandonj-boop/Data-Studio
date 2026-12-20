@@ -29,6 +29,7 @@ mod prefs;
 mod process;
 mod procs;
 mod project;
+mod self_test;
 mod server_maps;
 mod state;
 mod table_views;
@@ -45,6 +46,12 @@ use commands::{
     textures,
 };
 use tauri::Manager;
+
+/// The program's configuration and its page, as it was built: the studio's, and the self-test's window's
+/// (self_test.rs), from the one place the page is built into.
+pub(crate) fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -196,8 +203,10 @@ pub fn run() {
             commands::legacy_db::legacy_db_set_grade,
             commands::legacy_sdata::legacy_sdata,
             commands::legacy_models::legacy_model_open,
+            commands::legacy_models::legacy_model_collision,
             commands::legacy_models::legacy_model_alpha,
             commands::legacy_models::legacy_model_frame,
+            commands::legacy_models::legacy_model_frames,
             commands::legacy_models::legacy_model_text,
             commands::legacy_models::legacy_model_texture,
             commands::legacy_models::legacy_effect_open,
@@ -207,22 +216,37 @@ pub fn run() {
             commands::legacy_maps::legacy_map_open,
             commands::legacy_maps::legacy_map_terrain,
             commands::legacy_map_draw::legacy_map_ground_textures,
+            commands::legacy_map_draw::legacy_map_details,
+            commands::legacy_map_draw::legacy_map_pictures,
             commands::legacy_map_draw::legacy_map_files,
             commands::legacy_art::legacy_art_use,
+            commands::legacy_art::legacy_art_maps,
             commands::legacy_art::legacy_art_sequences,
             commands::legacy_art::legacy_art_hashes,
             commands::legacy_art_textures::legacy_art_missing_textures,
+            commands::legacy_art_textures::legacy_art_depends,
+            commands::legacy_art_map::legacy_art_map_depends,
+            commands::legacy_assets::legacy_assets,
             commands::legacy_map_draw::legacy_map_creatures,
             legacy::map_edit::legacy_map_edit,
             legacy::map_edit::legacy_map_save,
+            legacy::map_edit::legacy_map_step_back,
+            legacy::map_edit::legacy_map_history_held,
             legacy::map_edit::legacy_map_target_free,
             legacy::map_edit::left::legacy_map_save_left,
             legacy::map_edit::legacy_map_heights_out,
             legacy::map_edit::ground::legacy_map_ground_edit,
+            legacy::map_edit::cover::legacy_map_coverage,
+            legacy::map_edit::cover::legacy_map_lights,
+            legacy::map_edit::cover::legacy_map_bake_save,
             legacy::map_edit_dungeon::legacy_dungeon_edit,
             legacy::map_edit_dungeon::legacy_dungeon_save,
             legacy::map_edit_dungeon_draft::legacy_dungeon_draft,
             legacy::map_edit_dungeon_draft::legacy_dungeon_draft_put,
+            legacy::map_edit_dungeon_floor::legacy_dungeon_floors,
+            legacy::map_edit_dungeon_floor::legacy_dungeon_minimap,
+            legacy::map_edit_dungeon_floor::legacy_dungeon_minimap_save,
+            legacy::map_edit::water::legacy_water_info,
             commands::legacy_stage::legacy_table_model,
             commands::legacy_stage::legacy_model_open_parts,
             commands::legacy_stage::legacy_icon_atlas,
@@ -232,6 +256,7 @@ pub fn run() {
             legacy::route::pages::table_set_pages,
             legacy::faces::legacy_npc_face,
             commands::legacy_stage::legacy_model_pose_parts,
+            commands::legacy_stage::legacy_model_clip_poses,
             commands::legacy_stage::legacy_clip_open,
             commands::model_choices::legacy_model_choices,
             commands::model_choices::legacy_skin_model_set,
@@ -308,12 +333,14 @@ pub fn run() {
             map_rows::table_keys_named,
             tables::table_undo,
             tables::table_redo,
+            tables::table_steps,
             tables::table_changes,
             tables::table_revert,
             tables::table_validate,
             prefs_cmd::prefs_get,
             prefs_cmd::prefs_set_table_auto_save,
             prefs_cmd::prefs_set_live_game_pc,
+            prefs_cmd::prefs_set_history_mb,
             prefs_cmd::prefs_set_sah_keys,
             prefs_cmd::prefs_set_sah_recipes,
             prefs_cmd::sah_recipe_read,
@@ -364,17 +391,32 @@ pub fn run() {
             commands::world_store::world_compare,
             commands::world_store::world_bring_back,
             commands::world_store::world_take_back,
+            commands::world_store::world_snapshot,
+            commands::world_store::world_snapshot_name,
             commands::world_store::world_problems,
             commands::world_store::world_notes,
             commands::world_store::world_note_add,
             commands::world_store::world_note_set,
+            commands::world_store::world_outline,
+            commands::world_store::world_outline_set,
+            commands::world_store::world_kept,
+            commands::world_store::world_trim,
+            commands::world_unsaved::world_unsaved,
+            commands::world_unsaved::world_unsaved_keep_client,
+            commands::world_unsaved::world_unsaved_keep_server,
+            commands::world_unsaved::world_unsaved_drop,
+            commands::world_unsaved::world_unsaved_back_server,
+            commands::world_unsaved::world_unsaved_list,
             commands::world_proof::world_diff,
+            commands::world_proof::world_diff_with,
             commands::world_proof::world_spots,
             commands::world_proof::world_spot_add,
             commands::world_proof::world_spot_remove,
             commands::world_proof::world_walked,
             commands::world_proof::world_walked_now,
             commands::world_proof::world_walked_list,
+            commands::world_clip::world_clip,
+            commands::world_clip::world_clip_set,
             commands::world_stamps::world_stamps,
             commands::world_stamps::world_stamp_save,
             commands::world_stamps::world_stamp_set,
@@ -431,7 +473,7 @@ pub fn run() {
             game_view_cmd::game_view_backdrop,
             game_view_cmd::game_view_info,
         ])
-        .build(tauri::generate_context!());
+        .build(context());
     let app = match result {
         Ok(app) => app,
         Err(e) => {

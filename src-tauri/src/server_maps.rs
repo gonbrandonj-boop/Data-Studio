@@ -54,10 +54,33 @@ pub fn read(state: &AppState, data: DiskFile) -> CommandResult<(Session, TableFi
     Ok((Session::of(doc, code_page(state)), file))
 }
 
-/// The file of an open map with the table's values; `opened` is the file it was opened from.
+/// The file of an open map with the table's values; `opened` is the file it was opened from. It has had the save's
+/// last look ([`candidate`]).
 pub fn bytes_of(session: &Session, opened: &[u8]) -> CommandResult<Vec<u8>> {
+    candidate(session, opened, &written)
+}
+
+/// The file as the table writes it.
+pub(crate) fn written(session: &Session, opened: &[u8]) -> CommandResult<Vec<u8>> {
     session.require_valid()?;
     Ok(server_map::write(&session.doc, opened)?)
+}
+
+/// What makes the file to save of an open map from its table: the table's own writer in the program. A test hands in
+/// one that damages the file, to see the save refuse it.
+pub(crate) type Maker<'a> = &'a dyn Fn(&Session, &[u8]) -> CommandResult<Vec<u8>>;
+
+/// The file to save of an open map: what `make` gives, let through only when it is that map whole and nothing else
+/// ([`server_map::verify`]). One cut short, one with bytes added and one with a byte changed are refused here, before
+/// anything is written anywhere.
+pub(crate) fn candidate(
+    session: &Session,
+    opened: &[u8],
+    make: Maker<'_>,
+) -> CommandResult<Vec<u8>> {
+    let bytes = make(session, opened)?;
+    server_map::verify(&session.doc, opened, &bytes)?;
+    Ok(bytes)
 }
 
 /// `2026-12-08 14-03-22 UTC`: the studio cannot read the local time zone.

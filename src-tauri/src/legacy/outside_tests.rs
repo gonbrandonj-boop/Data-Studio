@@ -466,6 +466,7 @@ fn an_offer_over_a_table_open_with_edits_is_refused() {
 /// One `.txt` of a real EP4 client (`STUDIO_LEGACY_SAMPLES`), read in place: its copy is edited outside, staged as
 /// one Replace of exactly those bytes, and the client's folder is never written.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn an_ep4_text_edited_outside_comes_back_as_its_replace() {
     let Some(samples) = super::real_tests::samples() else {
         eprintln!("skipped: set STUDIO_LEGACY_SAMPLES");

@@ -29,7 +29,9 @@ pub(crate) fn is_key_file(path: &Path) -> bool {
 /// Opens the client whose `data.sah`, `data.saf` or `data.spk` is `path`.
 #[tauri::command]
 pub async fn legacy_open(app: AppHandle, path: PathBuf) -> CommandResult<ArchiveView> {
-    crate::state::on_state(&app, move |state| open(state, &path)).await
+    let view = crate::state::on_state(&app, move |state| open(state, &path)).await?;
+    crate::commands::legacy_assets::index_in_background(&app, view.id);
+    Ok(view)
 }
 
 /// The names (and index versions) of the clients opened before, from their own data.sah, for naming a data.spk's

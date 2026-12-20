@@ -28,6 +28,26 @@ pub async fn prefs_set_live_game_pc(on: bool) -> CommandResult<PrefsView> {
         .await
 }
 
+/// The history memory, in megabytes: what a map's saves may hold so Undo can step back over them. 0 keeps none.
+/// Refused, with nothing saved, past the most the studio takes.
+#[tauri::command]
+pub async fn prefs_set_history_mb(mb: u32) -> CommandResult<PrefsView> {
+    use crate::legacy::map_edit::steps::MOST_MB;
+    blocking(move || {
+        if mb > MOST_MB {
+            return Err(CommandError::new(
+                "invalid_input",
+                format!("The history memory is at most {MOST_MB} MB"),
+            ));
+        }
+        let set = prefs::update(&prefs::config_dir()?, |p| p.history_mb = Some(mb))?;
+        // In force at once: with less room, the oldest saves kept go now, and Undo stops there.
+        crate::legacy::map_edit::steps::fit(mb);
+        Ok(PrefsView(set))
+    })
+    .await
+}
+
 /// The most data.sah key files kept.
 const MAX_SAH_KEYS: usize = 32;
 

@@ -150,6 +150,59 @@ fn a_save_into_the_change_list_keeps_the_orig_and_the_bak_in_the_work_folder() {
 }
 
 #[test]
+fn a_kept_version_put_back_keeps_the_orig_and_the_bak_and_one_that_is_no_map_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, id) = opened(dir.path());
+    let at = entry(&state, id, WLD);
+    let own = bytes_now(&state, id, at).unwrap();
+    let backups = work(&state, id).join("map-backups");
+    // A save of the map: the list gives the saved map now, and that save made the .orig.
+    let view = edit_view(&state, id, at, None, Vec::new(), None).unwrap();
+    save(&state, id, at, &view.seen, &view.base, moved("5.5"), None).unwrap();
+    let saved = bytes_now(&state, id, at).unwrap();
+    let kept_as = names(&backups);
+    let read = |n: usize| std::fs::read(backups.join(&kept_as[n])).unwrap();
+    assert_eq!((read(0), read(1)), (own.clone(), own.clone()));
+    let part = |bytes: &[u8]| Part {
+        entry: at,
+        was: sha256(&saved),
+        bytes: bytes.to_vec(),
+    };
+
+    // A kept version that does not read as a map: refused before anything is kept or staged.
+    let why = super::stage_kept(&state, id, part(b"FLD"), &saved).unwrap_err();
+    assert!(
+        why.message.contains("does not read as the map it is")
+            && why.message.contains("Nothing was changed"),
+        "{}",
+        why.message
+    );
+    assert_eq!(bytes_now(&state, id, at).unwrap(), saved);
+    assert_eq!(read(0), own, "the .bak is the one the save made");
+
+    // The map as the client has it, put back over the saved one: the .bak is what the list held, the .orig stays.
+    let (changes, words) = super::stage_kept(&state, id, part(&own), &saved).unwrap();
+    assert!(changes.is_some());
+    assert_eq!(bytes_now(&state, id, at).unwrap(), own);
+    assert_eq!(names(&backups), kept_as);
+    assert_eq!(read(0), saved, "what the list held before it was put back");
+    assert_eq!(read(1), own, "made once, never written over");
+    for wanted in [&kept_as[0][..], &kept_as[1][..], "made by an earlier save"] {
+        assert!(words.contains(wanted), "{wanted}: {words}");
+    }
+
+    // The list moved on since the version was read: nothing is staged, and the .bak goes back to what it held.
+    let stale = Part {
+        entry: at,
+        was: sha256(&saved),
+        bytes: saved.clone(),
+    };
+    assert!(super::stage_kept(&state, id, stale, &own).is_err());
+    assert_eq!(bytes_now(&state, id, at).unwrap(), own);
+    assert_eq!(read(0), saved, "the backup made for it was taken back");
+}
+
+#[test]
 fn a_staged_copy_that_fails_its_check_stages_nothing_and_leaves_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let (state, id) = opened(dir.path());

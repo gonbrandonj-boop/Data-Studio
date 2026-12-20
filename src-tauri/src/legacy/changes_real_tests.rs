@@ -1,5 +1,5 @@
 //! Proofs through the change list's commands: ten changes on a mini client of each of four real
-//! clients (`STUDIO_LEGACY_SAMPLES`; unset, the tests skip), saved; the samples are only read.
+//! clients (`STUDIO_LEGACY_SAMPLES`; ignored unless asked for), saved; the samples are only read.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::HashMap;
@@ -52,6 +52,7 @@ fn write(path: &Path, bytes: &[u8]) -> std::path::PathBuf {
 /// every untouched entry keeps its place and bytes, the old part of data.saf its SHA-256, the tail its bytes, and the
 /// index kept beside data.sah is the one before; the list is empty and the sample unchanged.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn ten_changes_through_the_commands_on_each_mini_client() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);
@@ -236,6 +237,7 @@ fn ten_changes_through_the_commands_on_each_mini_client() {
 /// On the samples as they are: nothing an ended save leaves is named for an original client (the
 /// samples are opened read only, in place; three of them have a byte of data.saf no record names, which is not one).
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_samples_show_no_leftovers() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

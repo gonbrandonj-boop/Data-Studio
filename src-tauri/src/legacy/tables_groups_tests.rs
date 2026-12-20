@@ -299,6 +299,7 @@ fn a_damaged_set_keeps_its_fitting_languages_and_can_be_mended() {
 /// Real (`STUDIO_LEGACY_SAMPLES`), a quest added to EP8's own `Npc\`
 /// quests in English and renamed there; Undo of the rename takes the add back too, and all six languages fit, as before.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_samples_quest_added_renamed_and_undone_leaves_all_six_languages_fitting() {
     let Some(samples) = super::real_tests::samples() else {
         return;

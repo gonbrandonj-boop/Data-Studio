@@ -229,6 +229,7 @@ fn run(cases: &[Case]) {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_samples_items_go_into_episode_8s_binarysdata_in_a_mini_client() {
     run(&[
         ("EP8", r"Item\Item.SData", "ep8-db"),
@@ -237,6 +238,7 @@ fn the_samples_items_go_into_episode_8s_binarysdata_in_a_mini_client() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_samples_monsters_and_skills_go_into_episode_8s_binarysdata_in_a_mini_client() {
     run(&[
         ("EP8", r"Monster\Monster.SData", "ep8-db"),
@@ -247,6 +249,7 @@ fn the_samples_monsters_and_skills_go_into_episode_8s_binarysdata_in_a_mini_clie
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_samples_quests_and_small_tables_go_into_a_mini_episode_8_client() {
     run(&[
         ("EP6", r"Npc\NpcQuest.SData", "ep8"),

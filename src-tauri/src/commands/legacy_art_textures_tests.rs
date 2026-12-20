@@ -10,7 +10,7 @@ use studio_formats::sah::{Folder, Sah, SahFile};
 use studio_formats::tables::text::show_codepage;
 use studio_formats::world::scene::WorldModel;
 
-use super::{ModelName, missing_textures};
+use super::{Depends, ModelName, TextureUse, depends, missing_textures};
 use crate::commands::legacy_maps::read_entry;
 use crate::commands::legacy_models::tests::smod;
 use crate::commands::legacy_open::open;
@@ -205,4 +205,63 @@ fn a_model_whose_texture_the_client_lacks_names_it() {
         .unwrap()
         .id;
     assert!(missing_textures(&state, id, 0, &too_many, &[]).is_err());
+}
+
+#[test]
+fn what_a_model_needs_is_its_file_and_each_texture_with_whether_the_client_has_it() {
+    let dir = tempfile::tempdir().unwrap();
+    for wall in [false, true] {
+        let mut state = AppState::default();
+        state.profile = Some(dir.path().join(format!("profile{wall}")));
+        let id = open(&state, &small(&dir.path().join(format!("c{wall}")), wall))
+            .unwrap()
+            .id;
+        let archive = state.archive(id).unwrap();
+        let at = (0..archive.pack.entries().len())
+            .find(|&e| {
+                archive
+                    .pack
+                    .display_name(e)
+                    .eq_ignore_ascii_case(r"world\0.wld")
+            })
+            .unwrap();
+        drop(archive);
+        let name = |list: &str, name: &str| ModelName {
+            list: list.into(),
+            name: name.into(),
+        };
+        let asked = [
+            name("place0", "House.SMOD"),
+            name("place0", "gone.smod"),
+            name("effects", "3"),
+        ];
+        let got = depends(&state, id, at, &asked).unwrap();
+        assert_eq!(got.len(), 3);
+        assert_eq!(
+            got[0],
+            Depends {
+                file: Some(r"Entity\Building\House.SMOD".to_owned()),
+                there: true,
+                problem: None,
+                textures: vec![TextureUse {
+                    name: got[0].textures[0].name.clone(),
+                    path: Some(r"Entity\Texture\wall.dds".to_owned()),
+                    there: wall,
+                }],
+            }
+        );
+        // A model the client lacks: its file is named, nothing is said of textures nobody read.
+        assert_eq!(
+            got[1],
+            Depends {
+                file: Some(r"Entity\Building\gone.smod".to_owned()),
+                ..Depends::default()
+            }
+        );
+        // A list whose rows name no file: the client was not asked, which is said, and is not "the client lacks it".
+        assert_eq!((got[2].file.as_ref(), got[2].there), (None, false));
+        assert!(got[2].problem.as_ref().unwrap().contains("not looked for"));
+        assert!(got[2].textures.is_empty());
+        assert!(depends(&state, id, at, &vec![name("place0", "x"); 257]).is_err());
+    }
 }

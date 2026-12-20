@@ -23,7 +23,7 @@ pub(crate) fn field(episode8: bool) -> Vec<u8> {
 }
 
 /// [`field`] with the building files `files` and a building of file `f` at (x, 0, 1) for each `(f, x)` of `rows`.
-pub(super) fn field_with(episode8: bool, files: &[&[u8]], rows: &[(u32, f32)]) -> Vec<u8> {
+pub(crate) fn field_with(episode8: bool, files: &[&[u8]], rows: &[(u32, f32)]) -> Vec<u8> {
     let mut w = Vec::new();
     let name = |w: &mut Vec<u8>, t: &[u8]| {
         let mut slot = [0u8; 256];
@@ -105,6 +105,18 @@ pub(super) fn opened(dir: &Path) -> (AppState, u64) {
     (state, id)
 }
 
+/// `op` as the tab made it, before any reading: without what its row held and what it took the place of.
+fn unread(op: &mut Op) {
+    if let Some(held) = op.held_mut() {
+        *held = None;
+    }
+    match op {
+        Op::Set { was, .. } => was.clear(),
+        Op::Rename { was, .. } => *was = None,
+        _ => {}
+    }
+}
+
 pub(super) fn set(list: &str, row: usize, column: &str, value: &str) -> Op {
     Op::Set {
         list: list.into(),
@@ -113,6 +125,7 @@ pub(super) fn set(list: &str, row: usize, column: &str, value: &str) -> Op {
         value: value.into(),
         also: Vec::new(),
         held: None,
+        was: Vec::new(),
     }
 }
 
@@ -237,6 +250,7 @@ fn an_edit_the_client_would_refuse_and_a_second_save_change_nothing() {
         at: 0,
         name: "..\\house.smod".into(),
         held: None,
+        was: None,
     };
     assert!(map_edit::save(&state, id, at, &view.seen, &view.base, vec![renamed], None).is_err());
     let held = map_edit::Saving::start(&state.archive(id).unwrap().canonical).unwrap();
@@ -501,23 +515,29 @@ fn a_heights_file_changed_after_it_was_brought_in_holds_no_other_edit_c2() {
     // The same edits made afresh on the file as it is now: read there first, with its base.
     let bare = |ops: &[Op]| -> Vec<Op> {
         let mut ops = ops.to_vec();
-        for held in ops.iter_mut().filter_map(Op::held_mut) {
-            *held = None;
-        }
+        ops.iter_mut().for_each(unread);
         ops
     };
     let ops = bare(&ops);
     let kept_rest =
         map_edit::edit_view(&state, id, at, Some(&moved.base), ops.clone(), None).unwrap();
-    assert!(kept_rest.refused.is_empty(), "{:?}", kept_rest.refused);
     assert_eq!(bare(&kept_rest.ops), [ops[0].clone(), ops[2].clone()]);
+    // The heights the studio no longer holds are not applied, and not dropped either: the edit stays listed with
+    // why, so no later save is taken to hold them.
+    assert_eq!(kept_rest.refused.len(), 1, "{:?}", kept_rest.refused);
+    assert_eq!(
+        bare(std::slice::from_ref(&kept_rest.refused[0].op)),
+        [ops[1].clone()]
+    );
     assert!(
-        kept_rest
-            .notes
-            .iter()
-            .any(|n| n.contains("Edit 2, heights brought in, was taken out")),
-        "{:?}",
-        kept_rest.notes
+        kept_rest.refused[0]
+            .why
+            .starts_with("The heights brought in were not applied: ")
+            && kept_rest.refused[0]
+                .why
+                .ends_with("bring the heights in again."),
+        "{}",
+        kept_rest.refused[0].why
     );
     let refused =
         map_edit::save(&state, id, at, &all.seen, &kept_rest.base, ops, Some(&file)).unwrap_err();
@@ -560,7 +580,8 @@ fn a_move_in_3d_is_one_edit_of_its_rows_own_cells_on_the_file_the_page_read_l2()
     // Each comes back with what its row held when it was first read, and is otherwise as sent.
     let mut back = view.ops.clone();
     for op in &mut back {
-        assert!(op.held_mut().unwrap().take().is_some());
+        assert!(op.held_mut().unwrap().is_some());
+        unread(op);
     }
     assert_eq!(back, ops);
     assert_eq!(view.rows[0][1..4], ["4.5", "2", "-3"]);
@@ -611,6 +632,7 @@ fn a_move_in_3d_is_one_edit_of_its_rows_own_cells_on_the_file_the_page_read_l2()
 /// 8's portal columns, so portal 3's Faction set to 0 leaves its map 4444. The same file in a folder whose episode is not
 /// known never opens, so it never reaches the editor.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn an_episode_8_folders_world_file_is_edited_by_episode_8s_columns_r528() {
     use studio_formats::legacy::world_write::{self as ww, Cell, Form};
     let Some(samples) = super::real_tests::samples() else {

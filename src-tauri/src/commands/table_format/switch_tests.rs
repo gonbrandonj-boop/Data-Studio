@@ -267,7 +267,7 @@ fn two_files_of_one_name_change_each_on_its_own() {
 
 fn samples() -> Option<PathBuf> {
     let dir = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(PathBuf::from);
-    if dir.is_none() && std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1") {
+    if dir.is_none() {
         panic!("STUDIO_LEGACY_SAMPLES is not set");
     }
     dir
@@ -277,6 +277,7 @@ fn samples() -> Option<PathBuf> {
 /// archive into a temporary folder (the sample is only read), changed to 81 bytes a row in place: the list is 33a's for
 /// the same file, and one Undo gives back the table and the bytes its save writes, exactly.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_real_episode_8_legacy_item_table_becomes_81_and_undo_gives_it_back() {
     let Some(samples) = samples() else { return };
     let client = samples.join("EP8");

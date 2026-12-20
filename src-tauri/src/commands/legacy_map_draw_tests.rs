@@ -69,12 +69,20 @@ fn folder(
     }
 }
 
-/// A client with `world\0.wld` and a 512 x 512 `grass.tga` kept outside `Terrain\detail`; no rock texture.
-fn client(dir: &Path) -> PathBuf {
+/// A client with `world\0.wld` and a 512 x 512 picture at each of `pictures`: a folder's path (its parts, each a
+/// folder of the one before) and the file's name there. No two paths may start with the same folder.
+fn client(dir: &Path, pictures: &[(&[&str], &str)]) -> PathBuf {
     let mut saf = Vec::new();
-    let world = folder(&mut saf, "world", vec![("0.wld", field())], vec![]);
-    let elsewhere = folder(&mut saf, "Etc", vec![("grass.tga", tga(512, 512))], vec![]);
-    let root = folder(&mut saf, "", vec![], vec![world, elsewhere]);
+    let mut top = vec![folder(&mut saf, "world", vec![("0.wld", field())], vec![])];
+    for (path, name) in pictures {
+        let (last, above) = path.split_last().unwrap();
+        let mut held = folder(&mut saf, last, vec![(name, tga(512, 512))], vec![]);
+        for part in above.iter().rev() {
+            held = folder(&mut saf, part, vec![], vec![held]);
+        }
+        top.push(held);
+    }
+    let root = folder(&mut saf, "", vec![], top);
     let index = Sah {
         version: 0,
         reserved: [0; 40],
@@ -109,17 +117,78 @@ fn slots(bytes: &[u8]) -> (Vec<(f32, u32, u32)>, String) {
     (out, String::from_utf8(bytes[at..].to_vec()).unwrap())
 }
 
-#[test]
-fn each_ground_slot_has_its_texture_found_by_name_and_made_small_or_says_why_not() {
+/// The client of `pictures` ([`client`]) open, and its ground's slots and note.
+fn ground_of(pictures: &[(&[&str], &str)]) -> (Vec<(f32, u32, u32)>, String) {
     let dir = tempfile::tempdir().unwrap();
     let mut state = AppState::default();
     state.profile = Some(dir.path().join("profile"));
-    let id = crate::commands::legacy_open::open(&state, &client(&dir.path().join("EP4")))
-        .unwrap()
-        .id;
+    let sah = client(&dir.path().join("EP4"), pictures);
+    let id = crate::commands::legacy_open::open(&state, &sah).unwrap().id;
     let bytes = ground_textures(&state, id, entry(&state, id, r"world\0.wld")).unwrap();
-    let (slots, note) = slots(&bytes);
+    slots(&bytes)
+}
+
+#[test]
+fn each_ground_slot_has_its_texture_of_the_terrain_detail_folder_made_small_or_says_why_not() {
+    let (slots, note) = ground_of(&[(&["Terrain", "Detail"], "grass.dds")]);
     assert_eq!(slots, [(4.0, GROUND_SIDE, GROUND_SIDE), (2.0, 0, 0)]);
+    assert_eq!(note, r"Terrain\detail\rock.dds is not in this client");
+}
+
+#[test]
+fn the_terrain_detail_folder_is_found_however_the_client_spells_it_and_under_a_root_data() {
+    let (slots, note) = ground_of(&[(&["data", "TERRAIN", "detail"], "Grass.DDS")]);
+    assert_eq!(slots, [(4.0, GROUND_SIDE, GROUND_SIDE), (2.0, 0, 0)]);
+    assert_eq!(note, r"Terrain\detail\rock.dds is not in this client");
+}
+
+/// The Studio picture drew the first file of the client with the layer's last name, in whatever folder. A terrain
+/// layer's texture is the one in the terrain detail folder and no other: its namesakes are named, not drawn.
+#[test]
+fn a_file_of_the_layers_name_in_another_folder_is_not_the_grounds_texture() {
+    let (slots, note) = ground_of(&[
+        (&["Etc"], "grass.tga"),
+        (&["Entity", "Texture"], "grass.dds"),
+        (&["Old", "Terrain", "Detail"], "rock.dds"),
+    ]);
+    assert_eq!(slots, [(4.0, 0, 0), (2.0, 0, 0)]);
+    let lines: Vec<&str> = note.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            concat!(
+                r"Terrain\detail\grass.dds is not in this client (a file of that name stands at ",
+                r"Etc\grass.tga, Entity\Texture\grass.dds, where the game does not read a terrain texture)"
+            ),
+            concat!(
+                r"Terrain\detail\rock.dds is not in this client (a file of that name stands at ",
+                r"Old\Terrain\Detail\rock.dds, where the game does not read a terrain texture)"
+            ),
+        ]
+    );
+}
+
+/// A file the client's change list renames into the terrain detail folder's name is the layer's texture, as every
+/// other file the list renames is found by its new name.
+#[test]
+fn a_texture_the_change_list_renames_to_the_layers_name_is_found() {
+    use crate::legacy::changes::{Target, rename};
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = AppState::default();
+    state.profile = Some(dir.path().join("profile"));
+    let sah = client(
+        &dir.path().join("EP4"),
+        &[(&["Terrain", "Detail"], "meadow.dds")],
+    );
+    let id = crate::commands::legacy_open::open(&state, &sah).unwrap().id;
+    let world = entry(&state, id, r"world\0.wld");
+    let (before, _) = slots(&ground_textures(&state, id, world).unwrap());
+    assert_eq!(before, [(4.0, 0, 0), (2.0, 0, 0)]);
+    let seen = hex::encode(state.archive(id).unwrap().pack.client().index_sha256());
+    let meadow = entry(&state, id, r"Terrain\Detail\meadow.dds");
+    rename(&state, id, &seen, Target::File(meadow), "grass.dds").unwrap();
+    let (after, note) = slots(&ground_textures(&state, id, world).unwrap());
+    assert_eq!(after, [(4.0, GROUND_SIDE, GROUND_SIDE), (2.0, 0, 0)]);
     assert_eq!(note, r"Terrain\detail\rock.dds is not in this client");
 }
 
@@ -150,6 +219,7 @@ fn a_server_maps_monsters_have_their_models_parts_or_say_why_not() {
 
 /// Every real client: map 1 has the texture of at least one ground slot, and its monsters have models.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn real_clients_maps_have_ground_textures_and_monster_models() {
     let Some(samples) = crate::legacy::real_tests::samples() else {
         return;
@@ -196,4 +266,50 @@ fn real_clients_maps_have_ground_textures_and_monster_models() {
         checked += 1;
     }
     eprintln!("ground textures and monster models checked in {checked} real clients");
+}
+
+/// Real (`STUDIO_LEGACY_SAMPLES`): every map of the four sample clients. Each ground slot that names a texture has
+/// it from the terrain detail folder alone: how many are drawn, and each that is not with why, is printed.
+#[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
+fn real_clients_ground_textures_come_from_the_terrain_detail_folder() {
+    use studio_formats::archive::assets::Category;
+    let Some(samples) = crate::legacy::real_tests::samples() else {
+        return;
+    };
+    for name in ["EP4", "EP5", "EP6", "EP8"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = AppState::default();
+        state.profile = Some(dir.path().join("profile"));
+        let sah = samples.join(name).join("data.sah");
+        let id = crate::commands::legacy_open::open(&state, &sah).unwrap().id;
+        let archive = state.archive(id).unwrap();
+        let assets = super::assets_of(&state, id).unwrap();
+        let (mut maps, mut fields, mut drawn, mut lacking) = (0, 0, 0, Vec::new());
+        for &at in assets.entries(Category::World) {
+            let file = archive.pack.display_name(at);
+            if !file.to_ascii_lowercase().ends_with(".wld") {
+                continue;
+            }
+            let Ok(bytes) = ground_textures(&state, id, at) else {
+                continue;
+            };
+            if bytes.is_empty() {
+                continue;
+            }
+            maps += 1;
+            let (slots, note) = slots(&bytes);
+            let here = slots.iter().filter(|&&(_, w, h)| w > 0 && h > 0).count();
+            fields += usize::from(here > 0 || !note.is_empty());
+            drawn += here;
+            lacking.extend(note.lines().map(|line| format!("{file}: {line}")));
+        }
+        eprintln!(
+            "{name}: {maps} maps read, {fields} with ground textures named: {drawn} drawn from the terrain detail \
+             folder, {} not drawn",
+            lacking.len()
+        );
+        lacking.iter().for_each(|line| eprintln!("{name}: {line}"));
+        assert!(drawn > 0, "{name}");
+    }
 }

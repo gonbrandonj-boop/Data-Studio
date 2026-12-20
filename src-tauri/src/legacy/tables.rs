@@ -480,6 +480,14 @@ pub(crate) struct Part {
     pub(crate) bytes: Vec<u8>,
 }
 
+/// One new file of a change staged with others as one ([`stage_files_added`]): the client gets `bytes` at `path`, a
+/// path it does not hold. Read again from the disk, the copy must pass `check`.
+pub(crate) struct AddedPart {
+    pub(crate) path: Vec<u8>,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) check: fn(&[u8]) -> studio_formats::error::Result<()>,
+}
+
 /// Stages `parts` into the change list of the old client open as `id` as one change, which Undo takes back whole: a
 /// Replace of each file `bytes` change. Refused, with nothing staged, when any file is not as `was` says any more (the
 /// list replaced it, or took its replacement back). `None` when no part changes its file. Episode 8's
@@ -508,21 +516,66 @@ pub(crate) fn stage_files_checked(
     let work = changes::work_of(state, &archive)?;
     let _held = changes::hold(&work)?;
     let list = changes::current(&archive, &work)?;
-    stage_held(state, id, &archive, &work, list, parts, check)
+    stage_held(state, id, &archive, &work, list, (parts, Vec::new()), check)
+}
+
+/// [`stage_files_checked`] with the new files `added` in the same change: each an Add of a path the client does not
+/// hold (one the list already adds at that path is taken the place of). Refused, nothing is staged and no copy is
+/// left: a new file is in the list only with every file of its change.
+#[cfg(test)]
+pub(crate) fn stage_files_added(
+    state: &AppState,
+    id: u64,
+    parts: Vec<Part>,
+    added: Vec<AddedPart>,
+    check: Option<Check<'_>>,
+) -> CommandResult<Option<ClientChanges>> {
+    Ok(stage_files_swap(state, id, parts, added, check)?.map(|(view, _)| view))
+}
+
+/// [`stage_files_added`], answering with the staged list what the staging did to it ([`changes::Swap`]), so it can be
+/// taken back whole later: beside the list, why not, when a copy the staging removed could not be kept.
+pub(crate) fn stage_files_swap(
+    state: &AppState,
+    id: u64,
+    parts: Vec<Part>,
+    added: Vec<AddedPart>,
+    check: Option<Check<'_>>,
+) -> CommandResult<Option<(ClientChanges, Result<changes::Swap, String>)>> {
+    let archive = state.archive(id)?;
+    let work = changes::work_of(state, &archive)?;
+    let _held = changes::hold(&work)?;
+    let list = changes::current(&archive, &work)?;
+    let entries: Vec<usize> = parts.iter().map(|p| p.entry).collect();
+    let paths: Vec<Vec<u8>> = added.iter().map(|a| a.path.clone()).collect();
+    // Not kept, the save goes on all the same: it is only not stepped back over.
+    let before = changes::Before::of(&work, &list, &entries, &paths).map_err(|e| e.message);
+    let Some(view) = stage_held(state, id, &archive, &work, list, (parts, added), check)? else {
+        return Ok(None);
+    };
+    let swap = before.and_then(|b| {
+        let now = changes::read(&work).map_err(|e| e.message)?;
+        b.to(&work, &now)
+    });
+    Ok(Some((view, swap)))
 }
 
 /// [`stage_files`] while the list `list` is held.
-fn stage_held(
+pub(super) fn stage_held(
     state: &AppState,
     id: u64,
     archive: &OpenArchive,
     work: &Path,
     mut list: ChangeList,
-    parts: Vec<Part>,
+    (parts, added): (Vec<Part>, Vec<AddedPart>),
     check: Option<Check<'_>>,
 ) -> CommandResult<Option<ClientChanges>> {
     let index = archive.pack.client().index();
     let files = index.files();
+    // A new file's path is free in the client: no file or folder has it, nor a name the game takes for it.
+    for new in &added {
+        changes::refuse_twin(index, &new.path, None, true)?;
+    }
     let mut changed = Vec::new();
     for part in parts {
         let path = (files.get(part.entry).map(|(path, _)| path.clone()))
@@ -539,11 +592,12 @@ fn stage_held(
             changed.push((part, path));
         }
     }
-    if changed.is_empty() {
+    if changed.is_empty() && added.is_empty() {
         return Ok(None);
     }
     let (mut made, mut staged): (Vec<String>, _) = (Vec::new(), Vec::new());
     let mut saved = Vec::new();
+    let mut saved_new = Vec::new();
     for (part, path) in changed {
         let n = changes::reserve(&mut list);
         let reads = |back: &[u8]| check.map_or(Ok(()), |check| check(part.entry, back));
@@ -569,8 +623,40 @@ fn stage_held(
             },
         ));
     }
-    // The last look, with `check`: each file read through the list that now names its copy.
+    for new in added {
+        let n = changes::reserve(&mut list);
+        let shown = changes::shown(index, &new.path);
+        let copy = copy(work, n, &new.bytes, &new.check).inspect_err(|_| {
+            let parts: Vec<String> = made.iter().map(|c| c.replace(".copy", ".part")).collect();
+            changes::remove_copies(work, &parts);
+        })?;
+        made.push(copy.file.clone());
+        let at = studio_formats::file_name::decode_ansi(&new.path);
+        saved_new.push((at, shown, sha256(&new.bytes), new.check));
+        let path = new.path;
+        staged.push((n, Change::Add { path, copy }));
+    }
+    // The last look: each new file read through the list that now adds it, then each replaced one with `check`.
     let read = || {
+        for (at, shown, sha, check) in &saved_new {
+            let back = super::rebase::added_copy(state, id, at)
+                .ok_or_else(|| "the change list does not add it".to_owned())
+                .and_then(|copy| std::fs::read(copy).map_err(|e| e.to_string()));
+            let why = match back {
+                Ok(now) if sha256(&now) != *sha => {
+                    "it holds other bytes than were saved".to_owned()
+                }
+                Ok(now) => match check(&now) {
+                    Ok(()) => continue,
+                    Err(e) => e.to_string(),
+                },
+                Err(why) => why,
+            };
+            return Err(CommandError::new(
+                "io",
+                format!("{shown} was staged, but read again through the change list: {why}."),
+            ));
+        }
         let Some(check) = check else { return Ok(()) };
         for (entry, sha, shown) in &saved {
             let why = match route::bytes_now(state, id, *entry) {
@@ -763,20 +849,21 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<Sta
         ));
         notes.extend(gap);
     }
-    let (files, staged) = match stage_held(state, id, &archive, &work, list, parts, None)? {
-        None => {
-            warnings.push(note(format!(
-                "{} and {} hold these values already: nothing was added to the change list.",
-                shown(pair.data),
-                shown(text)
-            )));
-            (Vec::new(), None)
-        }
-        Some(view) => {
-            warnings.extend(view.note.map(note));
-            (files, Some(pair_sha(&data, &texts)))
-        }
-    };
+    let (files, staged) =
+        match stage_held(state, id, &archive, &work, list, (parts, Vec::new()), None)? {
+            None => {
+                warnings.push(note(format!(
+                    "{} and {} hold these values already: nothing was added to the change list.",
+                    shown(pair.data),
+                    shown(text)
+                )));
+                (Vec::new(), None)
+            }
+            Some(view) => {
+                warnings.extend(view.note.map(note));
+                (files, Some(pair_sha(&data, &texts)))
+            }
+        };
     warnings.splice(0..0, notes.into_iter().map(note));
     tracing::info!(
         "table staged with its texts in the old client's change list as one change: {}",

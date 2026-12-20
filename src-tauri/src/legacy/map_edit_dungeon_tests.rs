@@ -247,6 +247,10 @@ fn a_refused_edit_is_named_and_a_file_that_is_not_a_dungeon_is_refused() {
     );
     let e = edit_view(&state, id, (at, Some(OTHER)), None, &[]).unwrap_err();
     assert_eq!(e.code, "conflict");
+    // The same file named in other letters' case is that file: a .wld names `World\Dungeon\x.dg` where the
+    // folder's list says `world\dungeon\x.dg`, and the client reads either.
+    let shouted = DG.to_uppercase();
+    assert!(edit_view(&state, id, (at, Some(shouted.as_str())), None, &[]).is_ok());
     // A place from a file that is not where its name was is refused, not applied there.
     let wrong = [DungeonOp::Place {
         from: Some(at),

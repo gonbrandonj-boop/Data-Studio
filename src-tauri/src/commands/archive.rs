@@ -170,6 +170,10 @@ pub(crate) fn close(state: &AppState, id: u64) -> CommandResult<()> {
     // The archive goes first: an editor opening one of its entries checks, under its document lock, that the archive
     // is still open before inserting its document, so nothing new is inserted once the documents are dropped next.
     // (Their unsaved work was confirmed away by the UI.)
+    if let Ok(archive) = state.archive(id) {
+        // The saves Undo could step back over were its tabs': they go with it.
+        crate::legacy::map_edit::steps::forget(&archive.canonical);
+    }
     state
         .archives
         .write()

@@ -3,7 +3,7 @@
 //! thumbnails the panel keeps by it. Nothing here writes.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use serde::Serialize;
 use studio_formats::crypto::sha256;
@@ -15,9 +15,10 @@ use tauri::AppHandle;
 
 use crate::commands::models::read_bytes;
 use crate::error::{CommandError, CommandResult};
+use crate::legacy::per_client::PerClient;
 use crate::legacy::row_files::entry_now;
 use crate::legacy::text::page_of;
-use crate::state::{AppState, on_state};
+use crate::state::{AppState, OpenArchive, on_state};
 
 /// The most files one hash call reads.
 const MOST_HASHED: usize = 256;
@@ -34,13 +35,17 @@ pub struct ArtUse {
     pub unread: Vec<String>,
     /// By list key (`place0`..`place6`, `objects`, `music`, `sounds`): name to map count.
     pub lists: BTreeMap<String, HashMap<String, u32>>,
+    /// The world files read, as the client names them; and by list key and name, the ones that hold the name, as
+    /// numbers into them. Kept here for [`legacy_art_maps`], not sent with the counts.
+    #[serde(skip)]
+    pub files: Vec<String>,
+    #[serde(skip)]
+    pub held_by: BTreeMap<String, HashMap<String, Vec<u32>>>,
 }
 
-/// The counts by client (its id and index's SHA-256) and the change list's revision they were read at.
-static USES: Mutex<Vec<(String, u64, Arc<ArtUse>)>> = Mutex::new(Vec::new());
-/// A lock per client held while its counts are read, so that calls at once wait for one reading. One small entry per
-/// client opened in the session.
-static FILLING: Mutex<Vec<(String, Arc<Mutex<()>>)>> = Mutex::new(Vec::new());
+/// The counts by client (its id and index's SHA-256) and the change list's revision they were read at; calls at once
+/// wait for one reading.
+static USES: PerClient<ArtUse> = PerClient::new(KEPT);
 
 /// Whether `path` is a map's world file (`world\<n>.wld`, with Episode 8's leading `data\` or without).
 fn is_world(path: &str) -> bool {
@@ -71,53 +76,31 @@ fn names_of(w: &World, page: CodePage) -> Vec<(String, HashSet<String>)> {
     out
 }
 
-/// Adds one map's names to `into`.
-pub(crate) fn tally(into: &mut ArtUse, w: &World, page: CodePage) {
+/// Adds the names of one map, the world file `file`, to `into`.
+pub(crate) fn tally(into: &mut ArtUse, w: &World, page: CodePage, file: &str) {
     into.maps += 1;
+    let at = u32::try_from(into.files.len()).unwrap_or(u32::MAX);
+    into.files.push(file.to_owned());
     for (key, names) in names_of(w, page) {
-        let list = into.lists.entry(key).or_default();
+        let list = into.lists.entry(key.clone()).or_default();
+        let held = into.held_by.entry(key).or_default();
         for n in names {
-            *list.entry(n).or_default() += 1;
+            *list.entry(n.clone()).or_default() += 1;
+            held.entry(n).or_default().push(at);
         }
     }
 }
 
 /// [`legacy_art_use`] on the app state.
 pub(crate) fn art_use(state: &AppState, archive_id: u64) -> CommandResult<Arc<ArtUse>> {
-    let archive = state.archive(archive_id)?;
-    let key = format!(
-        "{archive_id}:{}",
-        hex::encode(archive.pack.client().index_sha256())
-    );
-    // Read before the maps: a change staged while they are read makes the next call read them again.
-    let revision = state.change_generation();
-    let uses = || USES.lock().unwrap_or_else(PoisonError::into_inner);
-    let kept_now = || {
-        uses()
-            .iter()
-            .find(|(k, r, _)| *k == key && *r == revision)
-            .map(|(_, _, u)| u.clone())
-    };
-    if let Some(kept) = kept_now() {
-        return Ok(kept);
-    }
-    let filling = {
-        let mut all = FILLING.lock().unwrap_or_else(PoisonError::into_inner);
-        match all.iter().find(|(k, _)| *k == key) {
-            Some((_, f)) => f.clone(),
-            None => {
-                let f = Arc::new(Mutex::new(()));
-                all.push((key.clone(), f.clone()));
-                f
-            }
-        }
-    };
-    let _one = filling.lock().unwrap_or_else(PoisonError::into_inner);
-    // Another call may have read them while this one waited.
-    if let Some(kept) = kept_now() {
-        return Ok(kept);
-    }
-    let page = page_of(state, &archive);
+    USES.get(state, archive_id, |archive| {
+        Ok(counted(state, archive, archive_id))
+    })
+}
+
+/// Every map of the client `archive` (open as `archive_id`) read, its names counted.
+fn counted(state: &AppState, archive: &OpenArchive, archive_id: u64) -> ArtUse {
+    let page = page_of(state, archive);
     let episode8 = archive.pack.client().index().version == 1;
     let mut out = ArtUse::default();
     for i in 0..archive.pack.entries().len() {
@@ -125,21 +108,14 @@ pub(crate) fn art_use(state: &AppState, archive_id: u64) -> CommandResult<Arc<Ar
         if archive.pack.is_shadowed(i) || !is_world(&name) {
             continue;
         }
-        let read = read_bytes(&archive, i, state.staged_replacement(archive_id, i))
+        let read = read_bytes(archive, i, state.staged_replacement(archive_id, i))
             .and_then(|b| read_wld(&b, episode8).map_err(CommandError::from));
         match read {
-            Ok(w) => tally(&mut out, &w, page),
+            Ok(w) => tally(&mut out, &w, page, &name),
             Err(e) => out.unread.push(format!("{name}: {}", e.message)),
         }
     }
-    let out = Arc::new(out);
-    let mut kept = uses();
-    kept.retain(|(k, _, _)| *k != key);
-    kept.push((key, revision, out.clone()));
-    if kept.len() > KEPT {
-        kept.remove(0);
-    }
-    Ok(out)
+    out
 }
 
 /// How many of the client `archive_id`'s maps use each model, music and sound name: read once and kept.
@@ -150,6 +126,33 @@ pub async fn legacy_art_use(app: AppHandle, archive_id: u64) -> CommandResult<Ar
         move |state| Ok((*art_use(state, archive_id)?).clone()),
     )
     .await
+}
+
+/// The world files of the client `archive_id` that name `name` in list `list` (a key of [`ArtUse::lists`]), as the
+/// client names them, in the client's order; none for a list or a name no map holds.
+pub(crate) fn art_maps(
+    state: &AppState,
+    archive_id: u64,
+    list: &str,
+    name: &str,
+) -> CommandResult<Vec<String>> {
+    let all = art_use(state, archive_id)?;
+    let held = (all.held_by.get(list)).and_then(|names| names.get(&name.to_lowercase()));
+    Ok((held.into_iter().flatten())
+        .filter_map(|&at| all.files.get(at as usize).cloned())
+        .collect())
+}
+
+/// Which of the client's maps name a model, music or sound: "find all references" over the whole client, from the
+/// reading [`legacy_art_use`] keeps.
+#[tauri::command]
+pub async fn legacy_art_maps(
+    app: AppHandle,
+    archive_id: u64,
+    list: String,
+    name: String,
+) -> CommandResult<Vec<String>> {
+    on_state(&app, move |state| art_maps(state, archive_id, &list, &name)).await
 }
 
 /// A map's effect file and its sequences, by number.

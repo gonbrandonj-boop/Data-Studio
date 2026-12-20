@@ -209,6 +209,7 @@ fn a_model_named_to_a_file_the_client_lacks_is_warned_of_and_an_empty_name_refus
         at: 0,
         name: name.into(),
         held: None,
+        was: None,
     };
     let add = Op::Add {
         list: "place2".into(),
@@ -249,6 +250,7 @@ fn a_model_named_to_a_file_the_client_lacks_is_warned_of_and_an_empty_name_refus
 
 /// No false alarm on the maps, zones and environment files the four old clients ship.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_samples_world_files_hold_what_the_game_can_load_but_for_one() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);
@@ -287,6 +289,7 @@ fn the_samples_world_files_hold_what_the_game_can_load_but_for_one() {
 
 /// Each portal of Episode 8's own maps is shown with the values its rule reads.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_portals_of_the_episode_8_samples_maps_are_those_of_its_rule() {
     let Some(samples) = samples() else { return };
     let profile = tempfile::tempdir().unwrap();

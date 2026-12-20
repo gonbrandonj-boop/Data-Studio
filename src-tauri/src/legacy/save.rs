@@ -234,6 +234,8 @@ pub(crate) fn save_with(
         state.drop_archive_documents(id);
         // A table read before the save opens again on the new numbers.
         state.bump_change_generation();
+        // The saves of maps Undo could step back over were steps of the list this save wrote into the client.
+        super::map_edit::steps::forget(&canonical);
     }
     let reopened = reopen(state, id, &sah, canonical, &keys);
     // The engine's warnings of the index it wrote (a key-exposing recipe saved with key writes allowed): told, never

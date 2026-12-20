@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 use studio_formats::archive::folder_repair::CutOff;
 use studio_formats::file_name::{basename, decode_ansi};
+use studio_formats::legacy::profile::{Difference, Profile};
 use studio_formats::registry::FormatCategory;
 use studio_formats::sah::{Folder, Sah, name_hash, name_text};
 
@@ -15,6 +16,25 @@ use crate::state::OpenArchive;
 
 /// The mark of an earlier copy of a path the index holds again.
 pub(crate) const SHADOWED: &str = "Not read by the game: data.sah holds this path again further on, and the game reads that later copy";
+
+/// A client's format profile as shown: its name, and its rule for each format the profiles read differently.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileView {
+    pub id: Profile,
+    pub name: &'static str,
+    pub differences: Vec<Difference>,
+}
+
+impl ProfileView {
+    fn of(profile: Profile) -> Self {
+        Self {
+            id: profile,
+            name: profile.name(),
+            differences: profile.differences().to_vec(),
+        }
+    }
+}
 
 /// What the client tree's header shows of an opened client.
 #[derive(Debug, Clone, Serialize)]
@@ -26,6 +46,8 @@ pub struct ClientFacts {
     pub name: String,
     /// The `u32` after `SAH`: 0 in EP4 to EP6, 1 in EP8.
     pub version: u32,
+    /// The format profile its files are read and written by; `None` for a version no known client has.
+    pub profile: Option<ProfileView>,
     /// The game's EP8 mode its names were keyed with, when they were.
     pub keyed: Option<u32>,
     pub files: usize,
@@ -96,6 +118,7 @@ pub(crate) fn facts(archive: &OpenArchive) -> Option<ClientFacts> {
             false => super::places::client_name(archive.pack.path()),
         },
         version: index.version,
+        profile: Profile::by_index(index.version).map(ProfileView::of),
         keyed: index.keyed,
         files: archive.pack.entries().len(),
         folders: index.folder_count(),

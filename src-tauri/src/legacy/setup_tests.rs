@@ -274,6 +274,7 @@ fn choose_refuses_what_is_not_a_folder() {
 /// A real EP5 client and the copy of the old server's `Data` in one setup, read again after the state is dropped;
 /// neither folder changes. Skips unless `STUDIO_LEGACY_SAMPLES` and `STUDIO_LEGACY_SERVER` (that `Data`) are set.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_ep5_client_and_the_old_servers_data_in_one_setup() {
     let Some(samples) = super::real_tests::samples() else {
         return;

@@ -271,6 +271,33 @@ pub enum Event {
     Frame(Frame),
     /// An `actors` list is installed.
     Actors(ActorsDone),
+    /// What the tool measured of its last frame.
+    Counters(Counters),
+}
+
+/// `{"counters":{...}}`: what the tool measured of the frame `seq`, written after a frame at most twice a second. A
+/// value the tool did not measure is not in the line, and stays out of what the page hears: never 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counters {
+    pub seq: u64,
+    /// Microseconds the tool's process spent drawing the frame.
+    pub frame_us: u32,
+    /// Microseconds the graphics card spent on a frame, by its own clock; absent until one is read, and when the card
+    /// has no such clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_us: Option<u32>,
+    pub draw_calls: u32,
+    /// Placements drawn in the frame, and those the map and its monsters and NPCs have.
+    pub instances_drawn: u32,
+    pub instances: u32,
+    pub triangles_drawn: u64,
+    /// Textures on the graphics card and their bytes; the bytes of its vertex, index and placement buffers.
+    pub textures: u32,
+    pub texture_bytes: u64,
+    pub mesh_bytes: u64,
+    /// Microseconds the last pick took; absent before the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick_us: Option<u32>,
 }
 
 /// `{"actors":{...}}`: list `list` is installed: `drawn` actors, `skipped` others, the first skip reasons in words, and

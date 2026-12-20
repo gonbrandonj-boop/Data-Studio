@@ -21,7 +21,7 @@ use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::ChildStdout;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -31,7 +31,9 @@ use studio_view::{Rect, ViewError};
 
 use super::actors::{ActorEvents, Lists};
 use super::data_root::StandIn;
-use super::protocol::{About, ActorsDone, Answer, Event, Frame, Hello, Op, OpenArgs, Request};
+use super::protocol::{
+    About, ActorsDone, Answer, Counters, Event, Frame, Hello, Op, OpenArgs, Request,
+};
 use crate::error::{CommandError, CommandResult};
 use crate::process::{PipedChild, spawn_piped};
 use crate::state::AppState;
@@ -84,6 +86,19 @@ pub struct GameViewState {
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revision: Option<u64>,
+    /// What the tool measured of its last frame. An event that carries them says `ready` (a frame of the newest
+    /// revision is shown, and they are of that picture) and names no revision: it is no news of a start or a reload.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counters: Option<GameViewCounters>,
+}
+
+/// The tool's counters as the page hears them: the tool's own ([`Counters`], each under its name, one it did not
+/// measure left out) and the page's start they are of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct GameViewCounters {
+    pub start: u64,
+    #[serde(flatten)]
+    pub counters: Counters,
 }
 
 /// How long the answer to `op` is waited for.
@@ -162,6 +177,8 @@ pub(super) struct Link {
     sink: Mutex<Option<Box<dyn FrameSink>>>,
     /// `stopped` was said.
     said: AtomicBool,
+    /// The start whose picture the tool's counters are of.
+    counted: AtomicU64,
 }
 
 struct Awaited {
@@ -257,7 +274,17 @@ impl Service {
                 .ok_or_else(ended)?;
             drawn_by(&mut open, &hello);
             self.say(ViewState::Updating, None, Some(revision));
-            self.ask(&mut running, open)?;
+            // The tool's counters are this start's from its first frame on (none are passed on before it); the
+            // start before's again when the tool refuses this one and stays on its map.
+            let counted =
+                |run: &Running, start: u64| run.link.counted.swap(start, Ordering::SeqCst);
+            let before = running.as_ref().map(|run| counted(run, revision));
+            if let Err(e) = self.ask(&mut running, open) {
+                if let (Some(run), Some(before)) = (running.as_ref(), before) {
+                    counted(run, before);
+                }
+                return Err(e);
+            }
             if let Some(run) = running.as_mut() {
                 run.start = revision;
                 *lock(&run.link.lists) = Lists::new(revision);
@@ -448,6 +475,7 @@ impl Service {
             state,
             reason,
             revision,
+            counters: None,
         });
     }
 
@@ -484,6 +512,7 @@ impl Service {
             }),
             sink: Mutex::new(Some(sink)),
             said: AtomicBool::new(false),
+            counted: AtomicU64::new(revision),
         });
         let (to, hello) = mpsc::channel();
         if let Some(stdout) = tool.child.stdout.take() {
@@ -668,6 +697,7 @@ impl Link {
                 state: ViewState::Stopped,
                 reason: reason.map(str::to_owned),
                 revision: None,
+                counters: None,
             });
         }
     }
@@ -764,8 +794,26 @@ impl Link {
                 state: ViewState::Ready,
                 reason: None,
                 revision: Some(frame.revision),
+                counters: None,
             });
         }
+    }
+
+    /// The tool's counters, to the page while a frame of the newest revision is shown: they are of the picture it
+    /// sees. Those of a map on its way out, or of a revision whose first frame has not come, are dropped.
+    fn counters(&self, counters: Counters) {
+        if !lock(&self.revisions).ready || self.said.load(Ordering::SeqCst) {
+            return;
+        }
+        (self.events)(GameViewState {
+            state: ViewState::Ready,
+            reason: None,
+            revision: None,
+            counters: Some(GameViewCounters {
+                start: self.counted.load(Ordering::SeqCst),
+                counters,
+            }),
+        });
     }
 }
 
@@ -783,6 +831,7 @@ fn read(stdout: ChildStdout, link: &Link, hello: mpsc::Sender<Hello>) {
                 }
                 Event::Frame(frame) => link.frame(frame),
                 Event::Actors(done) => link.installed(done),
+                Event::Counters(counters) => link.counters(counters),
             }
         } else if let Ok(answer) = serde_json::from_str::<Answer>(&line) {
             link.answer(answer);

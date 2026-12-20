@@ -1,4 +1,4 @@
-//! Four real clients (`STUDIO_LEGACY_SAMPLES`; unset, the tests skip), only read: each original
+//! Four real clients (`STUDIO_LEGACY_SAMPLES`; ignored unless asked for), only read: each original
 //! index rebuilt in memory; small clients of their first files rebuilt and built as the app does it, in temporary
 //! folders; EP5 rebuilt whole (heavy, `--ignored`), in `work\legacy-proofs`, removed at the end.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -62,6 +62,7 @@ fn entry_sums(state: &AppState, id: u64) -> Vec<(Vec<u8>, [u8; 32])> {
 /// from 0, the free list emptied (count 0, last 0: EP4's, EP5's and EP8's; EP6's compact one the same), and the new
 /// index reads back as it was made.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn each_original_index_rebuilds_with_its_names_and_an_empty_free_list() {
     let Some(samples) = samples() else { return };
     let before = clients(&samples);
@@ -112,6 +113,7 @@ fn each_original_index_rebuilds_with_its_names_and_an_empty_free_list() {
 /// A small client of each sample's first 500 files, rebuilt as the app rebuilds it: the new pair opens with every
 /// entry identical by name bytes and SHA-256, in the index's order, and the small client is as it was.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn each_mini_client_rebuilds_identical_by_sha256_and_name_bytes() {
     let Some(samples) = samples() else { return };
     let before = clients(&samples);
@@ -153,6 +155,7 @@ fn each_mini_client_rebuilds_identical_by_sha256_and_name_bytes() {
 /// and extracted again: the same files with the same bytes; the built index names each file with the small client's
 /// name bytes.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn two_thousand_extracted_files_build_and_extract_back_identical() {
     let Some(samples) = samples() else { return };
     let before = clients(&samples);

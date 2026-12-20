@@ -78,3 +78,67 @@ fn a_spoiled_walked_mark_is_written_anew_red_and_the_user_told() {
     assert!(mark.red());
     assert_eq!(mark.what, ["portals"]);
 }
+
+#[test]
+fn two_world_files_are_compared_by_the_files_their_rows_name_and_what_went_away_is_given_as_it_stood()
+ {
+    use crate::legacy::map_edit_tests::field_with;
+    // The same two buildings, their names stored the other way round: nothing is different.
+    let before = field_with(false, &[b"house.smod", b"inn.smod"], &[(0, 1.0), (1, 2.0)]);
+    let swapped = field_with(false, &[b"inn.smod", b"House.SMOD"], &[(1, 1.0), (0, 2.0)]);
+    let same = compared(Half::Client, &before, &swapped);
+    assert_eq!((same.items.len(), same.problem), (0, None));
+
+    // The inn is gone and a tower stands elsewhere.
+    let after = field_with(
+        false,
+        &[b"house.smod", b"tower.smod"],
+        &[(0, 1.0), (1, 1.5)],
+    );
+    let d = compared(Half::Client, &before, &after);
+    let hows: Vec<_> = d.items.iter().map(|m| (m.how, m.row)).collect();
+    assert_eq!(hows, [(How::Appeared, Some(1)), (How::Gone, Some(1))]);
+    let files: Vec<_> = d.ghosts.iter().map(|g| (g.item, g.file.as_str())).collect();
+    assert_eq!(
+        files,
+        [
+            (0, r"Entity\Building\tower.smod"),
+            (1, r"Entity\Building\inn.smod")
+        ]
+    );
+    // The tower as it stands now, the inn as it stood.
+    assert_eq!(d.ghosts[0].placement[0], 1.5);
+    assert_eq!(
+        d.ghosts[1].placement,
+        [2.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0]
+    );
+
+    // A file that is no world file is said, and nothing is made up.
+    let bad = compared(Half::Client, b"not a world", &after);
+    assert!(bad.problem.unwrap().contains("cannot be compared"));
+    assert!(bad.items.is_empty() && bad.ghosts.is_empty());
+}
+
+#[test]
+fn a_world_file_on_disk_is_compared_with_the_map_only_when_it_is_one() {
+    let (g, m) = opened();
+    let missing = Other::File {
+        path: g.at("none.wld").to_string_lossy().into_owned(),
+    };
+    let e = diff_with(&g.state, m, &missing, None).unwrap_err();
+    assert!(e.message.contains("cannot be read"), "{}", e.message);
+    let dir = Other::File {
+        path: g.at("profile").to_string_lossy().into_owned(),
+    };
+    std::fs::create_dir_all(g.at("profile")).unwrap();
+    let e = diff_with(&g.state, m, &dir, None).unwrap_err();
+    assert!(e.message.contains("is not a file"), "{}", e.message);
+    // This map is a server folder's: it has no client's map to compare a world file with.
+    let path = g.at("other.wld");
+    std::fs::write(&path, crate::legacy::map_edit_tests::field(false)).unwrap();
+    let file = Other::File {
+        path: path.to_string_lossy().into_owned(),
+    };
+    let e = diff_with(&g.state, m, &file, None).unwrap_err();
+    assert!(e.message.contains("no client's map"), "{}", e.message);
+}

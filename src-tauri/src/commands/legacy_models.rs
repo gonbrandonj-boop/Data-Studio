@@ -11,6 +11,7 @@ use studio_formats::legacy::{self, Reader};
 use studio_formats::model::texture_ref::asset_ref;
 use studio_formats::model::{PreviewModel, to_right_handed};
 use tauri::AppHandle;
+use tauri::ipc::Response;
 
 use crate::commands::models::{Decoded, Located, ModelDoc, ModelInfo, model_info, read_bytes};
 use crate::error::{CommandError, CommandResult};
@@ -52,10 +53,84 @@ pub async fn legacy_model_alpha(
     .await
 }
 
+/// What [`legacy_model_collision`] gives of one file: its collision meshes, or why it has none to give.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Collision {
+    meshes: Vec<legacy::CollisionMesh>,
+    problem: Option<String>,
+}
+
+/// The most files one call of [`legacy_model_collision`] reads.
+const MOST_COLLISIONS: usize = 4096;
+
+/// The collision meshes of the static models at `entries` of the open archive `archive_id`, in that order and in the
+/// client's space: what the game's world view collides with, and never draws. Only an .SMOD holds any the game reads
+/// (a .VANI's is read by nothing: `vani.rs`); a file that does not read says why and gives none.
+#[tauri::command]
+pub async fn legacy_model_collision(
+    app: AppHandle,
+    archive_id: u64,
+    entries: Vec<usize>,
+) -> CommandResult<Vec<Collision>> {
+    crate::state::on_state(&app, move |state| collisions(state, archive_id, &entries)).await
+}
+
+/// [`legacy_model_collision`] on the app state.
+pub(crate) fn collisions(
+    state: &AppState,
+    archive_id: u64,
+    entries: &[usize],
+) -> CommandResult<Vec<Collision>> {
+    if entries.len() > MOST_COLLISIONS {
+        return Err(CommandError::new(
+            "invalid_input",
+            format!("at most {MOST_COLLISIONS} files are read at once"),
+        ));
+    }
+    let archive = state.archive(archive_id)?;
+    let episode8 = archive.pack.client().index().version == 1;
+    let one = |entry: usize| -> CommandResult<Vec<legacy::CollisionMesh>> {
+        if entry >= archive.pack.entries().len() {
+            return Err(CommandError::not_found(format!(
+                "entry {entry} is not in this archive"
+            )));
+        }
+        if legacy::reader_of(&archive.pack.display_name(entry)) != Some(Reader::Static) {
+            return Ok(Vec::new());
+        }
+        let bytes = read_bytes(&archive, entry, state.staged_replacement(archive_id, entry))?;
+        Ok(legacy::collision(&bytes, episode8)?)
+    };
+    Ok(entries
+        .iter()
+        .map(|&entry| match one(entry) {
+            Ok(meshes) => Collision {
+                meshes,
+                problem: None,
+            },
+            Err(e) => Collision {
+                meshes: Vec::new(),
+                problem: Some(e.to_string()),
+            },
+        })
+        .collect())
+}
+
 /// Shows frame `frame` of the open VANI `model_id`: `model_frame` gives it next.
 #[tauri::command]
 pub async fn legacy_model_frame(app: AppHandle, model_id: u64, frame: u32) -> CommandResult<()> {
     crate::state::on_state(&app, move |state| set_frame(state, model_id, frame)).await
+}
+
+/// Every frame of the open VANI `model_id`, for a picture that plays it: u32 frames, i32 milliseconds a frame, u32
+/// meshes, each mesh's u32 vertex count; then frame after frame, mesh after mesh, the positions and then the normals
+/// (three f32 a vertex each), in the space and vertex order `model_frame` gives a frame in.
+#[tauri::command]
+pub async fn legacy_model_frames(app: AppHandle, model_id: u64) -> CommandResult<Response> {
+    crate::state::on_state(&app, move |state| frames(state, model_id))
+        .await
+        .map(Response::new)
 }
 
 /// Copy as text: the mesh as the client reads it, before any conversion: every vertex and triangle.
@@ -267,6 +342,103 @@ fn opened(state: &AppState, id: u64) -> CommandResult<(u64, usize)> {
             "this model is not an old client's mesh",
         )),
     }
+}
+
+/// The most bytes [`frames`] answers with; a file whose frames are more is refused, and stays on one frame.
+const MOST_FRAME_BYTES: usize = 96 << 20;
+/// The most frames [`frames`] gives, and the most bytes it reads for them: every frame is read from the whole file, so
+/// the work is the frames times the file. A file that says more (its frame count is not checked when it holds no mesh)
+/// is refused before any of that work, which is done with the models held.
+const MOST_FRAMES: u32 = 4096;
+const MOST_FRAME_WORK: u64 = 256 << 20;
+
+/// [`legacy_model_frames`] on the app state.
+pub(crate) fn frames(state: &AppState, id: u64) -> CommandResult<Vec<u8>> {
+    let (archive_id, entry) = opened(state, id)?;
+    let no_frames = || CommandError::new("invalid_input", "this model has no frames");
+    // Only a model opened as a VANI is read as one.
+    match state.models().get(&id).map(|d| &d.decoded) {
+        Some(Decoded::Model(m)) if m.morph.is_some() => {}
+        _ => return Err(no_frames()),
+    }
+    let archive = state.archive(archive_id)?;
+    let bytes = read_bytes(&archive, entry, state.staged_replacement(archive_id, entry))?;
+    let episode8 = archive.pack.client().index().version == 1;
+    let at = |frame: u32| -> CommandResult<PreviewModel> {
+        let mut model = legacy::read(Reader::Morph, &bytes, episode8, frame)?.model;
+        to_right_handed(&mut model);
+        Ok(model)
+    };
+    let first = at(0)?;
+    let Some(morph) = first.morph else {
+        return Err(no_frames());
+    };
+    if first.meshes.is_empty() || morph.frame_count == 0 {
+        return Err(no_frames());
+    }
+    let work = u64::from(morph.frame_count).saturating_mul(bytes.len() as u64);
+    if morph.frame_count > MOST_FRAMES || work > MOST_FRAME_WORK {
+        return Err(CommandError::new(
+            "too_large",
+            format!(
+                "its {} frames of a {} KiB file are more than a picture plays",
+                morph.frame_count,
+                bytes.len() >> 10
+            ),
+        ));
+    }
+    let floats: usize = first.meshes.iter().map(|m| m.positions.len()).sum();
+    let size = floats
+        .saturating_mul(8)
+        .saturating_mul(morph.frame_count as usize);
+    if size > MOST_FRAME_BYTES {
+        return Err(CommandError::new(
+            "too_large",
+            format!(
+                "its {} frames are {} MiB, more than the {} MiB a picture plays",
+                morph.frame_count,
+                size >> 20,
+                MOST_FRAME_BYTES >> 20
+            ),
+        ));
+    }
+    let mut out = Vec::with_capacity(12 + first.meshes.len() * 4 + size);
+    out.extend_from_slice(&morph.frame_count.to_le_bytes());
+    out.extend_from_slice(&morph.frame_milliseconds.to_le_bytes());
+    out.extend_from_slice(&(first.meshes.len() as u32).to_le_bytes());
+    for mesh in &first.meshes {
+        out.extend_from_slice(&((mesh.positions.len() / 3) as u32).to_le_bytes());
+    }
+    for frame in 0..morph.frame_count {
+        let read;
+        let model = if frame == 0 {
+            &first
+        } else {
+            read = at(frame)?;
+            &read
+        };
+        if model.meshes.len() != first.meshes.len() {
+            return Err(CommandError::new(
+                "invalid_data",
+                "the frames of this model do not all have the same meshes",
+            ));
+        }
+        for (mesh, one) in model.meshes.iter().zip(&first.meshes) {
+            // The reader gives every frame of a mesh the same vertices, each with its normal.
+            if mesh.positions.len() != one.positions.len()
+                || mesh.normals.len() != one.positions.len()
+            {
+                return Err(CommandError::new(
+                    "invalid_data",
+                    "the frames of this model are not all the same size",
+                ));
+            }
+            for v in mesh.positions.iter().chain(&mesh.normals) {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The VANI `id` at `frame`, keeping the textures shown on it.

@@ -33,6 +33,7 @@ fn of(check: &ClientCheck, flag: Flag, ext: &str) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_check_of_each_sample_finds_the_audits_counts() {
     each_sample(&|path| COUNTED.contains(&extension(path).as_str()));
 }

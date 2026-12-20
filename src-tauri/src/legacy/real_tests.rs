@@ -1,6 +1,6 @@
 //! Four real old clients opened as the app opens them, without a project, read in place and never written (the
 //! work folder is a temporary profile). The clients are in `STUDIO_LEGACY_SAMPLES` (`EP4`, `EP5`, `EP6`, `EP8` below
-//! it); unset, the tests skip, unless `STUDIO_REQUIRE_REAL_DATA=1`.
+//! it); the tests are ignored unless asked for (`--ignored`), and fail when it is unset.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ const CLIENTS: [(&str, usize, usize); 4] = [
 
 pub(crate) fn samples() -> Option<PathBuf> {
     let dir = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(PathBuf::from);
-    if dir.is_none() && std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1") {
+    if dir.is_none() {
         panic!("STUDIO_LEGACY_SAMPLES is not set");
     }
     dir
@@ -56,6 +56,7 @@ fn all_rows(state: &AppState, id: u64) -> Vec<ClientRow> {
 /// once, the paths held twice and the colliding names marked, the odd name bytes shown as they are; nothing written
 /// beside a client.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn each_sample_opens_without_a_project_and_lists_every_entry_once() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

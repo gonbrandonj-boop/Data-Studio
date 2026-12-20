@@ -231,7 +231,12 @@ pub(super) fn forget_list(work: &Path) {
 /// name, and by its old one, which a row can still name.
 fn entry_of(pack: &ClientArchive, staged: &[Staged], path: &str) -> Option<usize> {
     let wanted = encode_ansi(path)?;
-    let renamed = staged
+    renamed_to(staged, &wanted).or_else(|| find(pack, &wanted))
+}
+
+/// The entry of the file `staged` renames to `wanted` (its path as the game reads it, any case).
+fn renamed_to(staged: &[Staged], wanted: &[u8]) -> Option<usize> {
+    staged
         .iter()
         .filter(|s| s.lost.is_none())
         .find_map(|s| match &s.change {
@@ -240,12 +245,17 @@ fn entry_of(pack: &ClientArchive, staged: &[Staged], path: &str) -> Option<usize
             } => {
                 let now = changes::join(changes::parent(path), name);
                 in_client(&decode_ansi(&now))
-                    .eq_ignore_ascii_case(&decode_ansi(&wanted))
+                    .eq_ignore_ascii_case(&decode_ansi(wanted))
                     .then_some(*entry)
             }
             _ => None,
-        });
-    renamed.or_else(|| find(pack, &wanted))
+        })
+}
+
+/// The entry of the file the client's change list, as it is now, renames to `path`; `None` when it renames none to
+/// it, or does not read. The half of [`entry_now`] that the client's own names do not answer.
+pub(crate) fn renamed_now(state: &AppState, archive: &OpenArchive, path: &[u8]) -> Option<usize> {
+    renamed_to(&change_list(state, archive)?.changes, path)
 }
 
 /// What a rename asks or did: `asked`, the words of the rows and sets that would still name an old file (nothing was

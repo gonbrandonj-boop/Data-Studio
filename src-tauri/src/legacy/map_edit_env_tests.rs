@@ -50,6 +50,7 @@ fn a_timelines_light_is_saved_and_read_back_and_a_refused_value_changes_nothing(
             at: 0,
             name: "x".into(),
             held: None,
+            was: None,
         }],
     ] {
         assert!(map_edit::edit_view(&state, id, at, Some(&view.base), bad, None).is_err());

@@ -14,7 +14,7 @@ use studio_formats::tables::looks::{Body, ItemLook};
 use studio_formats::tables::session::FieldEdit;
 use tauri::async_runtime::block_on;
 
-use super::{collar, icon_png, open_clip, open_parts, pose_parts, target};
+use super::{clip_poses, collar, icon_png, open_clip, open_parts, pose_parts, pose_steps, target};
 use crate::commands::models::Decoded;
 use crate::commands::tables::open_table;
 use crate::state::AppState;
@@ -608,6 +608,47 @@ fn an_old_clients_own_mon_row_draws_its_record_and_its_clips_pose_it() {
             "{a:?} {b:?}"
         );
     }
+    // All the idle clip's poses at once: its 10 frames, one pose a frame, each as the pose asked alone.
+    let all = clip_poses(&o.state, o.id, &t.parts, &t.clips[0], 48).unwrap();
+    let word = |at: usize| u32::from_le_bytes(all[at..at + 4].try_into().unwrap());
+    let meshes = word(12) as usize;
+    assert_eq!([word(0), word(4), word(8)], [10, 10, 1]);
+    assert_eq!(meshes, 2, "one mesh a part");
+    let vertices: Vec<usize> = (0..meshes).map(|k| word(16 + k * 4) as usize).collect();
+    let head = 16 + meshes * 4;
+    let pose_bytes: usize = vertices.iter().map(|v| v * 24).sum();
+    assert_eq!(all.len(), head + 10 * pose_bytes);
+    for frame in [0usize, 7] {
+        pose_parts(
+            &o.state,
+            info.model_id,
+            o.id,
+            &t.parts,
+            &t.clips[0],
+            frame as f32 / 30.0,
+            t.worn,
+        )
+        .unwrap();
+        let alone = positions(&o.state, info.model_id, 0);
+        let from = head + frame * pose_bytes;
+        let got: Vec<f32> = all[from..from + vertices[0] * 12]
+            .chunks(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        assert_eq!(got, alone, "frame {frame}");
+    }
+    // Fewer poses than frames: every third frame of the ten, four of them.
+    let few = clip_poses(&o.state, o.id, &t.parts, &t.clips[0], 4).unwrap();
+    let word = |at: usize| u32::from_le_bytes(few[at..at + 4].try_into().unwrap());
+    assert_eq!([word(0), word(4), word(8)], [4, 10, 3]);
+    assert_eq!(few.len(), head + 4 * pose_bytes);
+    assert_eq!(
+        pose_steps(0, 48),
+        (1, 1),
+        "a clip of one frame has the one pose"
+    );
+    assert_eq!(pose_steps(96, 48), (48, 2));
+    assert_eq!(pose_steps(97, 48), (33, 3));
     // The walk clip holds it at rest again.
     pose_parts(
         &o.state,
@@ -775,6 +816,7 @@ fn an_episode_8_clients_config_ini_says_which_folder_its_bodies_clips_come_from(
 /// On the real Episode 8 client (`STUDIO_LEGACY_SAMPLES`), whose CONFIG.INI has ANIMATIONS=1: the first clips of a
 /// body of each race are taken from `ANI6` and open there; the Tyro's, which has no `ANI6`, from `ANI`. Read only.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_real_episode_8_client_plays_its_bodies_clips_from_ani6() {
     let Some(samples) = crate::legacy::real_tests::samples() else {
         eprintln!("STUDIO_LEGACY_SAMPLES is not set: no real client is looked at");

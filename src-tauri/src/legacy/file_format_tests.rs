@@ -257,6 +257,7 @@ fn a_waiting_change_is_what_changes_form_and_one_made_after_the_dry_run_refuses(
 
 /// The forms no file of each sample client has (D9), and every sampled file's own form ticked.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_sample_clients_lack_the_forms_the_warning_names() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

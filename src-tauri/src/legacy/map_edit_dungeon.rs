@@ -257,8 +257,15 @@ fn bring(
     Ok((map, words))
 }
 
+/// Whether `name` names the file the list calls `title`. The client finds its files whatever the case of their
+/// letters, and a map's .wld names its dungeon as `World\Dungeon\x.dg` where the folder's list may say
+/// `world\dungeon\x.dg`: those are one file.
+fn same_file(name: &str, title: &str) -> bool {
+    name.eq_ignore_ascii_case(title)
+}
+
 /// The file at entry `entry` of client `id` as a dungeon, refused when it is not one or not the file `name`.
-fn dungeon_at(
+pub(super) fn dungeon_at(
     state: &AppState,
     id: u64,
     entry: usize,
@@ -272,7 +279,7 @@ fn dungeon_at(
     }
     let title = archive.pack.display_name(entry);
     drop(archive);
-    if let Some(name) = name.filter(|n| *n != title) {
+    if let Some(name) = name.filter(|n| !same_file(n, &title)) {
         return Err(CommandError::new(
             "conflict",
             format!(
@@ -438,7 +445,7 @@ pub(crate) fn save(
     }
     // Held to the end: Refresh cannot list the folder again before the part is staged.
     let listed = client_seen(state, id, seen)?;
-    if listed.pack.display_name(entry) != name {
+    if !same_file(name, &listed.pack.display_name(entry)) {
         return Err(CommandError::new(
             "conflict",
             format!("{name} is not at its place in the folder's list any more: nothing was saved."),

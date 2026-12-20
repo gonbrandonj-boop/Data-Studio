@@ -210,7 +210,7 @@ fn an_extracted_folders_item_sdata_opens_editable_as_in_its_client() {
 
 fn samples() -> Option<PathBuf> {
     let dir = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(PathBuf::from);
-    if dir.is_none() && std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1") {
+    if dir.is_none() {
         panic!("STUDIO_LEGACY_SAMPLES is not set");
     }
     dir
@@ -219,6 +219,7 @@ fn samples() -> Option<PathBuf> {
 /// Real (`STUDIO_LEGACY_SAMPLES`): EP6's and EP4's `Item.SData` open from their archives, with no project and no
 /// layouts folder, editable; nothing is written beside either client.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_samples_item_sdata_opens_from_the_archive_with_no_layouts_folder() {
     let Some(samples) = samples() else { return };
     let profile = tempfile::tempdir().unwrap();
@@ -251,6 +252,7 @@ fn the_samples_item_sdata_opens_from_the_archive_with_no_layouts_folder() {
 /// it, and the German text file with that data file, as the same files open from a folder (`ep8_files`): editable,
 /// the two saved together into the client.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_samples_episode_8_files_open_with_the_files_beside_them() {
     let Some(samples) = samples() else { return };
     let profile = tempfile::tempdir().unwrap();

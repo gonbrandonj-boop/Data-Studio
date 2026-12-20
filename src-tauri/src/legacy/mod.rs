@@ -44,8 +44,11 @@ pub(crate) mod import;
 pub(crate) mod map_edit;
 pub(crate) mod map_edit_dungeon;
 pub(crate) mod map_edit_dungeon_draft;
+pub(crate) mod map_edit_dungeon_floor;
 #[cfg(test)]
 mod map_edit_more_tests;
+#[cfg(test)]
+mod map_edit_replace_tests;
 #[cfg(test)]
 pub(crate) mod map_edit_tests;
 mod map_held;
@@ -66,6 +69,8 @@ pub(crate) mod pairs_undo;
 mod pairs_values;
 pub(crate) mod patch;
 pub(crate) mod patch_apply;
+// One reading of an open client, kept until its change list moves.
+pub(crate) mod per_client;
 pub(crate) mod places;
 mod rebase;
 pub(crate) mod route;
@@ -115,11 +120,15 @@ mod changes_table_tests;
 #[cfg(test)]
 mod changes_tests;
 #[cfg(test)]
+mod check_assets_tests;
+#[cfg(test)]
 mod check_real_tests;
 #[cfg(test)]
 mod check_tests;
 #[cfg(test)]
 mod check_world_tests;
+#[cfg(test)]
+mod client_map_real_tests;
 #[cfg(test)]
 mod client_map_tests;
 #[cfg(test)]

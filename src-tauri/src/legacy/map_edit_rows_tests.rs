@@ -6,10 +6,11 @@
 use std::path::Path;
 
 use studio_formats::legacy::world::read_wld;
+use studio_formats::legacy::world_write::Form;
 
 use super::super::map_edit_tests::{field, field_with, set};
 use super::super::route::tests::{client_of, entry, state};
-use super::{Op, edit_view, edited_bytes};
+use super::{Op, ServerNpc, applied, edit_view, edited_bytes};
 use crate::commands::legacy_open::open;
 use crate::state::AppState;
 
@@ -39,6 +40,7 @@ fn remove(list: &str, row: usize) -> Op {
         list: list.into(),
         row,
         held: None,
+        with_server: None,
     }
 }
 
@@ -114,6 +116,118 @@ fn a_row_not_the_last_or_a_list_without_new_rows_is_refused() {
     assert!(other.contains("only Portals and NPCs"), "{other}");
     let missing = refused(vec![append("npcs", Some(3))]);
     assert!(missing.contains("no row 3"), "{missing}");
+}
+
+/// NPC `row` taken out with the server map's NPC of type 0 and id `id`.
+fn remove_with(list: &str, row: usize, id: u32) -> Op {
+    Op::RemoveRow {
+        list: list.into(),
+        row,
+        held: None,
+        with_server: Some(ServerNpc {
+            kind: 0,
+            id,
+            x: 0.0,
+            z: 0.0,
+        }),
+    }
+}
+
+/// Three NPCs of ids 1, 2 and 3, the second with a place of its own.
+fn three_npcs() -> Vec<Op> {
+    vec![
+        append("npcs", None),
+        set("npcs", 0, "id", "1"),
+        append("npcs", None),
+        set("npcs", 1, "id", "2"),
+        set("npcs", 1, "x", "7.5"),
+        append("npcs", None),
+        set("npcs", 2, "id", "3"),
+    ]
+}
+
+#[test]
+fn an_npc_goes_from_the_middle_with_its_server_row_and_each_edit_is_proven() {
+    let form = Form::World { episode8: false };
+    let with = |more: Vec<Op>| [three_npcs(), more].concat();
+    let ids = |b: &[u8]| -> Vec<u32> {
+        let w = read_wld(b, false).unwrap();
+        w.npcs.iter().map(|n| n.id).collect()
+    };
+    // As a save applies them: every edit proven to have changed nothing but its own row.
+    let bytes = applied(form, &field(false), &with(vec![remove_with("npcs", 1, 2)])).unwrap();
+    assert_eq!(ids(&bytes), [1, 3]);
+    // The file is the one that never held the NPC: the rows after it moved up and nothing else changed.
+    let never = [&three_npcs()[..2], &three_npcs()[5..]].concat();
+    let mut never = never;
+    never[3] = set("npcs", 1, "id", "3");
+    assert_eq!(bytes, applied(form, &field(false), &never).unwrap());
+    // The first goes the same way, and the last with or without its server row.
+    let first = applied(form, &field(false), &with(vec![remove_with("npcs", 0, 1)])).unwrap();
+    assert_eq!(ids(&first), [2, 3]);
+    let last = applied(form, &field(false), &with(vec![remove_with("npcs", 2, 3)])).unwrap();
+    assert_eq!(ids(&last), [1, 2]);
+}
+
+#[test]
+fn an_npc_from_the_middle_without_its_server_row_or_with_another_is_refused() {
+    let form = Form::World { episode8: false };
+    let refused = |more: Vec<Op>| {
+        applied(form, &field(false), &[three_npcs(), more].concat())
+            .unwrap_err()
+            .message
+    };
+    let alone = refused(vec![remove("npcs", 1)]);
+    assert!(alone.contains("Only the last row of NPCs"), "{alone}");
+    assert!(
+        alone.contains("with its row of the server's map"),
+        "{alone}"
+    );
+    // The server's NPC named is of another id than the row: not its other half.
+    let other = refused(vec![remove_with("npcs", 1, 3)]);
+    assert!(other.contains("type 0, id 2"), "{other}");
+    assert!(other.contains("type 0, id 3"), "{other}");
+    // No other list pairs a row with a server NPC.
+    let portal = refused(vec![append("portals", None), remove_with("portals", 0, 2)]);
+    assert!(portal.contains("Only an NPC"), "{portal}");
+    let none = refused(vec![remove_with("npcs", 3, 2)]);
+    assert!(none.contains("no row"), "{none}");
+}
+
+#[test]
+fn a_remove_with_its_server_row_is_kept_as_asked_and_named_in_words() {
+    let op = remove_with("npcs", 1, 2);
+    let json = serde_json::to_string(&op).unwrap();
+    assert_eq!(
+        json,
+        r#"{"op":"removeRow","list":"npcs","row":1,"withServer":{"kind":0,"id":2,"x":0.0,"z":0.0}}"#
+    );
+    assert_eq!(serde_json::from_str::<Op>(&json).unwrap(), op);
+    // An edit kept by an older run of the studio has no such part.
+    let old: Op = serde_json::from_str(r#"{"op":"removeRow","list":"npcs","row":1}"#).unwrap();
+    assert_eq!(old, remove("npcs", 1));
+    let dir = tempfile::tempdir().unwrap();
+    let (state, id, at) = opened(dir.path());
+    let base = edit_view(&state, id, at, None, Vec::new(), None)
+        .unwrap()
+        .base;
+    // Each edit made on the tab's reading keeps what its row held.
+    let held = |op: Op| {
+        let ops = [three_npcs(), vec![op]].concat();
+        edit_view(&state, id, at, Some(&base), ops, None)
+            .unwrap()
+            .ops
+    };
+    let (changed, taken) = (held(set("npcs", 1, "x", "9")), held(op));
+    // On the file as it is now the NPC moved first: the remove is listed in its own words, not applied.
+    let ops = [changed, vec![taken[7].clone()]].concat();
+    let view = edit_view(&state, id, at, None, ops, None).unwrap();
+    assert_eq!(view.refused.len(), 1);
+    let why = &view.refused[0].why;
+    assert!(
+        why.contains("taken out with its row of the server's map"),
+        "{why}"
+    );
 }
 
 #[test]
@@ -513,4 +627,50 @@ fn on_the_real_clients_an_object_past_passed_over_rows_moves_on_its_own_file_row
         tried.len(),
         tried.join("\n")
     );
+}
+
+#[test]
+fn an_effect_goes_from_anywhere_and_a_remove_made_on_one_row_is_not_applied_to_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, id, at, base) = opened_houses(dir.path());
+    let sequences = |b: &[u8]| -> Vec<i32> {
+        let w = read_wld(b, false).unwrap();
+        w.effects.iter().map(|e| e.sequence).collect()
+    };
+    assert!(sequences(&houses()).is_empty());
+    let with = |more: &[Op]| {
+        let mut ops = vec![
+            put("effects", "5", 1.0),
+            put("effects", "6", 2.0),
+            put("effects", "7", 3.0),
+        ];
+        ops.extend(more.iter().cloned());
+        ops
+    };
+    let after = |more: &[Op]| edited_bytes(&state, id, at, Some(&base), with(more));
+    // The middle one, then the first: the others keep their order.
+    assert_eq!(sequences(&after(&[remove("effects", 1)]).unwrap()), [5, 7]);
+    let two = [remove("effects", 1), remove("effects", 0)];
+    assert_eq!(sequences(&after(&two).unwrap()), [7]);
+    // Every one put down taken out again: the file is as it was, byte for byte.
+    let all = [
+        remove("effects", 2),
+        remove("effects", 0),
+        remove("effects", 0),
+    ];
+    assert_eq!(after(&all).unwrap(), houses());
+    let none = after(&[remove("effects", 3)]).unwrap_err().message;
+    assert!(none.contains("no row 4"), "{none}");
+    // A remove keeps what its row held: once the row holds another effect, it is listed and not applied.
+    let made = with(&[remove("effects", 1)]);
+    let held = edit_view(&state, id, at, Some(&base), made, None)
+        .unwrap()
+        .ops[3]
+        .clone();
+    let ops = vec![put("effects", "5", 1.0), put("effects", "9", 2.0), held];
+    let view = edit_view(&state, id, at, None, ops, None).unwrap();
+    assert_eq!(view.refused.len(), 1);
+    assert!(matches!(view.refused[0].op, Op::RemoveRow { .. }));
+    let bytes = edited_bytes(&state, id, at, Some(&view.base), view.ops).unwrap();
+    assert_eq!(sequences(&bytes), [5, 9]);
 }

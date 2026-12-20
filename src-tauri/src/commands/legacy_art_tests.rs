@@ -4,9 +4,11 @@
 
 use std::sync::Arc;
 
-use super::{art_use, is_world};
+use super::{art_maps, art_use, is_world};
 use crate::commands::legacy_open::open;
+use crate::legacy::map_edit_tests::field_with;
 use crate::legacy::real_tests::samples;
+use crate::legacy::route::tests::{client_of, state};
 use crate::state::AppState;
 
 #[test]
@@ -26,6 +28,7 @@ fn only_a_maps_own_world_file_is_counted() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn a_real_clients_maps_are_counted_once_and_kept() {
     let Some(dir) = samples() else { return };
     let sah = dir.join("data.sah");
@@ -42,4 +45,42 @@ fn a_real_clients_maps_are_counted_once_and_kept() {
     // Every count is at least one and at most the maps read.
     assert!(models.values().all(|&n| n >= 1 && n as usize <= first.maps));
     assert!(Arc::ptr_eq(&first, &art_use(&state, id).unwrap()));
+}
+
+#[test]
+fn the_maps_that_name_a_file_are_found_by_its_name_in_its_own_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(&dir.path().join("profile"));
+    let at = &[(0, 1.0)];
+    let folders = [(
+        "world",
+        vec![
+            ("0.wld", field_with(false, &[b"house.smod"], at)),
+            (
+                "1.wld",
+                field_with(false, &[b"Tower.smod", b"HOUSE.SMOD"], at),
+            ),
+            ("2.wld", field_with(false, &[b"tower.smod"], at)),
+        ],
+    )];
+    let id = open(&state, &client_of(&dir.path().join("EP4"), &folders))
+        .unwrap()
+        .id;
+    let maps = |list: &str, name: &str| art_maps(&state, id, list, name).unwrap();
+    assert_eq!(
+        maps("place0", "House.smod"),
+        [r"world\0.wld", r"world\1.wld"]
+    );
+    assert_eq!(
+        maps("place0", "tower.SMOD"),
+        [r"world\1.wld", r"world\2.wld"]
+    );
+    // Another list's names, a file no map names, and a list that is none.
+    assert!(maps("place1", "house.smod").is_empty());
+    assert!(maps("place0", "barn.smod").is_empty());
+    assert!(maps("portals", "house.smod").is_empty());
+    assert_eq!(
+        art_use(&state, id).unwrap().lists["place0"]["house.smod"],
+        2
+    );
 }

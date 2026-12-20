@@ -60,6 +60,12 @@ pub struct TableState {
     /// The action over several tables or files that the next Undo or Redo takes whole ([`crate::undo_group`]).
     pub undo_group: Option<StepGroup>,
     pub redo_group: Option<StepGroup>,
+    /// What the next Undo takes back and the next Redo makes again, in the step's own words (`Session::next_steps`);
+    /// absent when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undo_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redo_name: Option<String>,
     /// The NPCs that the last edit gave another number, from and to: the window asks whether what points at them follows
     /// ([`crate::npc_numbers`]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -162,7 +168,10 @@ pub(crate) fn doc_state(doc: &TableDoc) -> TableState {
 }
 
 pub(crate) fn state_of(s: &Session) -> TableState {
+    let (undo_name, redo_name) = s.next_steps();
     TableState {
+        undo_name,
+        redo_name,
         dirty: s.dirty(),
         can_undo: s.can_undo(),
         can_redo: s.can_redo(),
@@ -1572,6 +1581,31 @@ pub(crate) fn redo_with(
             doc.session.redo()?;
             Ok(state_of(&doc.session))
         }
+    })
+}
+
+/// The most steps of each kind [`table_steps`] puts in words.
+const MOST_STEPS_LISTED: usize = 1000;
+
+/// The table's undo and redo steps in words, the newest first, for a history that lists them; at most `most` of each
+/// (and never more than the studio lists).
+#[tauri::command]
+pub async fn table_steps(
+    app: AppHandle,
+    table_id: u64,
+    most: usize,
+) -> CommandResult<studio_formats::tables::session::StepsHeld> {
+    crate::state::on_state(&app, move |state| steps(state, table_id, most)).await
+}
+
+/// [`table_steps`] on the app state.
+pub(crate) fn steps(
+    state: &AppState,
+    table_id: u64,
+    most: usize,
+) -> CommandResult<studio_formats::tables::session::StepsHeld> {
+    with_doc(state, table_id, |doc| {
+        Ok(doc.session.steps_held(most.min(MOST_STEPS_LISTED)))
     })
 }
 

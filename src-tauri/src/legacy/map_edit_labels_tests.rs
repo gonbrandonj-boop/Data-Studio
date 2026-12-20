@@ -45,6 +45,7 @@ fn out(row: usize) -> Op {
         list: "areas".into(),
         row,
         held: None,
+        with_server: None,
     }
 }
 

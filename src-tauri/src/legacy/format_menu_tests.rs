@@ -141,6 +141,7 @@ fn mini(
 /// On four real clients (`STUDIO_LEGACY_SAMPLES`; unset, it skips): Episode 6's client's Item.SData and Episode 8's
 /// legacy one each tick one format, Episode 6's and Episode 8's legacy file, in the envelope.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_real_episode_6_and_8_item_sdata_each_tick_one_format() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);
@@ -184,6 +185,7 @@ fn as_ep6(state: &AppState, table: u64, out: &Path) -> FormatResult {
 /// has its menu with nothing greyed, and Save a copy as Episode 6's Item.SData gives the bytes, and lists, that the same
 /// files copied to the disk give; nothing goes into the client.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_real_episode_8_clients_dbitemdata_saves_a_copy_as_its_files_from_the_disk_do() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use studio_formats::archive::extract::{Kept, keep_backups, write_atomically, write_kept};
 use studio_formats::crypto::sha256;
-use studio_formats::legacy::world::{kind_of, read_wld};
+use studio_formats::legacy::world::{self, read_wld};
 use studio_formats::legacy::world_write::{
     self as ww, Cell, Column, Form, Value, bmp_of, from_bmp, from_raw, heights, raw_of, set_heights,
 };
@@ -27,10 +27,26 @@ use tauri::AppHandle;
 use super::changes::{ClientChanges, client_seen, refuse, work_of};
 use super::map_held::{MOVED, still_held};
 use super::route::bytes_now;
-use super::tables::{Part, stage_files_checked};
+use super::tables::{Part, stage_files_checked, stage_files_swap};
 use super::text::page_of;
 use crate::error::{CommandError, CommandResult};
 use crate::state::AppState;
+
+/// The server map's NPC a client NPC is taken out with ([`Op::RemoveRow`]): its type, its id, and the x and z of its
+/// first point when the two were taken out. The owner's rule: an NPC leaves the middle of the client's list only in a
+/// save that changes the server map's rows with it, since every later NPC moves up a row. The writer holds the row to
+/// the type and id named here; the page holds the save (`clientHalf.ts`): the client's map is not saved while the
+/// server's map still holds this NPC. The place is for that check alone: the writer does not compare it with the
+/// row's, since the only NPC of its kind on each map is one NPC wherever the two files put it (`halves.ts`), so which
+/// of two rows of one type and id goes is the page's pairing to say.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerNpc {
+    pub kind: u32,
+    pub id: u32,
+    pub x: f32,
+    pub z: f32,
+}
 
 /// One edit, as the tab keeps it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -45,10 +61,14 @@ pub enum Op {
         value: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         also: Vec<Also>,
-        /// The SHA-256 of what its row held when it was first read (`map_held`); refused where the row holds other
-        /// bytes now.
+        /// The SHA-256 of what its row held when it was first read (`map_held`): the row's whole bytes, those no
+        /// column names too. Refused where the row holds other bytes now.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         held: Option<String>,
+        /// What `column` and each of `also` held at that first reading, in that order, as the tab shows a value: the
+        /// values the edit took the place of, kept with it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        was: Vec<String>,
     },
     /// Name `at` of name list `names`, changed in its slot.
     Rename {
@@ -58,6 +78,9 @@ pub enum Op {
         /// The SHA-256 of the name it renamed, as [`Op::Set`]'s.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         held: Option<String>,
+        /// The name it renamed, as [`Op::Set`]'s `was`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<String>,
     },
     /// A place of file `name` in list `list`, where row `like` of the list is (else at 0, facing +z, up +y); `place`
     /// (position, forward, up) puts it there instead. For `effects`, `music` and `sounds` a row after the last
@@ -101,14 +124,28 @@ pub enum Op {
         held: Option<String>,
     },
     /// Row `row` of list `list` taken out: only the last portal, NPC or object (ladders pair with the server's by order);
-    /// a placement or sound zone anywhere, as nothing names one by its row; a named box anywhere, its label files
-    /// re-pointed on save.
+    /// a placement, effect or sound zone anywhere, as nothing names one by its row; a named box anywhere, its label
+    /// files re-pointed on save. An NPC goes from anywhere in its list when `with_server` names the server map's NPC
+    /// that goes with it.
     RemoveRow {
         list: String,
         row: usize,
         /// The SHA-256 of row `row`, as [`Op::Set`]'s.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         held: Option<String>,
+        /// The server map's NPC taken out in the same step ([`ServerNpc`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        with_server: Option<ServerNpc>,
+    },
+    /// Rows `rows` of list `list`, which all name file `from`, name file `name` instead (`world_write::replace_file`):
+    /// the Content Browser's replace. `name` is looked for in the map's own names and added after the last when the map
+    /// does not hold it; for `effects` both are sequence numbers. Refused whole when a row names another file than
+    /// `from` by then.
+    Replace {
+        list: String,
+        rows: Vec<usize>,
+        from: String,
+        name: String,
     },
     /// The heights of the `.raw` or `.bmp` at `path`, whose SHA-256 the first reading fills: its bytes as they were
     /// then are kept by it ([`brought`]), so the file may change or go afterwards.
@@ -124,6 +161,15 @@ pub enum Op {
     Line(ground::Line),
     /// A rule's places, laid over the hand work; the latest of each rule wins.
     Scatter(ground::Rule),
+    /// A stroke of the coverage brush (`map_edit_cover.rs`): written into the client's coverage files when the map is
+    /// saved; of the map file itself it changes only the samples of the slot grid it names.
+    Cover(cover::Painted),
+    /// A ground slot given a texture and a tile size, or its texture taken out.
+    Layer(cover::Layer),
+    /// The field given a water layout of its own (`map_edit_water.rs`): the map's name of its layout is changed here,
+    /// and the layout's file, a copy with the settings the edits name (its tile size, colour, frame time and frames'
+    /// names), is written when the map is saved.
+    Water(water::Own),
 }
 
 impl Op {
@@ -137,11 +183,15 @@ impl Op {
             | Op::AppendRow { held, .. }
             | Op::RemoveRow { held, .. } => Some(held),
             Op::AddBox { .. }
+            | Op::Replace { .. }
             | Op::Heights { .. }
             | Op::Ground(_)
             | Op::Paint(_)
             | Op::Line(_)
-            | Op::Scatter(_) => None,
+            | Op::Scatter(_)
+            | Op::Cover(_)
+            | Op::Layer(_)
+            | Op::Water(_) => None,
         }
     }
 }
@@ -194,7 +244,8 @@ pub struct EditView {
     pub base: String,
     /// The edits, each heights file's SHA-256 filled in.
     pub ops: Vec<Op>,
-    /// Whether the edits change the file.
+    /// Whether the edits change the file, or a file saved beside it (a coverage texture, the map's own water
+    /// layout).
     pub changed: bool,
     pub notes: Vec<String>,
     /// The tab's edits not applied because their row no longer holds what it held when they were made; the tab
@@ -208,6 +259,13 @@ pub struct EditView {
     pub side: Option<usize>,
     /// The rows of the list asked for, each value as shown.
     pub rows: Vec<Vec<String>>,
+    /// The identity of each of `rows` across the tab's edits (`map_ids`): a row the file held when the edits began by
+    /// its place in that file (`12`), a row an edit added by that edit (`+3.0`), a row a rule laid (`~7`). Empty when
+    /// no list was asked for, or its rows are no longer followed.
+    pub ids: Vec<String>,
+    /// What the file the edits began on holds for each of `rows`, each value as shown; `None` for a row that is not
+    /// in it. As long as `ids`.
+    pub as_read: Vec<Option<Vec<String>>>,
 }
 
 /// What a save did, in words, with the change list after it when it staged.
@@ -216,6 +274,10 @@ pub struct EditView {
 pub struct MapSaved {
     pub message: String,
     pub changes: Option<ClientChanges>,
+    /// The save's number among those Undo can step back over ([`steps`]); none when it staged nothing, or was not kept
+    /// (the message says why).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<u64>,
 }
 
 /// The file `entry` of client `id` with `ops` applied.
@@ -225,7 +287,11 @@ struct Edited {
     form: Form,
     page: CodePage,
     was: [u8; 32],
+    /// The file the edits began on.
+    read: Vec<u8>,
     bytes: Vec<u8>,
+    /// Each row's identity after the edits.
+    ids: ids::Ids,
     notes: Vec<String>,
     refused: Vec<Refused>,
 }
@@ -234,6 +300,8 @@ struct Edited {
 /// 2048), so its `.raw` is about 2 MB and an 8-bit `.bmp` about 1 MB; 16 MB leaves room for a picture of more bits.
 const MOST: u64 = 16 << 20;
 
+#[path = "map_edit_cover.rs"]
+pub(crate) mod cover;
 #[path = "map_edit_ground.rs"]
 pub(crate) mod ground;
 #[path = "map_edit_labels.rs"]
@@ -241,14 +309,31 @@ mod labels;
 #[path = "map_edit_left.rs"]
 pub(crate) mod left;
 pub(crate) use labels::rows_past_problems;
+#[path = "map_ids.rs"]
+pub(crate) mod ids;
+#[cfg(test)]
+#[path = "map_ids_tests.rs"]
+mod ids_tests;
 #[cfg(test)]
 #[path = "map_edit_labels_tests.rs"]
 mod labels_tests;
+#[path = "map_proof.rs"]
+pub(crate) mod proof;
+#[cfg(test)]
+#[path = "map_proof_tests.rs"]
+mod proof_tests;
 #[path = "map_edit_rows.rs"]
 mod rows;
 #[cfg(test)]
 #[path = "map_edit_rows_tests.rs"]
 mod rows_tests;
+#[path = "map_edit_steps.rs"]
+pub(crate) mod steps;
+#[cfg(test)]
+#[path = "map_edit_steps_tests.rs"]
+mod steps_tests;
+#[path = "map_edit_water.rs"]
+pub(crate) mod water;
 
 pub(super) fn bad(e: studio_formats::error::FormatError) -> CommandError {
     refuse(e.to_string())
@@ -447,8 +532,26 @@ fn apply(
             *kind,
             page,
         )?,
+        Op::Replace {
+            list,
+            rows,
+            from,
+            name,
+        } => {
+            let episode8 = world(form)?;
+            let (from, name) = (
+                parse_codepage(from, page).map_err(bad)?,
+                parse_codepage(name, page).map_err(bad)?,
+            );
+            ww::replace_file(episode8, bytes, list, rows, &from, &name).map_err(bad)?;
+        }
         Op::AppendRow { list, like, .. } => rows::append(world(form)?, bytes, list, *like)?,
-        Op::RemoveRow { list, row, .. } => rows::remove(world(form)?, bytes, list, *row)?,
+        Op::RemoveRow {
+            list,
+            row,
+            with_server,
+            ..
+        } => rows::remove(world(form)?, bytes, list, *row, with_server.as_ref())?,
         Op::Heights { path, sha256 } => {
             let episode8 = world(form)?;
             let (side, now) = heights(episode8, bytes).map_err(bad)?;
@@ -459,6 +562,11 @@ fn apply(
         Op::Paint(p) => ground::paint(world(form)?, bytes, p)?,
         // Laid over everything else once all edits are applied ([`ground::layers`]).
         Op::Line(_) | Op::Scatter(_) => world(form).map(|_| ())?,
+        // Its coverage is written into the coverage files at the save ([`cover::cover_parts`]).
+        Op::Cover(p) => cover::painted(world(form)?, bytes, p)?,
+        Op::Layer(l) => cover::layer(world(form)?, bytes, l)?,
+        // Its layout's file is made at the save ([`water::water_part`]).
+        Op::Water(o) => water::own(world(form)?, bytes, o)?,
     }
     Ok(None)
 }
@@ -501,10 +609,25 @@ fn refuse_other(name: Option<&str>, title: &str) -> CommandResult<()> {
 fn edit(
     state: &AppState,
     id: u64,
-    (entry, name): (usize, Option<&str>),
+    place: (usize, Option<&str>),
     base: Option<&str>,
     ops: &mut Vec<Op>,
     keep: bool,
+) -> CommandResult<Edited> {
+    edit_with(state, id, place, base, ops, (keep, false))
+}
+
+/// [`edit`]; with `prove`, a save's call, each edit is proven as it is applied (`proof`): against the file as it was
+/// just before it, nothing changed but what the edit owns, and every value it set holds what was typed. One that is
+/// not proven stops the save there, with nothing written. On any call, an edit that puts rows in or takes them out is
+/// refused in a file whose bytes cannot all be accounted for ([`proof::gate`]).
+fn edit_with(
+    state: &AppState,
+    id: u64,
+    (entry, name): (usize, Option<&str>),
+    base: Option<&str>,
+    ops: &mut Vec<Op>,
+    (keep, prove): (bool, bool),
 ) -> CommandResult<Edited> {
     let archive = state.archive(id)?;
     if entry >= archive.pack.entries().len() {
@@ -531,9 +654,18 @@ fn edit(
             ),
         ));
     }
-    let form = match kind_of(&title) {
+    // A map kept under another name is one by its signature, as it is read.
+    let form = match world::kind_by(&title, &bytes) {
         Some(WorldKind::World) => Form::World {
-            episode8: ww::rule_for(&bytes, episode8).map_err(bad)?,
+            // One the studio reads only by passing over what the game would not is shown, never edited.
+            episode8: ww::rule_for(&bytes, episode8).map_err(|e| {
+                match world::read_only(&bytes, episode8.unwrap_or(false)) {
+                    Some(why) => refuse(format!(
+                        "{title} is shown, not edited, and nothing was changed. {why}"
+                    )),
+                    None => bad(e),
+                }
+            })?,
         },
         Some(WorldKind::TacticsZones) => Form::Zones,
         Some(WorldKind::EnvironmentPhases) => Form::Env,
@@ -543,7 +675,11 @@ fn edit(
             )));
         }
     };
-    let mut edited = bytes;
+    if ops.iter().any(proof::structural) {
+        proof::gate(form, &title, &bytes)?;
+    }
+    let mut rows = ids::Ids::read(form, &bytes);
+    let mut edited = bytes.clone();
     let mut notes = Vec::new();
     let mut refused = Vec::new();
     // An edit is numbered among those the tab keeps, as the screen counts them (an edit moved to
@@ -551,19 +687,42 @@ fn edit(
     let mut n = 0;
     while n < ops.len() {
         let number = n + 1;
-        let done = still_held(form, &edited, &mut ops[n], base.is_some())
-            .and_then(|()| apply(form, page, &mut edited, &mut ops[n]));
+        let before = prove.then(|| edited.clone());
+        // Only an edit that moves bytes adds a row or takes one out.
+        let moves = proof::structural(&ops[n]);
+        let taken = match moves {
+            true => ids::Ids::taking(form, &edited, &ops[n]),
+            false => Vec::new(),
+        };
+        let done = still_held(form, page, &edited, &mut ops[n], base.is_some())
+            .and_then(|()| apply(form, page, &mut edited, &mut ops[n]))
+            .and_then(|words| {
+                if let Some(before) = &before {
+                    let owned = proof::owned(form, page, before, &ops[n]);
+                    let what = format!("Edit {number}");
+                    proof::proven(form, (before, &edited), &owned, &what)?;
+                }
+                Ok(words)
+            });
         match done {
             Ok(words) => {
+                if moves {
+                    rows.after(form, &edited, taken, Some(number));
+                }
                 notes.extend(words);
                 n += 1;
             }
+            // Not applied, and not dropped either: it stays listed with why, as an edit whose row moved does, so
+            // a later save is never taken to hold heights it does not.
             Err(e) if keep && e.code == "conflict" && matches!(ops[n], Op::Heights { .. }) => {
-                notes.push(format!(
-                    "Edit {number}, heights brought in, was taken out: {} The other edits are kept.",
-                    e.message
-                ));
-                ops.remove(n);
+                refused.push(Refused {
+                    why: format!(
+                        "The heights brought in were not applied: {} The other edits are kept. It stays listed, \
+                         and nothing was written for it: bring the heights in again.",
+                        e.message
+                    ),
+                    op: ops.remove(n),
+                });
             }
             Err(e) if keep && e.code == MOVED => refused.push(Refused {
                 why: format!(
@@ -572,6 +731,8 @@ fn edit(
                 ),
                 op: ops.remove(n),
             }),
+            // Its own words name the edit.
+            Err(e) if e.code == proof::UNPROVEN => return Err(e),
             Err(e) => {
                 return Err(CommandError {
                     message: format!("Edit {number} was refused: {}", e.message),
@@ -580,14 +741,23 @@ fn edit(
             }
         }
     }
+    let before = prove.then(|| edited.clone());
     ground::layers(form, page, &mut edited, ops)?;
+    rows.after(form, &edited, Vec::new(), None);
+    if let Some(before) = &before {
+        let what = "The lines and rules of this map";
+        let laid = proof::laid(form, page, before, ops);
+        proof::proven(form, (before, &edited), &laid, what)?;
+    }
     let mut done = Edited {
         title,
         seen,
         form,
         page,
         was,
+        read: bytes,
         bytes: edited,
+        ids: rows,
         notes,
         refused,
     };
@@ -606,6 +776,9 @@ fn missing_models(state: &AppState, id: u64, e: &Edited, ops: &[Op]) -> Vec<Stri
         for op in ops {
             let (Op::Rename { names, name, .. }
             | Op::Add {
+                list: names, name, ..
+            }
+            | Op::Replace {
                 list: names, name, ..
             }) = op
             else {
@@ -643,21 +816,33 @@ fn missing_models(state: &AppState, id: u64, e: &Edited, ops: &[Op]) -> Vec<Stri
 fn view_of(e: &Edited, ops: Vec<Op>, list: Option<&str>) -> CommandResult<EditView> {
     let map = ww::map(e.form, &e.bytes).map_err(bad)?;
     let text = |b: &[u8]| show_codepage(b, e.page);
-    let rows = match list {
+    let shown = |bytes: &[u8], l: &ww::List, at: usize| -> Vec<String> {
+        (l.columns.iter())
+            .map(|c| match ww::cell(bytes, at, c) {
+                Cell::Number(n) => n,
+                Cell::Text(t) => text(&t),
+            })
+            .collect()
+    };
+    let (rows, ids, as_read) = match list {
         Some(key) => {
             let l = map.list(key).map_err(bad)?;
-            (l.rows.iter())
-                .map(|&at| {
-                    (l.columns.iter())
-                        .map(|c| match ww::cell(&e.bytes, at, c) {
-                            Cell::Number(n) => n,
-                            Cell::Text(t) => text(&t),
-                        })
-                        .collect()
+            let rows = l.rows.iter().map(|&at| shown(&e.bytes, l, at)).collect();
+            // Each row's identity, and by it what the file the edits began on holds for the row.
+            let known = e.ids.of(key).unwrap_or(&[]);
+            let read = ww::map(e.form, &e.read).ok();
+            let was = read.as_ref().and_then(|m| m.list(key).ok());
+            let as_read = (known.iter())
+                .map(|id| match (id, was) {
+                    (ids::Id::Read(row), Some(l)) => {
+                        l.rows.get(*row).map(|&at| shown(&e.read, l, at))
+                    }
+                    _ => None,
                 })
-                .collect()
+                .collect();
+            (rows, known.iter().map(|id| id.text()).collect(), as_read)
         }
-        None => Vec::new(),
+        None => (Vec::new(), Vec::new(), Vec::new()),
     };
     let lists = (map.lists.iter())
         .map(|l| ListView {
@@ -681,12 +866,15 @@ fn view_of(e: &Edited, ops: Vec<Op>, list: Option<&str>) -> CommandResult<EditVi
                 .collect(),
         })
         .collect();
+    // A stroke of paint and a setting of the map's own water are saved in files beside the map, which may itself stay
+    // as it was.
+    let beside = (ops.iter()).any(|op| matches!(op, Op::Cover(_) | Op::Water(_)));
     Ok(EditView {
         title: e.title.clone(),
         seen: e.seen.clone(),
         base: hex::encode(e.was),
         ops,
-        changed: sha256(&e.bytes) != e.was,
+        changed: beside || sha256(&e.bytes) != e.was,
         notes: e.notes.clone(),
         refused: e.refused.clone(),
         code_page: e.page.label().to_owned(),
@@ -694,6 +882,8 @@ fn view_of(e: &Edited, ops: Vec<Op>, list: Option<&str>) -> CommandResult<EditVi
         names,
         side: map.heights.map(|h| h.side),
         rows,
+        ids,
+        as_read,
     })
 }
 
@@ -735,6 +925,39 @@ pub(crate) fn edited_bytes(
     Ok(edit(state, id, (entry, None), base, &mut ops, false)?.bytes)
 }
 
+/// `ops` applied in turn to `bytes`, a map of `form`, as a save applies a tab's edits ([`edit_with`]): each applied by
+/// the editor's own writer and proven to have changed nothing but what it owns, then the lines and rules laid and
+/// proven. No client is open and nothing is written: the headless trials (`cli`) run the editor's edits on a copy of
+/// a map through this, and take an edit back as the tab's Undo does, by applying the list without it.
+pub(crate) fn applied(form: Form, bytes: &[u8], ops: &[Op]) -> CommandResult<Vec<u8>> {
+    let page = studio_formats::config::legacy_text::default_page();
+    let mut ops = ops.to_vec();
+    let mut edited = bytes.to_vec();
+    if ops.iter().any(proof::structural) {
+        proof::gate(form, "The map", bytes)?;
+    }
+    for (n, op) in ops.iter_mut().enumerate() {
+        let before = edited.clone();
+        let what = format!("Edit {}", n + 1);
+        apply(form, page, &mut edited, op).map_err(|e| CommandError {
+            message: format!("{what} was refused: {}", e.message),
+            ..e
+        })?;
+        let owned = proof::owned(form, page, &before, op);
+        proof::proven(form, (&before, &edited), &owned, &what)?;
+    }
+    let before = edited.clone();
+    ground::layers(form, page, &mut edited, &ops)?;
+    let laid = proof::laid(form, page, &before, &ops);
+    proof::proven(
+        form,
+        (&before, &edited),
+        &laid,
+        "The lines and rules of this map",
+    )?;
+    Ok(edited)
+}
+
 /// The clients (by their index's path) a map save runs for: one at a time each.
 static SAVING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
@@ -771,6 +994,60 @@ pub(crate) fn reads(form: Form, bytes: &[u8]) -> studio_formats::error::Result<(
         read_wld(bytes, episode8)?;
     }
     Ok(())
+}
+
+/// Stages `part`, a version of a client's map kept elsewhere (the map's history, `commands::world_store`), over the
+/// change list's copy `now`, as a save of the map into the list would: the version is read whole first, and one that
+/// does not read as the map it is changes nothing; what the list held is kept as the map's `.bak` and the client's
+/// own file as its `.orig` the first time ([`left::backup_of`]); the staged copy is read again before the list names
+/// it and once more through the list. With the list, the words a save says of the two backups. Nothing staged (the
+/// list changed meanwhile, or the copy failed a check), the backups made for it are taken back.
+pub(crate) fn stage_kept(
+    state: &AppState,
+    id: u64,
+    part: Part,
+    now: &[u8],
+) -> CommandResult<(Option<ClientChanges>, String)> {
+    let archive = state.archive(id)?;
+    let title = archive.pack.display_name(part.entry);
+    let not_a_map = |e: studio_formats::error::FormatError| {
+        refuse(format!(
+            "The kept version of {title} does not read as the map it is ({e}). Nothing was changed."
+        ))
+    };
+    let episode8 =
+        ww::rule_for(&part.bytes, episode8_of(archive.pack.client().index())).map_err(not_a_map)?;
+    let form = Form::World { episode8 };
+    reads(form, &part.bytes).map_err(not_a_map)?;
+    let work = work_of(state, &archive)?;
+    let own = archive.pack.read_entry(part.entry)?;
+    drop(archive);
+    let backups = keep_backups(&left::backup_of(&work, &title), &own, now)?;
+    let words = format!(
+        " What the change list held of {title} before is kept as {}; the first the map ever held is kept as {} ({}).",
+        backups.bak.display(),
+        backups.orig.display(),
+        match backups.made {
+            true => "made now",
+            false => "made by an earlier save, and left as it is",
+        }
+    );
+    let reads_back = |_: usize, back: &[u8]| reads(form, back);
+    match stage_files_checked(state, id, vec![part], Some(&reads_back)) {
+        Ok(Some(changes)) => Ok((Some(changes), words)),
+        none => {
+            let back = backups.take_back().map_or_else(String::new, |left| {
+                format!(" A backup made for it could not be taken back ({left}).")
+            });
+            match none {
+                Err(mut why) => {
+                    why.message += &back;
+                    Err(why)
+                }
+                _ => Ok((None, back)),
+            }
+        }
+    }
 }
 
 /// [`legacy_map_save`] on the app state: to the client's change list when `target` is `None`, else to the new file
@@ -848,14 +1125,29 @@ pub(crate) fn save_of(
     target: Option<&Path>,
 ) -> CommandResult<MapSaved> {
     let _one = Saving::start(&state.archive(id)?.canonical)?;
-    let e = edit(state, id, (entry, Some(name)), Some(base), &mut ops, false)?;
+    let e = edit_with(
+        state,
+        id,
+        (entry, Some(name)),
+        Some(base),
+        &mut ops,
+        (false, true),
+    )?;
     let message = |m: String| MapSaved {
         message: m,
         changes: None,
+        step: None,
     };
-    if target.is_none() && sha256(&e.bytes) == e.was {
+    // The coverage files the paint strokes change: read, painted and checked before anything is written.
+    let painted = cover::cover_parts(state, id, &e.title, &ops)?;
+    // The water layout of the map's own: read, copied with what the edits set and checked before anything is written.
+    let watered = water::water_part(state, id, (entry, &e.title), &e.bytes, &ops)?;
+    // Water settings made for a layout the map no longer names are not written, and every answer says so.
+    let water_left = water::settings_left_out(&ops, &e.bytes)?
+        .map_or_else(String::new, |words| format!(" {words}"));
+    if target.is_none() && painted.is_empty() && watered.is_none() && sha256(&e.bytes) == e.was {
         return Ok(message(format!(
-            "{} is as it was: nothing to save.",
+            "{} is as it was: nothing to save.{water_left}",
             e.title
         )));
     }
@@ -877,7 +1169,15 @@ pub(crate) fn save_of(
             // The label files a named box taken out moves go beside the copy, named after it.
             let before = bytes_now(state, id, entry)?;
             let labels = labels::label_parts(state, id, (e.form, &e.title), &before, &ops)?;
-            let files = labels::beside(target, &e.title, labels)?;
+            let mut files = labels::beside(target, &e.title, labels)?;
+            // The coverage the strokes painted goes beside the copy too, named after it.
+            let label_files = files.len();
+            files.extend(cover::beside(target, &e.title, painted)?);
+            // And the map's own water layout, under its own name: the copy names it.
+            let cover_files = files.len();
+            if let Some(part) = &watered {
+                files.push(water::beside(target, part)?);
+            }
             for (path, _) in &files {
                 super::import::refuse_key(path).map_err(|_| {
                     refuse("A place holding key material was chosen: nothing was written.")
@@ -886,18 +1186,25 @@ pub(crate) fn save_of(
             }
             let mut left =
                 left::Running::start(&work, (&e.title, base), &ops, Some(target), &e.bytes)?;
-            // The label files first, each written as the map is (read again, its `.orig` and `.bak` kept): one that
-            // is not saved takes back those before it, and the map after them is never touched.
+            // The label and coverage files first, each written as the map is (read again, its `.orig` and `.bak`
+            // kept): one that is not saved takes back those before it, and the map after them is never touched.
             let mut put: Vec<(&Path, Kept)> = Vec::new();
-            for (path, bytes) in &files {
-                match write_kept(path, bytes, |_| Ok(())) {
+            for (k, (path, bytes)) in files.iter().enumerate() {
+                // The layout is read again as one, before it takes its place and in it.
+                let check = |back: &[u8]| match k < cover_files {
+                    true => Ok(()),
+                    false => water::reads(back),
+                };
+                match write_kept(path, bytes, check) {
                     Ok(kept) => put.push((path, kept)),
                     Err(no) => {
-                        let why = format!(
-                            "its label file {} was not written ({})",
-                            path.display(),
-                            no.why
-                        );
+                        let what = match k {
+                            k if k < label_files => "label file",
+                            k if k < cover_files => "coverage texture",
+                            _ => "water layout",
+                        };
+                        let why =
+                            format!("its {what} {} was not written ({})", path.display(), no.why);
                         let why = (why, no.as_it_was);
                         return Err(not_saved((&e.title, target), why, put, &mut left));
                     }
@@ -912,15 +1219,34 @@ pub(crate) fn save_of(
                     return Err(not_saved((&e.title, target), why, put, &mut left));
                 }
             };
-            let unkept = left.end();
-            let also = (files.iter().map(|(p, _)| p.display().to_string()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let with = if also.is_empty() {
+            let unkept = format!("{}{water_left}", left.end());
+            let shown = |files: &[(PathBuf, Vec<u8>)]| {
+                (files.iter().map(|(p, _)| p.display().to_string()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let (also, covered) = (
+                shown(&files[..label_files]),
+                shown(&files[label_files..cover_files]),
+            );
+            let mut with = if also.is_empty() {
                 String::new()
             } else {
                 format!(", with its label files re-pointed to the named boxes' new rows: {also}")
             };
+            if !covered.is_empty() {
+                with +=
+                    &format!(", with the coverage textures its paint changed beside it: {covered}");
+            }
+            if let (Some(part), Some((path, _))) = (&watered, files.get(cover_files)) {
+                with += &format!(
+                    ", with {} beside it as {} (read again as a water layout; the game reads it from {}, and the \
+                     client's own layouts were not touched)",
+                    part.words,
+                    path.display(),
+                    water::FOLDER
+                );
+            }
             let opened = match kept.same {
                 true => "The file held exactly these bytes already, so it was not written again.",
                 false => {
@@ -961,20 +1287,44 @@ pub(crate) fn save_of(
             let own = listed.pack.read_entry(entry)?;
             let backups = keep_backups(&left::backup_of(&work, &e.title), &own, &before)?;
             let form = e.form;
+            let after = sha256(&e.bytes);
+            let map_changed = after != e.was;
             let mut parts = vec![Part {
                 entry,
                 was: e.was,
                 bytes: e.bytes,
             }];
             parts.extend(labels.into_iter().map(|(_, p)| p));
+            let covered: Vec<usize> = painted.iter().map(|(_, p)| p.entry).collect();
+            let covered_names = (painted.iter().map(|(n, _)| n.as_str()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            parts.extend(painted.into_iter().map(|(_, p)| p));
+            // The map's own water layout in the same change: a new file of the client, or its own written again.
+            let water_words = watered.as_ref().map(|w| w.words.clone());
+            let (mut added, mut water_at) = (Vec::new(), None);
+            match watered.map(|w| w.write) {
+                Some(water::Write::New(part)) => added.push(part),
+                Some(water::Write::Again(part)) => {
+                    water_at = Some(part.entry);
+                    parts.push(part);
+                }
+                None => {}
+            }
             let reads_back = |at: usize, back: &[u8]| match at == entry {
                 true => reads(form, back),
+                // A coverage texture read again must still be one, and a water layout a water layout.
+                false if covered.contains(&at) => {
+                    studio_formats::legacy::coverage::read(back).map(|_| ())
+                }
+                false if water_at == Some(at) => water::reads(back),
                 false => Ok(()),
             };
             // Staged, each copy is read again before the list names it and once more through the list; one that
             // does not pass leaves the list as it was.
-            let changes = match stage_files_checked(state, id, parts, Some(&reads_back)) {
-                Ok(Some(changes)) => changes,
+            let staged = stage_files_swap(state, id, parts, added, Some(&reads_back));
+            let (changes, swap) = match staged {
+                Ok(Some(staged)) => staged,
                 // Nothing was staged: the backups made for this save go again. They stay, with the save's edits on
                 // the disk, when the list does not give the map as it was (it could not be written back).
                 none => {
@@ -1008,12 +1358,63 @@ pub(crate) fn save_of(
                 }
             };
             drop(listed);
-            let unkept = left.end();
-            let with = if also.is_empty() {
+            // What the save did to the list is kept, so the tab's Undo can step back over it; not kept, the save's
+            // words end with why.
+            let kept = steps::keep(state, id, entry, (base, after), swap);
+            let (step, no_step) = match kept {
+                Ok(step) => (Some(step), String::new()),
+                Err(why) => (None, why),
+            };
+            let unkept = format!("{}{water_left}{no_step}", left.end());
+            let mut with = if also.is_empty() {
                 String::new()
             } else {
                 format!(" with its label files {also}, re-pointed to the named boxes' new rows,")
             };
+            let painted_words =
+                format!("{covered_names}: only the alpha of the blocks painted, on each level");
+            if !map_changed {
+                // The map's own water layout alone, written again in its place: the map names it already, so the
+                // map file was staged as nothing, and is not said to be saved.
+                if let (true, Some(words)) = (covered_names.is_empty(), &water_words) {
+                    return Ok(MapSaved {
+                        message: format!(
+                            "Of {}, {words} is saved in the change list: save the client to write it into \
+                             data.saf. The map file itself is as it was. The layout's staged copy was opened again \
+                             before the list named it, and once more through the list: it holds the saved bytes, \
+                             and reads as a water layout.{unkept}",
+                            e.title
+                        ),
+                        changes: Some(changes),
+                        step,
+                    });
+                }
+                let watered = water_words.as_ref().map_or_else(String::new, |words| {
+                    format!(" So is {words}, read again through the list as a water layout.")
+                });
+                // The paint alone: the map file was staged as nothing, and is not said to be saved.
+                return Ok(MapSaved {
+                    message: format!(
+                        "The coverage textures the paint on {} changed ({painted_words}) are saved in the change \
+                         list: save the client to write them into data.saf. The map file itself is as it was. Each \
+                         staged copy was opened again before the list named it, and once more through the list: it \
+                         holds the saved bytes, and reads as a coverage texture.{watered}{unkept}",
+                        e.title
+                    ),
+                    changes: Some(changes),
+                    step,
+                });
+            }
+            if !covered_names.is_empty() {
+                with +=
+                    &format!(" with the coverage textures its paint changed ({painted_words}),");
+            }
+            if let Some(words) = &water_words {
+                with += &format!(
+                    " with {words}, read again through the list as a water layout and staged with the map as one \
+                     change,"
+                );
+            }
             Ok(MapSaved {
                 message: format!(
                     "{}{with} is saved in the change list: save the client to write it into data.saf. Its staged \
@@ -1023,6 +1424,7 @@ pub(crate) fn save_of(
                     kept_words(&backups.orig, backups.made, &backups.bak)
                 ),
                 changes: Some(changes),
+                step,
             })
         }
     }
@@ -1179,6 +1581,31 @@ pub async fn legacy_map_save(
         )
     })
     .await
+}
+
+/// Steps back over save `step` of the map `entry`: its client's change list holds again what it held before that save
+/// ([`steps::back`]), and the tab takes that save's edits as its own again.
+#[tauri::command]
+pub async fn legacy_map_step_back(
+    app: AppHandle,
+    archive_id: u64,
+    entry: usize,
+    name: Option<String>,
+    step: u64,
+) -> CommandResult<steps::MapBack> {
+    crate::state::on_state(&app, move |state| {
+        steps::back(state, archive_id, (entry, name.as_deref()), step)
+    })
+    .await
+}
+
+/// What the history holds of saves Undo can step back over; `steps`: a tab's own, to count those still kept.
+#[tauri::command]
+pub async fn legacy_map_history_held(
+    app: AppHandle,
+    steps: Vec<u64>,
+) -> CommandResult<steps::Held> {
+    crate::state::on_state(&app, move |state| Ok(steps::held(state, &steps))).await
 }
 
 /// Writes the heights of field `entry`, with the edits `ops`, to `target` (`.raw` or `.bmp`).

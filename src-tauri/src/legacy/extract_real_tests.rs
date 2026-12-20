@@ -1,4 +1,4 @@
-//! Four real clients (`STUDIO_LEGACY_SAMPLES`; unset, the tests skip), only read: EP5 extracted whole into a
+//! Four real clients (`STUDIO_LEGACY_SAMPLES`; ignored unless asked for), only read: EP5 extracted whole into a
 //! temporary folder beside the studio's source, compared by SHA-256 and removed at the
 //! end; and every folder the samples were extracted to, opened without a project.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -155,6 +155,7 @@ fn ep5_extracted_whole_is_identical_by_sha256_and_opens() {
 /// Every folder the samples were extracted to (`Extracted at …\Data` beside EP4 to EP6, EP8's `out\data`) opens as a
 /// folder of extracted files without a project: every file listed, nothing written there.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn each_extracted_folder_of_the_samples_opens() {
     let Some(samples) = samples() else { return };
     // A folder's own time is left out: NTFS updates it in its parent's listing lazily; its path stays.
@@ -211,6 +212,7 @@ fn each_extracted_folder_of_the_samples_opens() {
 /// tables, which the legacy reader refuses and which open by their own envelope (CRC32 checked); none written as
 /// stored, none failed; the plain ones as stored. The temporary folder is removed.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn ep8_tables_decrypt_with_the_box() {
     let Some(samples) = samples() else { return };
     let before = clients(&samples);

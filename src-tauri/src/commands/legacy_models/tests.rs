@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use studio_formats::legacy::Reader;
 use studio_formats::sah::{Folder, Sah, SahFile};
 
-use super::{open, open_effect, retexture, set_frame};
+use super::{frames, open, open_effect, retexture, set_frame};
 use crate::commands::models::Decoded;
 use crate::state::AppState;
 
@@ -95,6 +95,29 @@ fn vani() -> Vec<u8> {
                 .f(&[0.0, 0.0]);
         }
     }
+    w.f(&[0.0; 6]).i(0);
+    w.0
+}
+
+/// A VANI of one mesh of three vertices and 5,000 frames, all alike: more frames than a picture plays.
+fn vani_of_many_frames() -> Vec<u8> {
+    let mut w = W::default();
+    w.f(&[0.0; 4]).f(&[0.0; 6]).i(1).i(5000).i(33);
+    w.i(0).i(1).face().i(3);
+    for _ in 0..5000 * 3 {
+        w.f(&[0.0, 0.0, 1.0, 0.0, 0.0, -1.0])
+            .u(0xFFFF_FFFF)
+            .f(&[0.0, 0.0]);
+    }
+    w.f(&[0.0; 6]).i(0);
+    w.0
+}
+
+/// A VANI without a mesh that says it has as many frames as an `i32` holds: the reader checks the frames of a file
+/// only against its meshes, so it reads.
+fn vani_of_no_mesh() -> Vec<u8> {
+    let mut w = W::default();
+    w.f(&[0.0; 4]).f(&[0.0; 6]).i(0).i(i32::MAX).i(100);
     w.f(&[0.0; 6]).i(0);
     w.0
 }
@@ -228,7 +251,15 @@ fn client(dir: &Path) -> PathBuf {
             folder(b"DDS", vec![file(b"B1.dds", b"DDS ")], vec![]),
         ],
     );
-    let tree = folder(b"Tree", vec![file(b"Leaf.VANI", &vani())], vec![]);
+    let tree = folder(
+        b"Tree",
+        vec![
+            file(b"Leaf.VANI", &vani()),
+            file(b"None.VANI", &vani_of_no_mesh()),
+            file(b"Many.VANI", &vani_of_many_frames()),
+        ],
+        vec![],
+    );
     let building = folder(b"Building", vec![file(b"house.SMOD", &smod())], vec![]);
     let walls = folder(b"Texture", vec![file(b"wall.dds", b"DDS ")], vec![]);
     let cave = folder(
@@ -401,6 +432,73 @@ fn a_vani_shows_another_frame_and_another_texture_keeps_through_it() {
             .unwrap_err()
             .message
             .contains("past its 2 frames")
+    );
+}
+
+#[test]
+fn a_vani_gives_all_its_frames_at_once_as_each_frame_is_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, id, entry) = opened(dir.path());
+    let leaf = open(&state, id, entry(&state, "Entity\\Tree\\Leaf.VANI"), None).unwrap();
+    let model_id = leaf.info.model_id;
+    let all = frames(&state, model_id).unwrap();
+    let word = |at: usize| u32::from_le_bytes(all[at..at + 4].try_into().unwrap());
+    let float = |at: usize| f32::from_le_bytes(all[at..at + 4].try_into().unwrap());
+    // Two frames of 100 ms, one mesh of three vertices.
+    assert_eq!([word(0), word(4), word(8), word(12)], [2, 100, 1, 3]);
+    // A frame is 9 positions then 9 normals.
+    assert_eq!(all.len(), 16 + 2 * 18 * 4);
+    for frame in 0..2u32 {
+        set_frame(&state, model_id, frame).unwrap();
+        let docs = state.models();
+        let Decoded::Model(m) = &docs[&model_id].decoded else {
+            panic!("a model")
+        };
+        let from = 16 + frame as usize * 72;
+        let got: Vec<f32> = (0..18).map(|k| float(from + k * 4)).collect();
+        let want: Vec<f32> = [&m.meshes[0].positions[..], &m.meshes[0].normals[..]].concat();
+        assert_eq!(got, want, "frame {frame}");
+    }
+    // Vertex 0 of frame 1 is at x = 1, mirrored to z = -1; its normal (0, 0, -1) to (0, 0, 1).
+    assert_eq!([float(16 + 72), float(16 + 80)], [1.0, -1.0]);
+    assert_eq!(float(16 + 72 + 36 + 8), 1.0);
+
+    // A model without frames is refused.
+    let still = open(
+        &state,
+        id,
+        entry(&state, "Entity\\Building\\house.SMOD"),
+        None,
+    )
+    .unwrap();
+    assert!(
+        frames(&state, still.info.model_id)
+            .unwrap_err()
+            .message
+            .contains("no frames")
+    );
+
+    // A file without a mesh that says it has 2,147,483,647 frames is refused at once, not read that many times with
+    // the models held.
+    let none = open(&state, id, entry(&state, "Entity\\Tree\\None.VANI"), None).unwrap();
+    assert_eq!(
+        none.info.morph.map(|m| m.frame_count),
+        Some(i32::MAX as u32)
+    );
+    let began = std::time::Instant::now();
+    let refused = frames(&state, none.info.model_id).unwrap_err();
+    assert!(refused.message.contains("no frames"), "{}", refused.message);
+    assert!(began.elapsed() < std::time::Duration::from_secs(5));
+
+    // A file of 5,000 frames is refused by its count, after the one read that told it: it stays on its first frame.
+    let many = open(&state, id, entry(&state, "Entity\\Tree\\Many.VANI"), None).unwrap();
+    assert_eq!(many.info.morph.map(|m| m.frame_count), Some(5000));
+    let refused = frames(&state, many.info.model_id).unwrap_err();
+    assert_eq!(refused.code, "too_large");
+    assert!(
+        refused.message.contains("5000 frames"),
+        "{}",
+        refused.message
     );
 }
 

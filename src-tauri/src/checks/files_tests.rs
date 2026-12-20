@@ -435,11 +435,10 @@ fn a_wing_is_looked_up_in_the_list_its_items_read() {
 
 /// What it finds in real clients is printed. Needs `STUDIO_LEGACY_SAMPLES`.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn old_clients_files_are_compared_with_their_own_tables() {
     let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(PathBuf::from) else {
-        let required = std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1");
-        assert!(!required, "STUDIO_LEGACY_SAMPLES is not set");
-        return;
+        panic!("STUDIO_LEGACY_SAMPLES is not set");
     };
     for client in ["EP4", "EP5", "EP6", "EP8"] {
         let work = tempfile::tempdir().unwrap();

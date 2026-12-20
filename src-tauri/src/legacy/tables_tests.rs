@@ -380,6 +380,7 @@ fn files_staged_together_are_one_change_and_one_stale_file_refuses_all() {
 /// those text files they are read only and say why. `Npc\`'s quests, whose six languages fit, open editable; a table
 /// opens in German by its German text file.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_samples_episode_8_lists_its_two_sets_and_opens_the_damaged_quests_read_only() {
     let Some(samples) = super::real_tests::samples() else {
         return;
@@ -441,6 +442,7 @@ fn the_samples_episode_8_lists_its_two_sets_and_opens_the_damaged_quests_read_on
 /// file and the six text files as one change, and after it every language's NpcQuestTrans file opens with the quests
 /// and holds as many of them, as the client checks.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_samples_live_quests_add_and_remove_in_all_six_languages() {
     let Some(samples) = super::real_tests::samples() else {
         return;

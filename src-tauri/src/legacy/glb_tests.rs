@@ -759,6 +759,7 @@ fn an_extracted_folders_files_change_at_save() {
 /// Rows of every list of the sample clients, out and back with their real pictures: nothing is lost but vertex frames,
 /// and a picture comes back as the file it was.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_sample_clients_rows_go_out_and_back() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

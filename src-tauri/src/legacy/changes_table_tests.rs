@@ -493,7 +493,7 @@ fn a_table_opened_while_the_list_is_saved_keeps_its_edits() {
 
 fn samples() -> Option<PathBuf> {
     let dir = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(PathBuf::from);
-    if dir.is_none() && std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1") {
+    if dir.is_none() {
         panic!("STUDIO_LEGACY_SAMPLES is not set");
     }
     dir
@@ -515,6 +515,7 @@ fn sample(samples: &Path, client: &str, path: &str) -> Vec<u8> {
 /// folder, open editable from its archive; one value of each, edited and saved, is one Replace whose copy differs from
 /// the file in one byte; data.sah and data.saf wait for the list's save, after which the client reads both edits back.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_4_skills_and_episode_5_items_saved_from_a_client_change_one_byte_each() {
     let Some(samples) = samples() else { return };
     const SKILLS: &str = r"Character\Skill.SData";
