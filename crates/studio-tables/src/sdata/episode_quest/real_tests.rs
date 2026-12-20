@@ -1,5 +1,5 @@
-//! Quest formats on the sample clients (`STUDIO_LEGACY_SAMPLES`; skipped when unset unless
-//! `STUDIO_REQUIRE_REAL_DATA=1`), read only from their data.sah/data.saf into memory.
+//! Quest formats on the sample clients (`STUDIO_LEGACY_SAMPLES`; ignored unless asked for with
+//! `--ignored`; unset, they fail), read only from their data.sah/data.saf into memory.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -55,6 +55,7 @@ fn lines(change: &Change) -> Vec<String> {
 
 /// What decides whether an imported plain file gets the envelope: every client's own file does, cut short it does not.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_clients_quest_file_is_known_by_its_content() {
     let Some(files) = quests() else {
         return;
@@ -69,6 +70,7 @@ fn every_clients_quest_file_is_known_by_its_content() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn step_0_the_quest_files_and_how_episode_6_stores_its_texts() {
     let Some(all) = real_files(b"npcquest.sdata") else {
         return;
@@ -124,6 +126,7 @@ fn step_0_the_quest_files_and_how_episode_6_stores_its_texts() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_4_and_5_quests_become_6_results_and_back_byte_for_byte() {
     let Some(all) = quests() else {
         return;
@@ -148,6 +151,7 @@ fn episode_4_and_5_quests_become_6_results_and_back_byte_for_byte() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_4_to_6_agrees_with_episode_6s_own_quests_of_the_same_name() {
     let Some(all) = quests() else {
         return;
@@ -252,6 +256,7 @@ fn blank(mut file: NpcQuestFile) -> NpcQuestFile {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_6_into_episode_8_over_its_npc_files_and_back() {
     let (Some(all), Some(base)) = (quests(), ep8("npc")) else {
         return;
@@ -306,6 +311,7 @@ fn episode_6_into_episode_8_over_its_npc_files_and_back() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_8s_npc_quests_into_episode_6_list_five_languages_and_come_back_byte_for_byte() {
     let Some(base) = ep8("npc") else {
         return;
@@ -326,6 +332,7 @@ fn episode_8s_npc_quests_into_episode_6_list_five_languages_and_come_back_byte_f
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_8s_damaged_binarysdata_set_cannot_be_a_base() {
     let (Some(all), Some(base)) = (quests(), ep8("binarysdata")) else {
         return;
@@ -337,6 +344,7 @@ fn episode_8s_damaged_binarysdata_set_cannot_be_a_base() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_6_into_episode_8_files_without_its_rows_and_back_byte_for_byte() {
     let Some(all) = quests() else {
         return;

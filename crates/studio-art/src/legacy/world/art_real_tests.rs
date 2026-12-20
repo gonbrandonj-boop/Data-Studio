@@ -7,8 +7,8 @@
 //! path gives, and its meshes are counted: triangles, UVs, normals, colours, a
 //! texture slot, a lightmap and its UVs, bones and frames. Each texture they name is looked for at its path and read
 //! as the texture viewer reads it; each dungeon lightmap at `<dir>\<base>\<base>_L<n>.dds`. Sizes are summed. Counts
-//! are printed. Nothing is written. Unset, the test skips,
-//! unless `STUDIO_REQUIRE_REAL_DATA=1`.
+//! are printed. Nothing is written. Ignored unless asked
+//! for (`--ignored`); unset, it fails.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -358,6 +358,7 @@ fn run(dir: &Path) -> (Counts, Vec<String>) {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn what_the_map_page_needs_to_draw_an_old_clients_things_is_counted_on_the_four_clients() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

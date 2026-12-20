@@ -3,8 +3,10 @@
 //! keyed mutex: key 0 taken (never waited on), copied, key 1 given to the studio.
 #![allow(unsafe_code)]
 
+use std::cell::RefCell;
 use std::mem::size_of_val;
 use std::path::Path;
+use std::time::Instant;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, WAIT_ABANDONED, WAIT_TIMEOUT};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
@@ -23,6 +25,8 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows::core::{Interface, PCSTR, PCWSTR, s};
 
+use crate::counters::{Counters, micros_since};
+use crate::cull::{Band, Frustum, Run, Spans, bands, bands_seen};
 use crate::effects::{MOST_PICTURES, Picture};
 use crate::scene::{Model, Scene, Texture};
 use crate::view::{Light, V3, view_projection};
@@ -118,13 +122,36 @@ struct GpuModel {
     count: u32,
     grass: bool,
     meshes: Vec<GpuMesh>,
+    /// Its placements in boxes, in the order of `instances`: the stretches of them a view can see.
+    spans: Spans,
+}
+
+/// The ground of one material: its indices follow one another in the index buffer.
+struct GpuPart {
+    texture: Option<usize>,
+    tile: f32,
+    first: u32,
+    count: u32,
+    /// The same indices in strips `STRIP` deep, each with the box around its ground.
+    bands: Vec<Band>,
 }
 
 struct GpuTerrain {
     vertices: ID3D11Buffer,
     indices: ID3D11Buffer,
-    /// Texture, tile, first index, index count.
-    parts: Vec<(Option<usize>, f32, u32, u32)>,
+    parts: Vec<GpuPart>,
+}
+
+/// The ground's strips are this deep (along z): a view draws those it can see.
+const STRIP: f32 = 32.0;
+
+/// What a scene holds on the graphics card.
+#[derive(Default, Clone, Copy)]
+struct Held {
+    instances: u32,
+    textures: u32,
+    texture_bytes: u64,
+    mesh_bytes: u64,
 }
 
 struct GpuScene {
@@ -133,6 +160,201 @@ struct GpuScene {
     models: Vec<GpuModel>,
     fog: [f32; 2],
     side: f32,
+    held: Held,
+}
+
+/// The lists a frame's drawing fills, kept from frame to frame so drawing asks for no memory; and what the last
+/// frame drew.
+#[derive(Default)]
+struct Work {
+    runs: Vec<Run>,
+    order: Vec<u32>,
+    corners: Vec<Corner>,
+    batches: Vec<Batch>,
+    calls: u32,
+    instances: u32,
+    triangles: u64,
+    frame_us: u32,
+}
+
+/// What a frame can see: the view's planes (`None`: everything is drawn) and where the grass's distance is
+/// measured from.
+struct Seeing {
+    frustum: Option<Frustum>,
+    from: V3,
+}
+
+/// How many frames' times can be on their way from the graphics card at once.
+const CLOCKS: usize = 4;
+
+/// One frame's time on the graphics card's own clock: a timestamp at its start and one at its end, and whether the
+/// clock skipped between them.
+struct Clock {
+    skipped: ID3D11Query,
+    from: ID3D11Query,
+    to: ID3D11Query,
+    /// The frame it times, while the answer is on its way.
+    waiting: Option<u64>,
+}
+
+/// The graphics card's time of the frames drawn, read a frame or more after each: asked for and never waited for.
+struct Timing {
+    clocks: Vec<Clock>,
+    /// The frames drawn so far, and the newest whose answer came with its microseconds (`None`: the clock skipped,
+    /// or gave no answer).
+    frames: u64,
+    read: Option<(u64, Option<u32>)>,
+}
+
+/// What the graphics card says of a query.
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Answer {
+    Here,
+    Later,
+    Never,
+}
+
+impl Timing {
+    /// The clocks of `device`; none when it makes no timestamp queries, and then no frame is timed.
+    fn new(device: &ID3D11Device) -> Self {
+        let query = |kind: D3D11_QUERY| -> Option<ID3D11Query> {
+            let desc = D3D11_QUERY_DESC {
+                Query: kind,
+                MiscFlags: 0,
+            };
+            let mut out = None;
+            // SAFETY: `desc` and the out pointer outlive the call.
+            unsafe { device.CreateQuery(&desc, Some(&mut out)) }.ok()?;
+            out
+        };
+        let clocks = (0..CLOCKS)
+            .filter_map(|_| {
+                Some(Clock {
+                    skipped: query(D3D11_QUERY_TIMESTAMP_DISJOINT)?,
+                    from: query(D3D11_QUERY_TIMESTAMP)?,
+                    to: query(D3D11_QUERY_TIMESTAMP)?,
+                    waiting: None,
+                })
+            })
+            .collect();
+        Self {
+            clocks,
+            frames: 0,
+            read: None,
+        }
+    }
+
+    /// Starts a frame: the clock that times it, when one is free.
+    fn begin(&mut self, c: &ID3D11DeviceContext) -> Option<usize> {
+        self.read(c);
+        self.frames += 1;
+        let at = self.clocks.iter().position(|k| k.waiting.is_none())?;
+        let clock = &self.clocks[at];
+        // SAFETY: COM calls on live interfaces of this device.
+        unsafe {
+            c.Begin(&clock.skipped);
+            c.End(&clock.from);
+        }
+        Some(at)
+    }
+
+    /// Ends the frame the clock `at` times.
+    fn end(&mut self, c: &ID3D11DeviceContext, at: Option<usize>) {
+        let Some(clock) = at.and_then(|at| self.clocks.get_mut(at)) else {
+            return;
+        };
+        // SAFETY: COM calls on live interfaces of this device.
+        unsafe {
+            c.End(&clock.to);
+            c.End(&clock.skipped);
+        }
+        clock.waiting = Some(self.frames);
+    }
+
+    /// Takes the answers that have come: each clock is asked once, and one that has no answer yet is asked again
+    /// another time.
+    fn read(&mut self, c: &ID3D11DeviceContext) {
+        for clock in &mut self.clocks {
+            let Some(frame) = clock.waiting else {
+                continue;
+            };
+            let (mut from, mut to) = (0u64, 0u64);
+            let mut skipped = D3D11_QUERY_DATA_TIMESTAMP_DISJOINT::default();
+            let answers = [
+                answer(c, &clock.skipped, &mut skipped),
+                answer(c, &clock.to, &mut to),
+                answer(c, &clock.from, &mut from),
+            ];
+            if answers.contains(&Answer::Later) {
+                continue;
+            }
+            clock.waiting = None;
+            let sound = answers == [Answer::Here; 3]
+                && !skipped.Disjoint.as_bool()
+                && skipped.Frequency > 0
+                && to >= from;
+            let time = sound.then(|| {
+                let micros = u128::from(to - from) * 1_000_000 / u128::from(skipped.Frequency);
+                u32::try_from(micros).unwrap_or(u32::MAX)
+            });
+            if self.read.is_none_or(|(newest, _)| frame > newest) {
+                self.read = Some((frame, time));
+            }
+        }
+    }
+
+    /// The microseconds of the newest frame whose answer came, and whether a newer frame's is still on its way.
+    fn newest(&self) -> (Option<u32>, bool) {
+        let newest = self.read.map(|(frame, _)| frame);
+        let waiting = (self.clocks.iter()).any(|k| k.waiting.is_some_and(|f| Some(f) > newest));
+        (self.read.and_then(|(_, time)| time), waiting)
+    }
+}
+
+/// Asks for a query's answer without waiting for it.
+fn answer<T: Copy>(c: &ID3D11DeviceContext, query: &ID3D11Query, out: &mut T) -> Answer {
+    // SAFETY: the context's own GetData through its vtable and pointer, for the raw result: the wrapper reads S_FALSE
+    // ("not yet", a success code) as Ok. `out` is a plain struct of the size given, written before the call returns;
+    // the flag keeps the call from flushing, so it returns at once.
+    let result = unsafe {
+        (c.vtable().GetData)(
+            c.as_raw(),
+            query.as_raw(),
+            std::ptr::from_mut(out).cast(),
+            size_of::<T>() as u32,
+            D3D11_ASYNC_GETDATA_DONOTFLUSH.0 as u32,
+        )
+    };
+    match result.0 {
+        0 => Answer::Here,
+        1 => Answer::Later,
+        _ => Answer::Never,
+    }
+}
+
+/// The bytes of a texture `width` x `height` with every mip level, four a pixel.
+fn with_mips(width: u32, height: u32) -> u64 {
+    let (mut w, mut h) = (u64::from(width.max(1)), u64::from(height.max(1)));
+    let mut bytes = w * h * 4;
+    while w > 1 || h > 1 {
+        (w, h) = ((w / 2).max(1), (h / 2).max(1));
+        bytes += w * h * 4;
+    }
+    bytes
+}
+
+/// The placements `models` draw, and the bytes of their vertex, index and placement buffers.
+fn held(models: &[Model]) -> (u32, u64) {
+    let drawn = models.iter().filter(|m| !m.instances.is_empty());
+    drawn.fold((0, 0), |(instances, bytes), model| {
+        let meshes: usize = (model.meshes.iter())
+            .map(|m| size_of_val(&m.vertices[..]) + size_of_val(&m.indices[..]))
+            .sum();
+        (
+            instances + model.instances.len() as u32,
+            bytes + (meshes + size_of_val(&model.instances[..])) as u64,
+        )
+    })
 }
 
 pub struct Renderer {
@@ -148,6 +370,11 @@ pub struct Renderer {
     /// The slot tried first for the next frame.
     next: usize,
     drawn: bool,
+    /// Whether what a view cannot see is left out of its frame. On, but with `STUDIO_WORLD_VIEW_CULL=0` in the
+    /// environment the view starts in: then every frame draws everything, to compare the two.
+    cull: bool,
+    work: RefCell<Work>,
+    timing: Timing,
 }
 
 impl Renderer {
@@ -190,6 +417,7 @@ impl Renderer {
             .copied()
             .collect::<Vec<u16>>();
         let pipe = pipeline(&device)?;
+        let timing = Timing::new(&device);
         Ok(Self {
             device,
             context,
@@ -201,7 +429,40 @@ impl Renderer {
             next: 0,
             drawn: false,
             actors: None,
+            cull: std::env::var_os("STUDIO_WORLD_VIEW_CULL").is_none_or(|v| v != "0"),
+            work: RefCell::default(),
+            timing,
         })
+    }
+
+    /// Whether what a view cannot see is left out of its frames.
+    #[cfg(test)]
+    pub fn set_culling(&mut self, on: bool) {
+        self.cull = on;
+    }
+
+    /// What the last frame drew and what the graphics card holds (`seq` and `pick_us` are the session's to fill),
+    /// and whether the graphics card's time of the last frame is still on its way.
+    pub fn counters(&mut self) -> (Counters, bool) {
+        self.timing.read(&self.context);
+        let (gpu_us, waiting) = self.timing.newest();
+        let work = self.work.borrow();
+        let held =
+            [&self.scene, &self.actors].map(|s| s.as_ref().map_or(Held::default(), |s| s.held));
+        let counters = Counters {
+            seq: 0,
+            frame_us: work.frame_us,
+            gpu_us,
+            draw_calls: work.calls,
+            instances_drawn: work.instances,
+            instances: held[0].instances + held[1].instances,
+            triangles_drawn: work.triangles,
+            textures: held[0].textures + held[1].textures,
+            texture_bytes: held[0].texture_bytes + held[1].texture_bytes,
+            mesh_bytes: held[0].mesh_bytes + held[1].mesh_bytes,
+            pick_us: None,
+        };
+        (counters, waiting)
     }
 
     pub fn luid(&self) -> u64 {
@@ -292,19 +553,23 @@ impl Renderer {
         for t in &scene.textures {
             textures.push(self.upload_texture(t.width, t.height, &t.rgba)?);
         }
+        let (instances, mut mesh_bytes) = held(&scene.models);
         let terrain = match &scene.terrain {
             Some(t) => {
                 let mut indices = Vec::new();
                 let mut parts = Vec::new();
                 for part in &t.parts {
-                    parts.push((
-                        part.texture,
-                        part.tile,
-                        indices.len() as u32,
-                        part.indices.len() as u32,
-                    ));
+                    let first = indices.len() as u32;
+                    parts.push(GpuPart {
+                        texture: part.texture,
+                        tile: part.tile,
+                        first,
+                        count: part.indices.len() as u32,
+                        bands: bands(&t.vertices, &part.indices, first, STRIP),
+                    });
                     indices.extend_from_slice(&part.indices);
                 }
+                mesh_bytes += (size_of_val(&t.vertices[..]) + size_of_val(&indices[..])) as u64;
                 Some(GpuTerrain {
                     vertices: buffer(&self.device, &t.vertices, D3D11_BIND_VERTEX_BUFFER)?,
                     indices: buffer(&self.device, &indices, D3D11_BIND_INDEX_BUFFER)?,
@@ -315,6 +580,14 @@ impl Renderer {
         };
         let models = self.upload_models(&scene.models)?;
         self.scene = Some(GpuScene {
+            held: Held {
+                instances,
+                textures: textures.len() as u32,
+                texture_bytes: (scene.textures.iter())
+                    .map(|t| with_mips(t.width, t.height))
+                    .sum(),
+                mesh_bytes,
+            },
             textures,
             terrain,
             models,
@@ -330,8 +603,15 @@ impl Renderer {
         for t in textures {
             views.push(self.upload_texture(t.width, t.height, &t.rgba)?);
         }
+        let (instances, mesh_bytes) = held(models);
         let models = self.upload_models(models)?;
         self.actors = Some(GpuScene {
+            held: Held {
+                instances,
+                textures: views.len() as u32,
+                texture_bytes: textures.iter().map(|t| with_mips(t.width, t.height)).sum(),
+                mesh_bytes,
+            },
             textures: views,
             terrain: None,
             models,
@@ -358,6 +638,7 @@ impl Renderer {
                 count: model.instances.len() as u32,
                 grass: model.grass,
                 meshes,
+                spans: Spans::of(&model.meshes, &model.instances),
             });
         }
         Ok(models)
@@ -417,16 +698,36 @@ impl Renderer {
         let Some(at) = free else {
             return Ok(None);
         };
+        let began = Instant::now();
+        let clock = self.timing.begin(&self.context);
         self.render(target, frame);
         let slot = &target.slots[at];
-        // SAFETY: COM calls on live interfaces; the copy is ordered by the keyed mutex held between them.
-        unsafe {
-            self.context.CopyResource(&slot.texture, &target.color);
-            slot.mutex.ReleaseSync(1)?;
-        }
+        // SAFETY: a COM call on live interfaces; the copy is made while the slot's keyed mutex is held.
+        unsafe { self.context.CopyResource(&slot.texture, &target.color) };
+        self.timing.end(&self.context, clock);
+        // SAFETY: a COM call on a live interface: the mutex taken above, given to the studio.
+        unsafe { slot.mutex.ReleaseSync(1)? };
+        self.work.borrow_mut().frame_us = micros_since(began);
         self.next = 1 - at;
         self.drawn = true;
         Ok(Some(at as u8))
+    }
+
+    /// Draws `frame` as [`Self::draw`] does, into no slot: the picture is read with [`Self::pixels`].
+    #[cfg(test)]
+    pub fn draw_alone(&mut self, frame: &Frame) -> R<()> {
+        let Some(target) = &self.target else {
+            return Err(Fail("no size was given".into()));
+        };
+        let began = Instant::now();
+        let clock = self.timing.begin(&self.context);
+        self.render(target, frame);
+        self.timing.end(&self.context, clock);
+        // SAFETY: a COM call on a live interface: the frame's calls are sent on, as giving a slot away sends them.
+        unsafe { self.context.Flush() };
+        self.work.borrow_mut().frame_us = micros_since(began);
+        self.drawn = true;
+        Ok(())
     }
 
     fn render(&self, target: &Target, frame: &Frame) {
@@ -495,24 +796,41 @@ impl Renderer {
             c.PSSetShader(&p.ps, None);
             c.PSSetSamplers(0, Some(&[Some(p.sampler.clone())]));
         }
+        let seeing = Seeing {
+            frustum: self.cull.then(|| Frustum::of(&matrix)),
+            from,
+        };
+        let mut work = self.work.borrow_mut();
+        (work.calls, work.instances, work.triangles) = (0, 0, 0);
         for scene in [&self.scene, &self.actors].into_iter().flatten() {
-            self.draw_scene(scene);
+            self.draw_scene(scene, &seeing, &mut work);
         }
         if let Some(scene) = &self.scene {
-            self.draw_effects(scene, &frame.pictures);
+            self.draw_effects(scene, &frame.pictures, &mut work);
         }
     }
 
     /// The effects' pictures, after everything solid, in batches of one texture and blend.
-    fn draw_effects(&self, scene: &GpuScene, pictures: &[Picture]) {
+    fn draw_effects(&self, scene: &GpuScene, pictures: &[Picture], work: &mut Work) {
         if pictures.is_empty() {
             return;
         }
-        let mut order: Vec<&Picture> = pictures.iter().take(MOST_PICTURES).collect();
-        order.sort_by_key(|p| (p.blend, p.texture, p.mirror));
-        let mut corners: Vec<Corner> = Vec::with_capacity(order.len() * 6);
-        let mut batches: Vec<Batch> = Vec::new();
-        for p in order {
+        let Work {
+            order,
+            corners,
+            batches,
+            ..
+        } = work;
+        // By blend, texture and mirroring; pictures alike stay in the order they came in.
+        order.clear();
+        order.extend(0..pictures.len().min(MOST_PICTURES) as u32);
+        order.sort_unstable_by_key(|&at| {
+            let p = &pictures[at as usize];
+            (p.blend, p.texture, p.mirror, at)
+        });
+        corners.clear();
+        batches.clear();
+        for p in order.iter().map(|&at| &pictures[at as usize]) {
             let n = p.corners.len() - p.corners.len() % 3;
             if corners.len() + n > MOST_CORNERS {
                 break;
@@ -564,7 +882,7 @@ impl Renderer {
                 Some(&offset),
             );
         }
-        for (blend, texture, mirror, first, count) in batches {
+        for &(blend, texture, mirror, first, count) in batches.iter() {
             let at =
                 (usize::from(blend[0]) * FACTORS + usize::from(blend[1])).checked_sub(FACTORS + 1);
             let Some(state) = at
@@ -585,6 +903,8 @@ impl Renderer {
                 c.PSSetShaderResources(0, Some(&[Some(view)]));
                 c.Draw(count, first);
             }
+            work.calls += 1;
+            work.triangles += u64::from(count / 3);
         }
         // SAFETY: COM calls on live interfaces: the solid drawing's states back.
         unsafe {
@@ -623,7 +943,10 @@ impl Renderer {
         }
     }
 
-    fn draw_scene(&self, scene: &GpuScene) {
+    /// The ground and the models of `scene` that `seeing` can see. The ground is drawn in the stretches of its
+    /// indices in view and a model in the stretches of its placements in view, each in the order it is always drawn
+    /// in; with everything in view, and with nothing left out, that is one call each, of all of it.
+    fn draw_scene(&self, scene: &GpuScene, seeing: &Seeing, work: &mut Work) {
         let (c, p) = (&self.context, &self.pipe);
         if let Some(terrain) = &scene.terrain {
             // SAFETY: COM calls on live interfaces; the stride is the terrain's 24-byte vertex.
@@ -640,10 +963,22 @@ impl Renderer {
                 );
                 c.IASetIndexBuffer(&terrain.indices, DXGI_FORMAT_R32_UINT, 0);
             }
-            for &(texture, tile, first, count) in &terrain.parts {
-                self.set_draw(scene, texture, tile, false, 0.0);
-                // SAFETY: the indices lie in the buffer bound above.
-                unsafe { c.DrawIndexed(count, first, 0) };
+            for part in &terrain.parts {
+                work.runs.clear();
+                match &seeing.frustum {
+                    Some(frustum) => bands_seen(&part.bands, frustum, &mut work.runs),
+                    None => work.runs.push((part.first, part.count)),
+                }
+                if work.runs.is_empty() {
+                    continue;
+                }
+                self.set_draw(scene, part.texture, part.tile, false, 0.0);
+                for &(first, count) in &work.runs {
+                    // SAFETY: the indices lie in the buffer bound above: a stretch of the part's own.
+                    unsafe { c.DrawIndexed(count, first, 0) };
+                    work.calls += 1;
+                    work.triangles += u64::from(count / 3);
+                }
             }
         }
         // SAFETY: COM calls on live interfaces.
@@ -653,6 +988,20 @@ impl Renderer {
         }
         for model in &scene.models {
             let fade_end = if model.grass { GRASS_GONE } else { 0.0 };
+            work.runs.clear();
+            match &seeing.frustum {
+                // Grass past the distance its pixels are all dropped at is left out too.
+                Some(frustum) => {
+                    let gone = model.grass.then_some((seeing.from, GRASS_GONE));
+                    model.spans.seen(frustum, gone, &mut work.runs);
+                }
+                None => work.runs.push((0, model.count)),
+            }
+            if work.runs.is_empty() {
+                continue;
+            }
+            let placed: u32 = work.runs.iter().map(|run| run.1).sum();
+            work.instances += placed;
             for mesh in &model.meshes {
                 self.set_draw(scene, mesh.texture, 1.0, true, fade_end);
                 let buffers = [Some(mesh.vertices.clone()), Some(model.instances.clone())];
@@ -668,14 +1017,34 @@ impl Renderer {
                         Some(offsets.as_ptr()),
                     );
                     c.IASetIndexBuffer(&mesh.indices, DXGI_FORMAT_R32_UINT, 0);
-                    c.DrawIndexedInstanced(mesh.count, model.count, 0, 0, 0);
                 }
+                for &(first, count) in &work.runs {
+                    // SAFETY: a COM call on a live interface; the placements `first..first + count` lie in the
+                    // model's instance buffer (a stretch of its own, cull.rs), bound above.
+                    unsafe { c.DrawIndexedInstanced(mesh.count, count, 0, 0, first) };
+                }
+                work.calls += work.runs.len() as u32;
+                work.triangles += u64::from(mesh.count / 3) * u64::from(placed);
             }
         }
     }
 
     /// Writes the last frame drawn as a PNG at `path`.
     pub fn save(&self, path: &Path) -> R<()> {
+        let (width, height, pixels) = self.pixels()?;
+        image::save_buffer_with_format(
+            path,
+            &pixels,
+            width,
+            height,
+            image::ColorType::Rgba8,
+            image::ImageFormat::Png,
+        )
+        .map_err(|e| Fail(format!("{}: {e}", path.display())))
+    }
+
+    /// The last frame drawn: its width, its height and its pixels' bytes (RGBA), row after row.
+    pub fn pixels(&self) -> R<(u32, u32, Vec<u8>)> {
         let (Some(target), true) = (&self.target, self.drawn) else {
             return Err(Fail("no frame has been drawn yet".into()));
         };
@@ -711,15 +1080,7 @@ impl Renderer {
             }
             self.context.Unmap(&staging, 0);
         }
-        image::save_buffer_with_format(
-            path,
-            &pixels,
-            width,
-            height,
-            image::ColorType::Rgba8,
-            image::ImageFormat::Png,
-        )
-        .map_err(|e| Fail(format!("{}: {e}", path.display())))
+        Ok((width, height, pixels))
     }
 }
 

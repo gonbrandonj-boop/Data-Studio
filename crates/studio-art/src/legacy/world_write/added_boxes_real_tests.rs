@@ -110,6 +110,7 @@ fn run(dir: &Path) -> usize {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_real_map_takes_a_new_sound_zone_and_named_box_and_gives_them_back() {
     for dir in clients() {
         let maps = run(&dir);

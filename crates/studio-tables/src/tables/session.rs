@@ -36,6 +36,7 @@ mod numbers;
 mod numbers_tests;
 mod records;
 mod rows_edit;
+mod step_words;
 mod template;
 #[cfg(test)]
 mod template_tests;
@@ -62,6 +63,7 @@ pub(in crate::tables) use numbers::free;
 use numbers::{Chosen, Numbers};
 pub use records::RecordTarget;
 pub use rows_edit::RowsEdit;
+pub use step_words::StepsHeld;
 pub use template::Template;
 pub use transfer::{ImportColumn, ImportPlan, ImportProblem, ImportSkipped, TableFormat};
 use view_cache::{OrderKey, SearchKey, ViewCache, row_hash};

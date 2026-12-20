@@ -1,7 +1,7 @@
 //! Real (`STUDIO_LEGACY_SAMPLES`): every `.3DC` character mesh and `.3DO` of four real clients (Episodes 4, 5, 6 and 8), read from its
 //! client's `data.saf` into memory, written again. What is written is the file byte for byte, but for what the client
-//! never reads: that is taken out of the file first, and counted. Nothing is written to disk. Unset, the test skips,
-//! unless `STUDIO_REQUIRE_REAL_DATA=1`.
+//! never reads: that is taken out of the file first, and counted. Nothing is written to disk. Ignored unless asked
+//! for (`--ignored`); unset, it fails.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::Path;
@@ -129,6 +129,7 @@ fn run(dir: &Path) -> Counts {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_character_and_item_mesh_is_written_as_it_was_but_for_what_the_client_never_reads() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

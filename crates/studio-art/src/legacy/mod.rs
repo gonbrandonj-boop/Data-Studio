@@ -11,18 +11,24 @@
 pub mod ani;
 pub mod ani_write;
 pub mod convert;
+pub mod coverage;
 pub mod dungeon;
 pub mod dungeon_write;
 pub mod effect;
 pub mod effect_write;
 pub mod looks;
+pub mod mani_write;
 pub mod mesh;
 pub mod mesh_write;
 pub mod mlx;
+pub mod profile;
 pub mod respell;
 pub mod smod;
+pub mod smod_write;
 pub mod uses;
 pub mod vani;
+pub mod vani_write;
+pub mod water_write;
 pub mod world;
 mod world_extras;
 #[cfg(test)]
@@ -91,6 +97,32 @@ pub fn reader_of(path: &str) -> Option<Reader> {
 pub struct Opened {
     pub model: PreviewModel,
     pub layout: String,
+}
+
+/// One collision mesh of a static model, in the client's space: three floats a position, three indices a triangle.
+/// Never drawn by the game; the world view collides with it for the lists that collide.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollisionMesh {
+    pub positions: Vec<f32>,
+    pub indices: Vec<u32>,
+}
+
+/// The collision meshes of the SMOD `bytes` (`ParseStaticModel`'s second half), by the rule of `episode8` first. A
+/// triangle that names a position its mesh does not hold is left out, and a mesh left with none is too.
+pub fn collision(bytes: &[u8], episode8: bool) -> Result<Vec<CollisionMesh>> {
+    let meshes = smod::solids(bytes, episode8)?.into_iter().filter_map(|s| {
+        let held = s.positions.len() / 3;
+        let indices: Vec<u32> = (s.indices.as_chunks::<3>().0.iter())
+            .filter(|t| t.iter().all(|&i| usize::from(i) < held))
+            .flat_map(|t| t.iter().map(|&i| u32::from(i)))
+            .collect();
+        (!indices.is_empty()).then_some(CollisionMesh {
+            positions: s.positions,
+            indices,
+        })
+    });
+    Ok(meshes.collect())
 }
 
 /// Reads `bytes` with `reader`, in the client's space. `episode8` picks the SMOD collision rule tried first (the place's

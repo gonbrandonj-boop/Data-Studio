@@ -160,6 +160,22 @@ fn list_moved(before: &List, after: &List, out: &mut Vec<Moved>) {
             }
         }
     }
+    // Rows with no place at all (the ground, a respawn area's boxes) cannot be told apart by where they stand: one
+    // that is not as it was is the next such row before that nothing else took, changed, and not one that went away
+    // and another that appeared.
+    let placeless = |row: &Row| key(row, true).is_empty();
+    let mut left = (0..b.len()).filter(|&j| !used[j] && placeless(&b[j]));
+    for (i, row) in a.iter().enumerate() {
+        if found[i].is_none()
+            && placeless(row)
+            && let Some(j) = left.next()
+        {
+            found[i] = Some((j, Some(How::Changed)));
+        }
+    }
+    for f in found.iter().flatten() {
+        used[f.0] = true;
+    }
     let item = |row: Option<usize>, how: How, from: Option<[f32; 2]>, to: Option<[f32; 2]>| Moved {
         list: after.key.clone(),
         label: after.label.clone(),
@@ -275,6 +291,22 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].how, How::Gone);
         assert_eq!(items[0].row, Some(0));
+    }
+
+    #[test]
+    fn a_row_with_no_place_that_is_not_as_it_was_changed() {
+        // The ground: one row of what its parts hash to, standing nowhere.
+        let ground = |heights: &str| row(&[("extent", "1024"), ("heights", heights)]);
+        let (items, _) = moved(&list(vec![ground("aa")]), &list(vec![ground("bb")]));
+        let hows: Vec<_> = items.iter().map(|m| (m.row, m.how, m.to)).collect();
+        assert_eq!(hows, [(Some(0), How::Changed, None)]);
+        // One more now than before: the first is the one before, changed, and the other appeared.
+        let (items, _) = moved(
+            &list(vec![ground("aa")]),
+            &list(vec![ground("bb"), ground("cc")]),
+        );
+        let hows: Vec<_> = items.iter().map(|m| (m.row, m.how)).collect();
+        assert_eq!(hows, [(Some(0), How::Changed), (Some(1), How::Appeared)]);
     }
 
     #[test]

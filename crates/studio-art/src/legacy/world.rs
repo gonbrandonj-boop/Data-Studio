@@ -38,6 +38,24 @@ pub fn kind_of(path: &str) -> Option<WorldKind> {
     )
 }
 
+/// What a map's first four bytes say it is: `Some(true)` a field (`FLD\0`), `Some(false)` a dungeon (`DUN\0`),
+/// `None` neither. Episode 8's scrambled field (`FL2\0`) is a field too: its reader refuses it in its own words.
+pub fn signature(bytes: &[u8]) -> Option<bool> {
+    match bytes.get(..4)? {
+        b"FLD\0" | b"FL2\0" => Some(true),
+        b"DUN\0" => Some(false),
+        _ => None,
+    }
+}
+
+/// The reader a file goes to: a map by its signature, whatever its name; any other by its extension ([`kind_of`]).
+pub fn kind_by(path: &str, bytes: &[u8]) -> Option<WorldKind> {
+    match signature(bytes) {
+        Some(_) => Some(WorldKind::World),
+        None => kind_of(path),
+    }
+}
+
 /// A world file as read: its value, in words how it was read, and what the reading noted.
 #[derive(Debug, Clone)]
 pub struct Opened {
@@ -46,15 +64,19 @@ pub struct Opened {
     /// The environment rule a `.wld` was read by: Episode 8's, or that of Episodes 4 to 6.
     pub episode8: bool,
     pub notes: Vec<String>,
+    /// Why the file is shown and not edited: a map the studio reads only by passing over what the game's own reading
+    /// would not ([`BROKEN_SPAWNS`], [`trailing`]). It is among `notes` too.
+    pub read_only: Option<String>,
 }
 
 fn refuse(words: impl Into<String>) -> FormatError {
     FormatError::invalid(words)
 }
 
-/// Reads `bytes` by the reader `path`'s extension gives; a `.wld`'s environment by the rule of `episode8` first.
+/// Reads `bytes` by the reader [`kind_by`] gives: a map's signature first, then `path`'s extension; a `.wld`'s
+/// environment by the rule of `episode8` first.
 pub fn read(path: &str, bytes: &[u8], episode8: bool) -> Result<Opened> {
-    let kind = kind_of(path).ok_or_else(|| {
+    let kind = kind_by(path, bytes).ok_or_else(|| {
         refuse("The studio reads only .wld, .zon, .wtr, .mani and .env files as world files")
     })?;
     let plain = |value, layout| Opened {
@@ -62,6 +84,7 @@ pub fn read(path: &str, bytes: &[u8], episode8: bool) -> Result<Opened> {
         layout,
         episode8,
         notes: Vec::new(),
+        read_only: None,
     };
     Ok(match kind {
         WorldKind::World => return read_world(bytes, episode8),
@@ -96,6 +119,7 @@ pub fn read(path: &str, bytes: &[u8], episode8: bool) -> Result<Opened> {
 /// A `.wld` read by the environment rule of `episode8` first; when that refuses it and the other reads it, the other's
 /// reading is shown and a note says so (the episode is used only where no byte tells).
 fn read_world(bytes: &[u8], episode8: bool) -> Result<Opened> {
+    let mut read_only = None;
     let (world, rule, notes) = match read_wld(bytes, episode8) {
         Ok(world) => (world, episode8, Vec::new()),
         Err(first) => match read_wld(bytes, !episode8) {
@@ -107,11 +131,11 @@ fn read_world(bytes: &[u8], episode8: bool) -> Result<Opened> {
                 };
                 (world, !episode8, vec![note])
             }
-            // A map an older studio broke still opens, read only, with words that say so.
-            Err(_) => match read_by(bytes, false, true) {
-                Ok(world) => (world, false, vec![BROKEN_SPAWNS.to_owned()]),
-                Err(_) => return Err(first),
-            },
+            Err(_) => {
+                let (world, rule, why) = loosely(bytes, episode8).ok_or(first)?;
+                read_only = Some(why.clone());
+                (world, rule, vec![why])
+            }
         },
     };
     let shape = if world.field {
@@ -129,12 +153,59 @@ fn read_world(bytes: &[u8], episode8: bool) -> Result<Opened> {
         layout: format!("{shape}, {words}"),
         episode8: rule,
         notes,
+        read_only,
     })
+}
+
+/// A map neither rule reads as the game would, read by passing over one thing: the map, the rule it was read by, and
+/// why it opens read only. A map an older studio broke first ([`BROKEN_SPAWNS`]); then one that holds bytes after
+/// its last list ([`trailing`]), by the rule of `episode8` before the other.
+fn loosely(bytes: &[u8], episode8: bool) -> Option<(World, bool, String)> {
+    let spawns = Loose {
+        counts_as_values: true,
+        tail: false,
+    };
+    if let Ok((world, _)) = read_by(bytes, false, spawns) {
+        return Some((world, false, BROKEN_SPAWNS.to_owned()));
+    }
+    let tail = Loose {
+        counts_as_values: false,
+        tail: true,
+    };
+    [episode8, !episode8].into_iter().find_map(|rule| {
+        let (world, left) = read_by(bytes, rule, tail).ok()?;
+        Some((world, rule, trailing(left)))
+    })
+}
+
+/// Why a `.wld` is shown and not edited, read by the rule of `episode8` first: `None` for one the game's own reading
+/// reads, and for one the studio does not read at all.
+pub fn read_only(bytes: &[u8], episode8: bool) -> Option<String> {
+    read_world(bytes, episode8).ok()?.read_only
+}
+
+/// Why a map with `left` bytes after its last list opens read only.
+pub fn trailing(left: usize) -> String {
+    format!(
+        "This map holds {left} byte{} after its last list that the studio does not read, and what the game does with \
+         them is not known. It is shown as far as it reads and is not edited here: the studio writes no map whose every \
+         byte it cannot account for. The file is as it was.",
+        if left == 1 { "" } else { "s" }
+    )
+}
+
+/// What a reading passes over that the game's own reading would refuse.
+#[derive(Clone, Copy, Default)]
+struct Loose {
+    /// Each spawn record's group count, as older studios read it.
+    counts_as_values: bool,
+    /// Bytes after the last list.
+    tail: bool,
 }
 
 /// A `.wld` read by one environment rule only, nothing tried after it.
 pub fn read_wld(bytes: &[u8], episode8: bool) -> Result<World> {
-    read_by(bytes, episode8, false)
+    read_by(bytes, episode8, Loose::default()).map(|(world, _)| world)
 }
 
 /// Why a map opens that no game loads ([`read_by`], `counts_as_values`).
@@ -142,8 +213,9 @@ pub const BROKEN_SPAWNS: &str = "The game cannot load this map: the counts in it
     The file can be damaged, or an older version of the studio changed \"Word 1\" of a spawn record in it. Undo such a \
     change in the change list, or bring the map in again from a backup.";
 
-/// [`read_wld`]; with `counts_as_values`, each spawn record's group count is passed over as older studios read it.
-fn read_by(bytes: &[u8], episode8: bool, counts_as_values: bool) -> Result<World> {
+/// [`read_wld`], passing over what `loose` names: the map, and how many bytes follow its last list (0 unless
+/// `loose.tail`).
+fn read_by(bytes: &[u8], episode8: bool, loose: Loose) -> Result<(World, usize)> {
     // EP8 004A8A6C..004A8AB0: an "FL2" field, whose counts and names are scrambled, is read by Episode 8
     // as its plain FLD form. The studio does not unscramble it.
     if episode8 && bytes.starts_with(b"FL2\0") {
@@ -175,8 +247,8 @@ fn read_by(bytes: &[u8], episode8: bool, counts_as_values: bool) -> Result<World
             .collect::<Result<_>>()?;
         world.placements.push(PlacementList { names, rows });
     }
-    environment(&mut r, &mut world, episode8, counts_as_values)?;
-    Ok(world)
+    let left = environment(&mut r, &mut world, episode8, loose)?;
+    Ok((world, left))
 }
 
 fn empty_world(field: bool) -> World {
@@ -377,13 +449,8 @@ fn skip_records(r: &mut Cursor<'_>, width: usize) -> Result<()> {
     r.take(n * width).map(|_| ())
 }
 
-/// `DecodeWorldEnvironment` from the MANI names.
-fn environment(
-    r: &mut Cursor<'_>,
-    w: &mut World,
-    episode8: bool,
-    counts_as_values: bool,
-) -> Result<()> {
+/// `DecodeWorldEnvironment` from the MANI names. How many bytes follow the last list: 0 unless `loose.tail`.
+fn environment(r: &mut Cursor<'_>, w: &mut World, episode8: bool, loose: Loose) -> Result<usize> {
     // 004240E0: MANI names, then building, animation and placement.
     w.mani_assets = names(r, "moving buildings (MANI)")?;
     for _ in 0..count(r, 100_000, 44)? {
@@ -434,7 +501,7 @@ fn environment(
             destination: vector(r)?,
         });
     }
-    match counts_as_values {
+    match loose.counts_as_values {
         true => skip_records(r, 40)?,
         false => spawn_records(r, episode8)?,
     }
@@ -448,12 +515,18 @@ fn environment(
     w.fog_start = float(r)?;
     w.fog_end = float(r)?;
     if !w.field && r.left() > 0 {
-        w.sky_clouds = sky_names(r)?;
+        let from = r.at;
+        match (sky_names(r), loose.tail) {
+            (Ok(names), _) => w.sky_clouds = names,
+            // With a tail passed over, a dungeon's bytes that are not its three sky names are the tail.
+            (Err(_), true) => r.at = from,
+            (Err(e), false) => return Err(e),
+        }
     }
-    if r.left() != 0 {
+    if r.left() != 0 && !loose.tail {
         return Err(refuse("Unsupported trailing world environment data"));
     }
-    Ok(())
+    Ok(r.left())
 }
 
 fn sky_names(r: &mut Cursor<'_>) -> Result<Vec<Vec<u8>>> {
@@ -558,16 +631,32 @@ fn npcs(r: &mut Cursor<'_>, w: &mut World) -> Result<()> {
     let mut remaining = count(r, 100_000, 1)?;
     while remaining > 0 {
         let (kind, id, position) = (r.u32()?, r.u32()?, vector(r)?);
-        r.take(4)?;
-        w.npcs.push(NpcRow { kind, id, position });
+        // Bytes 20 to 23 and the patrol points are read as stored and never checked: no reader of the game was
+        // found for them, so a file is not refused for what they hold. The studio's writer puts the facing angle
+        // of the server's NPC at 20 and x/y/z in a point (`world_write/rows_npc.rs`).
+        let stored = |b: &[u8], i: usize| f32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+        let angle = stored(r.take(4)?, 0);
         let patrol = count(r, 100_000, 12)?;
         if patrol >= remaining {
             return Err(refuse(
                 "World NPC patrol count exceeds its aggregate header",
             ));
         }
-        r.take(patrol * 12)?;
-        remaining -= patrol + 1;
+        let patrol: Vec<Vec3> = (r.take(patrol * 12)?.as_chunks::<12>().0.iter())
+            .map(|p| Vec3 {
+                x: stored(p, 0),
+                y: stored(p, 4),
+                z: stored(p, 8),
+            })
+            .collect();
+        remaining -= patrol.len() + 1;
+        w.npcs.push(NpcRow {
+            kind,
+            id,
+            position,
+            angle,
+            patrol,
+        });
     }
     Ok(())
 }

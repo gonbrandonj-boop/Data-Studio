@@ -1,5 +1,5 @@
-//! Episode 8's BinarySData items on the real Episode 8 sample (`STUDIO_LEGACY_SAMPLES`; skipped when unset unless
-//! `STUDIO_REQUIRE_REAL_DATA=1`), read only from its data.sah/data.saf into memory: DBItemData
+//! Episode 8's BinarySData items on the real Episode 8 sample (`STUDIO_LEGACY_SAMPLES`; ignored unless asked for with
+//! `--ignored`; unset, it fails), read only from its data.sah/data.saf into memory: DBItemData
 //! with its USA texts as 134 against the client's own legacy Item.SData, and the 134 written over the seven files again.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -36,6 +36,7 @@ fn usa(files: &[(String, Vec<u8>)]) -> Vec<(String, Vec<u8>)> {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_8s_db_items_are_its_legacy_item_sdata_where_both_have_the_item() {
     let (Some(files), Some(legacy)) = (binary_sdata(), ep8("\\item\\item.sdata")) else {
         return;
@@ -99,6 +100,7 @@ fn other_items(other: &[super::Lost]) -> usize {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_8s_db_items_as_134_and_back_are_its_files_byte_for_byte() {
     let Some(files) = binary_sdata() else {
         return;
@@ -117,6 +119,7 @@ fn episode_8s_db_items_as_134_and_back_are_its_files_byte_for_byte() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_8s_legacy_item_sdata_over_its_db_files_keeps_their_texts_and_row_counts() {
     let (Some(files), Some(legacy)) = (binary_sdata(), ep8("\\item\\item.sdata")) else {
         return;

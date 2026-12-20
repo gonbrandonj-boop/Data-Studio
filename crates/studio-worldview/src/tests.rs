@@ -12,6 +12,11 @@ use studio_view::{Compositor, Rect, TestWindow, warp_luid};
 
 use crate::protocol::Open;
 
+#[path = "draw_tests.rs"]
+mod draw;
+#[path = "terrain_tests.rs"]
+mod terrain;
+
 /// Writes whole lines into a channel.
 struct Lines(Sender<String>, Vec<u8>);
 
@@ -34,6 +39,8 @@ struct View {
     send: Sender<String>,
     out: Receiver<String>,
     code: Receiver<i32>,
+    /// The counters lines that came between the lines asked for, oldest first.
+    counters: std::cell::RefCell<Vec<Value>>,
 }
 
 impl View {
@@ -45,14 +52,28 @@ impl View {
             let code = crate::session::serve(true, lines, &mut Lines(to_out, Vec::new()));
             let _ = to_code.send(code);
         });
-        Self { send, out, code }
+        Self {
+            send,
+            out,
+            code,
+            counters: std::cell::RefCell::default(),
+        }
     }
 
-    /// The next line, parsed; every line ends in `\n` alone.
+    /// The next line, parsed; every line ends in `\n` alone. A counters line is not an answer, a frame or an event:
+    /// it is kept in `counters` and the line after it is the next.
     fn next(&self, wait: Duration) -> Option<Value> {
-        let line = self.out.recv_timeout(wait).ok()?;
-        assert!(line.ends_with('\n') && !line.contains('\r'), "{line:?}");
-        Some(serde_json::from_str(&line).unwrap())
+        let until = std::time::Instant::now() + wait;
+        loop {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            let line = self.out.recv_timeout(left).ok()?;
+            assert!(line.ends_with('\n') && !line.contains('\r'), "{line:?}");
+            let value: Value = serde_json::from_str(&line).unwrap();
+            match value.get("counters") {
+                Some(counters) => self.counters.borrow_mut().push(counters.clone()),
+                None => return Some(value),
+            }
+        }
     }
 
     fn line(&self) -> Value {
@@ -178,6 +199,84 @@ fn the_tiny_map_reads_with_its_terrain_texture_and_counts_what_it_skips() {
     assert_eq!(scene.fog, [100.0, 400.0]);
 }
 
+/// The tiny map naming the water layout `name`.
+fn tiny_world_with_water(name: &[u8]) -> Vec<u8> {
+    // FLD, the extent, nine heights, nine slots, then the one layer: its count, texture, tile size and second name.
+    const WATER: usize = 4 + 4 + 18 + 9 + 4 + 256 + 4 + 256;
+    let mut world = tiny_world();
+    world[WATER..WATER + name.len()].copy_from_slice(name);
+    world
+}
+
+/// A water layout of one frame that names no texture, with the tile size `tile`.
+fn tiny_layout(tile: f32) -> Vec<u8> {
+    let mut w = W::default();
+    w.f(&[tile]).u(0xd8ff_ffff).u(100).u(1).name(b"");
+    w.0
+}
+
+/// A world file handed over (the old-client page's edits) may have the map's own water layout beside it, which the
+/// client does not hold yet: that one is drawn, the client's own only when none stands there, and nothing is read
+/// that is not a plain file of that folder and of a layout's size.
+#[test]
+fn the_maps_own_water_layout_is_read_from_beside_a_world_file_handed_over() {
+    let client = tiny_client();
+    let handed = tempfile::tempdir().unwrap();
+    let world = handed.path().join("1.wld");
+    std::fs::write(&world, tiny_world_with_water(b"1_water.wtr")).unwrap();
+    let water = |world: Option<&Path>| {
+        let (scene, _) = crate::scene::load(&Open {
+            source: client.path().to_path_buf(),
+            map: 1,
+            x: 2.0,
+            z: 2.0,
+            revision: 1,
+            world: world.map(Path::to_path_buf),
+        })
+        .unwrap();
+        let water = scene.effects.as_ref().and_then(|e| e.water.as_ref());
+        water.map(|w| (w.tile, w.to, w.frames.len()))
+    };
+    // Neither beside the file nor in the client: the map is drawn without water.
+    assert_eq!(water(Some(&world)), None);
+    // Beside the file: drawn, to three times the map's extent of 4.
+    let beside = handed.path().join("1_water.wtr");
+    std::fs::write(&beside, tiny_layout(48.0)).unwrap();
+    assert_eq!(water(Some(&world)), Some((48.0, 12.0, 1)));
+    // The client's own layout of that name gives way to the one handed over, and is drawn when none is.
+    let folder = client.path().join("Entity").join("Water");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("1_water.wtr"), tiny_layout(64.0)).unwrap();
+    assert_eq!(water(Some(&world)), Some((48.0, 12.0, 1)));
+    std::fs::remove_file(&beside).unwrap();
+    assert_eq!(water(Some(&world)), Some((64.0, 12.0, 1)));
+    // A file there that is over a layout's size is not read, and one that is no layout gives way to the client's.
+    std::fs::write(&beside, vec![0u8; (1 << 20) + 1]).unwrap();
+    assert_eq!(water(Some(&world)), Some((64.0, 12.0, 1)));
+    std::fs::write(&beside, b"no layout").unwrap();
+    assert_eq!(water(Some(&world)), Some((64.0, 12.0, 1)));
+    // A device's name is never opened beside the file.
+    let device = handed.path().join("dev");
+    std::fs::create_dir_all(&device).unwrap();
+    std::fs::write(device.join("1.wld"), tiny_world_with_water(b"NUL")).unwrap();
+    assert_eq!(water(Some(&device.join("1.wld"))), None);
+    // A name that leads out of the folder: the map's reader refuses the file before any name is joined to a folder.
+    std::fs::remove_file(&beside).unwrap();
+    let inner = handed.path().join("in");
+    std::fs::create_dir_all(&inner).unwrap();
+    std::fs::write(handed.path().join("out.wtr"), tiny_layout(32.0)).unwrap();
+    std::fs::write(inner.join("1.wld"), tiny_world_with_water(b"..\\out.wtr")).unwrap();
+    let refused = crate::scene::load(&Open {
+        source: client.path().to_path_buf(),
+        map: 1,
+        x: 2.0,
+        z: 2.0,
+        revision: 1,
+        world: Some(inner.join("1.wld")),
+    });
+    assert!(refused.is_err_and(|why| why.contains("does not read")));
+}
+
 #[test]
 fn about_answers_and_the_hello_names_the_warp_adapter() {
     assert_eq!(crate::run(&["--about".into()]), 0);
@@ -280,7 +379,8 @@ fn frames_go_to_free_slots_in_the_keyed_mutex_order() {
     let opened = view.ask(&open_line(2, client.path(), 7));
     assert_eq!(
         opened,
-        serde_json::json!({"n":2,"ok":true,"map":1,"side":4})
+        // The house the tiny map places is not in the client: counted, and the map opens without it.
+        serde_json::json!({"n":2,"ok":true,"map":1,"side":4,"skipped":{"models":1,"textures":0}})
     );
     let first = view.line();
     assert_eq!(
@@ -500,11 +600,11 @@ fn actors_are_answered_then_reported_then_drawn_and_picked() {
 /// Real (`STUDIO_LEGACY_SAMPLES`): ten monsters of Episode 8's first map drawn in a row, close up, into
 /// `%TEMP%\worldview-EP8-actors.png`; each is a model or its reason is given.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn real_monsters_stand_on_the_first_map() {
     let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from)
     else {
-        eprintln!("skipped: STUDIO_LEGACY_SAMPLES is not set");
-        return;
+        panic!("STUDIO_LEGACY_SAMPLES is not set");
     };
     let sah = samples.join("EP8").join("data.sah");
     if !sah.is_file() {
@@ -606,15 +706,13 @@ fn real_monsters_stand_on_the_first_map() {
 
 /// Real (`STUDIO_LEGACY_SAMPLES`): the first maps of each sample client (`EP4`, `EP5`, `EP6`, `EP8`, each a `data.sah`
 /// and `data.saf`) read and, the first of each, drawn once on the graphics card, each within the 30 s an open may take.
-/// Unset, the test skips, unless `STUDIO_REQUIRE_REAL_DATA=1`.
+/// Ignored unless asked for (`--ignored`); unset, it fails.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn real_clients_maps_open_and_draw_in_time() {
     let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from)
     else {
-        let required = std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1");
-        assert!(!required, "STUDIO_LEGACY_SAMPLES is not set");
-        eprintln!("skipped: STUDIO_LEGACY_SAMPLES is not set");
-        return;
+        panic!("STUDIO_LEGACY_SAMPLES is not set");
     };
     for name in ["EP4", "EP5", "EP6", "EP8"] {
         let sah = samples.join(name).join("data.sah");
@@ -694,10 +792,11 @@ fn real_clients_maps_open_and_draw_in_time() {
 
 /// Probe (`STUDIO_LEGACY_SAMPLES`): each sample client's portals on its first maps, the effect row nearest each.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn real_portals_and_their_effects() {
     let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from)
     else {
-        return;
+        panic!("STUDIO_LEGACY_SAMPLES is not set");
     };
     for name in ["EP4", "EP5", "EP6", "EP8"] {
         let sah = samples.join(name).join("data.sah");
@@ -753,10 +852,11 @@ fn real_portals_and_their_effects() {
 /// Real (`STUDIO_LEGACY_SAMPLES`): the portal to map 3 of the first map, two seconds into its effect, into
 /// `%TEMP%\worldview-<EP>-portal.png`.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn real_portal_swirls() {
     let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from)
     else {
-        return;
+        panic!("STUDIO_LEGACY_SAMPLES is not set");
     };
     for name in ["EP4", "EP5", "EP6", "EP8"] {
         let sah = samples.join(name).join("data.sah");
@@ -827,10 +927,11 @@ fn real_portal_swirls() {
 /// Real (`STUDIO_LEGACY_SAMPLES`): the first map's water seen where the ground is lowest, into
 /// `%TEMP%\worldview-<EP>-water.png`.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn real_water_where_the_ground_is_low() {
     let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from)
     else {
-        return;
+        panic!("STUDIO_LEGACY_SAMPLES is not set");
     };
     for name in ["EP4", "EP5", "EP6", "EP8"] {
         let sah = samples.join(name).join("data.sah");
@@ -914,11 +1015,12 @@ fn real_water_where_the_ground_is_low() {
 
 /// Real (`STUDIO_LEGACY_SAMPLES`): Episode 8's first map in each look, into `%TEMP%\worldview-look-<name>.png`.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn real_looks_differ() {
     use crate::protocol::{Lighting, Look, Season};
     let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from)
     else {
-        return;
+        panic!("STUDIO_LEGACY_SAMPLES is not set");
     };
     let sah = samples.join("EP8").join("data.sah");
     if !sah.is_file() {

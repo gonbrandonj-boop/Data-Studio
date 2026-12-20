@@ -50,6 +50,27 @@ fn fog_set_changes_only_its_four_bytes_and_back_gives_the_file() {
 }
 
 #[test]
+fn the_fog_colour_is_the_third_colour_and_a_set_changes_only_its_channel() {
+    let before = field(false);
+    let m = map(FIELD, &before).unwrap();
+    // The three colours are the 36 bytes before the fog distances: the third starts 24 in.
+    assert_eq!(m.list("fogColour").unwrap().rows, [before.len() - 8 - 12]);
+    let mut bytes = before.clone();
+    assert!(set(FIELD, &mut bytes, "fogColour", 0, "green", n("128")).unwrap());
+    let at = before.len() - 8 - 12 + 4;
+    let changed = diff(&before, &bytes);
+    assert!(
+        !changed.is_empty() && changed.iter().all(|i| (at..at + 4).contains(i)),
+        "{changed:?}"
+    );
+    let w = read_wld(&bytes, false).unwrap();
+    let was = read_wld(&before, false).unwrap();
+    assert_eq!(w.colors[2].y, 128.0);
+    assert_eq!((w.colors[0], w.colors[1]), (was.colors[0], was.colors[1]));
+    assert!(set(FIELD, &mut bytes, "fogColour", 0, "red", n("x")).is_err());
+}
+
+#[test]
 fn a_sky_name_is_renamed_in_its_slot() {
     let before = field(true);
     let mut bytes = before.clone();

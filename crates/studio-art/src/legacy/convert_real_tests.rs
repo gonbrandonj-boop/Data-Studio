@@ -1,6 +1,6 @@
 //! Real (`STUDIO_LEGACY_SAMPLES`): every character mesh and cloak cloth of four real clients (Episodes 4, 5, 6 and 8), read from its client's `data.saf`
 //! into memory, goes to the other layout and back; every `.3DC` and `.3DO` scaled by 1, 1, 1 is the same bytes. Nothing
-//! is written. Unset, the test skips, unless `STUDIO_REQUIRE_REAL_DATA=1`.
+//! is written. Ignored unless asked for (`--ignored`); unset, it fails.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -152,6 +152,7 @@ const CLOAKS: [Counts; 4] = [const {
 }; 4];
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_character_mesh_and_cloak_goes_to_the_other_layout_and_back_and_scale_1_keeps_every_file() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

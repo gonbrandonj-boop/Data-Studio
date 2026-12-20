@@ -18,8 +18,14 @@ pub const MOST_CORNERS: usize = 150_000;
 const MOST_PARTS: usize = 1000;
 /// Births of one emitter in one step, at most (the game's limit).
 const MOST_BIRTHS: usize = 200;
-/// A finished play waits this long before it starts again.
+/// A finished play waits this long before it starts again. The studio's own, so a row stays seen: the game deletes a
+/// placed system once its emitters have all ended and never plays it again (Episode 6 `Game.exe` 0x45dd29 to
+/// 0x45ddfa); only an emitter that goes on (`continue_emission`) is endless there.
 const AGAIN: f32 = 0.5;
+/// The size of a picture whose emitter has no size keys. The game's own: Episode 6's `Game.exe` stores the float at
+/// 0x748344 (0.3) into a new particle when the emitter's size-key count is zero (0x5906a5 to 0x5906ad), and draws a
+/// quad half of the size to each side (0x58d9b2). The other episodes' games were not read.
+const NO_KEYS_SIZE: f32 = 0.3;
 
 /// What an emitter is, as the file holds it (`EftRecord`), and what draws it.
 #[derive(Clone)]
@@ -119,25 +125,30 @@ pub struct Effects {
     pub clock: f32,
 }
 
-/// A `.wtr` as drawn: one quad at height 0 from -2048 to 3072 on x and z (client fact F29; the studio's own map page
-/// drew it at 0 too), its uv running to `1024 / tile`, its frames shown in turn every `interval / 2` ms.
+/// A `.wtr` as the Episode 6 game draws it (`Game.exe` sha256 59837bdf...3d3f): one quad at height 0, a constant
+/// (0x5d9d34), from -2048 (0x5d6fcc) to three times the map's size (0x451880) on x and z, its uv 0 at the near corner
+/// and `3 * size / tile` at the far one (0x5d706f), its frames shown in turn every `interval / 2` ms (0x5d71e7,
+/// 0x456bd8), its colour each corner's diffuse (0x5d70e2).
 pub struct Water {
     pub frames: Vec<Option<usize>>,
     /// ARGB.
     pub colour: u32,
     pub interval: i32,
     pub tile: f32,
+    /// The far corner on x and z: three times the map's size.
+    pub to: f32,
 }
 
 const WATER_FROM: f32 = -2048.0;
-const WATER_TO: f32 = 3072.0;
+/// The far corner is this many times the map's size.
+pub const WATER_SIZES: f32 = 3.0;
 
 impl Water {
     fn picture(&self, clock: f32) -> Picture {
         let step = (self.interval.max(1) as f32 / 2.0) / 1000.0;
         let frame = (clock / step) as usize % self.frames.len().max(1);
-        let uv = 1024.0 / self.tile;
-        let (a, b) = (WATER_FROM, WATER_TO);
+        let uv = self.to / self.tile;
+        let (a, b) = (WATER_FROM, self.to);
         let corner = |x: f32, z: f32, u: f32, v: f32| ([x, 0.0, z], [u, v]);
         let [blue, green, red, alpha] = self.colour.to_le_bytes();
         Picture {
@@ -442,7 +453,7 @@ impl Emitter {
         }
         let size = match r.size_keys.first() {
             Some(first) => self.sample(first.minimum, first.maximum),
-            None => 0.3,
+            None => NO_KEYS_SIZE,
         };
         let spin_speed = match r.random_spin != 0 {
             true => self.sample(0.0, r.spin_speed),
@@ -821,5 +832,44 @@ mod tests {
                 .pictures(camera, [500.0, 0.0, 0.0], 100.0)
                 .is_empty()
         );
+    }
+
+    /// Episode 6's `Game.exe` gives a particle the float at 0x748344 (0.3) when its emitter has no size keys
+    /// (0x5906a5), and draws the quad half of that to each side (0x58d9b2).
+    #[test]
+    fn a_picture_of_an_emitter_without_size_keys_is_0_3_across_as_the_game_draws_it() {
+        let mut eft = record();
+        eft.size_keys.clear();
+        let mut effects = Effects {
+            records: vec![Record {
+                eft,
+                frames: vec![Some(3)],
+                blend: Some([5, 2]),
+                mesh: None,
+            }],
+            water: None,
+            clock: 0.0,
+            rows: vec![Row::new(
+                [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 10.0, 0.0, 10.0],
+                vec![PartOf {
+                    record: 0,
+                    delay: 0.0,
+                }],
+                1,
+            )],
+        };
+        for _ in 0..60 {
+            effects.step([10.0, 0.0, 0.0], 100.0);
+        }
+        let camera = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let shown = effects.pictures(camera, [10.0, 0.0, 0.0], 100.0);
+        assert!(!shown.is_empty());
+        for p in &shown {
+            let xs: Vec<f32> = p.corners.iter().map(|c| c.0[0]).collect();
+            let high = xs.iter().fold(f32::MIN, |a, &b| a.max(b));
+            let wide = high - xs.iter().fold(f32::MAX, |a, &b| a.min(b));
+            assert!((wide - NO_KEYS_SIZE).abs() < 1e-5, "{wide}");
+        }
+        assert_eq!(NO_KEYS_SIZE.to_le_bytes(), [0x9A, 0x99, 0x99, 0x3E]);
     }
 }

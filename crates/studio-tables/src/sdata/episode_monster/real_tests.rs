@@ -1,5 +1,5 @@
-//! Monster formats on the sample clients (`STUDIO_LEGACY_SAMPLES`; skipped when unset unless
-//! `STUDIO_REQUIRE_REAL_DATA=1`), read only from their data.sah/data.saf into memory: the columns of
+//! Monster formats on the sample clients (`STUDIO_LEGACY_SAMPLES`; ignored unless asked for with
+//! `--ignored`; unset, they fail), read only from their data.sah/data.saf into memory: the columns of
 //! Episode 8's DBMonsterData, and each client's Monster.SData in the other episodes' forms.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -22,6 +22,7 @@ fn ep8(suffix: &str) -> Option<Vec<u8>> {
 /// Which of DBMonsterData's columns hold the 31 bytes, whether it has the four colour columns, and the
 /// columns no legacy file holds; the text files' columns; Episode 8's legacy Monster.SData's colours and empty records.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn step_0_the_columns_of_episode_8s_db_monster_data() {
     let Some(data) = ep8("\\binarysdata\\dbmonsterdata.sdata") else {
         return;
@@ -106,6 +107,7 @@ fn parsed(made: &Change) -> MonsterFile {
 /// Episode 6's 5,047 monsters as Episode 8's legacy file keep every 31-byte record (name and bytes as stored), each with
 /// the colour the game draws without one, and come back byte for byte.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_6_into_36_keeps_every_31_byte_record() {
     let Some(files) = monster_sdata() else {
         return;
@@ -133,6 +135,7 @@ fn episode_6_into_36_keeps_every_31_byte_record() {
 /// Episode 8's legacy file in 31 bytes lists, by colour field, the monsters whose colour is not 1, 0, 50, 0; the 31
 /// bytes and names stay as stored.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_8_into_31_lists_the_monsters_with_another_colour() {
     let Some(files) = monster_sdata() else {
         return;
@@ -179,6 +182,7 @@ fn episode_8_into_31_lists_the_monsters_with_another_colour() {
 /// Episodes 4, 5 and 6 change into their own and each other's 31-byte form and through Episode 8's 36 back, byte for
 /// byte, nothing listed; Episode 8's into its own, the same.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episodes_4_5_and_6_convert_to_themselves_unchanged() {
     let Some(files) = monster_sdata() else {
         return;
@@ -230,6 +234,7 @@ fn binary_sdata() -> Option<Vec<(String, Vec<u8>)>> {
 /// agreement printed; they are two revisions, 5,098 rows and 4,774 monsters); DB -> 36 -> DB over the same seven files
 /// byte for byte.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_8s_db_monsters_against_its_monster_sdata() {
     let (Some(files), Some(legacy)) = (binary_sdata(), ep8("\\monster\\monster.sdata")) else {
         return;
@@ -288,6 +293,7 @@ fn episode_8s_db_monsters_against_its_monster_sdata() {
 /// Episode 8's legacy Monster.SData written over its own BinarySData: every monster's 36 bytes come back from the files,
 /// and a name no language keeps is counted in the list, which is printed.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_8s_36_into_its_db_lists_what_it_does_not_keep() {
     let (Some(files), Some(legacy)) = (binary_sdata(), ep8("\\monster\\monster.sdata")) else {
         return;

@@ -1,6 +1,6 @@
 //! Real (`STUDIO_LEGACY_SAMPLES`): models of four real clients (Episodes 4, 5, 6 and 8), read from each `data.saf` into memory, written
 //! as a .glb and read again by the writer itself. Nothing is written to disk but with `STUDIO_GLB_OUT` (a folder):
-//! then a few files, for the client's own decoder. Unset, the test skips, unless `STUDIO_REQUIRE_REAL_DATA=1`.
+//! then a few files, for the client's own decoder. Ignored unless asked for (`--ignored`); unset, it fails.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeMap;
@@ -171,6 +171,7 @@ fn count(counts: &mut Counts, what: &str, made: Result<Vec<u8>>) {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_character_mesh_comes_back_from_its_glb() {
     let Some(all) = each_client(|client, name| {
         let (mut counts, image) = (Counts::default(), picture());
@@ -209,6 +210,7 @@ fn every_character_mesh_comes_back_from_its_glb() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_clip_plays_from_its_glb_as_the_game_plays_it() {
     let Some(all) = each_client(|client, name| {
         let mut counts = Counts::default();
@@ -243,6 +245,7 @@ fn every_clip_plays_from_its_glb_as_the_game_plays_it() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_creature_comes_back_whole_from_its_glb() {
     let Some(all) = each_client(|client, name| {
         let (mut counts, image) = (Counts::default(), picture());
@@ -306,6 +309,7 @@ fn every_creature_comes_back_whole_from_its_glb() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_item_mesh_comes_back_from_its_glb_as_it_was() {
     let Some(all) = each_client(|client, name| {
         let (mut counts, image) = (Counts::default(), picture());

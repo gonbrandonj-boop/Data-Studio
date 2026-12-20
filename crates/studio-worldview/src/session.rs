@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::actors::{self, Tables, Template, Who};
+use crate::counters::{Pace, micros_since};
 use crate::effects::{Effects, TICK};
-use crate::pick::{self, corners, placed};
+use crate::pick::{self, Picks, corners, placed};
 use crate::protocol::{self, Actor, ActorKind, Look, Op, Request};
 use crate::scene::{Client, Model, Pickable, Scene, Terrain, Texture};
 use crate::view::{self, V3, ray};
@@ -48,14 +49,15 @@ struct Session {
     eye: V3,
     target: V3,
     look: Look,
-    picks: Vec<Pickable>,
+    /// The map's placements, in the cells a pick's ray walks.
+    picks: Picks<Pickable>,
     /// The open map's client, its tables, its ground and the monster and NPC templates read so far.
     client: Option<Client>,
     tables: Tables,
     templates: HashMap<Who, Template>,
     terrain: Option<Terrain>,
     /// The drawn monsters and NPCs: key and pick sphere, and the list they came in.
-    actor_picks: Vec<(u32, Pickable)>,
+    actor_picks: Picks<(u32, Pickable)>,
     actor_list: u32,
     /// Lines written after the answer.
     events: Vec<String>,
@@ -64,6 +66,11 @@ struct Session {
     fog_end: f32,
     clock: Instant,
     behind: f32,
+    /// The microseconds the last pick took, when the counters line is written, and the line last written (kept, so
+    /// writing a frame's line asks for no memory).
+    pick_us: Option<u32>,
+    pace: Pace,
+    line: String,
 }
 
 /// Serves requests from `lines` until `bye` or their end, writing to `out`; the exit code.
@@ -88,18 +95,21 @@ pub fn serve(warp: bool, lines: Receiver<String>, out: &mut dyn Write) -> i32 {
         eye: [0.0, 100.0, -100.0],
         target: [0.0, 0.0, 0.0],
         look: Look::default(),
-        picks: Vec::new(),
+        picks: Picks::default(),
         client: None,
         tables: Tables::new(),
         templates: HashMap::new(),
         terrain: None,
-        actor_picks: Vec::new(),
+        actor_picks: Picks::default(),
         actor_list: 0,
         events: Vec::new(),
         effects: None,
         fog_end: 0.0,
         clock: Instant::now(),
         behind: 0.0,
+        pick_us: None,
+        pace: Pace::default(),
+        line: String::new(),
     };
     if write(out, &hello).is_err() {
         return 0;
@@ -112,6 +122,11 @@ pub fn serve(warp: bool, lines: Receiver<String>, out: &mut dyn Write) -> i32 {
             (true, _) => Some(RETRY),
             (false, true) => Some(MOVING),
             (false, false) => None,
+        };
+        // A counters line that is owed wakes the loop when it is due.
+        let wait = match (wait, s.pace.wait(Instant::now())) {
+            (Some(wait), Some(owed)) => Some(wait.min(owed)),
+            (wait, owed) => wait.or(owed),
         };
         let line = match wait {
             Some(wait) => match lines.recv_timeout(wait) {
@@ -157,7 +172,9 @@ pub fn serve(warp: bool, lines: Receiver<String>, out: &mut dyn Write) -> i32 {
                 Ok(Some(slot)) => {
                     s.seq += 1;
                     s.changed = false;
-                    if write(out, &protocol::frame(slot, s.seq, s.applied, s.revision)).is_err() {
+                    s.pace.owe();
+                    protocol::frame(&mut s.line, slot, s.seq, s.applied, s.revision);
+                    if write(out, &s.line).is_err() {
                         return 0;
                     }
                 }
@@ -167,6 +184,17 @@ pub fn serve(warp: bool, lines: Receiver<String>, out: &mut dyn Write) -> i32 {
                     s.changed = false;
                 }
             }
+        }
+        // What the view measured of its last frame, at most twice a second.
+        let now = Instant::now();
+        if s.pace.due(now) {
+            let (mut counters, waiting) = s.renderer.counters();
+            (counters.seq, counters.pick_us) = (s.seq, s.pick_us);
+            counters.line_into(&mut s.line);
+            if write(out, &s.line).is_err() {
+                return 0;
+            }
+            s.pace.written(now, waiting);
         }
     }
 }
@@ -212,7 +240,16 @@ impl Session {
                 self.shown = on;
                 Vec::new()
             }
-            Op::Pick { x, y } => return protocol::answer(n, &[("hit", self.pick(x, y))]),
+            Op::Pick { x, y } => {
+                let began = Instant::now();
+                let hit = self.pick(x, y);
+                self.pick_us = Some(micros_since(began));
+                // The counters are of a frame: before the first there is no line to write the pick's time in.
+                if self.seq > 0 {
+                    self.pace.owe();
+                }
+                return protocol::answer(n, &[("hit", hit)]);
+            }
             Op::Save { path } => {
                 return match self.renderer.save(&path) {
                     Ok(()) => protocol::answer(n, &[]),
@@ -231,9 +268,13 @@ impl Session {
         protocol::answer(n, &fields)
     }
 
+    /// Opens the map `open` names. The answer's fields: `map`, `side` (0 for a dungeon), and `skipped`, the `models`
+    /// and `textures` the map names that the client lacks or that do not read: the map is open without them.
     fn open(&mut self, open: &protocol::Open) -> Result<Vec<(&'static str, Value)>, String> {
         let (mut scene, client): (Scene, Client) = crate::scene::load(open)?;
         self.renderer.load(&scene).map_err(|e| e.0)?;
+        // What the map names and the picture does not draw, for the answer: a missing file leaves the map open.
+        let skipped = json!({"models": scene.skipped_models, "textures": scene.skipped_textures});
         if scene.skipped_models + scene.skipped_textures > 0 {
             eprintln!(
                 "world view: map {}: {} models and {} textures skipped (missing or unread)",
@@ -252,9 +293,9 @@ impl Session {
         }
         // A new map draws no monsters or NPCs until the studio sends them.
         self.renderer.load_actors(&[], &[]).map_err(|e| e.0)?;
-        self.actor_picks.clear();
+        self.actor_picks = Picks::default();
         self.opened = Some(place);
-        self.picks = std::mem::take(&mut scene.picks);
+        self.picks = Picks::new(std::mem::take(&mut scene.picks), |p| (p.center, p.radius));
         self.terrain = scene.terrain.take();
         self.effects = scene.effects.take();
         self.fog_end = scene.fog[1];
@@ -263,18 +304,19 @@ impl Session {
         Ok(vec![
             ("map", Value::from(scene.map)),
             ("side", Value::from(scene.side)),
+            ("skipped", skipped),
         ])
     }
 
-    /// The nearest placement the pixel's ray meets: its sphere as a cull, then its own triangles. The answer carries its
-    /// box as placed (`corners`, pick.rs), for the page's outline.
+    /// The nearest placement the pixel's ray meets, of those in the cells under the ray: its sphere as a cull, then its
+    /// own triangles. The answer carries its box as placed (`corners`, pick.rs), for the page's outline.
     fn pick(&self, x: u32, y: u32) -> Value {
         let Some((width, height)) = self.size.filter(|&(w, h)| x < w && y < h) else {
             return Value::Null;
         };
         let (origin, direction) = ray(self.eye, self.target, width, height, x, y);
-        let placed = self.picks.iter().map(|p| (None, p));
-        let actors = self.actor_picks.iter().map(|(key, p)| (Some(*key), p));
+        let placed = self.picks.along(origin, direction).map(|p| (None, p));
+        let actors = (self.actor_picks.along(origin, direction)).map(|(key, p)| (Some(*key), p));
         let nearest = pick::nearest(origin, direction, placed.chain(actors), |(_, p)| {
             (p.center, p.radius, &p.instance, &p.shape)
         });
@@ -466,7 +508,7 @@ impl Session {
         self.renderer
             .load_actors(&models, &textures)
             .map_err(|e| e.0)?;
-        self.actor_picks = picks;
+        self.actor_picks = Picks::new(picks, |(_, p)| (p.center, p.radius));
         Ok(())
     }
 }

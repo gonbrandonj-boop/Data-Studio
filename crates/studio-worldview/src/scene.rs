@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use studio_formats::archive::ClientArchive;
+use studio_formats::archive::assets::{AssetIndex, Category};
 use studio_formats::archive::folder::list_folder;
 use studio_formats::file_name::{basename, encode_ansi, fold, id_of};
 use studio_formats::legacy::{self, reader_of};
@@ -29,6 +30,9 @@ const MOST_GRASS: usize = 100_000;
 
 /// The largest texture side uploaded (Direct3D 11's limit).
 const MOST_TEXTURE_SIDE: u32 = 16384;
+/// The most bytes of a water layout read from beside a handed-over world file: far over any client's (a layout of
+/// 32 frames is 8,208 bytes), and a bound on what one open reads from the temporary folder.
+const MOST_HANDED_LAYOUT: u64 = 1 << 20;
 
 #[derive(Clone)]
 pub struct Texture {
@@ -132,11 +136,13 @@ impl Terrain {
     }
 }
 
-/// An opened client: its files by name, and its files by their last name for textures kept elsewhere.
+/// An opened client: its files by name, by their last name for a model's or an effect's textures kept elsewhere, and
+/// by category ([`AssetIndex`]), which a terrain layer's texture is found by.
 pub struct Client {
     archive: ClientArchive,
     ids: HashMap<u64, usize>,
     names: HashMap<Vec<u8>, usize>,
+    assets: AssetIndex,
     pub(crate) episode8: bool,
 }
 
@@ -172,10 +178,12 @@ impl Client {
                 names.insert(fold(basename(&entry.name)), i);
             }
         }
+        let assets = AssetIndex::of_archive(&archive);
         Ok(Self {
             archive,
             ids,
             names,
+            assets,
             episode8,
         })
     }
@@ -198,6 +206,14 @@ impl Client {
                 .find_map(|name| self.names.get(&fold(name)).copied())
         })?;
         self.archive.read_entry(entry).ok()
+    }
+
+    /// The entry of the detail texture a terrain layer names as `texture`: the file of that name, its last three
+    /// characters read as `dds`, in the client's terrain detail folder (any case, under a root `data` too). A file of
+    /// that name in any other folder is not the layer's texture.
+    pub(crate) fn detail(&self, texture: &[u8]) -> Option<usize> {
+        let dds = original_dds_name(texture, 5);
+        self.assets.resolve(Category::TerrainDetail, &dds)
     }
 
     /// The numbers of the client's `world\<n>.wld` maps, rising.
@@ -248,13 +264,18 @@ pub fn load(open: &Open) -> Result<(Scene, Client), String> {
         },
         Err(e) => return Err(format!("Map {} does not read: {e}", open.map)),
     };
-    let scene = Builder::new(&client).build(open.map, &world);
+    let mut builder = Builder::new(&client);
+    // A world file handed over stands in a folder of its own: the map's own water layout may stand beside it.
+    builder.beside = open.world.as_deref().and_then(Path::parent);
+    let scene = builder.build(open.map, &world);
     Ok((scene, client))
 }
 
 /// Makes a scene, reading each model and texture once.
 pub(crate) struct Builder<'a> {
     client: &'a Client,
+    /// The folder of the world file the studio handed over, when it did: [`Builder::handed`] reads there.
+    beside: Option<&'a Path>,
     pub(crate) textures: Vec<Texture>,
     texture_at: HashMap<Vec<u8>, Option<usize>>,
     models: Vec<Model>,
@@ -267,6 +288,7 @@ impl<'a> Builder<'a> {
     pub(crate) fn new(client: &'a Client) -> Self {
         Self {
             client,
+            beside: None,
             textures: Vec::new(),
             texture_at: HashMap::new(),
             models: Vec::new(),
@@ -486,11 +508,32 @@ impl<'a> Builder<'a> {
 
     /// The texture `path` (or one of the `elsewhere` last names anywhere in the client), read once.
     fn texture(&mut self, path: &[u8], elsewhere: &[&[u8]]) -> Option<usize> {
+        self.kept(path, |builder| {
+            let mut names = vec![basename(path)];
+            names.extend(elsewhere.iter().map(|n| basename(n)));
+            builder.client.read(path, &names)
+        })
+    }
+
+    /// The detail texture a terrain layer names as `texture`, read once: the file [`Client::detail`] finds and no
+    /// other; `None` (counted once) when the terrain detail folder has no such file or it does not read.
+    fn detail(&mut self, texture: &[u8]) -> Option<usize> {
+        let folder = Category::TerrainDetail.folder().as_bytes();
+        let path = [folder, b"\\", &original_dds_name(texture, 5)].concat();
+        self.kept(&path, |builder| {
+            let entry = builder.client.detail(texture)?;
+            builder.client.archive.read_entry(entry).ok()
+        })
+    }
+
+    /// The texture kept as `path`, else the one `bytes` gives, read as `path`'s kind of picture and kept; `None`
+    /// (counted once) when there are no bytes or they do not read.
+    fn kept(&mut self, path: &[u8], bytes: impl FnOnce(&Self) -> Option<Vec<u8>>) -> Option<usize> {
         let key = fold(path);
         if let Some(found) = self.texture_at.get(&key) {
             return *found;
         }
-        let made = self.read_texture(path, elsewhere);
+        let made = bytes(self).and_then(|bytes| read_texture(path, &bytes));
         if made.is_none() {
             self.skipped_textures += 1;
         }
@@ -500,25 +543,6 @@ impl<'a> Builder<'a> {
         });
         self.texture_at.insert(key, at);
         at
-    }
-
-    fn read_texture(&self, path: &[u8], elsewhere: &[&[u8]]) -> Option<Texture> {
-        let mut names = vec![basename(path)];
-        names.extend(elsewhere.iter().map(|n| basename(n)));
-        let bytes = self.client.read(path, &names)?;
-        let name = studio_formats::file_name::decode_ansi(path);
-        let extension = name.rsplit_once('.').map_or("dds", |(_, e)| e);
-        let image = read_image(&bytes, extension).ok()?;
-        let mut rgba = level0(&image).ok()?;
-        client_alpha(&bytes, &mut rgba);
-        let fits = (1..=MOST_TEXTURE_SIDE).contains(&image.width)
-            && (1..=MOST_TEXTURE_SIDE).contains(&image.height)
-            && rgba.len() == image.width as usize * image.height as usize * 4;
-        fits.then_some(Texture {
-            width: image.width,
-            height: image.height,
-            rgba,
-        })
     }
 
     /// The map's effect rows, each playing its sequence of the map's effect file (`Effect\<name>`, else the name
@@ -604,21 +628,38 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// The `.wtr` the world names (`World\\<name>`, else the name anywhere), its frames from `Entity\\Water`.
+    /// The water layout the studio left beside the world file it handed over: the map's own, as the tab's edits or
+    /// the change list leave it, which the client does not hold so yet. Only a plain file name of that folder is
+    /// read, never through a link, and no more than a layout's bytes.
+    fn handed(&self, name: &[u8]) -> Option<Vec<u8>> {
+        let plain = studio_formats::file_name::plain_name(name);
+        let name = studio_formats::file_name::decode_ansi(name);
+        let path = self.beside.filter(|_| plain)?.join(&name);
+        let about = std::fs::symlink_metadata(&path).ok()?;
+        (about.is_file() && about.len() <= MOST_HANDED_LAYOUT)
+            .then(|| std::fs::read(&path).ok())
+            .flatten()
+    }
+
+    /// The `.wtr` the world names: the one handed over beside the world file ([`Builder::handed`]) when it reads as a
+    /// layout, else the client's in `Entity\\Water` where the game reads it (else the name anywhere). Its frames are
+    /// the client's, from that folder.
     fn water(&mut self, world: &World) -> Option<crate::effects::Water> {
         if world.water.is_empty() {
             return None;
         }
-        let path = [b"World\\".as_slice(), &world.water].concat();
-        let bytes = self.client.read(&path, &[basename(&world.water)])?;
+        let path = [b"Entity\\Water\\".as_slice(), &world.water].concat();
         let name = studio_formats::file_name::decode_ansi(&path);
-        let WorldModel::WaterLayout(layout) =
-            legacy::world::read(&name, &bytes, self.client.episode8)
-                .ok()?
-                .value
-        else {
-            return None;
+        let read = |bytes: Vec<u8>| match legacy::world::read(&name, &bytes, self.client.episode8) {
+            Ok(file) => match file.value {
+                WorldModel::WaterLayout(layout) => Some(layout),
+                _ => None,
+            },
+            Err(_) => None,
         };
+        let client = || self.client.read(&path, &[basename(&world.water)]);
+        let layout =
+            (self.handed(&world.water).and_then(read)).or_else(|| client().and_then(read))?;
         let frames = (layout.textures.iter())
             .map(|t| {
                 let path = [b"Entity\\Water\\".as_slice(), t].concat();
@@ -630,6 +671,7 @@ impl<'a> Builder<'a> {
             colour: layout.color,
             interval: layout.interval,
             tile: layout.tile,
+            to: crate::effects::WATER_SIZES * world.extent as f32,
         })
     }
 
@@ -662,11 +704,7 @@ impl<'a> Builder<'a> {
         let mut parts: Vec<Part> = (world.layers.iter())
             .map(|layer| {
                 let texture = (!layer.texture.is_empty())
-                    .then(|| {
-                        let dds = original_dds_name(&layer.texture, 5);
-                        let path = [b"Terrain\\detail\\".as_slice(), &dds].concat();
-                        self.texture(&path, &[&layer.texture])
-                    })
+                    .then(|| self.detail(&layer.texture))
                     .flatten();
                 Part {
                     texture,
@@ -707,6 +745,24 @@ impl<'a> Builder<'a> {
             parts,
         })
     }
+}
+
+/// The picture `bytes`, read as the kind `path`'s extension names (`dds` without one), as a texture to upload; `None`
+/// when it does not read or a side is over [`MOST_TEXTURE_SIDE`].
+fn read_texture(path: &[u8], bytes: &[u8]) -> Option<Texture> {
+    let name = studio_formats::file_name::decode_ansi(path);
+    let extension = name.rsplit_once('.').map_or("dds", |(_, e)| e);
+    let image = read_image(bytes, extension).ok()?;
+    let mut rgba = level0(&image).ok()?;
+    client_alpha(bytes, &mut rgba);
+    let fits = (1..=MOST_TEXTURE_SIDE).contains(&image.width)
+        && (1..=MOST_TEXTURE_SIDE).contains(&image.height)
+        && rgba.len() == image.width as usize * image.height as usize * 4;
+    fits.then_some(Texture {
+        width: image.width,
+        height: image.height,
+        rgba,
+    })
 }
 
 fn dot3(v: V3) -> f32 {

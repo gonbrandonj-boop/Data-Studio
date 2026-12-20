@@ -2,7 +2,7 @@
 //! from its client's `data.saf` into memory. Each cloak list and cursor is read or refused (with
 //! why); each read one saves unchanged, byte for byte, and one edit changes only its bytes. No client reads an `.MLX`
 //! (client `docs/EP64_FORMAT_COMPATIBILITY.md:211-213`): they are counted, and Episode 8's ten empty ones named. Nothing
-//! is written to the samples. Unset, the test skips, unless `STUDIO_REQUIRE_REAL_DATA=1`.
+//! is written to the samples. Ignored unless asked for (`--ignored`); unset, it fails.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -67,7 +67,7 @@ const EXPECTED: [Expected; 4] = [
 
 fn samples() -> Option<PathBuf> {
     let dir = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(PathBuf::from);
-    if dir.is_none() && std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1") {
+    if dir.is_none() {
         panic!("STUDIO_LEGACY_SAMPLES is not set");
     }
     dir
@@ -155,6 +155,7 @@ fn cur(bytes: &[u8]) -> crate::Result<String> {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_cloak_list_and_cursor_of_the_four_clients_reads_saves_unchanged_and_takes_one_edit() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

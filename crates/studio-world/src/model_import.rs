@@ -152,8 +152,11 @@ pub fn smod(mesh: &PreviewMesh, texture: &[u8]) -> Result<Vec<u8>, String> {
     put_f32s(&mut out, &low);
     put_f32s(&mut out, &high);
     put_count(&mut out, 1)?;
-    put_count(&mut out, texture.len())?;
+    // The name and one NUL, the NUL counted: every mesh of the four real clients holds its name so (45,767 of
+    // them, `smod_write_real_tests.rs`), and none without the NUL.
+    put_count(&mut out, texture.len() + 1)?;
     out.extend_from_slice(texture);
+    out.push(0);
     put_count(&mut out, n)?;
     for v in 0..n {
         put_f32s(&mut out, &mesh.positions[v * 3..][..3]);
@@ -274,6 +277,36 @@ fn merged(
     Ok((mesh, packed.image, packed.notes))
 }
 
+/// What `smod` writes that the file did not give, in words: a value made up here never goes into a client's file
+/// unsaid. The values are `smod`'s own (up for a normal, white for a colour, the picture's corner for a place on it).
+fn plain_values(mesh: &PreviewMesh) -> Vec<String> {
+    let n = mesh.positions.len() / 3;
+    let without = |given: usize| n.saturating_sub(given);
+    let mut said = Vec::new();
+    let normals = without(mesh.normals.len() / 3);
+    if normals > 0 {
+        said.push(format!(
+            "The file gives no normal for {normals} of its {n} vertices: each is written pointing up (0, 1, 0), so the light falls on them as on flat ground"
+        ));
+    }
+    let places = without(mesh.uvs.len() / 2);
+    if places > 0 {
+        said.push(format!(
+            "The file gives no place on the picture for {places} of its {n} vertices: each is written at the picture's corner (0, 0)"
+        ));
+    }
+    if mesh.colors.len() < n {
+        said.push(
+            "The file gives no vertex colours: every vertex is written white, which leaves the picture's own colours as they are"
+                .to_owned(),
+        );
+    }
+    said.push(
+        "The model's collision is the drawn mesh, triangle for triangle: the file gives none of its own".to_owned(),
+    );
+    said
+}
+
 /// `mesh` and `image` as a static model named `name`, checked against the game's limits and read back.
 fn made_of(
     mesh: &PreviewMesh,
@@ -299,6 +332,7 @@ fn made_of(
     }
     let (texture, written) = dds(image).map_err(|e| vec![e])?;
     notes.extend(written);
+    notes.extend(plain_values(mesh));
     Ok(StaticModel {
         smod,
         texture,

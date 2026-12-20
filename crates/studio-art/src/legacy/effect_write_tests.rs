@@ -264,6 +264,7 @@ fn a_loop_without_a_life_and_a_rate_past_any_are_refused_only_when_the_edit_brin
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_effect_of_the_four_clients_writes_back_the_same() {
     let Some(samples) = samples() else {
         eprintln!("skipped: set STUDIO_LEGACY_SAMPLES");

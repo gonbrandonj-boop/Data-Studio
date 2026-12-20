@@ -14,6 +14,8 @@ use crate::{Result, kept};
 const FILE: &str = "stamps.json";
 /// The longest name, in characters.
 const LONGEST: usize = 80;
+/// The longest kind (a village, a camp, a forest cluster: what the stamp is, to find it by), in characters.
+const LONGEST_KIND: usize = 40;
 /// The most stamps of one client.
 const MOST: usize = 500;
 /// The versions of a stamp kept: a copy linked to an older one is cut.
@@ -50,6 +52,9 @@ pub struct Stamp {
     pub version: u32,
     /// A small picture of it, as a data URL.
     pub picture: Option<String>,
+    /// What it is (a village, a camp, a forest cluster), to find it by; none: not said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     /// Oldest first; the last is `version`.
     pub versions: Vec<Version>,
 }
@@ -68,6 +73,17 @@ fn name_of(name: &str) -> Result<String> {
         return Err(format!("A stamp's name is at most {LONGEST} characters"));
     }
     Ok(name.to_owned())
+}
+
+/// A kind as kept: trimmed; nothing left is no kind.
+fn kind_of(kind: &str) -> Result<Option<String>> {
+    let kind = kind.trim();
+    if kind.chars().count() > LONGEST_KIND {
+        return Err(format!(
+            "A stamp's kind is at most {LONGEST_KIND} characters"
+        ));
+    }
+    Ok((!kind.is_empty()).then(|| kind.to_owned()))
 }
 
 fn picture_of(picture: Option<String>) -> Result<Option<String>> {
@@ -136,7 +152,22 @@ impl Stamps {
         rows: Value,
         at: u64,
     ) -> Result<Vec<Stamp>> {
+        self.save_of_kind(id, name, None, picture, rows, at)
+    }
+
+    /// [`Self::save`], and what the stamp is: `kind` none leaves a stamp's kind as it is (a new one has none), an
+    /// empty one takes it away.
+    pub fn save_of_kind(
+        &self,
+        id: Option<u64>,
+        name: &str,
+        kind: Option<&str>,
+        picture: Option<String>,
+        rows: Value,
+        at: u64,
+    ) -> Result<Vec<Stamp>> {
         let (name, picture, rows) = (name_of(name)?, picture_of(picture)?, rows_of(rows)?);
+        let kind = kind.map(kind_of).transpose()?;
         let _one = Self::lock();
         let mut stamps = self.read()?;
         match id {
@@ -153,6 +184,9 @@ impl Stamps {
                 let over = stamp.versions.len().saturating_sub(VERSIONS);
                 stamp.versions.drain(..over);
                 (stamp.version, stamp.name, stamp.picture) = (version, name, picture);
+                if let Some(kind) = kind {
+                    stamp.kind = kind;
+                }
             }
             None => {
                 if stamps.len() >= MOST {
@@ -169,6 +203,7 @@ impl Stamps {
                     made: at,
                     version: 1,
                     picture,
+                    kind: kind.flatten(),
                     versions: vec![Version {
                         version: 1,
                         at,

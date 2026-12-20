@@ -189,7 +189,7 @@ impl Doc {
     }
 
     /// Every node, depth first.
-    fn nodes(&self) -> Vec<&Node> {
+    pub(super) fn nodes(&self) -> Vec<&Node> {
         let mut out = Vec::new();
         if let Some(root) = &self.root.1 {
             each(root, &mut out);

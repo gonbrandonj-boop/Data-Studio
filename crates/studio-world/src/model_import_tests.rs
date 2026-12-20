@@ -53,6 +53,10 @@ fn a_glb_becomes_a_smod_both_episodes_read_and_its_picture() {
         assert_eq!(opened.model.meshes.len(), 1);
         assert_eq!(opened.model.meshes[0].indices, vec![0, 1, 2]);
         assert_eq!(opened.model.textures[0].name, "rock.dds");
+        // The name is held as the clients' models hold theirs, a NUL after it, so the writer can rename it.
+        let shape = studio_formats::legacy::smod_write::shape(&made.smod).unwrap();
+        assert!(shape.meshes[0].texture_can_change);
+        assert_eq!(shape.meshes[0].texture, b"rock.dds");
         assert!(
             opened
                 .model
@@ -136,6 +140,41 @@ fn an_obj_with_its_mtl_and_picture_becomes_a_smod_both_episodes_read() {
         assert_eq!(opened.model.textures[0].name, "quad.dds");
     }
     assert_eq!(&made.texture[..4], b"DDS ");
+}
+
+/// What the file does not give is written as a plain value, and each such value is said: nothing made up goes
+/// into a client's file in silence.
+#[test]
+fn what_the_file_does_not_give_is_written_plain_and_said() {
+    let says = |made: &StaticModel, text: &str| made.notes.iter().any(|n| n.contains(text));
+    let whole = made_of(&triangle(), &picture(4), "rock", vec![]).unwrap();
+    assert!(!says(&whole, "no normal"), "{:?}", whole.notes);
+    assert!(!says(&whole, "no place on the picture"));
+    assert!(says(&whole, "no vertex colours"), "{:?}", whole.notes);
+    assert!(says(&whole, "collision is the drawn mesh"));
+    let bare = PreviewMesh {
+        normals: vec![],
+        uvs: vec![],
+        ..triangle()
+    };
+    let made = made_of(&bare, &picture(4), "rock", vec!["kept".to_owned()]).unwrap();
+    assert!(says(&made, "kept"), "the notes given are kept");
+    assert!(says(&made, "no normal for 3 of its 3"), "{:?}", made.notes);
+    assert!(says(&made, "(0, 1, 0)"));
+    assert!(says(&made, "no place on the picture for 3 of its 3"));
+    let coloured = PreviewMesh {
+        colors: vec![0xFF00_00FF; 3],
+        ..triangle()
+    };
+    let made = made_of(&coloured, &picture(4), "rock", vec![]).unwrap();
+    assert!(!says(&made, "no vertex colours"), "{:?}", made.notes);
+    // What was written is what was said: up for the normals, the picture's corner for the places.
+    let opened = read(Reader::Static, &whole.smod, false, 0).unwrap();
+    assert_eq!(opened.model.meshes[0].normals, [0.0, 0.0, 1.0].repeat(3));
+    let bare = made_of(&bare, &picture(4), "rock", vec![]).unwrap();
+    let opened = read(Reader::Static, &bare.smod, false, 0).unwrap();
+    assert_eq!(opened.model.meshes[0].normals, [0.0, 1.0, 0.0].repeat(3));
+    assert_eq!(opened.model.meshes[0].uvs, [0.0, 0.0].repeat(3));
 }
 
 #[test]

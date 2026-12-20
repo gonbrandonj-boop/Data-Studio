@@ -1,7 +1,7 @@
 //! Real (`STUDIO_LEGACY_SAMPLES`): with no layouts folder, every legacy table of the real four clients that the
 //! studio's readers open, opens through the built-in layout and saves unchanged, byte for byte; one field edited
-//! changes only its bytes. Every file is read only from its client's `data.saf`, into memory; nothing is written. Unset,
-//! the test skips, unless `STUDIO_REQUIRE_REAL_DATA=1`.
+//! changes only its bytes. Every file is read only from its client's `data.saf`, into memory; nothing is written. Ignored
+//! unless asked for (`--ignored`); unset, it fails.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -166,7 +166,7 @@ const EXPECTED: [Expected; 4] = [
 
 fn samples() -> Option<PathBuf> {
     let dir = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(PathBuf::from);
-    if dir.is_none() && std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1") {
+    if dir.is_none() {
         panic!("STUDIO_LEGACY_SAMPLES is not set");
     }
     dir
@@ -607,6 +607,7 @@ fn every_legacy_table_opens_and_saves_unchanged_through_the_built_in_layout() {
 /// talk in Korean, every other file in Western European. The page the file was written in is among the answers for each;
 /// how often there is more than one answer is printed, with the files.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_page_suggested_for_each_sdata_is_the_one_it_was_written_in() {
     let Some(samples) = samples() else { return };
     let store = store().unwrap();

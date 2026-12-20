@@ -258,6 +258,54 @@ fn an_smod_is_read_by_its_episodes_collision_rule_first() {
 }
 
 #[test]
+fn an_smods_collision_meshes_are_given_as_stored() {
+    // One mesh, by either rule, and by the other rule when the first refuses the file.
+    for (lead, episode8) in [(1, false), (1, true), (5, false), (5, true)] {
+        let meshes = super::collision(&smod_file(&one_collision_mesh(lead)), episode8).unwrap();
+        assert_eq!(meshes.len(), 1, "lead {lead}, Episode 8 {episode8}");
+        assert_eq!(meshes[0].positions, CORNERS.concat());
+        assert_eq!(meshes[0].indices, [0, 1, 2]);
+    }
+    // Two meshes after a count of 2 (Episodes 4 to 6); none after a count or a flag of 0.
+    let mut two = W::default();
+    two.u32(2);
+    for _ in 0..2 {
+        two.u32(3).f(&CORNERS.concat()).u32(1).u16s(&[2, 1, 0]);
+    }
+    let meshes = super::collision(&smod_file(&two.0), false).unwrap();
+    assert_eq!(meshes.len(), 2);
+    assert_eq!(meshes[1].indices, [2, 1, 0]);
+    let mut none = W::default();
+    none.u32(0);
+    assert!(
+        super::collision(&smod_file(&none.0), false)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        super::collision(&smod_file(&none.0), true)
+            .unwrap()
+            .is_empty()
+    );
+    // A triangle that names a position its mesh does not hold is left out, and its mesh with it.
+    let mut past = W::default();
+    past.u32(1)
+        .u32(3)
+        .f(&CORNERS.concat())
+        .u32(1)
+        .u16s(&[0, 1, 3]);
+    assert!(
+        super::collision(&smod_file(&past.0), false)
+            .unwrap()
+            .is_empty()
+    );
+    // A file that does not read is refused, as the model is.
+    let mut broken = smod_file(&[]);
+    broken.truncate(broken.len() - 1);
+    assert!(super::collision(&broken, false).is_err());
+}
+
+#[test]
 fn a_vani_shows_the_frame_asked_for() {
     let mut w = W::default();
     w.f(&[0.0; 4]).f(&[0.0; 6]).i32(1).i32(2).i32(100);

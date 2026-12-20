@@ -2,7 +2,7 @@
 //! and each refusal in the client's words.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use super::{BROKEN_SPAWNS, kind_of, read, read_wld};
+use super::{BROKEN_SPAWNS, kind_of, read, read_only, read_wld, trailing};
 use crate::world::codec::{Object, Vec3};
 use crate::world::scene::{World, WorldKind, WorldModel};
 
@@ -269,6 +269,10 @@ fn a_field_reads_its_terrain_placements_and_environment_by_either_rule() {
             (w.npcs[0].kind, w.npcs[0].id, w.npcs[0].position),
             (1, 5, v(9.0, 0.0, 9.0))
         );
+        assert_eq!(
+            (w.npcs[0].angle, w.npcs[0].patrol.as_slice()),
+            (0.0, &[v(0.0, 0.0, 0.0); 2][..])
+        );
         assert_eq!(w.sky_clouds, names(&[b"sky1", b"cloud", b""]));
         assert_eq!(
             w.colors,
@@ -292,6 +296,62 @@ fn a_dungeon_reads_its_layout_and_its_sky_names_only_when_they_follow_the_fog() 
     let (w, _, _) = world(read(r"world\40.wld", &dungeon(true), true));
     assert_eq!(w.sky_clouds, names(&[b"night", b"", b"stars"]));
     assert_eq!((w.fog_start, w.fog_end), (10.0, 200.0));
+}
+
+/// `Login2.wld` as the clients hold it: a dungeon with no placement at all, 688 bytes, naming `DUN_LOGIN_N.dg`.
+fn login2() -> Vec<u8> {
+    let mut w = W::default();
+    w.raw(b"DUN\0").name(b"DUN_LOGIN_N.dg");
+    // Seven placement lists, each with no name and no row; then the MANI names and rows.
+    w.zeros(7 * 8 + 8);
+    // The effect file's name and no row; the 12 bytes after them; then every later list empty, the colours, the fog.
+    w.name(b"").zeros(4 + 12 + 12 * 4 + 11 * 4);
+    w.0
+}
+
+#[test]
+fn login2_a_688_byte_dungeon_with_no_placement_reads_by_its_signature_under_any_name() {
+    let bytes = login2();
+    assert_eq!(bytes.len(), 688);
+    assert_eq!(super::signature(&bytes), Some(false));
+    for episode8 in [false, true] {
+        let w = read_wld(&bytes, episode8).unwrap();
+        assert!(!w.field);
+        assert_eq!(w.layout, b"DUN_LOGIN_N.dg");
+        assert!(w.placements.iter().all(|l| l.rows.is_empty()) && w.npcs.is_empty());
+    }
+    // The signature is read before the name: the same bytes are a map whatever the file is called, and a name that
+    // would send them to another reader does not.
+    for name in [
+        r"world\Login2.wld",
+        "Login2.wld.bak",
+        "Login2",
+        r"world\Login2.zon",
+    ] {
+        let (w, layout, _) = world(read(name, &bytes, false));
+        assert!(layout.starts_with("DUN dungeon"), "{name}: {layout}");
+        assert_eq!(w.layout, b"DUN_LOGIN_N.dg", "{name}");
+        assert_eq!(
+            super::kind_by(name, &bytes),
+            Some(WorldKind::World),
+            "{name}"
+        );
+    }
+    // Without a map's signature the name decides, and a `.wld` that is no map is refused in the reader's words.
+    assert_eq!(super::kind_by("notes.txt", b"hello"), None);
+    assert_eq!(super::signature(b"FLD"), None);
+    let mut broken = bytes.clone();
+    broken[..4].copy_from_slice(b"DUM\0");
+    assert!(words(read("Login2.wld", &broken, false)).contains("original DUN or FLD world"));
+    assert!(words(read("Login2.bak", &broken, false)).contains("reads only"));
+    // One byte short and it is refused: nothing is read past the file. One more, and the game's own reading
+    // refuses it; the studio shows it, read only, with the byte left unread said.
+    assert!(read("Login2.wld", &bytes[..687], false).is_err());
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert!(read_wld(&longer, false).is_err() && read_wld(&longer, true).is_err());
+    let shown = read("Login2.wld", &longer, false).unwrap();
+    assert_eq!(shown.read_only, Some(trailing(1)));
 }
 
 #[test]
@@ -348,7 +408,52 @@ fn a_map_whose_spawn_groups_do_not_fit_opens_with_a_note_and_by_no_rule() {
         let (w, _, notes) = world(read("x.wld", &broken, episode8));
         assert_eq!(w.named_boxes[0].name, b"Town");
         assert_eq!(notes, [BROKEN_SPAWNS]);
+        assert_eq!(read_only(&broken, episode8).as_deref(), Some(BROKEN_SPAWNS));
     }
+}
+
+/// A map with bytes after its last list: the game's own reading as the studio has it refuses it, and what the game
+/// does with them is not known. It is shown as far as it reads, with the reason, and never edited.
+#[test]
+fn a_map_with_bytes_after_its_last_list_opens_read_only_with_the_reason() {
+    let whole = [
+        field(Middle::Empty, Spawns::Empty),
+        dungeon(true),
+        dungeon(false),
+    ];
+    for (k, map) in whole.iter().enumerate() {
+        for episode8 in [false, true] {
+            assert_eq!(read_only(map, episode8), None, "{k}");
+            let (as_it_is, _, _) = world(read("x.wld", map, episode8));
+            for tail in [&[0u8][..], &[7u8; 5], &[1u8; 1000], &[0u8; 800]] {
+                let longer = [map.as_slice(), tail].concat();
+                // A dungeon without sky names takes 768 bytes after its fog as its three sky names where they read
+                // as names (zeros do; bytes of 1 are control characters, which no name holds).
+                let names = k == 2 && tail.len() >= 768 && tail[0] == 0;
+                let left = tail.len() - if names { 768 } else { 0 };
+                let opened = read("x.wld", &longer, episode8).unwrap();
+                let why = trailing(left);
+                assert!(why.contains(&format!("holds {left} byte")), "{why}");
+                assert!(
+                    why.contains("is not edited here") && why.contains("The file is as it was.")
+                );
+                assert_eq!(opened.read_only.as_deref(), Some(why.as_str()), "{k}");
+                assert_eq!(opened.notes, std::slice::from_ref(&why));
+                assert_eq!(read_only(&longer, episode8), Some(why));
+                // Everything before the tail reads as it does without it.
+                let WorldModel::World(mut read_longer) = opened.value else {
+                    panic!()
+                };
+                if names {
+                    assert_eq!(read_longer.sky_clouds, [b"", b"", b""]);
+                    read_longer.sky_clouds = as_it_is.sky_clouds.clone();
+                }
+                assert_eq!(read_longer, as_it_is, "{k}");
+            }
+        }
+    }
+    assert_eq!(trailing(1), trailing(1).replace("bytes", "byte"));
+    assert!(trailing(2).contains("holds 2 bytes after"));
 }
 
 /// Where the first group's count of [`Spawns::Broken`] lies.
@@ -375,10 +480,12 @@ fn a_map_the_client_refuses_is_refused_in_its_words() {
         words(read("x.wld", &odd, false)),
         "Unsupported field terrain extent (even, 2..2048 required)"
     );
+    // The game's own reading of a map with a byte after its last list; the studio's own shows it, read only
+    // (`a_map_with_bytes_after_its_last_list_opens_read_only_with_the_reason`).
     let mut trailing = fld.clone();
     trailing.push(0);
     assert_eq!(
-        words(read("x.wld", &trailing, true)),
+        words(read_wld(&trailing, true)),
         "Unsupported trailing world environment data"
     );
     assert_eq!(

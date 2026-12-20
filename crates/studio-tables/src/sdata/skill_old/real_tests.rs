@@ -1,8 +1,8 @@
 //! Real (`STUDIO_LEGACY_SAMPLES`): Episode 4's and 5's skills, NPC skills and quests and Episode 6's `Skill4` and
 //! `Skill5` open through the built-in layout with no problem in the grid, save unchanged byte for byte, and one value
 //! edited (a level-2 skill's SP cost, a third result's experience) changes one byte, saved through the table's session
-//! as the studio saves. Every file is read only from its client's `data.saf`, into memory; nothing is written. Unset, the
-//! test skips, unless `STUDIO_REQUIRE_REAL_DATA=1`.
+//! as the studio saves. Every file is read only from its client's `data.saf`, into memory; nothing is written. Ignored
+//! unless asked for (`--ignored`); unset, it fails.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -33,7 +33,7 @@ const FILES: [(&str, &str, &str, usize, usize); 8] = [
 
 fn samples() -> Option<PathBuf> {
     let dir = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(PathBuf::from);
-    if dir.is_none() && std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1") {
+    if dir.is_none() {
         panic!("STUDIO_LEGACY_SAMPLES is not set");
     }
     dir
@@ -167,6 +167,7 @@ fn check(
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn old_skills_and_quests_save_unchanged_and_edited_byte_for_byte() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

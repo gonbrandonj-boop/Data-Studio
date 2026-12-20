@@ -7,7 +7,7 @@
 //! - a place moved changes only its own bytes; a file added to the first placement list with one place, then taken
 //!   out, leaves the file as it was.
 //!
-//! Nothing is written beside a client. Unset, the test skips, unless `STUDIO_REQUIRE_REAL_DATA=1`.
+//! Nothing is written beside a client. Ignored unless asked for (`--ignored`); unset, it fails.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -123,7 +123,8 @@ fn world(o: &mut Outcome, path: &str, bytes: &[u8], episode8: bool) {
     let form = Form::World { episode8 };
     let m = map(form, bytes).unwrap();
     let walked: Vec<(&str, usize)> = (m.lists.iter())
-        .filter(|l| !["objects", "spawns", "fog"].contains(&l.key))
+        // The lists the reader has no count of: the dungeon's two, and the fog's colour and distances.
+        .filter(|l| !["objects", "spawns", "fog", "fogColour"].contains(&l.key))
         .map(|l| (l.key, l.rows.len()))
         .collect();
     let read = read_counts(&read_wld(bytes, episode8).unwrap());
@@ -264,6 +265,7 @@ fn run(dir: &Path) -> Outcome {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_world_and_zone_file_of_the_four_clients_writes_back_byte_for_byte() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

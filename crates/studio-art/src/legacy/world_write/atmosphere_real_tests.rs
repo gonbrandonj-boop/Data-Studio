@@ -147,6 +147,7 @@ fn run(dir: &Path) -> Outcome {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_maps_fog_sky_and_timeline_of_the_four_clients_writes_back_byte_for_byte() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

@@ -1,5 +1,5 @@
-//! Item formats on the sample clients (`STUDIO_LEGACY_SAMPLES`; skipped when unset unless
-//! `STUDIO_REQUIRE_REAL_DATA=1`), read only from their data.sah/data.saf into memory: the envelope table, and
+//! Item formats on the sample clients (`STUDIO_LEGACY_SAMPLES`; ignored unless asked for with
+//! `--ignored`; unset, they fail), read only from their data.sah/data.saf into memory: the envelope table, and
 //! every client's Item.SData in the other episodes' forms.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -15,9 +15,7 @@ use crate::sdata::{Kind, envelope};
 fn sdata_of_clients() -> Option<Vec<(&'static str, String, bool)>> {
     let samples = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from);
     let Some(samples) = samples else {
-        let required = std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1");
-        assert!(!required, "STUDIO_LEGACY_SAMPLES is not set");
-        return None;
+        panic!("STUDIO_LEGACY_SAMPLES is not set");
     };
     let mut out = Vec::new();
     for client in ["EP4", "EP5", "EP6", "EP8"] {
@@ -37,6 +35,7 @@ fn sdata_of_clients() -> Option<Vec<(&'static str, String, bool)>> {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn step_0_the_envelope_table_is_the_samples() {
     let Some(files) = sdata_of_clients() else {
         return;
@@ -80,6 +79,7 @@ fn to(source: &[u8], target: &str) -> super::Change {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_old_item_becomes_134_and_back_byte_for_byte() {
     for (client, count) in [("EP4", 16_045), ("EP5", 17_081)] {
         let Some(file) = items_of(client) else {
@@ -104,6 +104,7 @@ fn every_old_item_becomes_134_and_back_byte_for_byte() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_5_in_134_is_episode_6s_record_where_the_items_agree() {
     let (Some(ep5), Some(ep6)) = (items_of("EP5"), items_of("EP6")) else {
         return;
@@ -145,6 +146,7 @@ fn episode_5_in_134_is_episode_6s_record_where_the_items_agree() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_6_into_81_lists_exactly_the_items_with_bytes_it_has_no_place_for() {
     let Some(ep6) = items_of("EP6") else {
         return;
@@ -181,6 +183,7 @@ fn episode_6_into_81_lists_exactly_the_items_with_bytes_it_has_no_place_for() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_6_and_episode_8s_legacy_file_keep_their_bodies() {
     let (Some(ep6), Some(ep8)) = (items_of("EP6"), items_of("EP8")) else {
         return;

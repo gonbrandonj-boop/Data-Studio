@@ -1,5 +1,5 @@
-//! Skill formats on the sample clients (`STUDIO_LEGACY_SAMPLES`; skipped when unset unless
-//! `STUDIO_REQUIRE_REAL_DATA=1`), read only from their data.sah/data.saf into memory: Episode 4's and
+//! Skill formats on the sample clients (`STUDIO_LEGACY_SAMPLES`; ignored unless asked for with
+//! `--ignored`; unset, they fail), read only from their data.sah/data.saf into memory: Episode 4's and
 //! 5's skills as Episode 6's `Skill4.SData` and `Skill5.SData`, the old files round trip byte for byte, Episode 6 into
 //! Episode 5 lists what it cannot hold, Episode 8's BinarySData against its legacy files and back.
 
@@ -40,6 +40,7 @@ fn to(kind: Kind, body: &[u8], target: &str) -> Change {
 /// On the old NPC skill levels with a value in bytes 4-5 whose other mapped bytes equal Episode 6's or 8's level,
 /// (those levels, those with bytes 4-5 equal too); the old bytes 6-7 are 0 in every level of the four old files.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn step_0_old_bytes_4_5_are_episode_6s_and_old_bytes_6_7_are_0() {
     let mut measured = Vec::new();
     for (client, against) in [
@@ -95,6 +96,7 @@ fn is_empty_record(level: &SkillRecord) -> bool {
 /// `Skill4.SData` and `Skill5.SData` hold, after Episode 4's 3 and Episode 5's 9 levels, the game's empty record
 /// (two texts of one NUL, 138 zeros), and 0 in bytes 6-8 and 97..118 (Episode 6's places the old record has none of).
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn step_0_skill4_and_skill5_after_the_old_levels_are_empty_records() {
     for (suffix, levels, skills) in [(SKILL4, 3, 326), (SKILL5, 9, 374)] {
         let Some(body) = file_of("EP6", suffix) else {
@@ -142,6 +144,7 @@ fn compare(a: &[u8], b: &[u8]) -> (usize, Vec<(String, Vec<usize>, bool)>) {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_4s_and_5s_skills_as_15_levels_are_episode_6s_skill4_and_skill5() {
     // Episode 6 changed `type_show` (byte 20) in 9 of Episode 4's levels, and dropped the CR LFs ending 278 of Episode
     // 5's descriptions (268 one, 10 two); nothing else differs.
@@ -174,6 +177,7 @@ fn episode_4s_and_5s_skills_as_15_levels_are_episode_6s_skill4_and_skill5() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_6s_skill4_as_3_levels_is_episode_4s_skill_but_9_bytes() {
     let (Some(skill4), Some(ep4)) = (file_of("EP6", SKILL4), file_of("EP4", SKILL)) else {
         return;
@@ -188,6 +192,7 @@ fn episode_6s_skill4_as_3_levels_is_episode_4s_skill_but_9_bytes() {
 /// Episode 4's and 5's Skill.SData and NpcSkill.SData through Episode 6's form, Episode 8's legacy one and the other
 /// old one come back byte for byte (Episode 5's through Episode 4's would leave out levels 4-9).
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_old_skill_files_round_trip_byte_for_byte() {
     for (client, own, other) in [("EP4", "ep4", "ep5"), ("EP5", "ep5", "ep6")] {
         for suffix in [SKILL, NPC_SKILL] {
@@ -216,6 +221,7 @@ fn the_old_skill_files_round_trip_byte_for_byte() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_6s_skills_into_episode_5_list_what_it_cannot_hold() {
     for suffix in [SKILL, NPC_SKILL] {
         let Some(body) = file_of("EP6", suffix) else {
@@ -260,6 +266,7 @@ fn binary_sdata(npc: bool) -> Option<Vec<(String, Vec<u8>)>> {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_8s_db_skills_against_its_legacy_files_and_back_byte_for_byte() {
     for (npc, suffix) in [(false, SKILL), (true, NPC_SKILL)] {
         let (Some(files), Some(legacy)) = (binary_sdata(npc), file_of("EP8", suffix)) else {
@@ -319,6 +326,7 @@ fn episode_8s_db_skills_against_its_legacy_files_and_back_byte_for_byte() {
 /// listed by key with that file before anything is written. The other languages' files, and DBSkillText's (one key
 /// twice in FRC and ITA, with the same texts), give no such line.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_8s_texts_listed_twice_are_listed_by_key_and_language() {
     for (npc, kind) in [(true, Kind::NpcSkill), (false, Kind::Skill)] {
         let Some(files) = binary_sdata(npc) else {

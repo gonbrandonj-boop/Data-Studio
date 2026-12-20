@@ -92,6 +92,23 @@ pub struct Written {
     pub deleted: Vec<Vec<u8>>,
     /// Temporary files that could not be removed.
     pub left: Vec<PathBuf>,
+    /// The files that were opened again in their places and read whole, each holding the bytes it was given.
+    pub read_back: usize,
+}
+
+/// A new version read back before it takes its file's place.
+const NEW: &str = "new";
+/// A new version read back in its file's place.
+const PLACED: &str = "placed";
+
+/// A test's hand on a new version: given the stage ([`NEW`] or [`PLACED`]) and the file.
+#[cfg(test)]
+type Spoil = Box<dyn Fn(&str, &Path)>;
+
+#[cfg(test)]
+thread_local! {
+    /// A test's hand on a new version just before it is read back.
+    static SPOIL: std::cell::RefCell<Option<Spoil>> = const { std::cell::RefCell::new(None) };
 }
 
 struct Held {
@@ -343,7 +360,51 @@ impl Held {
             .map_err(at)?;
         temp.write_all(bytes).map_err(at)?;
         temp.as_file().sync_all().map_err(at)?;
+        // Read again before any file of the folder is touched: a disk that did not take the bytes stops the write here.
+        self.reads_back(temp.path(), NEW)?;
         Ok(Some(temp))
+    }
+
+    /// The new version opened again at `at` and read whole: refused unless it holds the bytes it was given. A program
+    /// that has it open for a moment (a virus or sync program) is waited for, as a removal waits ([`REMOVING`]).
+    fn reads_back(&self, at: &Path, stage: &'static str) -> Result<()> {
+        let Some(bytes) = &self.change.bytes else {
+            return Ok(());
+        };
+        #[cfg(test)]
+        SPOIL.with(|spoil| {
+            if let Some(spoil) = spoil.borrow().as_ref() {
+                spoil(stage, at);
+            }
+        });
+        let until = Instant::now() + REMOVING;
+        let read = loop {
+            let read = File::open(at).and_then(|mut file| sha256_reader(&mut file));
+            match &read {
+                Err(e)
+                    if e.raw_os_error().is_some_and(|c| IN_USE.contains(&c))
+                        && Instant::now() < until =>
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                _ => break read,
+            }
+        };
+        match read {
+            Ok(held) if held == sha256(bytes) => Ok(()),
+            Ok(_) if stage == NEW => Err(refuse(
+                &self.shown,
+                "does not read back as it was written, so nothing was changed",
+            )),
+            Ok(_) => Err(refuse(
+                &self.shown,
+                "does not read back from its place as it was written",
+            )),
+            Err(e) => Err(refuse(
+                &self.shown,
+                &format!("could not be read again after it was written: {e}"),
+            )),
+        }
     }
 
     /// Copies the old version to the folder of its kind, which is made once a write.
@@ -501,9 +562,11 @@ impl FolderWrite {
         let mut out = Written::default();
         // The files are closed first: Windows settles a file's time when it is closed.
         let changes: Vec<_> = self.files.into_iter().map(|f| (f.change, f.path)).collect();
+        let (left, read_back) = left?;
+        out.read_back = read_back;
         let until = Instant::now() + REMOVING;
         out.left
-            .extend(left?.into_iter().filter(|away| !remove(away, until)));
+            .extend(left.into_iter().filter(|away| !remove(away, until)));
         for (change, path) in changes {
             let Some(bytes) = change.bytes else {
                 out.deleted.push(change.name);
@@ -521,13 +584,13 @@ impl FolderWrite {
         Ok(out)
     }
 
-    /// Gives the files that were moved away.
+    /// Gives the files that were moved away, and how many new files were read back in their places.
     fn put_in_place(
         &self,
         kept: &Kept,
         tag: &str,
         made: &mut Vec<PathBuf>,
-    ) -> Result<Vec<PathBuf>> {
+    ) -> Result<(Vec<PathBuf>, usize)> {
         let files: Vec<&Held> = self.files.iter().filter(|f| !f.is_done()).collect();
         let mut new = Vec::with_capacity(files.len());
         for file in &files {
@@ -542,6 +605,14 @@ impl FolderWrite {
             check_path(&self.root, &file.shown)?;
         }
         let mut done: Vec<Placed> = Vec::with_capacity(files.len());
+        // Every file placed so far goes back, the last first; what could not is said after the reason.
+        let back = |e: FormatError, done: &[Placed]| {
+            let wrong: Vec<String> = done.iter().rev().filter_map(Placed::undo).collect();
+            match wrong.is_empty() {
+                true => e,
+                false => FormatError::invalid(format!("{e}. {}", wrong.join(". "))),
+            }
+        };
         for (file, new) in files.iter().zip(new) {
             let away = file.temporary(tag, "old");
             let mut placed = Placed {
@@ -552,14 +623,19 @@ impl FolderWrite {
             let result = file.place(new, &away, &mut placed);
             done.push(placed);
             if let Err(e) = result {
-                let wrong: Vec<String> = done.iter().rev().filter_map(Placed::undo).collect();
-                return Err(match wrong.is_empty() {
-                    true => e,
-                    false => FormatError::invalid(format!("{e}. {}", wrong.join(". "))),
-                });
+                return Err(back(e, &done));
             }
         }
-        Ok(done.into_iter().filter_map(|p| p.away).collect())
+        // Each new file is opened again where it now lies and read whole. The old versions are still beside them, so
+        // one that does not hold its bytes takes the whole write back, as a failed rename does.
+        let mut read_back = 0;
+        for file in &files {
+            if let Err(e) = file.reads_back(&file.path, PLACED) {
+                return Err(back(e, &done));
+            }
+            read_back += usize::from(file.change.bytes.is_some());
+        }
+        Ok((done.into_iter().filter_map(|p| p.away).collect(), read_back))
     }
 }
 
@@ -804,5 +880,105 @@ mod tests {
         assert!(!f.root.join(LOCK).exists());
         assert!(FolderLock::take(&f.root).unwrap().is_some());
         assert!(FolderLock::take(&f.dir.path().join("none")).is_err());
+    }
+
+    /// Both tables written with `new`, through the door a save takes.
+    fn write(f: &Folder, new: &[u8]) -> Result<Written> {
+        let changes = [NAME, B].map(|name| FolderChange {
+            name: name.as_bytes().to_vec(),
+            bytes: Some(new.into()),
+        });
+        FolderWrite::hold(&f.root, changes.into())?.write(&Kept {
+            project: &f.project,
+            time: "then",
+        })
+    }
+
+    /// While it lives, the new version of `B` is written over with other bytes just before it is read back at `stage`.
+    struct Spoil;
+
+    impl Spoil {
+        fn at(stage: &'static str) -> Self {
+            SPOIL.with(|s| {
+                *s.borrow_mut() = Some(Box::new(move |at, path| {
+                    if at == stage && path.to_string_lossy().contains("b.tbl") {
+                        std::fs::write(path, b"bad").unwrap();
+                    }
+                }));
+            });
+            Self
+        }
+    }
+
+    impl Drop for Spoil {
+        fn drop(&mut self) {
+            SPOIL.with(|s| *s.borrow_mut() = None);
+        }
+    }
+
+    #[test]
+    fn a_new_version_that_does_not_read_back_before_it_is_placed_changes_nothing() {
+        let f = Folder::new();
+        let spoil = Spoil::at(NEW);
+        let why = write(&f, b"new").unwrap_err().to_string();
+        assert!(
+            why.contains(r"tables\b.tbl does not read back as it was written"),
+            "{why}"
+        );
+        assert_eq!(f.file(NAME).unwrap(), b"old");
+        assert_eq!(f.file(B).unwrap(), b"old b");
+        assert_eq!(f.temporary(), 0, "no new version is left behind");
+        assert!(
+            !f.project.join("backup").exists(),
+            "nothing was to be replaced, so nothing was kept"
+        );
+        drop(spoil);
+        // The same write with a disk that gives back what it was given: both files are read again, twice each.
+        let written = write(&f, b"new").unwrap();
+        assert_eq!((written.files.len(), written.read_back), (2, 2));
+        assert_eq!(f.file(NAME).unwrap(), b"new");
+        assert_eq!(f.file(B).unwrap(), b"new");
+    }
+
+    #[test]
+    fn a_file_that_does_not_read_back_in_its_place_puts_every_file_back() {
+        let f = Folder::new();
+        let _spoil = Spoil::at(PLACED);
+        let why = write(&f, b"new").unwrap_err().to_string();
+        assert!(
+            why.contains(r"tables\b.tbl does not read back from its place as it was written"),
+            "{why}"
+        );
+        // The first file had passed its own check, and went back with the second.
+        assert_eq!(f.file(NAME).unwrap(), b"old");
+        assert_eq!(f.file(B).unwrap(), b"old b");
+        assert_eq!(f.temporary(), 0, "no old or new version is left behind");
+        // What was kept before anything was placed stays kept.
+        let kept = f.project.join("backup").join("then");
+        assert_eq!(std::fs::read(kept.join(B)).unwrap(), b"old b");
+    }
+
+    #[test]
+    fn a_deletion_has_nothing_to_read_back_and_a_file_as_wanted_is_not_written() {
+        let f = Folder::new();
+        let changes = vec![
+            FolderChange {
+                name: NAME.as_bytes().to_vec(),
+                bytes: None,
+            },
+            FolderChange {
+                name: B.as_bytes().to_vec(),
+                bytes: Some((*b"old b").into()),
+            },
+        ];
+        let held = FolderWrite::hold(&f.root, changes).unwrap();
+        let written = held
+            .write(&Kept {
+                project: &f.project,
+                time: "then",
+            })
+            .unwrap();
+        assert_eq!((written.read_back, written.deleted.len()), (0, 1));
+        assert_eq!((f.file(NAME), f.file(B).unwrap()), (None, b"old b".into()));
     }
 }

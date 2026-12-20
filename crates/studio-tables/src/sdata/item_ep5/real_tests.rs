@@ -2,7 +2,7 @@
 //! problem in the grid, save unchanged byte for byte, and each named field edited alone changes only its own bytes of
 //! its own item, saved through the table's session as the studio saves. An item moved to a free key, and two that swap
 //! keys, take every byte of their records and texts with them. Every file is read only from its client's
-//! `data.saf`, into memory; nothing is written. Unset, the test skips, unless `STUDIO_REQUIRE_REAL_DATA=1`.
+//! `data.saf`, into memory; nothing is written. Ignored unless asked for (`--ignored`); unset, it fails.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -162,6 +162,7 @@ fn moves(
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn episode_4_and_5_items_save_unchanged_and_each_field_at_its_place() {
     let Some(files) = crate::sdata::tests::real_files(b"\\item\\item.sdata") else {
         return;

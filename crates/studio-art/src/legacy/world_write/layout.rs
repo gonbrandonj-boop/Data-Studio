@@ -223,6 +223,10 @@ pub struct List {
     /// Each row's offset in the file.
     #[serde(skip)]
     pub rows: Vec<usize>,
+    /// Where each row ends: the next row's offset, or the byte after the list's last row. What a row holds past its
+    /// columns (bytes the reader passes over, a counted tail) lies before its end, and goes where the row goes.
+    #[serde(skip)]
+    pub ends: Vec<usize>,
     /// Its count's offset.
     #[serde(skip)]
     pub count_at: usize,
@@ -231,6 +235,10 @@ pub struct List {
     /// A file can be added to it, or taken out with its places (the placement lists and the objects).
     pub files: bool,
 }
+
+/// The key of a field's one water layout name ([`NameList`]): the `.wtr` of the client's `World` folder its water is
+/// read from, or empty for a field without water.
+pub const WATER: &str = "water";
 
 /// A list of 256-byte names.
 #[derive(Debug, Clone, Serialize)]
@@ -339,11 +347,16 @@ impl Walk<'_> {
         names: Option<&'static str>,
         files: bool,
     ) {
+        let ends = (rows.iter().skip(1).copied())
+            .chain(std::iter::once(self.r.at))
+            .take(rows.len())
+            .collect();
         self.map.lists.push(List {
             key,
             label,
             columns,
             rows,
+            ends,
             count_at,
             names,
             files,
@@ -364,6 +377,25 @@ impl Walk<'_> {
     }
 }
 
+/// The water layout a `.wld` names, read from its start alone (its signature, a field's samples and layers): `None`
+/// for a dungeon, which names none. The rest of the file is not looked at, so a map another reader refuses for
+/// something further on still says which water it names.
+pub fn water_name(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+    let mut r = reader(bytes)?;
+    if r.u32()? != 0x0044_4c46 {
+        return Ok(None);
+    }
+    let extent = r.u32()? as usize;
+    let side = extent / 2 + 1;
+    r.take(side.saturating_mul(side).saturating_mul(3))?;
+    let layers = r.u32()? as usize;
+    r.take(layers.saturating_mul(516))?;
+    let slot = r.take(256)?;
+    Ok(Some(
+        slot[..slot.iter().position(|&b| b == 0).unwrap_or(256)].to_vec(),
+    ))
+}
+
 /// The walk of a `.wld` the reader read by `episode8`'s rule, as `ReadWorldFile` and `DecodeWorldEnvironment` go.
 pub(super) fn walk(bytes: &[u8], episode8: bool) -> Result<Map> {
     let mut w = Walk {
@@ -379,7 +411,16 @@ pub(super) fn walk(bytes: &[u8], episode8: bool) -> Result<Map> {
         w.r.take(side * side * 3)?;
         let layers = w.n()?;
         w.r.take(layers * 516)?;
+        // The water layout's name: one slot with no count before it, so none is ever added.
+        let water = w.r.at;
         w.r.take(256)?;
+        w.map.names.push(NameList {
+            key: WATER,
+            label: "Water layout",
+            folder: None,
+            count_at: water,
+            slots: vec![water],
+        });
     } else {
         w.r.take(256)?;
     }

@@ -1,6 +1,6 @@
 //! What is wrong with a map, across both halves: the server's own checks, portals to maps that are not there, places
-//! off the map, rows the server and the client disagree on, and empty or doubled rows. Each names its half, list and
-//! row, so a click goes to it.
+//! off the map, rows the server and the client disagree on, and empty or doubled rows; and what is wrong with the
+//! models placed on the client's map (`placed.rs`). Each names its half, list and row, so a click goes to it.
 
 use std::collections::BTreeSet;
 
@@ -30,10 +30,17 @@ pub struct Problem {
     pub error: bool,
 }
 
-struct Found(Vec<Problem>);
+pub(crate) struct Found(Vec<Problem>);
 
 impl Found {
-    fn add(&mut self, half: Half, list: &str, row: usize, rule: &'static str, words: String) {
+    pub(crate) fn add(
+        &mut self,
+        half: Half,
+        list: &str,
+        row: usize,
+        rule: &'static str,
+        words: String,
+    ) {
         self.0.push(Problem {
             half,
             list: list.to_owned(),
@@ -290,6 +297,7 @@ pub fn problems(
             .map(|m| m.size as f32)
             .or((world.field && world.extent > 0).then_some(world.extent as f32));
         client(world, size, maps, &mut found);
+        crate::placed::placed(world, &mut found);
     }
     if let (Some(map), Some(world)) = (server_map, world) {
         pairs(map, world, &mut found);

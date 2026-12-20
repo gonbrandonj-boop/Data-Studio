@@ -2,8 +2,8 @@
 //! from its client's `data.saf` into memory by the reader its extension gives, a `.wld` by its client's environment
 //! rule first (Episode 8 for a version-1 index). Each reads or is refused with the client's own words (or,
 //! for what the studio does not read, the studio's). Each `.wld` is also read by each rule alone, and which rules read
-//! it to the end is printed per client and pinned. Nothing is written. Unset, the test skips, unless
-//! `STUDIO_REQUIRE_REAL_DATA=1`.
+//! it to the end is printed per client and pinned. Nothing is written. Ignored unless asked for
+//! (`--ignored`); unset, it fails.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -58,6 +58,8 @@ struct Outcome {
     refused: Vec<String>,
     /// The `.wld` files only one rule reads, by name, with the rule.
     one_rule: Vec<String>,
+    /// Each `Login2.wld` of the client: its length and what its first four bytes and its reading say.
+    login2: Vec<(usize, Option<bool>, String)>,
 }
 
 fn kind(k: WorldKind) -> &'static str {
@@ -103,6 +105,12 @@ fn run(dir: &Path) -> Outcome {
             }
             *out.rules.entry(rule).or_default() += 1;
         }
+        if path.to_ascii_lowercase().ends_with("login2.wld") {
+            let layout = read_wld(&bytes, out.episode8)
+                .map(|w| String::from_utf8_lossy(&w.layout).into_owned())
+                .unwrap_or_else(|e| e.to_string());
+            (out.login2).push((bytes.len(), super::signature(&bytes), layout));
+        }
         let slot = out.counts.entry(kind(k)).or_default();
         let opened = match read(&path, &bytes, out.episode8) {
             Ok(opened) => opened,
@@ -125,6 +133,7 @@ fn run(dir: &Path) -> Outcome {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_world_file_of_the_four_clients_reads_or_is_refused_in_the_clients_words() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);
@@ -149,6 +158,19 @@ fn every_world_file_of_the_four_clients_reads_or_is_refused_in_the_clients_words
         println!("{name} .wld files only one rule reads: {:#?}", o.one_rule);
         println!("{name} refusals: {:#?}", o.reasons);
         println!("{name} refused: {:#?}", o.refused);
+    }
+    // The regression case: `Login2.wld` is a dungeon with no placement, 688 bytes, naming `DUN_LOGIN_N.dg`.
+    let logins: usize = outcomes.iter().map(|o| o.login2.len()).sum();
+    println!("Login2.wld in {logins} places of the four clients");
+    assert!(logins > 0, "no client of the samples holds a Login2.wld");
+    for (name, o) in CLIENTS.iter().zip(&outcomes) {
+        for found in &o.login2 {
+            assert_eq!(
+                *found,
+                (688, Some(false), "DUN_LOGIN_N.dg".to_owned()),
+                "{name}"
+            );
+        }
     }
     for (name, o) in CLIENTS.iter().zip(&outcomes) {
         for reason in o.reasons.keys() {

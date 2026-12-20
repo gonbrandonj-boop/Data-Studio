@@ -1,7 +1,7 @@
 //! Real (`STUDIO_LEGACY_SAMPLES`): the facts on four real clients (Episodes 4, 5, 6 and 8), each `world\<n>.wld` and
 //! `world\<n>.svmap` read from its `data.saf` into memory by the client's own rule, nothing written. The counts are
-//! printed and pinned. Unset, the test skips, unless
-//! `STUDIO_REQUIRE_REAL_DATA=1`.
+//! printed and pinned. Ignored unless asked for
+//! (`--ignored`); unset, it fails.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -356,6 +356,7 @@ fn run(dir: &Path) -> (Facts, Vec<&'static str>, Lists) {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_four_clients_maps_and_their_server_copies_hold_the_measured_facts() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

@@ -33,6 +33,45 @@ fn a_stamp_is_saved_then_given_versions_and_keeps_the_last_ones() {
 }
 
 #[test]
+fn a_stamp_says_what_it_is_and_keeps_saying_it_until_told_otherwise() {
+    let dir = tempfile::tempdir().unwrap();
+    let stamps = Stamps::new(dir.path().to_owned());
+    let made = stamps
+        .save_of_kind(None, "Mill", Some(" Village "), None, rows(1), 1)
+        .unwrap();
+    assert_eq!(made[0].kind.as_deref(), Some("Village"));
+    // A new version that says nothing of the kind leaves it; one that names another changes it; an empty one takes
+    // it away.
+    let again = stamps.save(Some(1), "Mill", None, rows(2), 2).unwrap();
+    assert_eq!(
+        (again[0].kind.as_deref(), again[0].version),
+        (Some("Village"), 2)
+    );
+    let camp = stamps
+        .save_of_kind(Some(1), "Mill", Some("Camp"), None, rows(2), 3)
+        .unwrap();
+    assert_eq!(camp[0].kind.as_deref(), Some("Camp"));
+    let none = stamps
+        .save_of_kind(Some(1), "Mill", Some("  "), None, rows(2), 4)
+        .unwrap();
+    assert_eq!(none[0].kind, None);
+    // One with no kind is written as it always was, and a file kept before kinds is read.
+    let text = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+    assert!(!text.contains("\"kind\""), "{text}");
+    assert_eq!(stamps.list().unwrap()[0].kind, None);
+    // Too long a kind is refused, and nothing is saved.
+    let long = "k".repeat(LONGEST_KIND + 1);
+    assert!(
+        stamps
+            .save_of_kind(None, "Wall", Some(&long), None, rows(1), 5)
+            .is_err()
+    );
+    assert_eq!(stamps.list().unwrap().len(), 1);
+    let plain = stamps.save(None, "Wall", None, rows(1), 6).unwrap();
+    assert_eq!(plain[1].kind, None);
+}
+
+#[test]
 fn a_stamp_without_rows_a_name_or_a_picture_of_its_kind_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let stamps = Stamps::new(dir.path().to_owned());

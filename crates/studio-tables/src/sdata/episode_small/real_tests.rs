@@ -1,5 +1,5 @@
-//! Small-table formats on the sample clients (`STUDIO_LEGACY_SAMPLES`; skipped when unset unless
-//! `STUDIO_REQUIRE_REAL_DATA=1`), read only from their data.sah/data.saf into memory: every small table of each
+//! Small-table formats on the sample clients (`STUDIO_LEGACY_SAMPLES`; ignored unless asked for with
+//! `--ignored`; unset, they fail), read only from their data.sah/data.saf into memory: every small table of each
 //! client into each other client that has it and back, byte for byte; PriestTalk.SData the same in all four; Cash,
 //! SetItem, DualLayerClothes and KillStatus to and from Episode 8's BinarySData over its own files.
 
@@ -24,9 +24,7 @@ type ById = HashMap<u32, Vec<Vec<u8>>>;
 fn entries(suffix: &str) -> Option<Vec<Entry>> {
     let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from)
     else {
-        let required = std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1");
-        assert!(!required, "STUDIO_LEGACY_SAMPLES is not set");
-        return None;
+        panic!("STUDIO_LEGACY_SAMPLES is not set");
     };
     let mut out = Vec::new();
     for client in ["EP4", "EP5", "EP6", "EP8"] {
@@ -91,6 +89,7 @@ fn columns(body: &[u8]) -> Vec<String> {
 
 /// Where each client keeps its small tables, in which envelope, and Episode 8's BinarySData columns.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn step_0_the_small_tables_of_each_client() {
     if entries("\\cash.sdata").is_none() {
         return;
@@ -155,6 +154,7 @@ fn step_0_the_small_tables_of_each_client() {
 
 /// Every small table of each client into each other client that has it, and back: byte for byte.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_small_table_goes_to_each_client_that_has_it_and_back_byte_for_byte() {
     if entries("\\cash.sdata").is_none() {
         return;
@@ -204,6 +204,7 @@ fn every_small_table_goes_to_each_client_that_has_it_and_back_byte_for_byte() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn priest_talk_is_the_same_file_in_all_four_clients() {
     let Some(all) = entries("\\npc\\priesttalk.sdata") else {
         return;
@@ -361,6 +362,7 @@ fn agreement(kind: Kind, legacy: &[u8], from_db: &[u8]) -> String {
 /// Cash, SetItem and DualLayerClothes to and from Episode 8's BinarySData over its own files; KillStatus as its legacy
 /// file there.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_small_tables_go_to_and_from_episode_8s_binarysdata_over_its_own_files() {
     if entries("\\cash.sdata").is_none() {
         return;

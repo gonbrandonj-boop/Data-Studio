@@ -244,6 +244,9 @@ impl Doc {
 
 #[path = "dungeon_collision.rs"]
 mod collision;
+#[path = "dungeon_floor.rs"]
+mod floor;
+pub use floor::{Counts, FloorSource, Floors, Kind, Level, Minimap};
 #[path = "dungeon_pieces.rs"]
 mod pieces;
 pub use pieces::*;

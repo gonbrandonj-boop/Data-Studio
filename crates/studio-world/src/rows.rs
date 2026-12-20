@@ -175,7 +175,11 @@ pub fn client_rows(world: &World) -> Vec<List> {
         list("portals", "Portals", rows_of(&world.portals)),
         list("npcs", "NPCs", rows_of(&world.npcs)),
         list("namedBoxes", "Named boxes", rows_of(&world.named_boxes)),
-        list("objects", "Objects", rows_of(&world.objects)),
+        list(
+            "objects",
+            "Objects",
+            named_rows(&world.objects, |o| text(&o.model)),
+        ),
         list("effects", "Effects", rows_of(&world.effects)),
         list("sounds", "Sounds", rows_of(&world.sounds)),
         list("music", "Music zones", rows_of(&world.music_zones)),
@@ -184,13 +188,39 @@ pub fn client_rows(world: &World) -> Vec<List> {
         list("ground", "Ground", vec![ground]),
     ];
     for (i, p) in world.placements.iter().enumerate() {
+        // A row is the file it names, not that file's number among this version's names: the same map with its names
+        // in another order, or another client's copy of it, is then the same rows.
+        let name =
+            |r: &studio_formats::world::scene::PlacementRow| match p.names.get(r.index as usize) {
+                Some(n) => text(n),
+                None => format!("no file (number {})", r.index),
+            };
         out.push(list(
             &format!("placements {i}"),
             &format!("Placements {}", i + 1),
-            rows_of(&p.rows),
+            named_rows(&p.rows, name),
         ));
     }
     out
+}
+
+/// A file's name as rows are compared by it: its text, in lower case (the client finds a file in either case).
+fn text(name: &[u8]) -> String {
+    studio_formats::file_name::decode_ansi(name).to_lowercase()
+}
+
+/// [`rows_of`], with each row's `model` (the bytes of a name) or `index` (a number among the names) given as the file
+/// `name` says the row names.
+fn named_rows<T: Serialize>(
+    items: &[T],
+    name: impl Fn(&T) -> String,
+) -> Vec<Vec<(String, String)>> {
+    let mut rows = rows_of(items);
+    for (row, item) in rows.iter_mut().zip(items) {
+        row.retain(|(n, _)| n != "model" && n != "index");
+        row.insert(0, one("model", name(item)));
+    }
+    rows
 }
 
 fn row_change(before: &[(String, String)], after: &[(String, String)]) -> Option<String> {

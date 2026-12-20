@@ -4,7 +4,8 @@
 //! `world.rs`, the walk in `layout.rs`).
 //!
 //! An NPC goes only after the last, and only the last is taken out, so no other NPC's index moves. The middle remove
-//! ([`remove_npc_at`]) is written and tested here but not offered yet: it waits on a decision. Every edit is
+//! ([`remove_npc_at`]) moves every later NPC up a row: the studio asks it only for an NPC whose row of the server's
+//! map goes in the same step (the owner's ruling of 2026-12-20; `map_edit_rows.rs` in the program). Every edit is
 //! read again by the client's reader, and a refused one changes nothing.
 
 use std::ops::Range;
@@ -129,7 +130,7 @@ pub fn remove_last_npc(episode8: bool, bytes: &mut Vec<u8>) -> Result<Vec<u8>> {
 
 /// Takes out NPC `k` with its patrol points; every later NPC moves up one index. Its whole bytes.
 ///
-/// Not offered yet: it waits on a decision.
+/// The caller's to hold: asked only together with the server map's row of the same NPC.
 pub fn remove_npc_at(episode8: bool, bytes: &mut Vec<u8>, k: usize) -> Result<Vec<u8>> {
     remove(Form::World { episode8 }, bytes, k)
 }

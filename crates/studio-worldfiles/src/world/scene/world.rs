@@ -122,13 +122,20 @@ pub struct NamedBox {
 }
 
 /// `NpcRow`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NpcRow {
     #[serde(rename = "type")]
     pub kind: u32,
     pub id: u32,
     pub position: Vec3,
+    /// The row's bytes 20 to 23 as a float, as stored: where the studio's writer puts the NPC's facing angle. No
+    /// reader of the game was found for them.
+    #[serde(default)]
+    pub angle: f32,
+    /// The row's patrol points as stored, x/y/z each; no reader of the game was found for them either.
+    #[serde(default)]
+    pub patrol: Vec<Vec3>,
 }
 
 /// A map: every field of `World` as stored (absent vectors and texts read as empty, absent scalars as their

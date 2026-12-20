@@ -1,7 +1,7 @@
 //! Real (`STUDIO_LEGACY_SAMPLES`): every clip of four real clients (Episodes 4, 5, 6 and 8) the client reads, taken from its client's
 //! `data.saf` into memory and written again. Every word is the file's but for rotations the reader normalised: those are
 //! counted, and each is the file's, normalised.
-//! Nothing is written to disk. Unset, the test skips, unless `STUDIO_REQUIRE_REAL_DATA=1`.
+//! Nothing is written to disk. Ignored unless asked for (`--ignored`); unset, it fails.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::Path;
@@ -109,6 +109,7 @@ fn run(dir: &Path) -> Counts {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_clip_is_written_as_it_was_but_for_normalised_rotations() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

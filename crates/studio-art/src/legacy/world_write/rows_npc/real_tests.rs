@@ -4,7 +4,7 @@
 //! - a new NPC appended, then taken out, leaves the file as it was;
 //! - the middle NPC taken out leaves every other NPC as the reader reads it, the later ones one index up.
 //!
-//! Nothing is written beside a client. Unset, the test skips, unless `STUDIO_REQUIRE_REAL_DATA=1`.
+//! Nothing is written beside a client. Ignored unless asked for (`--ignored`); unset, it fails.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -57,6 +57,7 @@ fn run(dir: &Path) -> (usize, usize) {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_clients_npcs_go_and_come_back_byte_for_byte() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

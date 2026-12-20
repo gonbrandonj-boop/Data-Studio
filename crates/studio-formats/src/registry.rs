@@ -51,7 +51,8 @@ struct Rule {
     category: FormatCategory,
     support: SupportLevel,
     extensions: &'static [&'static str],
-    magic: Option<&'static [u8]>,
+    /// The first bytes that say a file is this, any one of them; none when its bytes do not tell.
+    magic: &'static [&'static [u8]],
 }
 
 use FormatCategory as C;
@@ -70,7 +71,7 @@ const fn rule(
         category,
         support,
         extensions,
-        magic: None,
+        magic: &[],
     }
 }
 
@@ -81,9 +82,9 @@ const WAVE: &str = "wave";
 const RULES: &[Rule] = &[
     rule("sah", "Archive index (data.sah)", C::Archive, S::ReadOnly, &["sah"]),
     rule("saf", "Archive data (data.saf), read through its data.sah", C::Archive, S::ReadOnly, &["saf"]),
-    Rule { magic: Some(b"DDS "), ..rule(DDS, "Texture (.dds)", C::Texture, S::Editable, &["dds"]) },
+    Rule { magic: &[b"DDS "], ..rule(DDS, "Texture (.dds)", C::Texture, S::Editable, &["dds"]) },
     rule(DDS, "Picture (.tga .bmp .jpg .png)", C::Texture, S::Editable, &["tga", "bmp", "jpg", "png"]),
-    Rule { magic: Some(b"RIFF"), ..rule(WAVE, "Sound (.wav)", C::Audio, S::Editable, &["wav"]) },
+    Rule { magic: &[b"RIFF"], ..rule(WAVE, "Sound (.wav)", C::Audio, S::Editable, &["wav"]) },
     rule("legacy-sdata", "Table (.SData)", C::Table, S::Editable, &["sdata"]),
     rule("legacy-mon", "Model list (.MON)", C::Model, S::Editable, &["mon"]),
     rule("legacy-itm", "Weapon list (.ITM)", C::Model, S::Editable, &["itm"]),
@@ -104,7 +105,7 @@ const RULES: &[Rule] = &[
     rule("legacy-eft", "Effect (.EFT)", C::Effect, S::ReadOnly, &["eft"]),
     rule("legacy-3de", "Effect mesh (.3DE)", C::Effect, S::ReadOnly, &["3de"]),
     rule("legacy-seff", "Emitter file (.SEFF)", C::Effect, S::ReadOnly, &["seff"]),
-    rule("legacy-wld", "Map (.WLD)", C::World, S::Editable, &["wld"]),
+    Rule { magic: &[b"FLD\0", b"DUN\0"], ..rule("legacy-wld", "Map (.WLD)", C::World, S::Editable, &["wld"]) },
     rule("legacy-zon", "Tactics zones (.ZON)", C::World, S::Editable, &["zon"]),
     rule("legacy-wtr", "Water (.WTR)", C::World, S::ReadOnly, &["wtr"]),
     rule("legacy-mani", "Moving-object motion (.MANI)", C::World, S::ReadOnly, &["mani"]),
@@ -118,15 +119,15 @@ const RULES: &[Rule] = &[
     rule("excluded", "Not game data, kept as it is", C::Other, S::Recognized, &["grp", "psd", "eps", "zip", "exe"]),
 ];
 
-/// Classifies a file by its name (any path; only the file name is used) and, when given, its first bytes: a DDS or a
-/// wave whose extension says nothing is known by them.
+/// Classifies a file by its first bytes when they are given and are a signature the studio knows (a map's `FLD` or
+/// `DUN`, a DDS, a wave), whatever the file is named; otherwise by its name (any path; only the file name is used).
 pub fn classify(path: &str, head: Option<&[u8]>) -> FormatInfo {
     let file_name = path.rsplit(['\\', '/']).next().unwrap_or(path);
     let extension = file_name.rsplit_once('.').map_or("", |(_, e)| e);
     let named =
         (RULES.iter()).find(|r| (r.extensions.iter()).any(|e| e.eq_ignore_ascii_case(extension)));
-    let starts = |r: &&Rule| (r.magic.zip(head)).is_some_and(|(m, h)| h.starts_with(m));
-    let Some(rule) = named.or_else(|| RULES.iter().find(starts)) else {
+    let starts = |r: &&Rule| head.is_some_and(|h| r.magic.iter().any(|m| h.starts_with(m)));
+    let Some(rule) = RULES.iter().find(starts).or(named) else {
         return FormatInfo {
             id: "unknown",
             label: "Unknown (kept as-is)",
@@ -146,9 +147,10 @@ pub fn classify(path: &str, head: Option<&[u8]>) -> FormatInfo {
         },
         category: if config { C::Config } else { rule.category },
         support: rule.support,
-        magic_ok: (rule.magic.zip(head)).map(|(m, h)| h.starts_with(m)),
-        detail: named
-            .is_none()
+        magic_ok: head
+            .filter(|_| !rule.magic.is_empty())
+            .map(|h| rule.magic.iter().any(|m| h.starts_with(m))),
+        detail: (named.map(|r| r.id) != Some(rule.id))
             .then(|| "known by its first bytes".to_owned()),
     }
 }
@@ -185,5 +187,32 @@ mod tests {
         assert_eq!(classify("a.tga", Some(b"\0\0\x02")).magic_ok, None);
         assert_eq!(classify("", Some(b"DDS |")).id, "legacy-texture");
         assert_eq!(classify("x.qqq", Some(b"RIFF....WAVE")).id, "wave");
+        // A signature is read before the name: a map kept under another name is a map, and so is one named as
+        // something else.
+        for (name, head) in [
+            ("18.wld.bak", &b"FLD\0\0\x04"[..]),
+            ("Login2.dat", b"DUN\0DUN_"),
+            ("a.tga", b"DUN\0"),
+        ] {
+            let info = classify(name, Some(head));
+            assert_eq!(
+                (info.id, info.magic_ok),
+                ("legacy-wld", Some(true)),
+                "{name}"
+            );
+            assert_eq!(
+                info.detail.as_deref(),
+                Some("known by its first bytes"),
+                "{name}"
+            );
+        }
+        let named = classify("0.wld", Some(b"FLD\0"));
+        assert_eq!(
+            (named.id, named.magic_ok, named.detail),
+            ("legacy-wld", Some(true), None)
+        );
+        // A .wld without a map's signature keeps its name's reader, which refuses it; the bytes are said not to fit.
+        assert_eq!(classify("0.wld", Some(b"\0\0\0\0")).magic_ok, Some(false));
+        assert_eq!(classify("0.wld", None).id, "legacy-wld");
     }
 }

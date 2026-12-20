@@ -10,8 +10,11 @@
 use std::ffi::OsString;
 
 mod actors;
+mod counters;
+mod cull;
 mod effects;
 mod pick;
+mod pick_tree;
 mod protocol;
 mod scene;
 mod view;

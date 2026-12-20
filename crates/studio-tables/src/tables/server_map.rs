@@ -476,6 +476,30 @@ pub fn write(doc: &TableDocument, opened: &[u8]) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Refuses `candidate` as the file to save of `doc` unless it is that map, whole and nothing else: it must read as a
+/// server map ([`svmap::read`] refuses one cut short and one with bytes after its last list) and be, byte for byte,
+/// the file `doc` writes ([`write`]). Every byte of the layout is a value, so a byte changed is a value changed: one
+/// that still reads is told apart here. Run on the bytes about to be saved, and again on what the disk holds of them.
+pub fn verify(doc: &TableDocument, opened: &[u8], candidate: &[u8]) -> Result<()> {
+    svmap::read(candidate).map_err(|e| {
+        FormatError::invalid(format!(
+            "svmap: the file to save does not read as a server map ({e})"
+        ))
+    })?;
+    let want = write(doc, opened)?;
+    if candidate == want {
+        return Ok(());
+    }
+    let same = candidate.iter().zip(&want).take_while(|(a, b)| a == b);
+    Err(FormatError::invalid(format!(
+        "svmap: the file to save is not the map as it was edited: it differs from byte {} on ({} bytes, where the map \
+         gives {})",
+        same.count(),
+        candidate.len(),
+        want.len()
+    )))
+}
+
 pub(super) fn is_map(schema_id: &str) -> bool {
     schema_id == SCHEMA_ID
 }

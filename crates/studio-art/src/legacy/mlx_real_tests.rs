@@ -1,7 +1,7 @@
 //! Real (`STUDIO_LEGACY_SAMPLES`): every `.MLX` of four real clients (Episodes 4, 5, 6 and 8), read from its client's `data.saf` into
 //! memory, reads and writes again byte for byte, and every set of it is drawn on each body of its profile: each part
-//! the client holds is read by the client's reader. Nothing is written. Unset, the test skips, unless
-//! `STUDIO_REQUIRE_REAL_DATA=1`.
+//! the client holds is read by the client's reader. Nothing is written. Ignored unless asked for
+//! (`--ignored`); unset, it fails.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -29,6 +29,7 @@ const EXPECTED: [Counts; 4] = [
 ];
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_mlx_reads_and_writes_byte_for_byte_and_each_set_is_drawn_on_its_bodies() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

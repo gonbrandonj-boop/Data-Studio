@@ -2,7 +2,7 @@
 //! name, and back to ITM byte for byte; every Episode 8 IT2 made ITM and IT2 again over itself, byte for byte; the four
 //! clients' 66 `.MON` files made MO2 or MO4 and back; the 470 `.MLT` and 67 `.ALT` files, which have one format, save
 //! as they are and become no other. Every file is read from its client's data.saf into memory; nothing is written.
-//! Unset, the tests skip, unless `STUDIO_REQUIRE_REAL_DATA=1`.
+//! Ignored unless asked for (`--ignored`); unset, they fail.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ use crate::sah::{Saf, Sah};
 
 fn samples() -> Option<PathBuf> {
     let dir = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(PathBuf::from);
-    if dir.is_none() && std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1") {
+    if dir.is_none() {
         panic!("STUDIO_LEGACY_SAMPLES is not set");
     }
     dir
@@ -47,6 +47,7 @@ fn rows(itm: &[u8]) -> usize {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_episode_6_weapon_list_becomes_it2_over_episode_8s_and_back() {
     let Some(samples) = samples() else {
         return;
@@ -73,6 +74,7 @@ fn every_episode_6_weapon_list_becomes_it2_over_episode_8s_and_back() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_episode_8_weapon_list_becomes_itm_and_it2_again_over_itself() {
     let Some(samples) = samples() else {
         return;
@@ -95,6 +97,7 @@ fn every_episode_8_weapon_list_becomes_itm_and_it2_again_over_itself() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_model_list_becomes_mo2_or_mo4_and_back() {
     let Some(samples) = samples() else {
         return;
@@ -132,6 +135,7 @@ fn every_model_list_becomes_mo2_or_mo4_and_back() {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_body_part_and_action_list_has_one_format() {
     let Some(samples) = samples() else {
         return;

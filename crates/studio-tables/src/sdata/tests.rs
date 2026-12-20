@@ -21,14 +21,12 @@ mod server_numbers;
 mod server_quests;
 
 /// The file whose path ends in `suffix` (lower case, e.g. `\monster\monster.sdata`) in each of the four real
-/// clients (`STUDIO_LEGACY_SAMPLES`), read only from its data.saf into memory. `None` when the samples are not set,
-/// unless `STUDIO_REQUIRE_REAL_DATA=1`.
+/// clients (`STUDIO_LEGACY_SAMPLES`), read only from its data.saf into memory. Fails when the samples are not set:
+/// the tests that call it are ignored unless asked for (`--ignored`).
 pub(super) fn real_files(suffix: &[u8]) -> Option<Vec<(&'static str, Vec<u8>)>> {
     let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from)
     else {
-        let required = std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1");
-        assert!(!required, "STUDIO_LEGACY_SAMPLES is not set");
-        return None;
+        panic!("STUDIO_LEGACY_SAMPLES is not set");
     };
     let mut out = Vec::new();
     for client in ["EP4", "EP5", "EP6", "EP8"] {

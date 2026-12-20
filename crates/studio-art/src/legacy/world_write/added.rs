@@ -4,8 +4,29 @@
 //! hold yet goes after its last name, as [`super::add_place`] adds a model's. Every edit is read again by the client's
 //! reader; a refused one changes nothing.
 
-use super::{Form, check_name, edited, map, put_u32, refuse, slot, slot_text, word};
+use super::{Form, check_name, edited, map, put_u32, refuse, row_of, slot, slot_text, word};
 use crate::error::Result;
+
+/// One effect row: a placement (36 bytes) and its sequence.
+const EFFECT_ROW: usize = 40;
+
+/// Takes effect `row` out of the world; the rows after it move up by one, and every other byte stays. The game keeps
+/// no effect by its row: Episode 6's `Game.exe` reads each row (0x45b5d0 to 0x45b65f) and makes its sequence's
+/// particle systems at once (0x459350), which it keeps in one list and in a grid by where they stand (0x4587b0), so
+/// a row taken out takes its own systems with it and nothing else. The other episodes' games were not read.
+pub fn remove_effect(episode8: bool, bytes: &mut Vec<u8>, row: usize) -> Result<()> {
+    let form = Form::World { episode8 };
+    let before = map(form, bytes)?;
+    let rows = before.list("effects")?;
+    let at = row_of(rows, row)?;
+    let (count_at, n) = (rows.count_at, rows.rows.len());
+    edited(form, bytes, |b| {
+        put_u32(b, count_at, n - 1)?;
+        b.drain(at..at + EFFECT_ROW);
+        Ok(())
+    })?;
+    Ok(())
+}
 
 /// The lists a row is added to here.
 pub const ADDED_LISTS: [&str; 3] = ["effects", "music", "sounds"];
@@ -47,7 +68,7 @@ pub fn add_row(
     let before = map(form, bytes)?;
     let rows = before.list(list)?;
     let width = match list {
-        "effects" => 40,
+        "effects" => EFFECT_ROW,
         "music" => 36,
         "sounds" => 20,
         _ => {

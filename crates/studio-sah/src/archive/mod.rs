@@ -1,6 +1,7 @@
 //! An opened client: the files its `data.sah` names and its `data.saf` holds ([`client`]), or a folder of extracted files
 //! read as that client ([`extracted`]), and what is written to a folder on the disk.
 
+pub mod assets;
 pub mod client;
 pub mod extract;
 mod extracted;

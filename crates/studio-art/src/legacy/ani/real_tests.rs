@@ -1,6 +1,6 @@
 //! Real (`STUDIO_LEGACY_SAMPLES`): every `.ANI` of four real clients (Episodes 4, 5, 6 and 8), read from its client's `data.saf` into
 //! memory as the client reads it. Every one reads but Episode 6's two `ANI_V8` files, which are flagged. The counts are
-//! printed and pinned. Nothing is written. Unset, the test skips, unless `STUDIO_REQUIRE_REAL_DATA=1`.
+//! printed and pinned. Nothing is written. Ignored unless asked for (`--ignored`); unset, it fails.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeMap;
@@ -64,6 +64,7 @@ const EXPECTED: [(usize, usize, usize); 4] =
     [(3426, 0, 0), (3731, 0, 0), (4187, 1470, 2), (5601, 350, 0)];
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_clip_of_the_four_clients_reads_but_the_two_ani_v8_files() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

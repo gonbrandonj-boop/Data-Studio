@@ -1,7 +1,7 @@
 //! Real (`STUDIO_LEGACY_SAMPLES`): every `.3DC`, `.3DO`, `.SMOD`, `.VANI` and `.DG` of four real clients (Episodes 4, 5, 6 and 8), read
 //! from its client's `data.saf` into memory by the reader its path gives, with the client's episode rule for an SMOD
 //! (Episode 8 for a version-1 index). Each file reads or is refused with one of the client's own messages; the counts
-//! are printed and pinned. Nothing is written. Unset, the test skips, unless `STUDIO_REQUIRE_REAL_DATA=1`.
+//! are printed and pinned. Nothing is written. Ignored unless asked for (`--ignored`); unset, it fails.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -55,7 +55,7 @@ const CLIENT_WORDS: &[&str] = &[
 
 pub(crate) fn samples() -> Option<PathBuf> {
     let dir = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(PathBuf::from);
-    if dir.is_none() && std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1") {
+    if dir.is_none() {
         panic!("STUDIO_LEGACY_SAMPLES is not set");
     }
     dir
@@ -199,6 +199,7 @@ fn run(dir: &Path) -> Outcome {
 
 /// About 9 seconds in a debug build.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_mesh_of_the_four_clients_reads_or_is_refused_in_the_clients_words() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

@@ -562,3 +562,95 @@ fn a_session_takes_a_document_kept_elsewhere_as_a_new_revision_without_history()
     // As bytes: the sample's ladder has a NaN.
     assert_eq!(write(&s.doc, &bytes).unwrap(), svmap::write(&map));
 }
+
+/// The save's last look ([`verify`]): the map's own file passes; one cut short anywhere, one with bytes added, and one
+/// with any single byte changed are each refused, and so is the file of the map as it was before the edit.
+#[test]
+fn a_file_to_save_that_is_cut_longer_or_has_a_byte_changed_is_refused() {
+    let bytes = svmap::write(&sample());
+    let mut s = session(&bytes);
+    s.set(&path("monster_areas/0/monsters/0/count"), "7")
+        .unwrap();
+    let good = write(&s.doc, &bytes).unwrap();
+    verify(&s.doc, &bytes, &good).unwrap();
+
+    for cut in 0..good.len() {
+        let why = verify(&s.doc, &bytes, &good[..cut])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            why.contains("does not read as a server map"),
+            "{cut}: {why}"
+        );
+    }
+    for more in [&[0u8][..], &[0, 0, 0, 0], &good] {
+        let longer = [&good[..], more].concat();
+        let why = verify(&s.doc, &bytes, &longer).unwrap_err().to_string();
+        assert!(why.contains("does not read as a server map"), "{why}");
+    }
+    // Every byte in turn, one bit changed: whether the file still reads or not, it is not saved.
+    for at in 0..good.len() {
+        let mut damaged = good.clone();
+        damaged[at] ^= 0x10;
+        let why = verify(&s.doc, &bytes, &damaged).unwrap_err().to_string();
+        let said = why.contains("does not read as a server map")
+            || why.contains(&format!("differs from byte {at} on"));
+        assert!(said, "{at}: {why}");
+    }
+    // The file as it was opened is another map than the edited one.
+    let why = verify(&s.doc, &bytes, &bytes).unwrap_err().to_string();
+    assert!(why.contains("is not the map as it was edited"), "{why}");
+}
+
+/// A spawn put in is looked at by itself, apart from the ones the file had: it holds what was typed and nothing
+/// else, each area the file had is byte for byte what it was, and so is every other list.
+#[test]
+fn a_new_spawn_is_checked_apart_from_the_ones_the_file_had() {
+    let old = sample();
+    let bytes = svmap::write(&old);
+    let mut s = session(&bytes);
+    let at = s.insert_row(&path("monster_areas"), None, None).unwrap();
+    assert_eq!(
+        at,
+        old.areas.len(),
+        "after the last: no area gets another number"
+    );
+    for (key, value) in [
+        ("x0", "10"),
+        ("y0", "1.5"),
+        ("z0", "20"),
+        ("x1", "30"),
+        ("y1", "4"),
+        ("z1", "44"),
+    ] {
+        s.set(&path(&format!("monster_areas/{at}/{key}")), value)
+            .unwrap();
+    }
+    let monsters = path(&format!("monster_areas/{at}/monsters"));
+    s.insert_row(&monsters, None, None).unwrap();
+    s.set(
+        &path(&format!("monster_areas/{at}/monsters/0/mob_id")),
+        "12",
+    )
+    .unwrap();
+    s.set(&path(&format!("monster_areas/{at}/monsters/0/count")), "3")
+        .unwrap();
+
+    let saved = write(&s.doc, &bytes).unwrap();
+    verify(&s.doc, &bytes, &saved).unwrap();
+    let now = svmap::read(&saved).unwrap();
+    // The new one, by itself.
+    let new = &now.areas[at];
+    assert_eq!(new.corners, [10.0, 1.5, 20.0, 30.0, 4.0, 44.0]);
+    assert_eq!(new.monsters, [(12, 3)]);
+    // The ones the file had, each as bytes: a float is kept by its bits.
+    assert_eq!(now.areas.len(), old.areas.len() + 1);
+    let bits = |a: &svmap::MonsterArea| (a.corners.map(f32::to_bits), a.monsters.clone());
+    for (was, is) in old.areas.iter().zip(&now.areas) {
+        assert_eq!(bits(was), bits(is));
+    }
+    // Everything else of the file: the same bytes once the new area is taken out again.
+    let mut without = now.clone();
+    without.areas.pop();
+    assert_eq!(svmap::write(&without), bytes);
+}

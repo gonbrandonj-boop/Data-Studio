@@ -64,6 +64,12 @@ pub fn name_problem(path: &[u8]) -> Option<&'static str> {
     None
 }
 
+/// Whether `name` is one file's name with no folder: nothing [`name_problem`] refuses, and no `\`. So it cannot lead
+/// out of the folder it is joined to, name a device, or be another file's name to Windows.
+pub fn plain_name(name: &[u8]) -> bool {
+    !name.contains(&b'\\') && name_problem(name).is_none()
+}
+
 /// The number a name is looked up by: the same for two spellings that differ only in ASCII case.
 pub fn id_of(name: &[u8]) -> u64 {
     let digest = sha256(&fold(name));

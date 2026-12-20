@@ -91,7 +91,7 @@ fn an_appended_npc_keeps_every_other_byte_and_holds_its_angle() {
                 read_wld(&bytes, e8).unwrap().npcs,
             );
             assert_eq!(new[..shape.len()], old[..]);
-            let last = new[shape.len()];
+            let last = &new[shape.len()];
             assert_eq!((last.kind, last.id), (7, 8));
             let p = last.position;
             assert_eq!([p.x, p.y, p.z], [1.0, 2.0, 3.0]);

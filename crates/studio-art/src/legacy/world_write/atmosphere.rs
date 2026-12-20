@@ -2,9 +2,9 @@
 //! distances (the bytes after its NPCs, `DecodeWorldEnvironment`), and an Episode 8 `.env` timeline's hours, light and
 //! fog colours, light divisors, weather and blend time (`DecodeEnvironmentTimeline`, [`super::super::world_extras`]).
 //!
-//! Only values whose meaning the readers name are listed, so only they are written. The rest is shown read only:
-//! - a `.wld`'s three colours: no reader says what the game does with them (and Episode 8 takes its colours from the
-//!   `.env`);
+//! Only values whose meaning is known are listed, so only they are written. The rest is shown read only:
+//! - a `.wld`'s first two colours: the Episode 6 game reads them and nothing it draws uses them (see [`FOG_COLOUR`];
+//!   Episode 8 takes its colours from the `.env`);
 //! - a `.env` record's third colour and its lighting values f0, f1, f2 and f5: the reader names them unused;
 //! - a `.env` record's four sky names: each is stored after its length, so a new one would move every byte after it.
 //!
@@ -26,8 +26,22 @@ const fn c(key: &'static str, label: &'static str, kind: Kind, at: usize) -> Col
 
 use Kind::{F32, I32, U8};
 
-/// A `.wld`'s fog: where it starts and where it hides everything, in world units.
+/// A `.wld`'s fog: where it starts and where it hides everything, in world units. The Episode 6 game reads both into
+/// one scratch value and uses neither (`Game.exe` sha256 59837bdf...3d3f, 0x45ba29 and 0x45ba39): its fog distances
+/// are the player's own setting (150 to 200, 200 to 300 or 200 to 400, 0x40600b).
 const FOG: [Column; 2] = [c("start", "Fog start", F32, 0), c("end", "Fog end", F32, 4)];
+
+/// The third of a `.wld`'s three colours: red, green and blue, each 0 to 255 as a float. The Episode 6 game makes it
+/// the fog's colour (the same `Game.exe`: read at 0x45b9cc into the sky's colours, set as FOGCOLOR at 0x57f894). The
+/// first colour is turned into 0 or 1 a channel and the second packed into a colour, and nothing reads either
+/// (0x45b7a4, 0x45b91d).
+const FOG_COLOUR: [Column; 3] = [
+    c("red", "Fog red", F32, 0),
+    c("green", "Fog green", F32, 4),
+    c("blue", "Fog blue", F32, 8),
+];
+/// Where the third colour starts in the 36 bytes of the three.
+const THIRD_COLOUR: usize = 24;
 
 /// A `.env` record's first part: its minute window as HHMM, the light colour and the fog colour (0..255 each).
 const HOURS: [Column; 8] = [
@@ -55,11 +69,17 @@ fn list(
     columns: &'static [Column],
     rows: Vec<usize>,
 ) -> List {
+    // A row here is its columns and no more: what lies between two rows belongs to neither.
+    let span = (columns.iter())
+        .map(|c| c.at + super::proof::width(c.kind))
+        .max()
+        .unwrap_or(0);
     List {
         key,
         label,
         columns,
         count_at: 0,
+        ends: rows.iter().map(|r| r + span).collect(),
         rows,
         names: None,
         files: false,
@@ -85,7 +105,14 @@ pub(super) fn world_tail(map: &mut Map, r: &mut Cursor<'_>, field: bool) -> Resu
     if field {
         map.names.push(sky(r)?);
     }
+    let colours = r.at;
     r.take(36)?;
+    map.lists.push(list(
+        "fogColour",
+        "Fog colour",
+        &FOG_COLOUR,
+        vec![colours + THIRD_COLOUR],
+    ));
     let fog = r.at;
     r.take(8)?;
     map.lists.push(list("fog", "Fog", &FOG, vec![fog]));

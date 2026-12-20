@@ -1,8 +1,8 @@
 //! Real (`STUDIO_LEGACY_SAMPLES`): every `.EFT`, `.3DE` and `.Seff` of four real clients (Episodes 4, 5, 6 and 8), read from its client's
 //! `data.saf` into memory by the reader its extension gives. Each reads or is refused with one of the client's own
 //! messages; the counts, the EFT signatures and Seff formats, and how many of the textures and meshes they name are
-//! files of the same client are printed and pinned. Nothing is written. Unset, the test skips, unless
-//! `STUDIO_REQUIRE_REAL_DATA=1`.
+//! files of the same client are printed and pinned. Nothing is written. Ignored unless asked for
+//! (`--ignored`); unset, it fails.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -168,6 +168,7 @@ const EXPECTED: [Expected; 4] = [
 ];
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_effect_of_the_four_clients_reads_or_is_refused_in_the_clients_words() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

@@ -269,14 +269,18 @@ fn parse_meshes(r: &mut Cursor<'_>) -> Result<Vec<Mesh>> {
 
 /// The collision of Episodes 4 to 6: a count of meshes, each counted positions and
 /// triangles, and nothing after them.
-fn counted(r: &mut Cursor<'_>) -> Result<Vec<(usize, Vec<u16>)>> {
+fn counted(r: &mut Cursor<'_>) -> Result<Vec<Solid>> {
     let mut out = Vec::new();
     for _ in 0..count(r, 10000, 8)? {
         let n = count(r, 65536, 12)?;
+        let mut positions = Vec::with_capacity(n * 3);
         for i in 0..n {
-            position(r, true, i, n)?;
+            positions.extend(position(r, true, i, n)?);
         }
-        out.push((n, indices(r)?));
+        out.push(Solid {
+            positions,
+            indices: indices(r)?,
+        });
     }
     if r.left() != 0 {
         return Err(invalid("Unknown trailing login geometry bytes"));
@@ -285,7 +289,7 @@ fn counted(r: &mut Cursor<'_>) -> Result<Vec<(usize, Vec<u16>)>> {
 }
 
 /// Episode 8's collision: a flag; when it is not 0, one mesh. Nothing after it is read.
-fn flagged(r: &mut Cursor<'_>) -> Result<Vec<(usize, Vec<u16>)>> {
+fn flagged(r: &mut Cursor<'_>) -> Result<Vec<Solid>> {
     let fail = |m: String| invalid(format!("Episode 8 world data: {m}"));
     let dword = |r: &mut Cursor<'_>, what: &str| {
         if r.left() < 4 {
@@ -300,6 +304,7 @@ fn flagged(r: &mut Cursor<'_>) -> Result<Vec<(usize, Vec<u16>)>> {
     if vertices > 65536 || vertices * 12 > r.left() {
         return Err(fail("invalid SMOD collision vertex count".to_owned()));
     }
+    let mut positions = Vec::with_capacity(vertices * 3);
     for i in 0..vertices {
         let p = r.vec3()?;
         if p.iter().any(|v| !v.is_finite() || v.abs() > 1_000_000.0) {
@@ -307,19 +312,37 @@ fn flagged(r: &mut Cursor<'_>) -> Result<Vec<(usize, Vec<u16>)>> {
                 "collision vertex {i} of {vertices} is not a position"
             )));
         }
+        positions.extend(p);
     }
     let faces = dword(r, "SMOD collision face count")? as usize;
     if faces > 500_000 || faces * 6 > r.left() {
         return Err(fail("invalid SMOD collision face count".to_owned()));
     }
     let indices = (0..faces * 3).map(|_| r.u16()).collect::<Result<_>>()?;
-    Ok(vec![(vertices, indices)])
+    Ok(vec![Solid { positions, indices }])
 }
 
 const EP8: &str = "Episode 8";
 const EP4_6: &str = "Episodes 4 to 6";
 
-type Parsed = (Vec<Mesh>, Vec<(usize, Vec<u16>)>);
+/// A collision mesh as stored: three floats a position (the client's space), three 16-bit indices a triangle.
+pub struct Solid {
+    pub positions: Vec<f32>,
+    pub indices: Vec<u16>,
+}
+
+type Parsed = (Vec<Mesh>, Vec<Solid>);
+
+/// The collision meshes of an SMOD, read by the rule of `episode8` first and by the other when that refuses the file
+/// (as [`read`] does). An index past its mesh's positions is the file's own: the caller drops such a triangle.
+pub(super) fn solids(bytes: &[u8], episode8: bool) -> Result<Vec<Solid>> {
+    match parse(bytes, episode8) {
+        Ok((_, collision)) => Ok(collision),
+        Err(first) => parse(bytes, !episode8)
+            .map(|(_, collision)| collision)
+            .map_err(|_| first),
+    }
+}
 
 fn parse(bytes: &[u8], episode8: bool) -> Result<Parsed> {
     let mut r = reader(bytes)?;
@@ -370,9 +393,9 @@ pub(super) fn read(bytes: &[u8], episode8: bool) -> Result<(PreviewModel, String
         }
     }
     let mut collision_triangles = 0;
-    for (vertices, indices) in &collision {
-        parts.add(*vertices, indices)?;
-        collision_triangles += indices.len() / 3;
+    for solid in &collision {
+        parts.add(solid.positions.len() / 3, &solid.indices)?;
+        collision_triangles += solid.indices.len() / 3;
     }
     notes.insert(
         0,

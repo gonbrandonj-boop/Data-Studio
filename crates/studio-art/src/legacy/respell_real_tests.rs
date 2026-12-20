@@ -1,7 +1,7 @@
 //! Real (`STUDIO_LEGACY_SAMPLES`): every `.ANI`, `.EFT` and `.Seff` of four real clients (Episodes 4, 5, 6 and 8), read from its client's
 //! `data.saf` into memory, goes to each of its other forms and back. What comes back is the same bytes, but for the
-//! words the lists name. The counts are printed and pinned. Nothing is written. Unset, the test skips, unless
-//! `STUDIO_REQUIRE_REAL_DATA=1`.
+//! words the lists name. The counts are printed and pinned. Nothing is written. Ignored unless asked for
+//! (`--ignored`); unset, it fails.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::Path;
@@ -186,6 +186,7 @@ const EXPECTED: [Counts; 4] = [
 ];
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_clip_effect_and_seff_goes_to_its_other_forms_and_back() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);

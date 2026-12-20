@@ -193,7 +193,7 @@ fn a_bmp_or_tga_named_dds_is_read_by_its_bytes() {
 
 fn samples() -> Option<std::path::PathBuf> {
     let dir = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from);
-    if dir.is_none() && std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1") {
+    if dir.is_none() {
         panic!("STUDIO_LEGACY_SAMPLES is not set");
     }
     dir
@@ -240,6 +240,7 @@ pub(crate) fn each_sample(ends: &[&str], mut f: impl FnMut(&str, &[u8])) -> bool
 /// Real: every TGA and BMP of the samples (those named `.dds` too) written back from its own pixels gives the same
 /// bytes, or (listed) the same pixels; the kinds not written here are listed.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_tga_and_bmp_written_back_gives_the_same_bytes_or_pixels() {
     let (mut same, mut pixels, mut refused, mut wrong) = (0, Vec::new(), Vec::new(), Vec::new());
     let ran = each_sample(&[".tga", ".bmp", ".dds"], |name, bytes| {
@@ -281,6 +282,7 @@ fn every_tga_and_bmp_written_back_gives_the_same_bytes_or_pixels() {
 /// blocks and its trailing bytes, so the file is the same (an untouched DDS is never rewritten into something else),
 /// and a 24/32-bit one keeps every level's pixels. The kinds not written here are listed.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_dds_written_back_keeps_its_header_blocks_and_pixels() {
     let (mut same, mut plain, mut refused, mut wrong) = (0, 0, Vec::new(), Vec::new());
     let ran = each_sample(&[".dds"], |name, bytes| {
@@ -317,6 +319,7 @@ fn every_dds_written_back_keeps_its_header_blocks_and_pixels() {
 /// Real: DXT1, DXT3 and DXT5 files of the samples written from their decoded pixels (the first 40 of each kind in each
 /// client) keep their header and length byte for byte, and come back close to the pixels (30 dB or better).
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn a_dxt_encoded_again_keeps_its_header() {
     let mut seen = std::collections::HashMap::new();
     let (mut worst, mut wrong) = (f64::INFINITY, Vec::new());
@@ -588,6 +591,7 @@ fn a_form_refuses_what_it_cannot_hold() {
 
 /// Real: the icons of the samples, in every form, keep their size; in their own form, their levels' bytes.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_icon_is_written_in_every_form() {
     let mut seen = 0;
     each_sample(&[".dds"], |name, bytes| {

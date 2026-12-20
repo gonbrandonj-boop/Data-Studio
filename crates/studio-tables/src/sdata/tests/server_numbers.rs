@@ -126,6 +126,7 @@ fn episode_8s_own_columns_are_edited_in_place() {
 /// The four real clients: each client's monsters and skills hold HP and damage where these columns read them, and
 /// come back byte for byte from the table alone.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_four_clients_hold_hp_and_damage_there() {
     let Some(files) = real_files(br"\monster\monster.sdata") else {
         return;
@@ -203,6 +204,7 @@ fn one_rule_says_whether_a_value_agrees() {
 /// The form compares the text a cell shows, the grid the value the pairing reads: in the four real clients both are the
 /// same text for every monster and item, so the two never say otherwise.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn a_cells_text_is_the_value_the_pairing_compares() {
     for (path, list, name) in [
         (&br"\monster\monster.sdata"[..], "monsters", "Monster.SData"),
@@ -328,6 +330,7 @@ fn a_list_is_matched_only_where_it_is_proven() {
 /// The four real clients beside every one's own numbers, as the server has them: each is counted from 0 as it is and
 /// with every name translated, from 1 without its monster 0, also translated, and never from the wrong one.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn the_real_lists_are_matched_with_their_own_monsters() {
     let lists: Vec<_> = (real_files(br"\monster\monster.sdata").into_iter().flatten())
         .map(|(client, bytes)| {

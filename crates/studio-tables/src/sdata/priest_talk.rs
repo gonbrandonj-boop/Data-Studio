@@ -356,6 +356,7 @@ mod tests {
     /// saves as it was; one text edited in the grid (row 40's Union of Fury text) reaches the document and, saved over a
     /// copy, changes that text's length and bytes and no other byte: every other text keeps its stored bytes.
     #[test]
+    #[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
     fn an_edited_text_changes_only_its_own_bytes() {
         let Some(talks) = real_talks() else { return };
         let store = crate::tables::legacy_layout::store().unwrap();
@@ -402,6 +403,7 @@ mod tests {
     /// Real: the four clients' PriestTalk read as 4 sections of 86 entries and written back byte for byte, and opened as
     /// the grid opens it and saved unchanged.
     #[test]
+    #[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
     fn the_four_clients_priest_talks_save_byte_for_byte() {
         let Some(talks) = real_talks() else { return };
         let store = crate::tables::legacy_layout::store().unwrap();

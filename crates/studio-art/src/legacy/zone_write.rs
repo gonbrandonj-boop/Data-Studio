@@ -91,6 +91,10 @@ pub(super) fn walk(bytes: &[u8]) -> Result<Map> {
             key: "zones",
             label: "Zones",
             columns,
+            ends: (rows.iter().skip(1).copied())
+                .chain(std::iter::once(at))
+                .take(rows.len())
+                .collect(),
             rows,
             count_at: 4,
             names: None,

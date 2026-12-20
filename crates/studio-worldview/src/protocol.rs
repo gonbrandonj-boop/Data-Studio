@@ -140,8 +140,13 @@ pub fn hello(luid: u64, adapter: &str, warp: bool) -> String {
     )
 }
 
-pub fn frame(slot: u8, seq: u64, n: u32, revision: u64) -> String {
-    format!(r#"{{"frame":{{"slot":{slot},"seq":{seq},"n":{n},"revision":{revision}}}}}"#)
+pub fn frame(line: &mut String, slot: u8, seq: u64, n: u32, revision: u64) {
+    use std::fmt::Write;
+    line.clear();
+    let _ = write!(
+        line,
+        r#"{{"frame":{{"slot":{slot},"seq":{seq},"n":{n},"revision":{revision}}}}}"#
+    );
 }
 
 /// `{"n":n,"ok":true,...fields}`, the fields in the order given.
@@ -395,10 +400,10 @@ mod tests {
             r#"{"n":7,"ok":true,"map":3,"side":2048}"#
         );
         assert_eq!(refuse(2, "no"), r#"{"n":2,"ok":false,"error":"no"}"#);
-        assert_eq!(
-            frame(1, 4, 9, 2),
-            r#"{"frame":{"slot":1,"seq":4,"n":9,"revision":2}}"#
-        );
+        // A frame's line is written in place of what the string held.
+        let mut line = String::from("the line before");
+        frame(&mut line, 1, 4, 9, 2);
+        assert_eq!(line, r#"{"frame":{"slot":1,"seq":4,"n":9,"revision":2}}"#);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! music zone or a sound added after the last is exactly the old file with the new row (and name) put in.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use super::added::add_row;
+use super::added::{add_row, remove_effect};
 use super::tests::field;
 use super::*;
 use crate::legacy::world::read_wld;
@@ -69,6 +69,52 @@ fn an_effect_goes_after_the_last_and_is_the_old_file_with_its_row() {
         assert!(add_row(episode8, &mut other, "effects", b"1", nan, None).is_err());
         assert!(add_row(episode8, &mut other, "portals", b"1", AT, None).is_err());
         assert_eq!(other, before);
+    }
+}
+
+#[test]
+fn an_effect_taken_out_is_the_old_file_without_its_row() {
+    for episode8 in [false, true] {
+        let mut three = field(episode8);
+        for sequence in [&b"5"[..], b"6", b"7"] {
+            add_row(episode8, &mut three, "effects", sequence, AT, None).unwrap();
+        }
+        let sequences = |bytes: &[u8]| -> Vec<i32> {
+            let w = read_wld(bytes, episode8).unwrap();
+            w.effects.iter().map(|e| e.sequence).collect()
+        };
+        let first = sequences(&three)[0];
+        assert_eq!(sequences(&three), [first, 5, 6, 7]);
+        // One from the middle: the file is the one that never had it, byte for byte.
+        let mut without = field(episode8);
+        for sequence in [&b"5"[..], b"7"] {
+            add_row(episode8, &mut without, "effects", sequence, AT, None).unwrap();
+        }
+        let mut bytes = three.clone();
+        remove_effect(episode8, &mut bytes, 2).unwrap();
+        assert_eq!(bytes, without, "episode8 {episode8}");
+        // The first, which the file came with, and then the last: only their rows go.
+        remove_effect(episode8, &mut bytes, 0).unwrap();
+        assert_eq!(sequences(&bytes), [5, 7]);
+        remove_effect(episode8, &mut bytes, 1).unwrap();
+        assert_eq!(sequences(&bytes), [5]);
+        assert_eq!(bytes.len(), three.len() - 3 * 40);
+        // A row the list does not have changes nothing, and neither does the last one's taking out twice.
+        let before = bytes.clone();
+        assert!(remove_effect(episode8, &mut bytes, 1).is_err());
+        assert_eq!(bytes, before);
+        remove_effect(episode8, &mut bytes, 0).unwrap();
+        assert!(sequences(&bytes).is_empty());
+        assert!(remove_effect(episode8, &mut bytes, 0).is_err());
+        // Every other list reads as it did.
+        let (was, now) = (
+            read_wld(&field(episode8), episode8).unwrap(),
+            read_wld(&bytes, episode8).unwrap(),
+        );
+        assert_eq!(was.effect_file, now.effect_file);
+        assert_eq!(was.npcs.len(), now.npcs.len());
+        assert_eq!(was.portals.len(), now.portals.len());
+        assert_eq!(was.sounds.len(), now.sounds.len());
     }
 }
 

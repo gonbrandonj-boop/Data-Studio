@@ -2,7 +2,7 @@
 //! ground lifted with it, and many places of one file added at once. Only the bytes of what changes are written, and
 //! the client's reader reads every result again.
 
-use super::{Form, MAX_PLACES, edited, map, put_u32, refuse};
+use super::{Form, MAX_PLACES, edited, map, put_u32, refuse, too_many_places};
 use crate::error::Result;
 use crate::legacy::world::read_wld;
 use crate::world::codec::{Object, Vec3};
@@ -17,7 +17,7 @@ pub const STEP: f32 = 0.02;
 
 /// The lists whose rows stand somewhere on the ground: the seven placement lists, the moving buildings, the effects
 /// and the objects.
-const STANDING: [&str; 10] = [
+pub const STANDING: [&str; 10] = [
     "place0", "place1", "place2", "place3", "place4", "place5", "place6", "mani", "effects",
     "objects",
 ];
@@ -107,14 +107,46 @@ pub fn set_heights_in(
     })
 }
 
+/// The slots the game draws: a patch marks a slot only for a value below 8 (`FORMAT_SPEC.md`, the ground's
+/// drawing: Episode 6 `Game.exe` `sub_5DB590` 0x5db5d0), so a higher value leaves a hole in the ground.
+pub const DRAWN_SLOTS: u8 = 8;
+
+/// The lowest and the highest level a stored height stands at: 0 and 65,535 of [`STEP`] above -200.
+pub const LOWEST: f32 = -200.0;
+pub const HIGHEST: f32 = 1110.7;
+
+/// The stored height of level `y`: `round((y + 200) / 0.02)`. A level that is no number, or one a stored height
+/// cannot hold, is refused: it is never rounded into the range.
+pub fn raw_height(y: f32) -> Result<u16> {
+    if !y.is_finite() {
+        return Err(refuse("A height of the ground must be a number"));
+    }
+    // Held to the range before it is rounded: a level half a step outside is outside.
+    let raw = (f64::from(y) + 200.0) / 0.02;
+    if !(0.0..=f64::from(u16::MAX)).contains(&raw) {
+        return Err(refuse(format!(
+            "The ground cannot stand at {y}: its heights go from {LOWEST} to {HIGHEST}"
+        )));
+    }
+    Ok(raw.round() as u16)
+}
+
 /// Puts `slots` in box `area` of the field, row by row; [`KEEP`] leaves a sample as it is. A slot the field has no
-/// texture in is refused: the game would draw nothing there.
+/// texture in is refused: the game would draw nothing there. So is one past the eighth ([`DRAWN_SLOTS`]).
 pub fn set_slots_in(episode8: bool, bytes: &mut Vec<u8>, area: Area, slots: &[u8]) -> Result<bool> {
     let g = ground(episode8, bytes)?;
     if slots.len() != area.w * area.h {
         return Err(refuse("The slots do not fill their box"));
     }
     Area::of(g.side, area.x, area.z, area.w, slots.len())?;
+    // A sample that already holds such a slot keeps it: only a change to one is refused.
+    let past = |&(k, &s): &(usize, &u8)| s != KEEP && s >= DRAWN_SLOTS && g.slots[k] != s;
+    if let Some((_, &bad)) = area.samples(g.side).zip(slots).find(past) {
+        return Err(refuse(format!(
+            "The game draws only a field's first {DRAWN_SLOTS} ground slots: slot {} would leave a hole in the ground",
+            usize::from(bad) + 1
+        )));
+    }
     if let Some(&bad) = (slots.iter())
         .find(|&&s| s != KEEP && !g.textured.get(usize::from(s)).copied().unwrap_or(false))
     {
@@ -253,7 +285,7 @@ pub fn add_places(
         .map(|l| l.rows.len())
         .sum();
     if list.starts_with("place") && places_now + rest.len() > MAX_PLACES {
-        return Err(refuse("Login scene instance budget exceeded"));
+        return Err(too_many_places(places_now + rest.len()));
     }
     let index = u32::try_from(index).map_err(|_| refuse("too many"))?;
     let mut added = Vec::with_capacity(rest.len() * 40);

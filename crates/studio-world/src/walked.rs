@@ -192,6 +192,8 @@ mod tests {
                 more: 0,
             }),
             client: None,
+            name: String::new(),
+            before: crate::store::Before::default(),
         }
     }
 

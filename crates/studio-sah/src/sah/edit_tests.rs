@@ -539,7 +539,7 @@ fn an_ep8_index_names_its_paths_from_its_data_root() {
 
 fn samples() -> Option<PathBuf> {
     let dir = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(PathBuf::from);
-    if dir.is_none() && std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1") {
+    if dir.is_none() {
         panic!("STUDIO_LEGACY_SAMPLES is not set");
     }
     dir
@@ -580,6 +580,7 @@ const MINIS: [(&str, usize); 4] = [("EP4", 45), ("EP5", 46), ("EP6", 56), ("EP8"
 
 /// Ten edits on a mini client of each sample, given the sample's own tail (EP4's, EP5's and EP8's free lists).
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn ten_edits_on_each_mini_client_keep_every_untouched_entry() {
     let Some(samples) = samples() else { return };
     for (client, n) in MINIS {
@@ -736,6 +737,7 @@ fn ten_edits_on_each_mini_client_keep_every_untouched_entry() {
 /// of the sample's `data.saf` is copied): every other entry keeps its name and place, the tail is kept byte for byte,
 /// and the index kept beside it is the original.
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn each_original_index_keeps_every_other_entry_and_its_tail_through_a_save() {
     let Some(samples) = samples() else { return };
     for (client, _) in MINIS {

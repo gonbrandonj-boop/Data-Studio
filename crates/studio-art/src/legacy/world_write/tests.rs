@@ -167,6 +167,7 @@ fn every_value_set_to_itself_changes_no_byte_by_either_rule() {
                 ("spawns", 3),
                 ("areas", 1),
                 ("npcs", 1),
+                ("fogColour", 1),
                 ("fog", 1),
             ]
         );

@@ -10,7 +10,8 @@
 //! index), as every other list but the placements, the objects and the NPCs does; a portal only goes after the last,
 //! and only the last is taken out (`rows.rs`), so no index moves. NPCs change count ([`rows_npc`]): one goes only
 //! after the last, and only the last is taken out, so every other index stays; the middle remove
-//! ([`rows_npc::remove_npc_at`]) waits on a decision.
+//! ([`rows_npc::remove_npc_at`]) waits on a decision. An effect goes after the last and is taken out from anywhere
+//! ([`added::remove_effect`]): the game makes a row's particle systems as it reads the row and keeps no row.
 
 use super::world::read_wld;
 use super::zone;
@@ -18,7 +19,7 @@ use crate::error::{FormatError, Result};
 use crate::world::codec::{Object, Vec3};
 use crate::world::scene::{PlacementOutcome, placement_basis, validate_asset_name};
 
-/// Effects, music zones and sounds added after the last.
+/// Effects, music zones and sounds added after the last, and an effect taken out.
 mod added;
 /// Sound zones and named boxes added after the last, and taken out.
 mod added_boxes;
@@ -29,17 +30,21 @@ pub mod box_labels;
 /// A field's ground: boxes of heights and slots, places lifted with it, places added many at once.
 pub mod ground;
 mod heights;
+pub mod layers;
 mod layout;
+pub mod proof;
+mod replaced;
 mod rows;
 /// NPC append, whole-row append and remove-last. Its middle remove is not offered yet.
 pub mod rows_npc;
 
 pub use super::zone_write::MAXIMUM_TEXT as ZONE_TEXT;
-pub use added::{ADDED_LISTS, add_row};
+pub use added::{ADDED_LISTS, add_row, remove_effect};
 pub use added_boxes::{BOX_LISTS, ZONE_SOUNDS, add_named_box, add_sound_zone, remove_box};
 pub use heights::{bmp_of, from_bmp, from_raw, heights, raw_of, set_heights};
 use layout::walk;
-pub use layout::{Column, Heights, Kind, List, Map, NameList};
+pub use layout::{Column, Heights, Kind, List, Map, NameList, WATER, water_name};
+pub use replaced::replace_file;
 pub use rows::{PortalOwn, append_portal, remove_last_portal};
 
 /// Which file, and for a `.wld` the environment rule it is read by.
@@ -406,6 +411,13 @@ pub fn rename(
 const MAX_NAMES: usize = 10_000;
 const MAX_PLACES: usize = 100_000;
 
+/// Why a map that would hold `places` placements is refused: said with the number and the limit.
+fn too_many_places(places: usize) -> FormatError {
+    refuse(format!(
+        "The map would hold {places} placements in its lists together: the most a map takes is {MAX_PLACES}"
+    ))
+}
+
 fn put_u32(bytes: &mut [u8], at: usize, value: usize) -> Result<()> {
     let v = u32::try_from(value).map_err(|_| refuse("too many"))?;
     bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
@@ -448,7 +460,7 @@ pub fn add_place(
         .map(|l| l.rows.len())
         .sum();
     if rows.key.starts_with("place") && places >= MAX_PLACES {
-        return Err(refuse("Login scene instance budget exceeded"));
+        return Err(too_many_places(places + 1));
     }
     let index = found.unwrap_or(names.slots.len());
     // A new name's index must not be one a row the client passes over names: that row would then be shown.
@@ -532,15 +544,26 @@ pub fn delete_file(episode8: bool, bytes: &mut Vec<u8>, list: &str, at: usize) -
         counts.push((names.count_at, names.slots.len() - 1));
         cuts.push(names.slots[at]..names.slots[at] + 256);
     }
-    cuts.sort_by_key(|r| std::cmp::Reverse(r.start));
+    cuts.sort_by_key(|r| r.start);
     edited(form, bytes, |b| {
-        // The counts first, where they are now; then the cuts from the end of the file back, so each offset holds.
+        // The counts first, where they are now; then what lies between the cuts is gathered in one pass. (Cutting row
+        // by row moves the rest of the file each time: seconds for a file of tens of thousands of places.)
         for &(count_at, n) in &counts {
             put_u32(b, count_at, n)?;
         }
-        for range in cuts {
-            b.drain(range);
+        let mut kept = Vec::with_capacity(b.len());
+        let mut from = 0;
+        for range in &cuts {
+            if range.start < from || range.end > b.len() {
+                return Err(refuse(
+                    "The rows to take out do not lie apart in the file: nothing was taken out",
+                ));
+            }
+            kept.extend_from_slice(&b[from..range.start]);
+            from = range.end;
         }
+        kept.extend_from_slice(&b[from..]);
+        *b = kept;
         Ok(())
     })?;
     let (places, moving) = (taken[0], taken.get(1).copied().unwrap_or(0));
@@ -592,9 +615,15 @@ mod box_labels_real_tests;
 #[cfg(test)]
 mod box_labels_tests;
 #[cfg(test)]
+mod effects_real_tests;
+#[cfg(test)]
 mod place_tests;
 #[cfg(test)]
+mod proof_tests;
+#[cfg(test)]
 mod real_tests;
+#[cfg(test)]
+mod replaced_tests;
 #[cfg(test)]
 mod tests;
 

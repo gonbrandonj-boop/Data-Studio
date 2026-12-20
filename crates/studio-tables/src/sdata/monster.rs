@@ -460,6 +460,7 @@ mod tests {
     /// Real (`STUDIO_LEGACY_SAMPLES`): each client's Monster.SData opened as the grid opens it saves unchanged.
     /// Episode 8's 4,774 monsters have 36-byte records and show their colours; the others' show none.
     #[test]
+    #[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
     fn the_four_clients_monsters_save_byte_for_byte() {
         let Some(files) = crate::sdata::tests::real_files(b"\\monster\\monster.sdata") else {
             return;

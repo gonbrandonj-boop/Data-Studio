@@ -647,6 +647,7 @@ mod tests {
     /// Real: each sample client's `bg_mzone004.wav` (an odd data chunk with no pad byte, then LIST) replaced by an
     /// even and an odd number of samples keeps every chunk after its data whole.
     #[test]
+    #[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
     fn bg_mzone004_keeps_its_list_whole_when_replaced() {
         let mut seen = 0;
         let ran =
@@ -671,6 +672,7 @@ mod tests {
     /// the same bytes, or (listed) the same samples; IMA ADPCM decodes to the fact chunk's frame count, sounds
     /// the same as PCM the game reads, and is listed as not written.
     #[test]
+    #[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
     fn every_wav_written_back_gives_the_same_bytes_or_samples() {
         let (mut same, mut heard, mut not, mut wrong) = (0, Vec::new(), Vec::new(), Vec::new());
         let ran = crate::texture::legacy_write_tests::each_sample(&[".wav"], |name, bytes| {

@@ -1,7 +1,7 @@
 //! Real (`STUDIO_LEGACY_SAMPLES`): every field of four real clients, read from its `data.saf` into memory and edited in
 //! memory only. Its whole ground set to itself changes no byte; one height raised changes only its two bytes; places
 //! lifted by no change move none; places added many at once, then their file taken out, leave the file as it was.
-//! Nothing is written beside a client. Unset, the test skips.
+//! Nothing is written beside a client. Ignored unless asked for (`--ignored`); unset, it fails.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::Path;
@@ -107,6 +107,7 @@ fn run(dir: &Path) -> Seen {
 }
 
 #[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_field_of_the_four_clients_takes_its_ground_back_byte_for_byte() {
     let Some(samples) = samples() else { return };
     let before = listing(&samples);
