@@ -6,6 +6,7 @@
 //! own, new under the system's temporary files, and is removed (one that could not be is named in the report). The
 //! exit code is 1 when a map is refused or a trial fails.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
@@ -14,22 +15,33 @@ use studio_formats::legacy::world::read_wld;
 use studio_formats::legacy::world_write::{self as ww, Cell, Form, ground::add_places};
 
 use super::map_cli::{MOST_MAP_BYTES, open, read_bounded};
+use super::map_trials::{self, Client, water_users};
+use super::source::{Source, client_of};
 
 pub const CHECK_ARG: &str = "--map-check";
-pub const USAGE: &str = "data-studio.exe --map-check | --test-all | --inspect | --validate | --roundtrip | \
-                         --test-structural <data.sah | data.spk | folder | file.wld> [ep6 | ep8]";
+pub const USAGE: &str = "data-studio.exe --map-check | --inspect | --validate | --roundtrip | --test-structural | \
+                         --test-edits | --test-terrain | --test-dungeon | --test-water <data.sah | data.spk | folder \
+                         | file.wld> [ep6 | ep8]";
 
-/// Every trial, by its name in the report.
+/// The trials of `--map-check`, by their names in the report.
 const ALL: &[&str] = &["save", "move", "add"];
+/// Every trial a map has, which `--test-all` runs (test_all.rs): those three, then the longer ones (map_trials.rs),
+/// which run the editor's own edits and read the map's other files from its client.
+pub(super) const EVERY: &[&str] = &["save", "move", "add", "edit", "terrain", "dungeon", "water"];
+/// The trials that read other files of the map's client than the map.
+const OF_THE_CLIENT: &[&str] = &["terrain", "dungeon", "water"];
 /// The starts, each with the trials it runs on a map that reads. `--inspect` and `--validate` read and try nothing:
 /// the report says what each map holds, and the exit code is 1 when one is refused.
 const STARTS: &[(&str, &[&str])] = &[
     (CHECK_ARG, ALL),
-    ("--test-all", ALL),
     ("--inspect", &[]),
     ("--validate", &[]),
     ("--roundtrip", &["save"]),
     ("--test-structural", &["add"]),
+    ("--test-edits", &["edit"]),
+    ("--test-terrain", &["terrain"]),
+    ("--test-dungeon", &["dungeon"]),
+    ("--test-water", &["water"]),
 ];
 
 /// The buildings the structural trial adds.
@@ -45,11 +57,11 @@ const OK: &str = "ok";
 
 /// The trials' own folder, new and of this run alone: a save goes to a file there, is flushed, and is read again.
 /// Removed by [`Scratch::finish`], or when dropped on an early return. With it, the trials this run makes.
-struct Scratch(PathBuf, &'static [&'static str]);
+pub(super) struct Scratch(PathBuf, &'static [&'static str]);
 
 impl Scratch {
     /// A new folder in `base`, named by this process and the time: one that is there already is not taken.
-    fn under(base: &Path) -> Result<Self, String> {
+    pub(super) fn under(base: &Path) -> Result<Self, String> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let nanos = now.map_or(0, |d| d.as_nanos());
         let dir = base.join(format!(
@@ -62,7 +74,7 @@ impl Scratch {
     }
 
     /// `bytes` as a save leaves them: written, flushed, and read again from the file.
-    fn saved(&self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+    pub(super) fn saved(&self, bytes: &[u8]) -> Result<Vec<u8>, String> {
         use std::io::Write;
         let path = self.0.join("trial.wld");
         let save = || -> std::io::Result<Vec<u8>> {
@@ -75,8 +87,13 @@ impl Scratch {
         save().map_err(|e| format!("the scratch save failed: {e}"))
     }
 
+    /// Where a file named `name` lies in the folder.
+    pub(super) fn file(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
     /// The folder removed; why not, with its place, when it could not be.
-    fn finish(mut self) -> Result<(), String> {
+    pub(super) fn finish(mut self) -> Result<(), String> {
         let dir = std::mem::take(&mut self.0);
         std::fs::remove_dir_all(&dir).map_err(|e| {
             format!(
@@ -159,33 +176,115 @@ fn is_wld(name: &str) -> bool {
 }
 
 /// The report of the map file `path`; one that cannot be read is refused in those words, and the others still run.
-fn file(path: &Path, episode8: Option<bool>, scratch: &Scratch) -> Map<String, Value> {
+fn file(
+    path: &Path,
+    episode8: Option<bool>,
+    scratch: &Scratch,
+    client: Option<&Client<'_>>,
+) -> Map<String, Value> {
     match read_bounded(path) {
-        Ok(bytes) => one(&bytes, episode8, scratch),
+        Ok(bytes) => one(&bytes, episode8, scratch, client),
         Err(why) => refused(0, &why),
     }
 }
 
-/// Every map at `path` read, and each that reads tried by `trials`, with the trials' scratch folder made in `base`.
+/// The client the maps at `path` are files of, opened once for the trials that read its other files, with its maps
+/// by the water layout each names when the water trial runs. `None` when no trial of this start reads them, or, with
+/// why, when a loose map's folder cannot be listed (its trials then say what they could not read, and the report's
+/// note says why).
+///
+/// The number is how many of the client's maps could not be asked which water layout they name ([`water_users`]).
+type Around = Option<(Source, HashMap<String, Vec<String>>, usize)>;
+
+/// One map's client: the client, its water layouts' users and the map's name in it with the client's own slashes.
+type Named<'a> = (&'a Source, &'a HashMap<String, Vec<String>>, String);
+
+fn around(path: &Path, trials: &[&str]) -> Result<(Around, Option<String>), String> {
+    if !trials.iter().any(|t| OF_THE_CLIENT.contains(t)) {
+        return Ok((None, None));
+    }
+    let (source, why) = match !path.is_dir() && is_wld(&path.to_string_lossy()) {
+        true => match client_of(path).map(|(root, _)| Source::folder(&root)) {
+            Some(Ok(source)) => (Some(source), None),
+            Some(Err(why)) => (None, Some(why)),
+            None => (None, Some("the map lies in no folder".to_owned())),
+        },
+        false => (Some(Source::open(path)?), None),
+    };
+    let around = source.map(|source| {
+        let (water, unasked) = match trials.contains(&"water") {
+            true => water_users(&source),
+            false => (HashMap::new(), 0),
+        };
+        (source, water, unasked)
+    });
+    Ok((around, why))
+}
+
+/// The path of the file `file` below the folder `root`, as a client names it.
+fn below(root: &Path, file: &Path) -> String {
+    let parts = file.strip_prefix(root).unwrap_or(file).components();
+    let parts: Vec<_> = parts.map(|c| c.as_os_str().to_string_lossy()).collect();
+    parts.join("\\")
+}
+
+/// [`report`], as the text a start prints.
 fn check_in(
     path: &Path,
     episode8: Option<bool>,
     base: &Path,
     trials: &'static [&'static str],
 ) -> Result<(String, bool), String> {
+    let (out, failed) = report(path, episode8, base, trials)?;
+    let text = serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?;
+    Ok((text, failed))
+}
+
+/// Every map at `path` read, and each that reads tried by `trials`, with the trials' scratch folder made in `base`.
+pub(super) fn report(
+    path: &Path,
+    episode8: Option<bool>,
+    base: &Path,
+    trials: &'static [&'static str],
+) -> Result<(Value, bool), String> {
+    // A map file that is not there is a place that cannot be read, not a map that failed its trials.
+    if !path.is_dir() && is_wld(&path.to_string_lossy()) {
+        std::fs::metadata(path).map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+    }
     let mut owned = Scratch::under(base)?;
     owned.1 = trials;
     let scratch = &owned;
+    let (around, no_client) = around(path, trials)?;
+    let client = |name: &'_ str| -> Option<Named<'_>> {
+        (around.as_ref()).map(|(source, water, _)| (source, water, name.replace('/', "\\")))
+    };
+    // The client's own episode when the trials opened its archive, unless the start names one.
+    let episode8 = episode8.or_else(|| around.as_ref().and_then(|(s, ..)| s.episode8()));
     let mut files = Vec::new();
     if path.is_dir() {
         let mut paths = Vec::new();
         wld_files(path, 0, &mut paths)?;
         for (p, why) in paths {
-            let report = why.map_or_else(|| file(&p, episode8, scratch), |why| refused(0, &why));
+            let of = client(&below(path, &p));
+            let of = of.as_ref().map(|(source, water, name)| Client {
+                source,
+                name,
+                water,
+            });
+            let report = why.map_or_else(
+                || file(&p, episode8, scratch, of.as_ref()),
+                |why| refused(0, &why),
+            );
             files.push((p.to_string_lossy().into_owned(), report));
         }
     } else if is_wld(&path.to_string_lossy()) {
-        let report = file(path, episode8, scratch);
+        let of = client_of(path).and_then(|(_, name)| client(&name));
+        let of = of.as_ref().map(|(source, water, name)| Client {
+            source,
+            name,
+            water,
+        });
+        let report = file(path, episode8, scratch, of.as_ref());
         files.push((path.to_string_lossy().into_owned(), report));
     } else {
         let sah = crate::legacy::places::sah_of(path).map_err(|e| e.to_string())?;
@@ -201,7 +300,15 @@ fn check_in(
                 Ok(b) if b.len() as u64 > MOST_MAP_BYTES => {
                     refused(b.len(), "larger than the studio reads")
                 }
-                Ok(b) => one(&b, Some(episode8), scratch),
+                Ok(b) => {
+                    let of = client(&name);
+                    let of = of.as_ref().map(|(source, water, name)| Client {
+                        source,
+                        name,
+                        water,
+                    });
+                    one(&b, Some(episode8), scratch, of.as_ref())
+                }
                 Err(e) => refused(0, &e.to_string()),
             };
             files.push((name, report));
@@ -216,11 +323,66 @@ fn check_in(
             .count()
     };
     // A scratch folder that stays is said in the report, with its place.
-    let mut note = "Every step of a trial was saved to a scratch file and read again; no file of the client was \
-                    written."
-        .to_owned();
+    let mut note = match trials.is_empty() {
+        true => "The maps were read by the client's own rules; no trial was asked for, and no file was written.",
+        false => {
+            "Every map a trial saved was saved to a scratch file and read again; no file of the client was written."
+        }
+    }
+    .to_owned();
     if let Err(left) = owned.finish() {
         note = format!("{note} {left}");
+    }
+    // How each trial ended, over all the maps: a trial that was skipped everywhere is seen here, not only map by map.
+    let ended = |trial: &str, how: &str| {
+        (files.iter())
+            .filter_map(|(_, r)| r.get("trials")?.get(trial)?.as_str())
+            .filter(|words| words.starts_with(how))
+            .count()
+    };
+    let tally: Map<String, Value> = (trials.iter())
+        .map(|t| {
+            let (ok, skipped, failed) = (ended(t, "ok"), ended(t, "skipped"), ended(t, "failed"));
+            let counts = json!({ "ok": ok, "skipped": skipped, "failed": failed });
+            ((*t).to_owned(), counts)
+        })
+        .collect();
+    // A start that asks for one trial and runs it on no map has tried nothing: it fails, in words.
+    let idle = match trials {
+        [only] if ended(only, "ok") + ended(only, "failed") == 0 => {
+            note = format!(
+                "{note} The {only} trial this start asks for ran on no map: each map says why it was skipped."
+            );
+            true
+        }
+        _ => false,
+    };
+    // What the trials read the maps' other files from, and what of it they could not list.
+    if let Some((source, _, unasked)) = &around {
+        if *unasked > 0 {
+            note = format!(
+                "{note} {unasked} of the client's maps could not be asked which water layout they name: the count of \
+                 the other maps that name a layout leaves them out."
+            );
+        }
+        note = format!(
+            "{note} The maps' other files were read from {}.",
+            source.shown()
+        );
+        if !source.skipped.is_empty() {
+            let n = source.skipped.len();
+            let first: Vec<&str> = source.skipped.iter().take(5).map(String::as_str).collect();
+            note = format!(
+                "{note} {n} of its folders or files were not listed: {}{}.",
+                first.join("; "),
+                if n > first.len() { "; ..." } else { "" }
+            );
+        }
+    }
+    if let Some(why) = &no_client {
+        note = format!(
+            "{note} The map's other files were not read: {why}. The trials that need them say so."
+        );
     }
     let refused_n = files
         .iter()
@@ -237,14 +399,27 @@ fn check_in(
         "refused": refused_n,
         "failed": failed,
         "places": places,
+        "trials": tally,
         "note": note,
         "files": files.into_iter().map(|(name, mut r)| {
             r.insert("file".to_owned(), name.into());
             Value::Object(r)
         }).collect::<Vec<_>>(),
     });
-    let text = serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?;
-    Ok((text, refused_n + failed > 0))
+    Ok((out, idle || refused_n + failed > 0))
+}
+
+/// What `run` gives, or the words of the error it stopped with: one map the program stops on does not end the run
+/// without a report.
+pub(super) fn guarded<T>(run: impl FnOnce() -> T) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).map_err(|stopped| {
+        let said = (stopped.downcast_ref::<&str>().copied())
+            .or_else(|| stopped.downcast_ref::<String>().map(String::as_str));
+        format!(
+            "the program stopped on it ({})",
+            said.unwrap_or("with no words")
+        )
+    })
 }
 
 /// Whether a trial of the report `r` failed (`one` writes each as `ok`, `skipped: ...` or `failed: ...`).
@@ -262,8 +437,23 @@ fn refused(bytes: usize, why: &str) -> Map<String, Value> {
     m
 }
 
-/// One map's report: what it holds, and its trials.
-fn one(bytes: &[u8], episode8: Option<bool>, scratch: &Scratch) -> Map<String, Value> {
+/// One map's report: what it holds, and its trials. A map the program stops on is refused in those words.
+fn one(
+    bytes: &[u8],
+    episode8: Option<bool>,
+    scratch: &Scratch,
+    client: Option<&Client<'_>>,
+) -> Map<String, Value> {
+    guarded(|| tried(bytes, episode8, scratch, client))
+        .unwrap_or_else(|why| refused(bytes.len(), &why))
+}
+
+fn tried(
+    bytes: &[u8],
+    episode8: Option<bool>,
+    scratch: &Scratch,
+    client: Option<&Client<'_>>,
+) -> Map<String, Value> {
     let episode8 = match ww::rule_for(bytes, episode8) {
         Ok(rule) => rule,
         // A loose file that both rules read: the start says which client it is of.
@@ -282,19 +472,31 @@ fn one(bytes: &[u8], episode8: Option<bool>, scratch: &Scratch) -> Map<String, V
         .map(|l| (l.label.to_owned(), l.rows.len().into()))
         .collect();
     let places: usize = world.placements.iter().map(|l| l.rows.len()).sum();
-    let trial = |r: Result<&'static str, String>| match r {
-        Ok(words) => words.to_owned(),
+    let trial = |r: Result<String, String>| match r {
+        Ok(words) => words,
         Err(why) => format!("failed: {why}"),
     };
     let mut trials = Map::new();
-    let mut tried = |name: &str, run: &dyn Fn() -> Result<&'static str, String>| {
+    let mut tried = |name: &str, run: &dyn Fn() -> Result<String, String>| {
         if scratch.1.contains(&name) {
             trials.insert(name.to_owned(), trial(run()).into());
         }
     };
-    tried("save", &|| unedited(form, bytes, scratch));
-    tried("move", &|| moved(form, bytes, &map, scratch));
-    tried("add", &|| added(episode8, bytes, &map, scratch));
+    tried("save", &|| {
+        unedited(form, bytes, scratch).map(str::to_owned)
+    });
+    tried("move", &|| {
+        moved(form, bytes, &map, scratch).map(str::to_owned)
+    });
+    tried("add", &|| {
+        added(episode8, bytes, &map, scratch).map(str::to_owned)
+    });
+    tried("edit", &|| map_trials::edits(form, bytes, &map, scratch));
+    tried("terrain", &|| {
+        map_trials::terrain(form, bytes, client, scratch)
+    });
+    tried("dungeon", &|| map_trials::dungeon(form, bytes, client));
+    tried("water", &|| map_trials::water(form, bytes, client, scratch));
     let Value::Object(m) = json!({
         "bytes": bytes.len(),
         "kind": if world.field { "field" } else { "dungeon" },
@@ -440,6 +642,10 @@ fn added(
 }
 
 #[cfg(test)]
+#[path = "map_trials_tests.rs"]
+mod trials_tests;
+
+#[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
@@ -566,7 +772,61 @@ mod tests {
         assert_eq!(code(&path), Some(0));
         std::fs::write(&path, b"FLD").unwrap();
         assert_eq!(code(&path), Some(1));
-        assert_eq!(code(&dir.path().join("none.wld")), Some(1));
+        // A map that is not there is a place that cannot be read: the code of wrong arguments, not of a failed trial.
+        assert_eq!(code(&dir.path().join("none.wld")), Some(2));
+    }
+
+    #[test]
+    fn the_trials_are_counted_over_all_maps_and_a_start_whose_one_trial_ran_on_no_map_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("0.wld");
+        std::fs::write(&path, field(false)).unwrap();
+        let run = |arg: &str| {
+            let (text, failed) = start(&[arg, path.to_str().unwrap(), "ep6"])
+                .unwrap()
+                .unwrap();
+            (serde_json::from_str::<Value>(&text).unwrap(), failed)
+        };
+        let (v, failed) = run("--map-check");
+        assert!(!failed, "{v}");
+        let once = json!({ "ok": 1, "skipped": 0, "failed": 0 });
+        assert_eq!(
+            v["trials"],
+            json!({ "save": once, "move": once, "add": once })
+        );
+        // A field has no dungeon layout: the one trial asked for is skipped on the one map, and that is no pass.
+        let (v, failed) = run("--test-dungeon");
+        assert!(failed, "{v}");
+        assert_eq!(
+            v["trials"],
+            json!({ "dungeon": { "ok": 0, "skipped": 1, "failed": 0 } })
+        );
+        let note = v["note"].as_str().unwrap();
+        assert!(
+            note.contains("The dungeon trial this start asks for ran on no map"),
+            "{note}"
+        );
+        // No trial asked for: the note claims none.
+        let (v, failed) = run("--validate");
+        assert!(!failed, "{v}");
+        assert_eq!(v["trials"], json!({}));
+        assert!(
+            v["note"]
+                .as_str()
+                .unwrap()
+                .contains("no trial was asked for"),
+            "{v}"
+        );
+    }
+
+    #[test]
+    fn a_map_the_program_stops_on_is_refused_in_words_and_the_run_goes_on() {
+        assert_eq!(guarded(|| 3), Ok(3));
+        let why = guarded(|| -> u8 { panic!("index 9 of 2") }).unwrap_err();
+        assert_eq!(why, "the program stopped on it (index 9 of 2)");
+        let n = 4;
+        let why = guarded(|| -> u8 { panic!("index {n}") }).unwrap_err();
+        assert_eq!(why, "the program stopped on it (index 4)");
     }
 
     #[test]

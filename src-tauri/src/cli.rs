@@ -10,9 +10,14 @@ use crate::commands::legacy_open::{KEY_FILE_REFUSED, is_key_file};
 pub const EXIT_USAGE: i32 = 2;
 
 const EXE: &str = "data-studio";
-const USAGE: &str = "data-studio.exe [<data.sah> | <file.patch>] | --map-commands | --map-read <client> <map> | \
-                     --map-check | --test-all | --inspect | --validate | --roundtrip | --test-structural \
-                     <client | folder | file.wld> [ep6 | ep8]";
+const USAGE: &str = "data-studio.exe [<data.sah> | <file.patch>]\n  --map-commands | --map-read <client> <map>\n  \
+                     --inspect | --validate | --roundtrip | --map-check | --test-structural | --test-edits | \
+                     --test-terrain | --test-dungeon | --test-water <client | folder | file.wld> [ep6 | ep8]\n  \
+                     --test-all <client | folder | file> [ep6 | ep8]\n  --test-svmap <file.svmap | folder | \
+                     client>\n  --test-effects <file.eft | folder | client>\n  --benchmark <file.wld | folder | \
+                     client> [ep6 | ep8]\n  --screenshot <client folder>\\world\\<N>.wld <out.png> | --screenshot \
+                     <client | folder> <N> <out.png>\n  --test-gizmos\n(world-editor.exe beside this exe takes the \
+                     same starts and prints to the console it was started from)";
 
 /// Runs what `args` (the exe's name first) ask for and gives its exit code; `None` starts the window.
 ///
@@ -75,13 +80,27 @@ fn command(args: Vec<OsString>) -> Option<i32> {
         None => {}
     }
     // Every map of a client or a folder, read and tried in memory (map_check.rs): 1 when one is refused or fails.
-    match map_check::run(&args) {
-        Some(Ok((text, failed))) => return Some(print_out(&text).max(i32::from(failed))),
-        Some(Err(words)) => {
-            let _ = writeln!(std::io::stderr(), "{EXE}: {words}");
-            return Some(EXIT_USAGE);
+    // So are a server's maps (svmap_check.rs) and a client's effects (effect_check.rs); a map is timed (bench.rs).
+    type Check = fn(&[OsString]) -> Option<Result<(String, bool), String>>;
+    // The 3D view's own arithmetic runs in the program's page, in a window that is not shown (self_test.rs).
+    let checks: [Check; 7] = [
+        crate::self_test::run,
+        test_all::run,
+        map_check::run,
+        svmap_check::run,
+        effect_check::run,
+        bench::run,
+        screenshot::run,
+    ];
+    for check in checks {
+        match check(&args) {
+            Some(Ok((text, failed))) => return Some(print_out(&text).max(i32::from(failed))),
+            Some(Err(words)) => {
+                let _ = writeln!(std::io::stderr(), "{EXE}: {words}");
+                return Some(EXIT_USAGE);
+            }
+            None => {}
         }
-        None => {}
     }
     match launch_file(&args) {
         Some(Ok(_)) => return None,
@@ -136,8 +155,15 @@ fn launchable(text: &str) -> Result<PathBuf, String> {
     }
 }
 
+mod bench;
+mod effect_check;
 mod map_check;
 mod map_cli;
+mod map_trials;
+mod screenshot;
+mod source;
+mod svmap_check;
+mod test_all;
 
 #[cfg(test)]
 mod launch_tests;
