@@ -66,7 +66,7 @@ export function indicators(facts: StatusFacts): Indicator[] {
     out.push({ id: "client", text: client.name, tone: "plain", keep: false, go: "client", title: `The client in front: ${client.path}` });
     out.push(
       client.profile
-        ? { id: "profile", text: client.profile, tone: "plain", keep: false, go: "profile", title: `Format profile: ${client.profile}. The rules this client's files are read and written by, known from its index. A profile is a family of file formats, not an episode: it does not say which episode's game rules this client follows. Details shows what differs from the other profile.` }
+        ? { id: "profile", text: client.profile, tone: "plain", keep: false, go: "profile", title: `Format profile: ${client.profile}. The rules this client's files are read and written by, known from its index. A profile is a family of file formats, not an episode: it does not say which episode's game rules this client follows. Details shows what differs from the other profile, and which episode this client's own tables are in the form of.` }
         : { id: "profile", text: "Profile not known", tone: "warn", keep: true, go: "profile", title: `The number after SAH in this client's index (${client.version}) is one no known client has: its maps and models are shown by the rule that reads them and are not written.` },
     );
     out.push(server(facts.setup), database(facts.setup), guard(facts.live));

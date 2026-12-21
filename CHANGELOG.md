@@ -75,6 +75,10 @@ lines, and may start with a `**short name**`.
   product by name and writes the item with a count (1 to 255) into the first empty place: of the reward chosen, or
   of the product. An item is never put twice, a full reward or product is refused, and only that one place is
   written. An item a quest asks for, or is started with, is changed in the quest itself, and the list says why.
+- **What a client's tables say of its episode:** a client's index tells Episode 8 from Episodes 4, 5 and 6 and no
+  more. Its Properties now reads each table's own form (the bytes a row, the levels a skill, whether the file is
+  sealed) and says which episodes every table fits, with each table's evidence under it. An episode is named only
+  when the tables name one; tables of several episodes are said to be so, and none is chosen.
 - **Check tables, and one Problems list for a client:** "Check tables…" in a client's menu looks in every table the
   game reads for what the game would refuse (an error) and for what it would read in another way than the table
   looks (a warning: a number two rows have, a row it can never find), an open table with its unsaved changes. The

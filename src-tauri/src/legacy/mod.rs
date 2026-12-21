@@ -29,6 +29,7 @@ pub(crate) mod map_names;
 // Connections to the old server's databases.
 pub(crate) mod compare;
 pub(crate) mod db;
+pub(crate) mod evidence;
 pub(crate) mod exact;
 pub(crate) mod extract;
 pub(crate) mod extracted;

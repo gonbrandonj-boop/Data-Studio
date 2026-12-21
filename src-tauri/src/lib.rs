@@ -159,6 +159,7 @@ pub fn run() {
             legacy::setup::legacy_setup_unlink,
             legacy::tables::legacy_client_tables,
             legacy::check::legacy_check_client,
+            legacy::evidence::legacy_client_evidence,
             checks::links::links_check_client,
             checks::used::legacy_item_used,
             checks::links::link_row_is,

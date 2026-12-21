@@ -111,7 +111,7 @@
 - Goal: Shaiya Data Studio public edition, the owner's six-milestone brief; work the "still missing" list in the agreed order.
 - Checkout: shaiya-data-studio-phase-1-c19e85@65c37151
 - Branch: claude/shaiya-data-studio-phase-1-c19e85
-- Revision: 7a88d4fd9fda
+- Revision: 4e5dd86a02bd
 - Dirty inputs: none
 - Verified: local main = ae67d1d (clone in Quick edit, scale several columns, scale the server's EXP/gold/drop rates through Review changes); fmt, clippy 0, 2,979 Rust tests with real data 0 failed, 1,749 page tests, npm build, diff check at that revision.
 - Verified: real app on the EP4 copy + scratch SQLite: item cloned over an unused row and undone; HP scaled for a level range and undone; 5 server values scaled, kept, reviewed, saved and read back with sqlite3.
@@ -124,9 +124,12 @@
 - Verified: public folder exe is the 5784ab4 build, SHA-256 C264FEFC...5D599842; previous kept as "data-studio (model files, 2026-12-21).exe"
 - Verified: find and replace with Ctrl+H and "any case", local main 7a88d4f; cargo test --workspace, clippy, fmt, test:ui 1758, npm build pass; real exe on the EP4 copy replaced "wolf" in 38 monster names and one undo took it back
 - Verified: public folder exe is the 7a88d4f build, SHA-256 52ABC2DA...1B64D507; previous kept as "data-studio (quests and cash shop, 2026-12-21).exe"
+- Verified: "Check tables" and the client's three checks in the Problems drawer, local main 4e5dd86; fmt, clippy, cargo test --workspace (26 results ok, 0 failed), test:ui 1762, build pass; real exe on the EP4 copy found one unsaved wrong quest number and opened it on its Id cell
+- Verified: public folder exe is the 4e5dd86 build; previous kept as "data-studio (find and replace, 2026-12-21).exe"
 - Unverified: real SQL Server / PostgreSQL never used; the server-file write only by tests (this PC's live guard refuses it in the app).
 - Unverified: any .fbx made by Blender/3ds Max/Maya; the studio's text .fbx opened in those programs; binary FBX is not written
 - Unverified: the EP8 item mall (DBItemSellData) in "Put it into a cash shop product"; only the classic Cash.SData was run
+- Unverified: Check tables on a client with real errors (the four originals have none); the drawer's lists with thousands of lines
 - Decision: owner 2026-12-21: go in the order given; dependencies are authorized (say which and why). Nothing is pushed.
 - Gotcha: file names that differ only in case clash on Windows (ScaleServer.tsx vs scaleServer.ts): name rules files differently.
 - Gotcha: the app's preferences.json and recent-projects.json are always the real ones (APPDATA does not redirect them): in test runs never switch a preference, never open or create a project, never print preferences.
@@ -135,5 +138,5 @@
 - Gotcha: ufbx 0.11.8 gives a take the next element's curve for a property it does not key (worked round by held() + create_anim in model/fbx.rs); its Rust binding frees StringOpt::Owned names in an owned list (lend names from the scene)
 - Gotcha: the secret-path hook also blocks a grep pattern that names the keys folder; leave that word out of private-text greps
 - Gotcha: never start the exe in the public folder (it runs on the owner's real profile); one start with an unknown argument exited at once and wrote no profile file (checked by file times)
-- Next: the problems list (brief section 3, "Cross-entity graph and Problems"): duplicate keys or codes and missing assets as issues that open the exact field; then profiles, DB inserts/deletes, SPK write, media, performance, accessibility
+- Next: profiles (brief: versioned profile registry with overrides and detection evidence), then database row inserts and deletes in Review changes, SPK write, media, performance measurements, accessibility
 <!-- /task:public-six-milestones -->

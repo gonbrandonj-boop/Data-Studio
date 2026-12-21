@@ -6,6 +6,7 @@ import { CATEGORY_LABEL, baseName, formatBytes, formatCount } from "../lib/forma
 import { useApp } from "../stores/app";
 import { Badge, Button, IconButton, KeyValue, SectionLabel, SupportBadge } from "../components/ui/primitives";
 import { LegacyFormat } from "./legacy/route";
+import { ClientEvidence } from "./legacy/ClientEvidence";
 
 const PREVIEW_BYTES = 4096;
 
@@ -108,6 +109,7 @@ function ArchiveOverview({ archive }: { archive: ArchiveView }) {
             )}
           </details>
         )}
+        {client && <ClientEvidence key={archive.id} archiveId={archive.id} />}
       </div>
       <div className="p-4">
         {entries.length > 0 && (
