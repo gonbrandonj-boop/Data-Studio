@@ -2,13 +2,14 @@
 // since its last save (session/changes.rs, the same list as the table's Changed). A click goes to the row.
 import { useMemo } from "react";
 import { api } from "../../lib/api";
-import { Badge, SectionLabel, cx } from "../../components/ui/primitives";
+import { Badge, Button, SectionLabel, cx } from "../../components/ui/primitives";
 import { formatCount } from "../../lib/format";
 import { useApp } from "../../stores/app";
 import { unsavedTabs } from "../saveAll/documents";
 import { changeFocus, changeName, isCurrent } from "../table/changed";
 import { RENEW_DELAY } from "../table/issueList";
 import { runningChange } from "../table/pending";
+import { askReview } from "../review/ask";
 import { useRenewed } from "./useRenewed";
 
 /** How many of a table's changes the drawer lists; the table's own Changed list pages through all of them. */
@@ -101,6 +102,9 @@ export function ChangesPanel({ tableId }: { tableId: number | null }) {
         <>
           <SectionLabel className="mt-5 mb-2">This table since its last save</SectionLabel>
           <TableChangesList key={tableId} tableId={tableId} />
+          {tables[tableId] && !tables[tableId].file && tables[tableId].state.dirty && (
+            <Button className="mt-3" onClick={() => askReview(tableId)}>Review changes…</Button>
+          )}
         </>
       )}
     </div>

@@ -219,6 +219,53 @@ fn rows_numbered_by_position_go_back_in_order() {
 }
 
 #[test]
+fn a_save_of_some_changes_leaves_the_others_unsaved() {
+    let mut s = session(document());
+    let (first, second) = (path(&["npcs", "0", "name"]), path(&["npcs", "1", "name"]));
+    s.set(&first, "Guard").unwrap();
+    s.set(&second, "Other").unwrap();
+    let all = told(&s);
+    assert_eq!(all.len(), 2, "{all:?}");
+    let edited = s.doc.root.clone();
+    let keep = [(ChangeKind::Cell, first.clone())];
+
+    // Refused, nothing changed: no pick, one that is not there, a list read before an edit.
+    let gone = [(ChangeKind::Cell, path(&["npcs", "2", "name"]))];
+    assert!(s.revert_but(s.revision(), &[]).is_err());
+    assert!(s.revert_but(s.revision(), &gone).is_err());
+    assert!(s.revert_but(s.revision() - 1, &keep).is_err());
+    assert!(s.doc.root == edited);
+
+    // One step takes the other back; saved there, Undo gives it back as the only unsaved change.
+    let steps = s.undo.len();
+    assert!(s.revert_but(s.revision(), &keep).unwrap());
+    assert_eq!(s.undo.len(), steps + 1);
+    assert_eq!(told(&s), all[..1]);
+    s.mark_saved();
+    assert!(s.undo().unwrap() && s.doc.root == edited);
+    assert!(s.dirty());
+    assert_eq!(told(&s), all[1..]);
+
+    // All of them picked: nothing to take back.
+    let keep = [(ChangeKind::Cell, second)];
+    assert!(!s.revert_but(s.revision(), &keep).unwrap());
+}
+
+#[test]
+fn a_save_of_some_changes_refuses_to_leave_out_a_row_added_or_removed() {
+    let mut s = session(document());
+    let at = path(&["npcs", "0", "name"]);
+    s.set(&at, "Guard").unwrap();
+    s.remove_rows(&path(&["quests"]), &[2]).unwrap();
+    let edited = s.doc.root.clone();
+    let why = s
+        .revert_but(s.revision(), &[(ChangeKind::Cell, at)])
+        .unwrap_err();
+    assert!(why.to_string().contains("added or removed"), "{why}");
+    assert!(s.doc.root == edited);
+}
+
+#[test]
 fn a_list_read_before_another_edit_reverts_nothing() {
     let mut s = session(document());
     let at = path(&["npcs", "0", "name"]);
@@ -302,6 +349,30 @@ fn many_changes_come_in_pages() {
     s.revert_all(s.revision()).unwrap();
     assert!(!s.dirty());
     assert_eq!(s.undo.len(), MAX_UNDO);
+}
+
+#[test]
+fn a_save_of_some_of_an_items_changes_keeps_its_record_right() {
+    let (mut s, _, _) = open("Item.SData", &item_file());
+    let at = |field: &'static str| path(&["items", "0", field]);
+    s.set(&at("name_text"), "Long Sword").unwrap();
+    let names = changes(&s);
+    // Where both names are columns, one alone is refused: they are typed as one.
+    if names.len() > 1 {
+        let one = [(ChangeKind::Cell, names[0].path.clone())];
+        let why = s.revert_but(s.revision(), &one).unwrap_err();
+        assert!(why.to_string().contains("pick both"), "{why}");
+    }
+    s.set(&at("str"), "9").unwrap();
+    let edited = s.doc.root.clone();
+    let keep: Vec<_> = names.iter().map(|c| (c.kind, c.path.clone())).collect();
+    assert!(s.revert_but(s.revision(), &keep).unwrap());
+    // As if only the name had been typed: the record's own copy of the other value went back with it.
+    let (mut alone, _, _) = open("Item.SData", &item_file());
+    alone.set(&at("name_text"), "Long Sword").unwrap();
+    assert!(s.doc.root == alone.doc.root);
+    s.undo().unwrap();
+    assert!(s.doc.root == edited);
 }
 
 #[test]

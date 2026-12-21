@@ -24,7 +24,7 @@ use crate::legacy::db::grades::{self, Droppers, Grades};
 use crate::legacy::db::marks::{self, Marks};
 use crate::legacy::db::save::{self, Saved};
 use crate::legacy::db::skill::{self, Change, Skill};
-use crate::legacy::db::sync::{self, Compared, Pick, Plan};
+use crate::legacy::db::sync::{self, Beside, Compared, Pick, Plan};
 use crate::legacy::setup::{Connection, Engine, SetupView};
 use crate::state::AppState;
 use crate::state::on_state;
@@ -160,6 +160,20 @@ pub async fn legacy_db_compare(
     .await
 }
 
+/// Rows `rows` of the client table `table_id` beside their rows in connection `index`'s database.
+#[tauri::command]
+pub async fn legacy_db_beside(
+    app: AppHandle,
+    table_id: u64,
+    index: usize,
+    rows: Vec<usize>,
+) -> CommandResult<Beside> {
+    on_state(&app, move |state| {
+        sync::beside(state, table_id, index, &rows)
+    })
+    .await
+}
+
 /// Marks the client table `table_id` beside connection `index`'s database, or takes its marks away (`None`).
 #[tauri::command]
 pub async fn legacy_db_marks(
@@ -227,9 +241,11 @@ pub async fn legacy_db_save(
     picks: Vec<Pick>,
     token: String,
     new_bag: Option<i64>,
+    client: Option<save::ClientSide>,
 ) -> CommandResult<Saved> {
     on_state(&app, move |state| {
-        save::save_bag(state, table_id, index, &picks, &token, new_bag)
+        let client = client.unwrap_or_default();
+        save::save_bag(state, table_id, index, &picks, &token, new_bag, &client)
     })
     .await
 }

@@ -918,6 +918,30 @@ export function showTable(info: TableInfo, start: OpenStart, late: boolean, list
 export const stillWorking = (tables: TableInfo[]): Promise<unknown>[] =>
   tables.flatMap((t) => [runningChange(t.tableId), saveOnce.running(t.tableId)].filter((p) => p != null));
 
+/** The page after table `tableId` was staged in its client's change list. */
+export function afterStage(tableId: number, result: StageResult): void {
+  const s = useApp.getState();
+  s.setTableState(tableId, result.state);
+  const info = useApp.getState().tables[tableId];
+  if (info) s.setTableInfo({ ...info, fromStaged: true });
+  if (info) s.archiveChanged(info.archiveId);
+  for (const id of result.tables ?? []) void api.tableInfo(id).then(s.setTableInfo).catch(() => undefined);
+}
+
+/** Opens a client's table in a tab behind the one in front, which stays; `added`: it had no tab before. */
+export async function openTableBehind(archiveId: number, entry: number): Promise<{ info: TableInfo; added: boolean }> {
+  const info = await forStore(() => api.tableOpen(archiveId, entry));
+  const key = `table:${info.tableId}`;
+  const added = !useApp.getState().tabs.some((t) => t.key === key);
+  const client = useApp.getState().archives[archiveId]?.client?.name;
+  const title = client ? assetTitle(client, tableTitle(info)) : tableTitle(info);
+  useApp.setState((s) => ({
+    tables: { ...s.tables, [info.tableId]: info },
+    tabs: added ? [...s.tabs, { key, kind: "table", title, tableId: info.tableId, archiveId }] : s.tabs,
+  }));
+  return { info, added };
+}
+
 const saveOnce = perKeyOnce(async (tableId: number, auto: boolean): Promise<SaveOutcome> => {
   await runningChange(tableId)?.catch(() => undefined);
   if (auto && useApp.getState().tables[tableId]?.file) return { ok: false, message: "A file on your disk is saved by hand", problems: [] };
@@ -937,11 +961,7 @@ const saveOnce = perKeyOnce(async (tableId: number, auto: boolean): Promise<Save
       return { ok: true, result };
     }
     const result = await api.tableStage(tableId);
-    s.setTableState(tableId, result.state);
-    const info = useApp.getState().tables[tableId];
-    if (info) s.setTableInfo({ ...info, fromStaged: true });
-    if (info) s.archiveChanged(info.archiveId);
-    for (const id of result.tables ?? []) void api.tableInfo(id).then(s.setTableInfo).catch(() => undefined);
+    afterStage(tableId, result);
     return { ok: true, result };
   } catch (e) {
     return { ok: false, message: errorMessage(e), problems: await api.tableValidate(tableId).catch(() => []) };

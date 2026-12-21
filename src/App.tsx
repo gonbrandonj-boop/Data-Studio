@@ -16,6 +16,7 @@ import { Sidebar, StatusLine, TopRow } from "./components/Shell";
 import { Dashboard } from "./features/Dashboard";
 import { isDrawerKey, isOpen, subjectOf, type Subject } from "./features/drawer/rules";
 import { ConfirmDialog } from "./components/Modal";
+import { useReviewAsk } from "./features/review/ask";
 import { TableEditor } from "./features/TableEditor";
 import { AssetTab, Loading } from "./features/AssetTab";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -43,6 +44,7 @@ const Launched = lazy(() =>
 );
 
 // The right drawer, with the client's file details in it: after first paint, on first use.
+const ReviewLayer = lazy(() => import("./features/review/ReviewChanges"));
 const Drawer = lazy(() => import("./features/drawer/Drawer"));
 const DragOut = lazy(() => import("./features/dragOut/DragOut").then((m) => ({ default: m.DragOut })));
 
@@ -246,6 +248,7 @@ function useAreaKeys() {
 }
 
 export function App() {
+  const reviewing = useReviewAsk((s) => s.tableId !== null);
   const setProject = useApp((s) => s.setProject);
   const pushLogs = useApp((s) => s.pushLogs);
   const setLogs = useApp((s) => s.setLogs);
@@ -374,6 +377,9 @@ export function App() {
         <DragOut />
       </Suspense>
       <FindLayer />
+      <Suspense fallback={null}>
+        {reviewing && <ReviewLayer />}
+      </Suspense>
       <ConfirmDialog />
     </div>
   );

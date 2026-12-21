@@ -8,6 +8,7 @@ import { isEp8Monsters } from "../../lib/legacyTables";
 import { isServerMap } from "../../lib/tableNames";
 import { Popover } from "./Popover";
 import { CodePageSelect, DensitySelect, type ToolbarProps } from "./Toolbar";
+import { askReview } from "../review/ask";
 import { inFront } from "../../components/paneFocus";
 
 interface MoreProps extends Pick<ToolbarProps, "info" | "isList" | "busy" | "density" | "setDensity" | "setCodePage" | "openExport" | "openImport" | "showShortcuts"> {
@@ -87,6 +88,7 @@ export default function MoreMenu(p: MoreProps) {
       )}
       {(info.editable || map) && item(ListChecks, "Validate", p.onValidate, map ? "Check the map against the server's rules" : "Check the table against the client's rules")}
       {info.editable && item(Undo2, "Changes since the last save", p.showChanges, "Each change, with Go to and Revert")}
+      {info.editable && !info.file && !map && item(ListChecks, "Review changes…", () => askReview(info.tableId), "Each change beside the client's file, the server and its database: choose which to save, and where", !info.state.dirty)}
       {item(Columns2, "Compare with a file…", p.compare, "What differs from another file of this table, and take its values one by one")}
       {p.monsters && info.schemaId === "MONX" && item(Columns2, "Compare with the client or the database…", () => p.monsters?.("compare"), "What differs from the client's Monster.SData or the old server's database, and take the ticked values over")}
       {p.monsters && (info.schemaId === "MONX" || isEp8Monsters(info)) && item(FileCode, "Save the server's script (monster.sql)…", () => p.monsters?.("script"), "The SQL that brings these monsters into the old server's database; the studio runs nothing")}

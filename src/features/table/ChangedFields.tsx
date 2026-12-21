@@ -11,6 +11,8 @@ import { useApp, type TableFocus } from "../../stores/app";
 import { besideNote, changeFocus, changeName, CHANGES_PAGE, fieldText, isCurrent, pageAt, pageText, rowText, sideText } from "./changed.ts";
 import { differences, useCompared } from "./compared";
 import { RENEW_DELAY } from "./issueList.ts";
+import { isServerMap } from "../../lib/tableNames";
+import { askReview } from "../review/ask";
 
 interface ChangedProps {
   info: TableInfo;
@@ -107,6 +109,7 @@ export default function ChangedFields({ info, other, navigate, setFocus, revert,
             <Button tone="ghost" disabled={offset + shown >= total} onClick={() => page(offset + CHANGES_PAGE)}>Next {CHANGES_PAGE}</Button>
           </>
         )}
+        {!other && !info.file && !isServerMap(info.schemaId) && <Button disabled={total === 0} onClick={() => askReview(info.tableId)} title="Each change beside the client's file, the server and its database: choose which to save, and where">Review changes…</Button>}
         {!other && <Button tone="ghost" disabled={!info.editable || total === 0} aria-disabled={off} onClick={() => back(null)} title="Take back every change since the last save, as one undo step">Revert all</Button>}
         <IconButton icon={X} label={other ? "Close the comparison" : "Close the list of changes"} onClick={onClose} />
       </div>

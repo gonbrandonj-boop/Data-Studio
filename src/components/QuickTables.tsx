@@ -12,7 +12,9 @@ import type { Found } from "../features/findMore";
 import { asked } from "../features/findRules";
 import { frontClient } from "../features/legacy/shownRoots";
 import { useApp } from "../stores/app";
+import { TABLE_NAMED } from "../lib/recordRules";
 import Pins from "./Pins";
+import QuickRecord, { type QuickAt } from "./QuickRecord";
 import { ROW } from "./QuickEdit";
 import { cx, IconButton } from "./ui/primitives";
 
@@ -26,13 +28,24 @@ const tablePinOf = (home: string, table: ClientTable, name: string): Pin => ({ k
 
 const texts = (t: ClientTable) => (t.damaged ? "Damaged, read only" : t.texts.length ? (t.texts.length === 1 ? "1 language" : `${t.texts.length} languages`) : "");
 
-export default function QuickTables({ run, onRows }: { run: (what: () => Promise<unknown>) => void; onRows: () => void }) {
+interface Props {
+  /** The record to come back at, and what was searched for it. */
+  from: { at: QuickAt; query: string } | null;
+  run: (what: () => Promise<unknown>) => void;
+  /** Opens Review changes on a table, from the record shown. */
+  review: (tableId: number, at: QuickAt, query: string) => void;
+  onRows: () => void;
+}
+
+export default function QuickTables({ from, run, review, onRows }: Props) {
   const archiveId = useApp(frontClient);
   const home = useApp((s) => (archiveId === null ? "" : (s.archives[archiveId]?.path ?? "")));
   const toast = useApp((s) => s.toast);
   const [list, setList] = useState<ClientTables | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(from?.query ?? "");
+  const [shown, setShown] = useState<QuickAt | null>(from?.at ?? null);
+  const [entered, setEntered] = useState(false); // Enter came before the records did
   const [pinned, setPinned] = useState(0); // Pinned is read again after a pin made here (one pinned again keeps its place)
 
   useEffect(() => {
@@ -73,6 +86,23 @@ export default function QuickTables({ run, onRows }: { run: (what: () => Promise
   const quick = list ? quickTables(list) : [];
   const labels = new Map(quick.map(({ table, label }) => [table.entry, label]));
   const found = list && query.trim() ? matchTables(list, query, labels).sort((a, b) => Number(labels.has(b.entry)) - Number(labels.has(a.entry))) : [];
+  const show = (r: Found) => {
+    if (r.at && TABLE_NAMED[r.at.named.target]) setShown({ ...r.at, name: r.name, kind: r.kind });
+    else run(async () => r.open());
+  };
+  // One of the most edited tables the text names comes first, then the first record, then any other file.
+  const enter = () => {
+    const record = named?.rows[0];
+    if (found[0] && (labels.has(found[0].entry) || !record)) return open(found[0]);
+    if (record) show(record);
+  };
+  const looking = !named || !!named.reading;
+  useEffect(() => {
+    if (!entered || looking) return;
+    setEntered(false);
+    enter();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once the records are there
+  }, [entered, looking]);
   const keep = (p: Pin) => {
     try {
       pin(p);
@@ -84,6 +114,7 @@ export default function QuickTables({ run, onRows }: { run: (what: () => Promise
   const note = (text: string) => <p className="px-2.5 py-1 text-xs text-text-2">{text}</p>;
   const waiting = archiveId === null ? note("Open an old client first: its tables show here.") : error ? note(`The client's tables could not be read: ${error}`) : !list ? note("Reading the client's tables…") : null;
 
+  if (shown) return <QuickRecord key={`${shown.archiveId} ${shown.named.target} ${shown.named.key}`} at={shown} run={run} onBack={() => setShown(null)} review={(tableId, at) => review(tableId, at, query)} />;
   return (
     <>
       <div className="relative mb-1 flex items-center">
@@ -93,15 +124,12 @@ export default function QuickTables({ run, onRows }: { run: (what: () => Promise
           aria-label="Find a table or a record"
           placeholder={archiveId === null ? "Open a client to find its tables" : "A table, or a record: item 1001, mob wolf"}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => (setQuery(e.target.value), setEntered(false))}
           onKeyDown={(e) => {
             if (e.key !== "Enter" || e.nativeEvent.isComposing || e.repeat) return;
-            const record = named?.rows[0];
-            if (!found[0] && !record) return;
             e.preventDefault();
-            // A table the text names comes first; with none, the first record does.
-            if (found[0]) open(found[0]);
-            else run(async () => record!.open());
+            if (looking && query.trim() && !(found[0] && labels.has(found[0].entry))) setEntered(true);
+            else enter();
           }}
           className="h-8 w-full rounded-sm border border-line-strong bg-bg-2 pr-2 pl-8 text-sm text-text-0 placeholder:text-text-3 focus:border-gold/70 focus:outline-none"
         />
@@ -122,7 +150,7 @@ export default function QuickTables({ run, onRows }: { run: (what: () => Promise
             {found.length > MOST_FOUND && note(`${found.length - MOST_FOUND} more: type more of the name`)}
             {!!named?.rows.length && <h2 className="mt-2 px-2.5 py-1 text-xs font-medium text-text-0">Records</h2>}
             {named?.rows.slice(0, MOST_RECORDS).map((r, i) => (
-              <button key={i} type="button" title={`Open ${r.name} in its table`} className={ROW} onClick={() => run(async () => r.open())}>
+              <button key={i} type="button" title={`Edit ${r.name} here`} className={ROW} onClick={() => show(r)}>
                 <span className="min-w-0 flex-1 truncate">{r.name}</span>
                 <span className="shrink-0 font-mono text-xs text-text-2">{r.id}</span>
                 <span className="w-20 shrink-0 truncate text-right text-xs text-text-3">{r.kind}</span>

@@ -5,6 +5,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::fake_db::{Fixture, fixture, one, pick, pick_of};
+use studio_formats::tables::Step;
+
 use super::sync::{self, Pick};
 use super::{READ_ONLY, Txn, Value, browse, lock};
 use crate::commands::tables::{stage, with_doc};
@@ -445,4 +447,152 @@ fn a_save_over_a_value_with_a_nul_keeps_its_script() {
         ) && script.contains("@P3 = @studio_1;"),
         "{script}"
     );
+}
+
+/// The change list of the fixture's table, and the one change of `column` in row `row` as a review sends it.
+fn only(f: &super::fake_db::Fixture, row: usize, column: &str) -> crate::commands::tables::Only {
+    use studio_formats::tables::session::ChangeKind;
+    let list = crate::commands::tables::changes(&f.state, f.table, 0, 100).unwrap();
+    let path = vec![
+        Step::Field(f.list.into()),
+        Step::Index(row),
+        Step::Field(column.into()),
+    ];
+    crate::commands::tables::Only {
+        seen: list.revision,
+        keep: vec![(ChangeKind::Cell, path)],
+    }
+}
+
+/// What the table still counts as unsaved, as `row/column was > now`.
+fn unsaved(f: &super::fake_db::Fixture) -> Vec<String> {
+    let list = crate::commands::tables::changes(&f.state, f.table, 0, 100).unwrap();
+    (list.changes.iter())
+        .map(|c| format!("{}/{} {} > {}", c.row.unwrap_or(0), c.field, c.was, c.now))
+        .collect()
+}
+
+/// The value of `column` in row `row` of the client's staged `Item.SData`, read from the change list's copy.
+fn staged(f: &super::fake_db::Fixture, row: usize, column: &str) -> String {
+    let path = r"Item\Item.SData";
+    let entry = crate::legacy::route::tests::entry(&f.state, f.id, path);
+    let bytes = crate::legacy::route::bytes_now(&f.state, f.id, entry).unwrap();
+    let store = studio_formats::tables::legacy_layout::store().unwrap();
+    let archive = f.state.archive(f.id).unwrap();
+    let now = |at: usize| crate::legacy::route::bytes_now(&f.state, f.id, at);
+    let page = with_doc(&f.state, f.table, |doc| Ok(doc.session.code_page)).unwrap();
+    let table = crate::legacy::route::open_table(&archive.pack, entry, &bytes, &store, page, &now)
+        .unwrap()
+        .0;
+    let doc = studio_formats::tables::TableDocument::decode(&table, &store).unwrap();
+    let session = studio_formats::tables::Session::of(doc, page);
+    let view = session
+        .view(&[Step::Field(f.list.into())], row, 1, "", None, None)
+        .unwrap();
+    let at = view.columns.iter().position(|c| c.key == column).unwrap();
+    view.rows[0].cells[at].text.clone()
+}
+
+/// A review of one of two changes: the client alone, the database alone, then both. The change that was not picked is
+/// in neither, and stays in the table as its only unsaved one.
+#[test]
+fn a_review_writes_only_the_picked_change_to_the_picked_targets() {
+    use super::save::{ClientSide, save_bag};
+    let _one = one();
+
+    // The client alone: nothing is sent.
+    let f = fixture();
+    f.set(0, "required_level", "70");
+    f.set(1, "required_level", "40");
+    let beside = sync::beside(&f.state, f.table, 0, &[0]).unwrap();
+    let level: Vec<_> = (beside.differences.iter())
+        .filter(|d| d.grid == "required_level")
+        .map(|d| (d.key.as_str(), d.client.as_str(), d.database.as_str()))
+        .collect();
+    assert_eq!(level, [("1001", "70", "11")]);
+    assert!(beside.differences.iter().all(|d| d.row == Some(0)));
+    assert!(beside.paired.contains(&"required_level") && beside.missing.is_empty());
+    crate::commands::tables::stage_only(&f.state, f.table, &only(&f, 0, "required_level")).unwrap();
+    assert_eq!(staged(&f, 0, "required_level"), "70");
+    assert_ne!(staged(&f, 1, "required_level"), "40");
+    assert_eq!(f.cell(1, "required_level"), "40");
+    let left = unsaved(&f);
+    assert!(
+        left.len() == 1 && left[0].starts_with("1/required_level"),
+        "{left:?}"
+    );
+    assert_eq!(f.writes(), (Vec::new(), Vec::new()));
+    drop(f);
+
+    // The database alone: the change list stays empty and both edits stay unsaved.
+    let f = fixture();
+    f.set(0, "required_level", "70");
+    f.set(1, "required_level", "40");
+    f.writing(true);
+    let picks = [pick(&f, "1001", "Reqlevel")];
+    let plan = sync::plan(&f.state, f.table, 0, &picks, None).unwrap();
+    let saved = save_bag(
+        &f.state,
+        f.table,
+        0,
+        &picks,
+        &plan.token,
+        None,
+        &ClientSide::Left,
+    )
+    .unwrap();
+    assert_eq!((saved.rows, saved.staged), (1, false));
+    assert_eq!(f.db_value("1001", "Reqlevel").as_deref(), Some("70"));
+    assert_eq!(f.db_value("1002", "Reqlevel").as_deref(), Some("30"));
+    assert!(f.list().changes.is_empty());
+    assert_eq!(unsaved(&f).len(), 2);
+    drop(f);
+
+    // Both, refused by the database first: the client's change list is as it was and both edits stay.
+    let f = fixture();
+    f.set(0, "required_level", "70");
+    f.set(1, "required_level", "40");
+    f.writing(true);
+    let picks = [pick(&f, "1001", "Reqlevel")];
+    let plan = sync::plan(&f.state, f.table, 0, &picks, None).unwrap();
+    let client = ClientSide::Picked {
+        only: only(&f, 0, "required_level"),
+    };
+    f.db.lock().unwrap().refuse = true;
+    save_bag(&f.state, f.table, 0, &picks, &plan.token, None, &client).unwrap_err();
+    assert!(f.list().changes.is_empty() && f.dirty());
+    assert_eq!(
+        (f.cell(0, "required_level"), f.cell(1, "required_level")),
+        ("70".into(), "40".into())
+    );
+    f.db.lock().unwrap().refuse = false;
+
+    // Then taken: a new plan, since the table's count moved.
+    let plan = sync::plan(&f.state, f.table, 0, &picks, None).unwrap();
+    let client = ClientSide::Picked {
+        only: only(&f, 0, "required_level"),
+    };
+    save_bag(&f.state, f.table, 0, &picks, &plan.token, None, &client).unwrap();
+    assert_eq!(staged(&f, 0, "required_level"), "70");
+    assert_ne!(staged(&f, 1, "required_level"), "40");
+    assert_eq!(f.db_value("1001", "Reqlevel").as_deref(), Some("70"));
+    assert_eq!(f.db_value("1002", "Reqlevel").as_deref(), Some("30"));
+    let left = unsaved(&f);
+    assert!(
+        left.len() == 1 && left[0].starts_with("1/required_level"),
+        "{left:?}"
+    );
+}
+
+/// A review whose list was read before another edit stages nothing and changes nothing.
+#[test]
+fn a_review_of_an_older_list_stages_nothing() {
+    let _one = one();
+    let f = fixture();
+    f.set(0, "required_level", "70");
+    let old = only(&f, 0, "required_level");
+    f.set(0, "required_level", "71");
+    assert!(crate::commands::tables::stage_only(&f.state, f.table, &old).is_err());
+    assert!(f.list().changes.is_empty() && f.dirty());
+    assert_eq!(f.cell(0, "required_level"), "71");
 }

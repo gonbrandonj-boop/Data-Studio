@@ -4,7 +4,7 @@
 // in the client's setup. Values only ever go as parameters.
 
 import { invoke } from "@tauri-apps/api/core";
-import type { Step, TableState } from "../api";
+import type { Only, Step, TableState } from "../api";
 import { readAgain } from "./dbChoice";
 import type { Engine, Setup } from "./setupApi";
 
@@ -51,6 +51,18 @@ export interface Compared {
   notCompared: string[];
   problems: string[];
 }
+
+/** Some rows of a client table beside the database: every value of theirs that differs, the client's columns the database
+ *  has one for, and the rows it lacks. */
+export interface Beside {
+  table: string;
+  differences: Shown[];
+  paired: string[];
+  missing: number[];
+}
+
+/** What a save into the database does with the client's file: every unsaved edit staged, only the ones named, or none. */
+export type ClientSide = { kind: "whole" } | { kind: "picked"; only: Only } | { kind: "left" };
 
 /** What an open table's marks say of its whole table: the values that differ from the database, and the client's rows it
  *  lacks (not compared). */
@@ -201,6 +213,8 @@ export const dbApi = {
     invoke<DbPage>("legacy_db_browse", { id, index, table, column: filter?.column ?? null, value: filter?.value ?? null, offset, limit }),
   /** `keep`: rows whose every difference is shown, past the first 3,000 (the items a Set Grade just changed). */
   compare: (tableId: number, index: number, keep: string[] = []) => invoke<Compared>("legacy_db_compare", { tableId, index, keep }),
+  /** Rows `rows` of the table beside their rows in the database; nothing is changed. */
+  beside: (tableId: number, index: number, rows: number[]) => invoke<Beside>("legacy_db_beside", { tableId, index, rows }),
   /** Marks the table's values that agree with the database at `index` and those that differ, read once per `stamp`; null
    *  takes the marks away. Null: there are none, or a later call answers instead. */
   marks: (tableId: number, index: number | null, stamp: number) => invoke<Marks | null>("legacy_db_marks", { tableId, index, stamp }),
@@ -212,8 +226,8 @@ export const dbApi = {
   /** `newBag`: a grade the Grades view gave as a new bag, refused if a database item outside it holds it now. */
   plan: (tableId: number, index: number, picks: Pick[], dialect: Engine | null, newBag: number | null = null) =>
     invoke<Plan>("legacy_db_plan", { tableId, index, picks, dialect, newBag }),
-  save: (tableId: number, index: number, picks: Pick[], token: string, newBag: number | null = null) =>
-    invoke<Saved>("legacy_db_save", { tableId, index, picks, token, newBag }).finally(readAgain),
+  save: (tableId: number, index: number, picks: Pick[], token: string, newBag: number | null = null, client: ClientSide = { kind: "whole" }) =>
+    invoke<Saved>("legacy_db_save", { tableId, index, picks, token, newBag, client }).finally(readAgain),
   planScript: (tableId: number, index: number, picks: Pick[], dialect: Engine, path: string) =>
     invoke<void>("legacy_db_plan_script", { tableId, index, picks, dialect, path }),
   /** Every row of `table` as INSERTs in `dialect`; the rows written. */

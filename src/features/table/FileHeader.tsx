@@ -18,6 +18,7 @@ import { shortFormat } from "./copyFormats";
 import { AboutList } from "./LocationBar";
 import { NewRow, RowActions, RowCount, type ToolbarProps } from "./Toolbar";
 import { stepWords } from "./undoGroup";
+import { askReview } from "../review/ask";
 
 const MoreMenu = lazy(() => import("./MoreMenu"));
 const SaveCopyDialog = lazy(() => import("./SaveCopyDialog"));
@@ -151,6 +152,16 @@ export function FileHeader(
               {staged}
             </div>
           </div>
+          {!info.file && !isServerMap(info.schemaId) && (
+            <Button
+              className="max-[1799px]:hidden"
+              disabled={busy || !info.state.dirty}
+              onClick={() => askReview(info.tableId)}
+              title={info.state.dirty ? "Each change beside the client's file, the server and its database: choose which to save, and where" : "No edits to review"}
+            >
+              Review changes…
+            </Button>
+          )}
           <Button
             data-find
             tone="primary"

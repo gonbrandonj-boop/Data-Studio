@@ -23,7 +23,8 @@ test("Quick edit reads the tables the Tables page reads and opens them as it doe
   const body = read("src/components/QuickTables.tsx");
   assert.match(body, /invoke<ClientTables>\("legacy_client_tables", \{ id: archiveId \}\)/);
   assert.match(body, /openClientTable\(archiveId, table, storedLanguage\(\)\)/);
-  assert.match(body, /if \(e\.key !== "Enter" \|\| e\.nativeEvent\.isComposing \|\| e\.repeat\) return;[\s\S]{0,260}if \(found\[0\]\) open\(found\[0\]\);\s+else run\(async \(\) => record!\.open\(\)\);/, "a table the text names first, then the first record");
+  assert.match(body, /if \(found\[0\] && \(labels\.has\(found\[0\]\.entry\) \|\| !record\)\) return open\(found\[0\]\);\s+if \(record\) show\(record\);/, "a most edited table the text names, then the first record, then any other file");
+  assert.match(body, /if \(looking && query\.trim\(\) && !\(found\[0\] && labels\.has\(found\[0\]\.entry\)\)\) setEntered\(true\);/, "Enter waits for the records it may open");
   const page = read("src/features/legacy/ClientTables.tsx");
   assert.match(page, /const open = \(\) => void openClientTable\(archiveId, table, language\);/);
   // Its keys: the search box keeps left and right for its caret, and is a row the arrows reach.

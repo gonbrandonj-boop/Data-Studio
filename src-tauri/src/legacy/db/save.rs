@@ -8,14 +8,15 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use studio_formats::archive::extract::write_atomically;
+use studio_formats::tables::session::SavedMark;
 
 use super::browse::DbColumn;
 use super::script::{self, Target};
 use super::sync::{Pick, Planned, client_of, picked, refuse, sides, statements, token_of};
 use super::{Session, Txn, lock};
-use crate::commands::tables::with_doc;
+use crate::commands::tables::{Only, with_doc};
 use crate::error::{CommandError, CommandResult};
 use crate::legacy::changes::{self, ChangeList};
 use crate::legacy::setup::Connection;
@@ -42,6 +43,19 @@ pub(crate) struct Saved {
     pub staged: bool,
 }
 
+/// What a save into the database does with the client's own file.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum ClientSide {
+    /// Every unsaved edit of the table is staged first.
+    #[default]
+    Whole,
+    /// Only the picked changes are; the others stay unsaved.
+    Picked { only: Only },
+    /// Nothing is staged: the table's edits stay unsaved.
+    Left,
+}
+
 /// [`save_bag`] of no new bag.
 #[cfg(test)]
 pub(crate) fn save(
@@ -51,13 +65,21 @@ pub(crate) fn save(
     picks: &[Pick],
     token: &str,
 ) -> CommandResult<Saved> {
-    save_bag(state, table_id, index, picks, token, None)
+    save_bag(
+        state,
+        table_id,
+        index,
+        picks,
+        token,
+        None,
+        &ClientSide::Whole,
+    )
 }
 
 /// Saves `picks` of the client table `table_id` into connection `index`, as the plan `token` names: refused, sending
 /// nothing, unless Writing is on and the plan is the one the user saw, and, when `bag` is a new bag the Grades view gave,
-/// unless it is still new ([`super::sync::bag_is_new`]). The client's file is staged first (when the table has edits);
-/// then one transaction. Refused or rolled back, the database and the client's change list are as they were and the
+/// unless it is still new ([`super::sync::bag_is_new`]). The client's file is staged first (when the table has edits, and
+/// as `client` says); then one transaction. Refused or rolled back, the database and the client's change list are as they were and the
 /// table keeps its values.
 pub(crate) fn save_bag(
     state: &AppState,
@@ -66,6 +88,7 @@ pub(crate) fn save_bag(
     picks: &[Pick],
     token: &str,
     bag: Option<i64>,
+    client: &ClientSide,
 ) -> CommandResult<Saved> {
     let _one = one_save()?;
     let (id, _) = client_of(state, table_id)?;
@@ -86,7 +109,7 @@ pub(crate) fn save_bag(
             "The table or the database changed since this save was shown: look at it again. Nothing was sent",
         ));
     }
-    let staged = stage_client(state, table_id)?;
+    let staged = stage_client(state, table_id, client)?;
     let was_staged = staged.is_some();
     let place = Place {
         state,
@@ -422,16 +445,30 @@ struct Before {
     copies: Vec<(String, Vec<u8>)>,
     on_disk: Option<[u8; 32]>,
     from_staged: bool,
+    /// What counted as saved in the table, at its revision then; and the revision the stage left.
+    saved: (SavedMark, u64),
+    left: u64,
 }
 
+/// The revisions [`crate::commands::tables::stage_only`] counts: the unpicked changes taken back, and given back.
+const TAKEN_AND_GIVEN: u64 = 2;
+
 /// Stages the client table `table_id` into its change list, as its own Save does, after noting what
-/// [`put_back`] needs; `None` when the table has no edits.
-fn stage_client(state: &AppState, table_id: u64) -> CommandResult<Option<Before>> {
-    let Some((id, entry, on_disk, from_staged)) = with_doc(state, table_id, |doc| {
+/// [`put_back`] needs; `None` when the table has no edits, or its file is left alone.
+fn stage_client(
+    state: &AppState,
+    table_id: u64,
+    client: &ClientSide,
+) -> CommandResult<Option<Before>> {
+    if matches!(client, ClientSide::Left) {
+        return Ok(None);
+    }
+    let Some((id, entry, on_disk, from_staged, saved)) = with_doc(state, table_id, |doc| {
         let at = crate::legacy::changes_table::client_table(state, doc);
-        Ok(at
-            .filter(|_| doc.session.dirty())
-            .map(|(id, entry)| (id, entry, doc.on_disk, doc.from_staged)))
+        Ok(at.filter(|_| doc.session.dirty()).map(|(id, entry)| {
+            let saved = (doc.session.saved_mark(), doc.session.revision());
+            (id, entry, doc.on_disk, doc.from_staged, saved)
+        }))
     })?
     else {
         return Ok(None);
@@ -453,7 +490,10 @@ fn stage_client(state: &AppState, table_id: u64) -> CommandResult<Option<Before>
             .collect::<CommandResult<Vec<_>>>()?;
         (list, copies)
     };
-    crate::commands::tables::stage(state, table_id)?;
+    let staged = match client {
+        ClientSide::Picked { only } => crate::commands::tables::stage_only(state, table_id, only)?,
+        ClientSide::Whole | ClientSide::Left => crate::commands::tables::stage(state, table_id)?,
+    };
     Ok(Some(Before {
         work,
         entry,
@@ -461,6 +501,8 @@ fn stage_client(state: &AppState, table_id: u64) -> CommandResult<Option<Before>
         copies,
         on_disk,
         from_staged,
+        saved,
+        left: staged.state.revision,
     }))
 }
 
@@ -506,7 +548,14 @@ fn put_back(state: &AppState, table_id: u64, before: Before) -> CommandResult<()
     with_doc(state, table_id, |doc| {
         doc.on_disk = before.on_disk;
         doc.from_staged = before.from_staged;
-        doc.session.mark_unsaved();
+        // Where the table was edited meanwhile, what was saved is not known from the mark any more.
+        let (mark, then) = before.saved;
+        let own = before.left == then || before.left == then + TAKEN_AND_GIVEN;
+        if own && doc.session.revision() >= before.left {
+            doc.session.saved_again(mark);
+        } else {
+            doc.session.mark_unsaved();
+        }
         Ok(())
     })
 }

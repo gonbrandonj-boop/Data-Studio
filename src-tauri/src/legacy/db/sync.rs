@@ -219,6 +219,43 @@ impl Sides {
         }
         edits_of(table, &self.pair.paired, d)
     }
+
+    /// The value `d` as the window shows it; `None` for a row only one side has.
+    fn shown(&self, table: &Table, d: &Difference) -> Option<Shown> {
+        let What::Value {
+            column,
+            grid,
+            client,
+            server,
+        } = &d.what
+        else {
+            return None;
+        };
+        Some(Shown {
+            key: d.key.clone(),
+            name: d.name.clone(),
+            row: d.row,
+            column: (self.pair.column(column)).map_or(column.clone(), |c| c.name.clone()),
+            grid,
+            client: client.clone(),
+            database: server.clone(),
+            no_import: self.edits(table, d).err(),
+            no_write: no_write(self, d),
+        })
+    }
+}
+
+/// Some rows of a client table beside the database's: what a review of their changes says of it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Beside {
+    pub table: String,
+    /// Every value of those rows that differs from the database.
+    pub differences: Vec<Shown>,
+    /// The client table's columns the database has one for.
+    pub paired: Vec<&'static str>,
+    /// Those of the rows the database lacks: a save never adds them.
+    pub missing: Vec<usize>,
 }
 
 /// A value that differs, as the window shows it.
@@ -399,31 +436,7 @@ pub(crate) fn compared_keeping(
         let keep: HashSet<&str> = keep.iter().map(String::as_str).collect();
         Ok((values.iter().enumerate())
             .filter(|(i, d)| *i < SHOWN || keep.contains(d.key.as_str()))
-            .filter_map(|(_, d)| {
-                let What::Value {
-                    column,
-                    grid,
-                    client,
-                    server,
-                } = &d.what
-                else {
-                    return None;
-                };
-                Some(Shown {
-                    key: d.key.clone(),
-                    name: d.name.clone(),
-                    row: d.row,
-                    column: sides
-                        .pair
-                        .column(column)
-                        .map_or(column.clone(), |c| c.name.clone()),
-                    grid,
-                    client: client.clone(),
-                    database: server.clone(),
-                    no_import: sides.edits(&doc.session, d).err(),
-                    no_write: no_write(&sides, d),
-                })
-            })
+            .filter_map(|(_, d)| sides.shown(&doc.session, d))
             .collect())
     })?;
     let mut not_compared: Vec<String> = (sides.pair.paired.columns.iter())
@@ -441,6 +454,43 @@ pub(crate) fn compared_keeping(
         only_client_count: only.len(),
         not_compared,
         problems: sides.problems,
+    })
+}
+
+/// Rows `rows` of the client table `table_id` beside connection `index`'s database, compared now; nothing is changed.
+pub(crate) fn beside(
+    state: &AppState,
+    table_id: u64,
+    index: usize,
+    rows: &[usize],
+) -> CommandResult<Beside> {
+    let (id, _) = client_of(state, table_id)?;
+    let (_, session) = super::opened(state, id, index)?;
+    let sides = sides(state, table_id, &mut lock(&session))?;
+    let rows: HashSet<usize> = rows.iter().copied().collect();
+    let here: Vec<&Difference> = (sides.differences.iter())
+        .filter(|d| d.row.is_some_and(|r| rows.contains(&r)))
+        .collect();
+    let differences = with_doc(state, table_id, |doc| {
+        Ok((here.iter())
+            .filter_map(|d| sides.shown(&doc.session, d))
+            .collect())
+    })?;
+    let mut missing: Vec<usize> = (here.iter())
+        .filter(|d| matches!(d.what, What::Add))
+        .filter_map(|d| d.row)
+        .collect();
+    missing.dedup();
+    let mut paired: Vec<&'static str> = (sides.pair.paired.columns.iter())
+        .filter(|c| sides.pair.column(&c.server).is_some())
+        .map(|c| c.grid)
+        .collect();
+    paired.dedup();
+    Ok(Beside {
+        table: sides.pair.table.clone(),
+        differences,
+        paired,
+        missing,
     })
 }
 

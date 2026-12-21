@@ -7,7 +7,7 @@ import { byWord } from "../lib/places";
 import { keyOf, rowOf } from "../lib/rowKey";
 import { openStart, showTable, tableTitle, useApp } from "../stores/app";
 import { openClientFile } from "./legacy/openFile";
-import { openRecord } from "../lib/openRecord";
+import { openRecord, type Named } from "../lib/openRecord";
 import { commandsFound } from "./commands";
 import { KIND_NAME, RECORD_KINDS, WHY, keysAsked, kindsAsked, nameQuery, numberedRow, offers, rankFiles, recordId, type FileHit, type FoundBy, type RecordKind, type Scope } from "./findRules";
 
@@ -24,6 +24,8 @@ export interface Found {
   where?: string;
   /** The same record found twice shows once (`sameRecord`). */
   same?: string;
+  /** Where a record is, for a page that shows it itself (Quick edit). */
+  at?: { archiveId: number; named: Named };
 }
 
 /** Files shown at a time, and asked for in each client to choose them from: its best matches. */
@@ -177,6 +179,7 @@ export async function clientRecords(scope: Scope, text: string, read = false, on
         where: [a.client?.name, a.client?.profile?.name, a.path].filter(Boolean).join(" · "),
         why: WHY[hit.by],
         same: sameRecord(a.id, hit.name, hit.key),
+        at: { archiveId: a.id, named: { target: hit.target, key: hit.key } },
         open: () => openRecord(a.id, { target: hit.target, key: hit.key }, `${hit.name || KIND_NAME[kind]} (${id})`).catch((e: unknown) => useApp.getState().toast("error", errorMessage(e))),
       };
     });

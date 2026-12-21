@@ -658,6 +658,8 @@ interface ClearResult {
   skipped: number;
 }
 
+/** Changes of the list read at revision `seen` that a save takes; the others stay unsaved. */
+export interface Only { seen: number; keep: [TableChange["kind"], Step[]][] }
 export interface StageResult {
   state: TableState;
   size: number;
@@ -1065,6 +1067,7 @@ export const api = {
   tableViewsDelete: (key: string, id: string) => invoke<ViewsOf>("table_views_delete", { key, id }),
   tableViewsActivate: (key: string, id: string | null) => invoke<ViewsOf>("table_views_activate", { key, id }),
   tableStage: (tableId: number) => invoke<StageResult>("table_stage", { tableId }),
+  tableStageOnly: (tableId: number, only: Only) => invoke<StageResult>("table_stage_only", { tableId, only }),
   serverMapView: (tableId: number) => invoke<ServerMapView>("server_map_view", { tableId }),
   /** A bit for each cell of the map, set where nobody walks. They never change while the map is open. */
   serverMapWalls: (tableId: number) => invoke<ArrayBuffer>("server_map_walls", { tableId }),

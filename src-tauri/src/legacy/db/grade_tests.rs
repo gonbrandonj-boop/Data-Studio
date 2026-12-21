@@ -8,7 +8,7 @@ use studio_formats::sdata::item::{EP54_RECORD, ItemFile, ItemRecord};
 
 use super::fake_db::{Fixture, Table, drops, fixture_of, items, mobs, one, pick, pick_of};
 use super::grades;
-use super::save::save_bag;
+use super::save::{ClientSide, save_bag};
 use super::script::Target;
 use super::sync::{self, Compared, Pick};
 use crate::legacy::setup::Engine;
@@ -94,7 +94,16 @@ fn after_a_set_grade_past_the_shown_differences_every_grade_is_picked() {
     f.writing(true);
     let plan = sync::plan(&f.state, f.table, 0, &picks, None).unwrap();
     assert_eq!(plan.statements.len(), 3);
-    let saved = save_bag(&f.state, f.table, 0, &picks, &plan.token, None).unwrap();
+    let saved = save_bag(
+        &f.state,
+        f.table,
+        0,
+        &picks,
+        &plan.token,
+        None,
+        &ClientSide::Whole,
+    )
+    .unwrap();
     assert_eq!(saved.rows, 3);
     for key in &keys {
         assert_eq!(f.db_value(key, "Grade").as_deref(), Some("7"));
@@ -142,7 +151,16 @@ fn a_new_bag_is_a_grade_no_item_of_the_database_holds() {
     hold(&f, "1003", "3");
     for refused in [
         sync::plan_bag(&f.state, f.table, 0, &picks, None, Some(3)).unwrap_err(),
-        save_bag(&f.state, f.table, 0, &picks, &plan.token, Some(3)).unwrap_err(),
+        save_bag(
+            &f.state,
+            f.table,
+            0,
+            &picks,
+            &plan.token,
+            Some(3),
+            &ClientSide::Whole,
+        )
+        .unwrap_err(),
     ] {
         assert!(
             refused.message.contains(
@@ -157,7 +175,16 @@ fn a_new_bag_is_a_grade_no_item_of_the_database_holds() {
 
     hold(&f, "1003", "2");
     let plan = sync::plan_bag(&f.state, f.table, 0, &picks, None, Some(3)).unwrap();
-    save_bag(&f.state, f.table, 0, &picks, &plan.token, Some(3)).unwrap();
+    save_bag(
+        &f.state,
+        f.table,
+        0,
+        &picks,
+        &plan.token,
+        Some(3),
+        &ClientSide::Whole,
+    )
+    .unwrap();
     assert_eq!(f.db_value("1001", "Grade").as_deref(), Some("3"));
 
     let more = ["1002".to_owned()];

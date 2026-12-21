@@ -749,6 +749,59 @@ impl Session {
         Ok(())
     }
 
+    /// Takes back every change since the last save but those `keep` names, as one undo step, so that a save writes only
+    /// `keep`; Undo gives the others back. False: `keep` is all of them, and nothing was done. `seen`: as
+    /// [`Session::revert_change`]. Refused, nothing changed, when `keep` is empty or names a change that is not there,
+    /// and when a row added or removed is among the others: the places of the rows after it depend on it.
+    pub fn revert_but(&mut self, seen: u64, keep: &[(ChangeKind, Path)]) -> Result<bool> {
+        self.unchanged_since(seen)?;
+        if keep.is_empty() {
+            return Err(refuse("no change is picked"));
+        }
+        let (was, lineage) = self.as_saved()?;
+        let mut found = Vec::new();
+        self.compare(&was, Some(&lineage), &mut |f| found.push(Spot::of(f)));
+        let kept = |s: &Spot| keep.iter().any(|(k, p)| *k == s.kind && *p == s.path);
+        if keep
+            .iter()
+            .any(|(k, p)| !found.iter().any(|s| s.kind == *k && s.path == *p))
+        {
+            return Err(refuse("a picked change is not there any more"));
+        }
+        let others: Vec<&Spot> = found.iter().filter(|s| !kept(s)).collect();
+        if others.is_empty() {
+            return Ok(false);
+        }
+        if others.iter().any(|s| s.kind != ChangeKind::Cell) {
+            return Err(refuse(
+                "a row added or removed is not picked, and the rows after it stand on it: pick it too, or save the whole table",
+            ));
+        }
+        // Worked out on a copy, each on what the one before it left, then done here as one step.
+        let mut copy = self.for_save();
+        for spot in others {
+            let list = &spot.path[..spot.list];
+            match copy.put_number_back(&was, list, spot)? {
+                Some(edit) => copy.commit_as_is(edit, Self::record)?,
+                None => copy.commit(copy.put_value_back(&was, list, spot)?)?,
+            }
+        }
+        // A value another follows (an item's two names) takes that one back too: what is left must be `keep`, as it is.
+        let mut left = Vec::new();
+        copy.compare(&was, Some(&lineage), &mut |f| left.push(Spot::of(f)));
+        let whole = left.len() == found.iter().filter(|s| kept(s)).count()
+            && left
+                .iter()
+                .all(|s| kept(s) && copy.full_text(&s.path) == self.full_text(&s.path));
+        if !whole {
+            return Err(refuse(
+                "a picked change and one that is not picked are of values that change together: pick both",
+            ));
+        }
+        self.commit_as_is(Edit::Group(copy.undo), Self::record)?;
+        Ok(true)
+    }
+
     /// Nothing is unsaved once the document is `was`, what was saved, again.
     fn settle(&mut self, was: &Session) {
         // After a change of format a save starts from another file, whatever the values are.

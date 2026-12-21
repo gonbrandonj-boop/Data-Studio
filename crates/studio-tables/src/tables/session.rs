@@ -458,6 +458,13 @@ struct Saved {
     gone: bool,
 }
 
+/// [`Session::saved_mark`].
+#[derive(Debug, Clone)]
+pub struct SavedMark {
+    saved: Saved,
+    undo: usize,
+}
+
 /// A file a table's save starts from after a change of its format, and that file's format; `None`
 /// for an old client's character file (`.MON`, `.ITM`), whose signature says its format.
 #[derive(Debug, Clone)]
@@ -733,6 +740,25 @@ impl Session {
         self.redo.clear();
         self.saved = Saved::default();
         self.count(true);
+    }
+
+    /// What counts as saved now, for [`Session::saved_again`] once a save that marked the document saved is taken back.
+    pub fn saved_mark(&self) -> SavedMark {
+        SavedMark {
+            saved: self.saved.clone(),
+            undo: self.undo.len(),
+        }
+    }
+
+    /// Counts what `mark` says as saved again, so its changes are listed as they were; the caller knows that nothing
+    /// was edited since but what was undone. Where the undo steps are not as many as then, the saved state cannot be
+    /// found from them: the document only counts as unsaved.
+    pub fn saved_again(&mut self, mark: SavedMark) {
+        if self.undo.len() == mark.undo {
+            self.saved = mark.saved;
+        } else {
+            self.mark_unsaved();
+        }
     }
 
     /// Marks the document as differing from anything saved (its staged copy was unstaged or replaced).

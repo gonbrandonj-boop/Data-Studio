@@ -25,6 +25,17 @@ lines, and may start with a `**short name**`.
 - monsterEx.SData keeps numbers up to 65,535 again, and encrypted clients with a small index save safely
 - Encrypted data.sah: tools for a client's owner to write, check and prove a recipe, and a key search about 3 times faster
 - A weapon skin's model is chosen in its item's window, and written into DBWeaponSkinData for you
+- Edit an item or a monster right in Quick edit, then review the changes and choose which go to the client, the
+  database or both
+
+### Quick edit and Review changes
+
+- **Edit in Quick edit:** Ctrl+E, type a name or a number, Enter: the record's values are there to change, without its
+  table. A value is checked as it is typed. Alt+Down goes to the next record.
+- **Review changes:** every unsaved change of a table beside what the client's file and the server's database hold.
+  Tick the changes and where they go; the SQL is shown first. What is not ticked stays in the table, unsaved.
+- **No database:** the client is saved without one. The database's values are then said to be not verified.
+- **Changed meanwhile:** a save over a value that changed in the database is refused, and nothing is written.
 
 ### The 3D map view
 

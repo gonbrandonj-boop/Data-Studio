@@ -4,7 +4,9 @@ import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent } from 
 import { Zap } from "lucide-react";
 import { errorMessage } from "../lib/api";
 import { FORMS, useApp } from "../stores/app";
+import { askReview } from "../features/review/ask";
 import { cx } from "./ui/primitives";
+import type { QuickAt } from "./QuickRecord";
 
 const QuickTables = lazy(() => import("./QuickTables"));
 
@@ -15,6 +17,8 @@ export function QuickEdit() {
   const [busy, setBusy] = useState(false);
   const toast = useApp((s) => s.toast);
   const box = useRef<HTMLDivElement>(null);
+  // The record a review was opened from: Quick edit comes back at it when the review closes.
+  const [from, setFrom] = useState<{ at: QuickAt; query: string } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const rows = () => [...(box.current?.querySelectorAll<HTMLElement>("[role=dialog] :is(input, button)") ?? [])];
 
@@ -22,6 +26,7 @@ export function QuickEdit() {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || e.shiftKey || e.key.toLowerCase() !== "e" || document.querySelector(FORMS)) return;
       e.preventDefault();
+      setFrom(null);
       setOpen(true);
     };
     window.addEventListener("keydown", onKey);
@@ -29,10 +34,11 @@ export function QuickEdit() {
   }, []);
   useEffect(() => {
     if (!open) return;
-    rows()[0]?.focus();
+    if (!from) rows()[0]?.focus();
     const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
     window.addEventListener("mousedown", away, true);
     return () => window.removeEventListener("mousedown", away, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once as it opens
   }, [open]);
 
   const run = async (what: () => Promise<unknown>) => {
@@ -40,6 +46,10 @@ export function QuickEdit() {
     setBusy(true);
     await what().catch((e) => toast("error", errorMessage(e)));
     setBusy(false);
+  };
+  const review = (tableId: number, at: QuickAt, query: string) => {
+    setOpen(false);
+    askReview(tableId, () => (setFrom({ at, query }), setOpen(true)));
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape") return setOpen(false), button.current?.focus();
@@ -66,7 +76,7 @@ export function QuickEdit() {
         aria-expanded={open}
         aria-busy={busy}
         title="Find any table of the client in front, and the tables and records you pinned (Ctrl+E)"
-        onClick={() => setOpen(!open)}
+        onClick={() => (setFrom(null), setOpen(!open))}
         className={cx("flex h-9 w-full items-center gap-2.5 rounded-sm border px-2.5 text-sm", open ? "border-gold/60 bg-gold/15 text-gold" : "border-line-strong bg-bg-0 text-text-2 hover:border-text-0 hover:text-text-0")}
       >
         <Zap size={16} className={cx("text-gold", busy && "animate-pulse")} /> {busy ? "Opening…" : "Quick edit"}
@@ -77,7 +87,7 @@ export function QuickEdit() {
       {open && (
         <div role="dialog" aria-label="Quick edit" onKeyDown={onKeyDown} className="absolute top-full left-0 z-50 mt-1 max-h-[calc(100vh-9.5rem)] w-[440px] overflow-y-auto rounded-md border border-line-strong bg-bg-1 p-2 shadow-lg">
           <Suspense fallback={null}>
-            <QuickTables run={(what) => void run(what)} onRows={() => rows()[0]?.focus()} />
+            <QuickTables from={from} review={review} run={(what) => void run(what)} onRows={() => rows()[0]?.focus()} />
           </Suspense>
         </div>
       )}

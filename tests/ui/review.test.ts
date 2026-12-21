@@ -1,0 +1,116 @@
+// Review changes (features/review) and Quick edit's own fields (components/quickFields.ts): the rules, with no Tauri.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { GridView, RowView, TableChange } from "../../src/lib/api.ts";
+import type { Beside } from "../../src/lib/legacy/dbApi.ts";
+import { applyOf, applyWhy, applyWords, changeId, clientSide, dbSide, issuesOf, pairOf, restWords, rowsOf, serverWords, tick } from "../../src/features/review/rules.ts";
+import { findFields, kindFilter, quickFields, rowKey } from "../../src/components/quickFields.ts";
+
+const change = (row: number, field: string, was: string, now: string, kind: TableChange["kind"] = "cell"): TableChange => ({
+  kind, path: kind === "cell" ? ["items", row, field] : ["items", row], list: ["items"], row, id: `${1001 + row}`, idWas: null, key: null, name: "Sword", typeName: "Item", field, partOf: null, itemType: 1, was, now,
+});
+const level = change(0, "required_level", "11", "70");
+const other = change(1, "required_level", "30", "40");
+const beside: Beside = {
+  table: "Items",
+  differences: [
+    { key: "1001", name: "Sword", row: 0, column: "Reqlevel", grid: "required_level", client: "70", database: "11", noImport: null, noWrite: null },
+    { key: "1002", name: "Axe", row: 1, column: "Reqlevel", grid: "required_level", client: "40", database: "30", noImport: null, noWrite: null },
+  ],
+  paired: ["required_level", "name"],
+  missing: [4],
+};
+const sidesOf = (changes: TableChange[], read: Beside | null = beside) => new Map(changes.map((c) => [changeId(c), dbSide(c, "ITEM", read, "no database is connected")]));
+
+test("a change is held against the database's own column, with the value there", () => {
+  const side = dbSide(level, "ITEM", beside, "");
+  assert.deepEqual(side, { kind: "write", pick: { key: "1001", column: "Reqlevel", client: "70", database: "11" }, column: "Reqlevel", value: "11" });
+  assert.equal(dbSide(change(0, "name", "a", "b"), "ITEM", beside, "").kind, "same", "compared, and it does not differ");
+  assert.match((dbSide(change(0, "model", "1", "2"), "ITEM", beside, "") as { why: string }).why, /no column for this field/);
+  assert.match((dbSide(change(4, "required_level", "1", "2"), "ITEM", beside, "") as { why: string }).why, /no row for this record/);
+  assert.match((dbSide(change(0, "", "", "", "added"), "ITEM", beside, "") as { why: string }).why, /never adds or removes/);
+  const inside = { ...level, list: ["items", 0, "levels"], path: ["items", 0, "levels", 1, "damage"], field: "damage" };
+  assert.equal(dbSide(inside, "SKIL", beside, "").kind, "none", "a value inside the row is never sent as the row's");
+  assert.deepEqual(rowsOf([level, other, other, inside]), [0, 1]);
+});
+
+test("with no database its value is unknown, never made up, and the client can be staged alone", () => {
+  assert.deepEqual(dbSide(level, "ITEM", null, "no database is connected"), { kind: "unknown", why: "no database is connected" });
+  const a = applyOf([level, other], new Set([changeId(level)]), sidesOf([level, other], null), { client: true, database: true });
+  assert.deepEqual(a, { keep: [["cell", ["items", 0, "required_level"]]], picks: [] });
+  assert.equal(applyWords(a), "Stage 1 client edit");
+  assert.equal(applyWhy(a, { client: true, database: false }, { ticked: 1, stale: false, reading: true, plan: false, writing: false, database: "" }), null);
+});
+
+test("only the ticked change goes, to the chosen targets only", () => {
+  const changes = [level, other], sides = sidesOf(changes), one = new Set([changeId(level)]);
+  const both = applyOf(changes, one, sides, { client: true, database: true });
+  assert.equal(both.keep.length, 1);
+  assert.deepEqual(both.picks.map((p) => p.key), ["1001"]);
+  assert.deepEqual(clientSide(7, both), { kind: "picked", only: { seen: 7, keep: [["cell", ["items", 0, "required_level"]]] } });
+  assert.equal(applyWords(applyOf(changes, new Set(changes.map(changeId)), sides, { client: true, database: true })), "Apply 2 selected changes");
+  const alone = applyOf(changes, one, sides, { client: false, database: true });
+  assert.deepEqual(clientSide(7, alone), { kind: "left" });
+  assert.equal(applyWords(alone), "Save 1 value to the database");
+  assert.equal(restWords(2, both), "1 other change stays in the table, unsaved");
+  assert.equal(restWords(2, alone), "The client's file is not touched: 2 changes stay in the table, unsaved");
+});
+
+test("the button says why it waits", () => {
+  const a = applyOf([level], new Set([changeId(level)]), sidesOf([level]), { client: true, database: true });
+  const to = { client: true, database: true }, ok = { ticked: 1, stale: false, reading: false, plan: true, writing: true, database: "PS_GameDefs" };
+  assert.equal(applyWhy(a, to, ok), null);
+  assert.match(applyWhy(a, to, { ...ok, writing: false })!, /PS_GameDefs is read only/);
+  assert.match(applyWhy(a, to, { ...ok, plan: false })!, /statements/);
+  assert.match(applyWhy(a, to, { ...ok, stale: true })!, /Reading/);
+  const early = applyOf([level], new Set([changeId(level)]), sidesOf([level], null), to);
+  assert.match(applyWhy(early, to, { ...ok, reading: true })!, /Reading the database/, "never the client alone while the database is ticked");
+  assert.match(applyWhy(a, { client: false, database: false }, ok)!, /Choose where/);
+  assert.match(applyWhy({ keep: [], picks: [] }, to, { ...ok, ticked: 0 })!, /Tick a change/);
+});
+
+test("an item's two names are ticked together, and a row added goes with any client save", () => {
+  const name = change(0, "name", "Sword", "O'Brien"), text = change(0, "name_text", "Sword", "O'Brien"), added = change(9, "", "", "", "added");
+  const changes = [name, text, level, added];
+  const off = tick(changes, new Set(changes.map(changeId)), name, false);
+  assert.deepEqual([...off], [level, added].map(changeId));
+  assert.deepEqual([...tick(changes, off, text, true)].sort(), changes.map(changeId).sort());
+  const a = applyOf(changes, new Set([changeId(level)]), sidesOf(changes), { client: true, database: false });
+  assert.deepEqual(a.keep.map(([kind]) => kind), ["cell", "added"]);
+});
+
+test("the server's own file is named only where there is one", () => {
+  assert.equal(pairOf("NPCQ", "Npc\\NpcQuest.SData"), "NpcQuest");
+  assert.equal(pairOf("KILL", "data\\Character\\KillStatus.SData"), "KillStatus");
+  assert.equal(pairOf("ITEM", "Item\\Item.SData"), null);
+  assert.match(serverWords("ITEM", null, true), /No separate server file.*Items/);
+  assert.match(serverWords("NPCQ", "NpcQuest", false), /No server folder is linked/);
+  assert.match(serverWords("SETI", null, true), /No server file is known/);
+});
+
+test("the checks shown are of the changed rows, errors first", () => {
+  const issues = [
+    { severity: "warning" as const, message: "w", path: ["items", 0, "model"] },
+    { severity: "error" as const, message: "elsewhere", path: ["items", 3, "model"] },
+    { severity: "error" as const, message: "e", path: ["items", 0, "required_level"] },
+  ];
+  assert.deepEqual(issuesOf(issues, [level]).map((i) => i.message), ["e", "w"]);
+});
+
+test("Quick edit shows the values one line can hold, the ones people change most first, never the row's own number", () => {
+  const column = (key: string, more: object = {}) => ({ key, step: key, ty: "", kind: "integer", editable: true, note: "", fixedLen: null, ...more });
+  const cell = (text: string, more: object = {}) => ({ text, kind: "integer", absent: false, editable: true, ...more });
+  const view = {
+    typeName: "Item", identity: { by: "uniqueKey", field: "key" }, protectedFields: ["key"],
+    columns: [column("key"), column("type", { partOf: "key" }), column("unknown_1c"), column("attack", { title: "Attack", place: 3 }), column("required_level", { title: "Required level" }), column("levels", { kind: "list" }), column("gone", { title: "Gone" }), column("name", { kind: "codePage", title: "Name" })],
+  } as unknown as GridView;
+  const row = { index: 0, step: 0, label: "", cells: [cell("259"), cell("1"), cell("0"), cell("12"), cell("11"), cell("2"), cell("", { absent: true }), cell("Sword")] } as unknown as RowView;
+  const fields = quickFields(view, row);
+  assert.deepEqual(fields.map((f) => f.key), ["name", "required_level", "attack", "unknown_1c"]);
+  const mob = { ...view, typeName: "Monster", columns: [column("key"), column("hp", { title: "HP" }), column("text", { kind: "codePage", title: "Name" })] } as unknown as GridView;
+  assert.deepEqual(quickFields(mob, row).map((f) => f.title), ["Name", "HP"], "a name first, whatever its column is called");
+  assert.deepEqual(findFields(fields, "req level").map((f) => f.key), ["required_level"]);
+  assert.equal(findFields(fields, " ").length, 4);
+  assert.equal(kindFilter(view, row), "key@256..511");
+  assert.equal(rowKey(view, row), 259);
+});

@@ -1912,6 +1912,65 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<StageResul
     })
 }
 
+/// Changes picked out of a table's list of them, read at revision `seen`: a save takes these and leaves the others
+/// unsaved.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Only {
+    pub seen: u64,
+    pub keep: Vec<(ChangeKind, Path)>,
+}
+
+/// [`table_stage`] of the changes `only` names. The others stay in the table, unsaved.
+#[tauri::command]
+pub async fn table_stage_only(
+    app: AppHandle,
+    table_id: u64,
+    only: Only,
+) -> CommandResult<StageResult> {
+    crate::state::on_state(&app, move |state| stage_only(state, table_id, &only)).await
+}
+
+/// [`table_stage_only`] on the app state: the others are taken back as one step, the table is staged as it always is,
+/// and Undo of that step gives them back, whether the stage was refused or not.
+pub(crate) fn stage_only(
+    state: &AppState,
+    table_id: u64,
+    only: &Only,
+) -> CommandResult<StageResult> {
+    let taken = with_edit(state, table_id, |doc| {
+        let some = doc.session.revert_but(only.seen, &only.keep)?;
+        Ok(some.then(|| doc.session.revision()))
+    })?;
+    let staged = stage(state, table_id);
+    let Some(revision) = taken else {
+        return staged;
+    };
+    let now = with_edit(state, table_id, |doc| {
+        if doc.session.revision() != revision {
+            return Err(CommandError::new(
+                ROWS_MOVED,
+                "the table was edited while its picked changes were saved, so the changes that were not picked are still \
+                 taken back in it: Undo gives them back",
+            ));
+        }
+        doc.session.undo()?;
+        Ok(state_of(&doc.session))
+    });
+    match (staged, now) {
+        (Ok(mut staged), Ok(now)) => {
+            staged.state = now;
+            Ok(staged)
+        }
+        (Ok(_), Err(why)) => Err(why),
+        (Err(why), Ok(_)) => Err(why),
+        (Err(why), Err(left)) => Err(CommandError::new(
+            why.code,
+            format!("{}. Also, {}", why.message, left.message),
+        )),
+    }
+}
+
 /// `if_saved`: a document an editor only borrowed (nactDoc.ts) is given back, and kept while it holds unsaved work.
 ///
 /// On the main thread, so it is done before a command sent after it starts: a `table_open` of the same entry
