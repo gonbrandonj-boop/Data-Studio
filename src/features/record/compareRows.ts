@@ -3,7 +3,7 @@
 // a number shows how far it is from the first item's. Pure: no React.
 
 import type { Step } from "../../lib/api";
-import { nameShown, otherCopy, placesOf, readField, type Field, type Get, type Group } from "./form.ts";
+import { checkField, nameShown, otherCopy, placesOf, readField, writeField, type Field, type Get, type Group, type Write } from "./form.ts";
 import { COLORS } from "./goods.ts";
 import { typeWords } from "./item.ts";
 import type { OwnNames } from "../table/ownShown.ts";
@@ -13,6 +13,10 @@ export interface Compared {
   groups: Group[];
   get: Get;
   nameOf: (path: Step[]) => string | undefined;
+  /** For taking a value into this item (`takeValue`): the type of the value at a path, and whether the table lets no one
+   *  change it (a part of the row's identity, a column that is read only). */
+  typeOf?: (path: Step[]) => string | undefined;
+  fixed?: (path: Step[]) => boolean;
 }
 /** `raw`: the value as it is stored; `name`: what the number means; `also`: another number the item's other copy of the
  *  field holds; `delta`: how far from the first item's. */
@@ -106,6 +110,39 @@ export function compareRows(items: Compared[]): CompareRow[] {
       differs: !cells.every(same),
     }];
   });
+}
+
+/** The form's fields that say which item a row is: never taken from another item. */
+const IDENTITY = ["Type byte", "Id byte"];
+
+/** What giving the first item the value item `from` shows in the row `id` writes: every place of the field, as the form
+ *  writes it. Else why nothing is taken: the row is one only one of them has, it says which item it is, the table does
+ *  not let it be changed, the first item's own type cannot hold the number, or it holds that value already. One flag of
+ *  a set the other item lacks stays as it is. */
+export function takeValue(items: Compared[], id: string, from: number): { writes: Write[]; label: string } | { why: string } {
+  const row = drafts(items).find((r) => r.id === id);
+  const first = items[0], other = items[from];
+  if (!row || !first || !other || from < 1) return { why: "there is no such value here" };
+  const mine = row.of[0], theirs = row.of[from];
+  if (!mine) return { why: `the first item has no ${row.label}` };
+  if (!theirs) return { why: `that item has no ${row.label}` };
+  const writes: Write[] = [];
+  for (const f of mine) {
+    const places = placesOf(f, first.get);
+    if (IDENTITY.includes(f.label) || places.some((p) => Array.isArray(p) && p.length === 1 && p[0] === "key")) return { why: `${row.label} says which item it is` };
+    if (places.some((p) => Array.isArray(p) && first.fixed?.(p))) return { why: `${row.label} cannot be changed in this table` };
+    const same = mine.length === 1 ? theirs[0] : theirs.find((x) => x.label === f.label);
+    const text = same && readField(same, other.get);
+    if (text === undefined) {
+      if (mine.length === 1) return { why: `that item has no ${row.label}` };
+      continue;
+    }
+    if (text === readField(f, first.get) && otherCopy(f, first.get) === null) continue;
+    const bad = checkField(f, first.get, text, first.typeOf ?? (() => undefined));
+    if (bad) return { why: `${f.label}: ${text} ${bad}` };
+    writes.push(...writeField(f, first.get, text));
+  }
+  return writes.length ? { writes, label: row.label } : { why: `the first item already holds that ${row.label}` };
 }
 
 /** An item by its type and id: "Sword, type 93, ID 7". */

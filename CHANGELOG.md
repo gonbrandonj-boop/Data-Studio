@@ -148,6 +148,13 @@ lines, and may start with a `**short name**`.
 
 ### Clients and tables
 
+- **Compare an item with another client's:** with two or more clients open, Compare items has "Same item in another
+  client…". It lays the item of the same type and ID from the other client beside yours, value by value, named with
+  its client. The other client is only read: its item table is opened for the comparison and closed with it.
+- **Take a value while comparing:** in an item table you can edit, each value that differs has a small button that
+  gives it to the first item: one change of the table, checked like a typed one and taken back with Undo. A value
+  that says which item it is, or that the first item's table cannot hold, is refused with the reason. Nothing else
+  of the item, and nothing of the other items, is written.
 - **Change one icon's picture:** the icon picker of an item now has "Replace picture…" and "Save as PNG…" for the
   icon the keys are on. A picture file (PNG, DDS, TGA, BMP or JPG) is made the icon's size and put in its place in
   the sheet; the sheet's other icons stay exactly as they were, and its file keeps its kind and length. The picker

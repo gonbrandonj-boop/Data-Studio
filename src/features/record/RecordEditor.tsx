@@ -677,7 +677,7 @@ export default function RecordEditor(p: RecordEditorProps) {
       )}
       {comparing && rec && (
         <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading Compare items" />}>
-          <CompareItems table={info} list={list} keys={[rowKey(rec.head, rec.row)]} draft={{ key: rowKey(rec.head, rec.row), edits }} onClose={() => setComparing(false)} onOpen={(to) => (setComparing(false), to !== rec.row.index && show(to))} />
+          <CompareItems table={info} list={list} keys={[rowKey(rec.head, rec.row)]} draft={{ key: rowKey(rec.head, rec.row), edits }} take={info.editable ? run : undefined} onTook={() => setReread((n) => n + 1)} onClose={() => setComparing(false)} onOpen={(to) => (setComparing(false), to !== rec.row.index && show(to))} />
         </Suspense>
       )}
       {picking &&

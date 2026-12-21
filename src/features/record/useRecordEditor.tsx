@@ -77,7 +77,7 @@ export function useRecordEditor(a: {
         <AddToCategory archiveId={a.info.archiveId} keys={comparing.keys} onClose={() => (setComparing(null), a.focusGrid())} />
       ) : (
         <CompareItems
-          table={a.info} list={comparing.list} keys={comparing.keys} onClose={() => (setComparing(null), a.focusGrid())}
+          table={a.info} list={comparing.list} keys={comparing.keys} take={a.info.editable ? a.run : undefined} onClose={() => (setComparing(null), a.focusGrid())}
           onOpen={records ? (index) => (setComparing(null), openAt(index, comparing.list)) : undefined}
         />
       )}
