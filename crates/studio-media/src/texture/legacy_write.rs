@@ -25,8 +25,8 @@ use crate::error::{FormatError, Result};
 /// The quality a JPG is written at: its own is not in the file.
 pub const JPG_QUALITY: u8 = 90;
 
-const DDS_HEADER: usize = 128;
-const DDS_MIPMAPCOUNT: u32 = 0x2_0000;
+pub(super) const DDS_HEADER: usize = 128;
+pub(super) const DDS_MIPMAPCOUNT: u32 = 0x2_0000;
 const TGA_FOOTER: &[u8] = b"TRUEVISION-XFILE.\0";
 
 fn bad(message: impl Into<String>) -> FormatError {
@@ -147,6 +147,17 @@ pub fn write_with(original: &[u8], image: &Image, hotspot: Option<(u16, u16)>) -
 /// cube map, not a picture of these kinds): its kind and shape are written with a 4x4 picture, which meets every check a
 /// replacement meets.
 pub fn writable(original: &[u8]) -> Result<()> {
+    // Told apart from "not a picture": these are read, and why they are never written is theirs to say.
+    if original.starts_with(b"GIF8") {
+        return Err(bad(
+            "a GIF is read by its first frame only, so writing it back would drop the rest of an animation: the studio never writes one. Save as… makes a PNG, DDS, TGA, BMP or JPG of the frame shown",
+        ));
+    }
+    if super::ktx2_file::is(original) {
+        return Err(bad(
+            "a KTX2 texture is read to look at: the studio writes none. Save as… makes a PNG, DDS, TGA, BMP or JPG of it",
+        ));
+    }
     if Own::of(original) == Some(Own::Cur) {
         return crate::legacy::cursor::writable(original);
     }
@@ -440,14 +451,14 @@ fn no_alpha(notes: &mut Vec<String>, rgba: &[u8], what: &str) {
 
 /// How a DDS stores its pixels.
 #[derive(Clone, Copy)]
-enum Pixels {
+pub(super) enum Pixels {
     Blocks(TexFormat),
     /// Uncompressed: bytes a pixel and the R, G, B and A masks (A 0 when it has none).
     Plain(usize, [u32; 4]),
 }
 
 impl Pixels {
-    fn level_bytes(self, width: u32, height: u32) -> usize {
+    pub(super) fn level_bytes(self, width: u32, height: u32) -> usize {
         match self {
             Self::Blocks(format) => format.level_bytes(width, height),
             Self::Plain(bytes, _) => width as usize * height as usize * bytes,
@@ -477,7 +488,7 @@ fn dds_header(fourcc: &[u8; 4], width: u32, height: u32) -> Vec<u8> {
     h
 }
 
-fn dds_pixels(header: &[u8]) -> Result<Pixels> {
+pub(super) fn dds_pixels(header: &[u8]) -> Result<Pixels> {
     let flags = u32_at(header, 80);
     if flags & 0x4 != 0 {
         return match &header[84..88] {

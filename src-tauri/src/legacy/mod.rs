@@ -63,6 +63,7 @@ mod model_source;
 pub(crate) mod monster_ex;
 pub(crate) mod original;
 // A client's file opened outside the studio through a temporary copy.
+pub(crate) mod icon_sheet;
 pub(crate) mod outside;
 pub(crate) mod own_format;
 // A client's table and the linked server's copy, paired.
@@ -162,6 +163,8 @@ pub(crate) mod format_set_tests;
 mod format_switch_tests;
 #[cfg(test)]
 mod format_tests;
+#[cfg(test)]
+mod icon_sheet_tests;
 #[cfg(test)]
 mod link_guard_tests;
 #[cfg(test)]

@@ -1,17 +1,22 @@
 // The icon picker: every value the row's icon can take as a grid of sprites, searchable by value or by the name of a
 // row that uses it. A pick writes one value through the editor's `run` (one undo step) to the row that was active
 // when the picker opened: typedSet refuses it if rows were added or removed meanwhile.
+//
+// Under the grid, the icon the keys are on: its picture replaced by a file (in its sheet, the other icons untouched:
+// icon_sheet.rs) or saved as a PNG. A picture is shared by every row that shows that icon, which the line says.
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, ImageUp } from "lucide-react";
 import { api, errorMessage, type IconCell, type IconChoices, type RowView, type Step } from "../../lib/api";
-import { IconButton, TextInput } from "../../components/ui/primitives";
+import { useApp } from "../../stores/app";
+import { Button, IconButton, TextInput } from "../../components/ui/primitives";
 import { Modal } from "../../components/Modal";
 import { enterPicks, type PickTarget } from "./pickKeys";
 import { IconSprite, retryIconAtlases, useAtlasFailure } from "./IconSprite";
 import { typedSet } from "./useCellEdit";
 import { seenOfRow } from "./seen";
 import type { Run } from "./useChange";
+import { exportName, usersOf } from "./icons";
 
 const COLUMNS = 16;
 
@@ -24,6 +29,9 @@ function searchIndex(choices: IconChoices["choices"], query: string): number[] {
 }
 
 const NONE: IconChoices["choices"] = [];
+
+/** The picture kinds an icon is replaced from: the sheet keeps its own kind. */
+const PICTURES = ["png", "dds", "tga", "bmp", "jpg", "jpeg"];
 
 export default function IconPicker(p: {
   tableId: number;
@@ -48,6 +56,11 @@ export default function IconPicker(p: {
   const first = useRef(true);
   const box = useRef<HTMLDivElement>(null);
   const listId = useId();
+  // The client the table came from: its sheets hold the icons. Null for a table file of the disk, which has none.
+  const from = useApp((s) => {
+    const t = s.tables[tableId];
+    return t && s.archives[t.archiveId]?.client ? t.archiveId : null;
+  });
 
   useEffect(() => {
     let live = true;
@@ -90,6 +103,46 @@ export default function IconPicker(p: {
     if (ok) p.announce(`${field} set to ${c.value}`);
     // A refusal (the list's rows changed since the picker opened) leaves a stale count: close, the toast says why.
     onClose();
+  };
+
+  const chosen = choices[at];
+  /** A picture file put in the place of the chosen icon: one change of its sheet in the client's change list. */
+  const replace = async () => {
+    if (!chosen || from === null || busy) return;
+    const file = await api.pickFile(`A picture for icon ${chosen.value}`, PICTURES, "Images");
+    if (!file) return;
+    setBusy(true);
+    try {
+      // The change list's code loads with a client's view, not with the table's.
+      const { editApi, keepChanges, useChanges } = await import("../../lib/legacy/editApi");
+      const client = useApp.getState().archives[from]?.client;
+      const seen = client ? (useChanges.getState()[from]?.indexSha256 ?? client.indexSha256) : null;
+      const did = await editApi.iconReplace(from, chosen.cell, file, seen);
+      keepChanges(did.client);
+      const said = `Icon ${chosen.value} has its new picture; the sheet's other icons are untouched. It is in the client's change list until that is saved.`;
+      p.toast("ok", [said, ...did.notes].join(" "));
+      p.announce(`Icon ${chosen.value} replaced`);
+    } catch (e) {
+      p.toast("error", errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  /** The chosen icon as it is now, saved as a PNG. */
+  const save = async () => {
+    if (!chosen || from === null || busy) return;
+    const file = await api.saveFile(`Save icon ${chosen.value} as a PNG`, exportName(chosen.cell.file, chosen.value), ["png"], "PNG");
+    if (!file) return;
+    setBusy(true);
+    try {
+      const { editApi } = await import("../../lib/legacy/editApi");
+      await editApi.iconExport(from, chosen.cell, file);
+      p.toast("ok", `Icon ${chosen.value} saved to ${file}`);
+    } catch (e) {
+      p.toast("error", errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const onKey = (e: KeyboardEvent) => {
@@ -148,6 +201,21 @@ export default function IconPicker(p: {
             );
           })}
         </div>
+        {chosen && (
+          <div className="flex items-center gap-3 border-t border-line pt-3">
+            <IconSprite cell={chosen.cell} size={48} label="" quiet />
+            <p className="min-w-0 flex-1 text-text-2">
+              <span className="font-medium text-text-0">Icon {chosen.value}</span> in <span className="font-mono">interface\icon\{chosen.cell.file}</span>. {usersOf(chosen)}
+              {from === null && " Open this table from its client to change or save the picture."}
+            </p>
+            <Button icon={ImageUp} disabled={from === null || busy} onClick={() => void replace()} title="Put a picture file in this icon's place in its sheet. The other icons of the sheet stay as they are.">
+              Replace picture…
+            </Button>
+            <Button tone="ghost" icon={Download} disabled={from === null || busy} onClick={() => void save()} title="Save this icon as a PNG file">
+              Save as PNG…
+            </Button>
+          </div>
+        )}
       </div>
     </Modal>
   );

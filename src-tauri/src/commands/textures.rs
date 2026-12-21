@@ -1,4 +1,4 @@
-//! Texture viewer commands. A picture of a client (DDS, TGA, BMP, JPG, PNG, GIF, CUR) is decoded in Rust; the UI asks for one
+//! Texture viewer commands. A picture of a client (DDS, TGA, BMP, JPG, PNG, GIF, CUR) or a KTX2 texture is decoded in Rust; the UI asks for one
 //! mip level at a time as raw RGBA. A picture is replaced in its own form ([`crate::legacy::own_format`]).
 
 use std::io::Read as _;
@@ -8,7 +8,7 @@ use serde::Serialize;
 use studio_formats::texture::codec::{decode_level, encode_png};
 use studio_formats::texture::import::{self, BuildReport, Stored};
 use studio_formats::texture::ktx2::{self, Texture, level_size};
-use studio_formats::texture::{gif, legacy_read, legacy_write};
+use studio_formats::texture::{gif, ktx2_file, legacy_read, legacy_write};
 use tauri::State;
 use tauri::ipc::Response;
 
@@ -21,7 +21,9 @@ pub(crate) const FROM_DISK: &str =
 /// The largest file opened from disk: a full chain of 8192x8192 in 32 bits fits.
 const MAX_DISK_FILE: u64 = 512 << 20;
 /// The files opened from disk, by extension (`PICTURE_FILES` in ownRules.ts).
-const PICTURES: [&str; 8] = ["dds", "tga", "bmp", "png", "jpg", "jpeg", "gif", "cur"];
+const PICTURES: [&str; 9] = [
+    "dds", "tga", "bmp", "png", "jpg", "jpeg", "gif", "cur", "ktx2",
+];
 
 /// An open texture and the archive entry it came from.
 pub struct TextureDoc {
@@ -182,7 +184,9 @@ pub(crate) fn load(bytes: &[u8], name: &str) -> CommandResult<(String, Texture)>
         Some(kind) => kind.to_owned(),
         None => name.rsplit('.').next().unwrap_or("").to_ascii_lowercase(),
     };
-    let image = if ext == "gif" || bytes.starts_with(b"GIF8") {
+    let image = if ktx2_file::is(bytes) || ext == "ktx2" {
+        ktx2_file::read(bytes)?
+    } else if ext == "gif" || bytes.starts_with(b"GIF8") {
         gif::read(bytes)?
     } else {
         import::read_image(bytes, &ext)?
@@ -482,7 +486,7 @@ pub(crate) fn clear_replacement(state: &AppState, texture_id: u64) -> CommandRes
     })
 }
 
-fn write_atomic(file: &std::path::Path, bytes: &[u8]) -> CommandResult<()> {
+pub(crate) fn write_atomic(file: &std::path::Path, bytes: &[u8]) -> CommandResult<()> {
     let mut tmp = file.as_os_str().to_owned();
     tmp.push(".partial");
     let tmp = PathBuf::from(tmp);
@@ -573,5 +577,57 @@ mod tests {
         }
         // Without the magic an extensionless name is still refused, as before.
         assert!(load(b"not an image", "~3\\0011223344556677").is_err());
+    }
+
+    /// A 1x1 KTX 2.0 file in sRGB RGBA8: the identifier, the header, one level's place and its four bytes.
+    fn ktx2_file() -> Vec<u8> {
+        let mut b = ktx2_file::IDENTIFIER.to_vec();
+        for field in [43u32, 1, 1, 1, 0, 0, 1, 1, 0] {
+            b.extend_from_slice(&field.to_le_bytes());
+        }
+        b.extend_from_slice(&[0; 32]);
+        for field in [104u64, 4, 4] {
+            b.extend_from_slice(&field.to_le_bytes());
+        }
+        b.extend_from_slice(&[10, 20, 30, 255]);
+        b
+    }
+
+    #[test]
+    fn a_ktx2_texture_opens_by_its_bytes_and_is_never_written() {
+        let file = ktx2_file();
+        for name in ["new\\stone.ktx2", "~4\\00112233", "Interface\\named.dds"] {
+            let (container, texture) = load(&file, name).unwrap();
+            assert_eq!(container, "KTX2 R8G8B8A8, sRGB colours, 1 level", "{name}");
+            assert_eq!((texture.width, texture.height), (1, 1));
+            assert_eq!(texture.levels, [[10, 20, 30, 255]]);
+        }
+        let why = legacy_write::writable(&file).unwrap_err().to_string();
+        assert!(why.contains("the studio writes none"), "{why}");
+        // A file named .ktx2 that is none says so, by the reader's own words.
+        let not = load(b"nothing of the kind", "a.ktx2").unwrap_err().message;
+        assert!(
+            not.contains("KTX2: the file does not start as one"),
+            "{not}"
+        );
+        assert!(PICTURES.contains(&"ktx2"));
+    }
+
+    #[test]
+    fn a_gif_is_read_and_never_written() {
+        // 1x1, two colours, one frame of one pixel (LZW: clear, 1, end).
+        let gif = [
+            b"GIF89a".as_slice(),
+            &[1, 0, 1, 0, 0x80, 0, 0],
+            &[0, 0, 0, 200, 100, 50],
+            &[b',', 0, 0, 0, 0, 1, 0, 1, 0, 0],
+            &[2, 2, 0x4C, 0x01, 0, b';'],
+        ]
+        .concat();
+        let (container, texture) = load(&gif, "ui\\spin.gif").unwrap();
+        assert_eq!(container, "GIF, 2 colours");
+        assert_eq!(texture.levels, [[200, 100, 50, 255]]);
+        let why = legacy_write::writable(&gif).unwrap_err().to_string();
+        assert!(why.contains("would drop the rest of an animation"), "{why}");
     }
 }

@@ -110,16 +110,26 @@ The SData envelope (40-byte signature, CRC32, SEED body) is T1 (`studio-base/src
 | Format | Tier | Proof | Notes |
 |---|---|---|---|
 | DDS DXT1/3/5 + uncompressed | T1 (header kept byte for byte; pixels re-encoded on replace, PSNR ≥ 38 dB) | S, R | mip count kept, client box filter. No BC2 encoder |
-| DDS BC4/5/7 | T3 in client files; T1 inside the studio's own KTX2 | S | |
+| DDS BC4/5/7 | T3 in client files | S | shown; not written |
 | BC6H | T5 | — | |
 | `_M.dds` dye masks | T3 as DDS | S | no dye-tint preview |
 | TGA (types 2, 10), BMP (24/32), PNG, JPG | T1 for headers and trailing bytes; pixels on replace | S | |
-| KTX2 | T1 (the studio's own container) | S | |
-| GIF | T3 (first frame) | S | |
+| KTX2 | T3 (read to look at; Save as… another kind) | S (`texture/ktx2_file_tests.rs`, files built by the Khronos layout) | one flat picture in RGBA8, BGRA8, BC1-5 or BC7, not supercompressed; Basis, Zstandard, cube maps, arrays and BC6H are refused by name. Never written. No old client holds one |
+| GIF | T3 (first frame; its frames and colours counted) | S | never written: writing the one frame read would drop the rest of an animation (`legacy_write::writable`) |
 | CUR | T1 | S | |
 | WAV PCM 8/16 | T1 (chunks kept: JUNK/bext/LIST/cue) | S, R (trim and level: 4,526 sounds of the four samples, `sound/shape_tests.rs`) | cut and levelled by a recipe; `cue ` and `smpl` kept as they are (the game's reader skips them, `sound/wave.rs`) |
 | WAV PCM 24/32, MS-ADPCM, IMA ADPCM | T3 (decode; replace converts to PCM) | S | |
-| Icon sprite atlases | T5 | — | |
+| Icon sheets (`interface\icon\*.dds`, `.tga`) | T2: one icon replaced in its sheet, or saved as a PNG | S, R (every sheet of the four samples took an icon: 0 refused, 0 pixels changed outside it, `texture/region_tests.rs`); one sheet saved into a copy of an Episode 4 client and read back | DXT1/3/5: only the 4x4 blocks under the icon are packed again, in every stored level, the file's length kept. Uncompressed DDS: only the icon's pixels. TGA, BMP, PNG: written whole, refused when a pixel outside the icon would read differently. JPG and cursors refused. Not tried in a running game |
+
+**How many icons a sheet holds (ruling, 2026-12-21).** The client's icon code names every sheet as 16 rows of icons
+(`studio-tables`, `tables/icons.rs`). That holds for the sheets 512 pixels high. The sample clients also hold others:
+Episode 4's numbered sheets are 128x256 with 32-pixel icons 4 across and 8 down (its 255 one-handed swords all use
+icons 1 to 32), and a few sheets of every episode are 128x128. In every sheet looked at an icon is as high as it is
+wide, so the studio counts a sheet's rows from the sheet (`Rect::icon` in `texture/region.rs`, `sheetRows` in the
+page) and no longer shows or writes half icons for the shorter ones; an icon number past the sheet's last one shows as
+"no icon there". No Episode 4 client code was read for this. Known and not changed: Episode 8's `22.dds` and `40.dds`
+are 256 pixels wide with 32-pixel icons 8 across, while the grid names 4 across for those item types, so their icons
+still draw from 64-pixel cells; which icon numbers its client maps there is not known here.
 
 ## Server cross-references (read-only by brief)
 

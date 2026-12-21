@@ -133,6 +133,8 @@ pub fn run() {
             legacy::associate::legacy_associate_set,
             legacy::associate::legacy_associate_get,
             legacy::associate::legacy_launched,
+            legacy::icon_sheet::legacy_icon_replace,
+            legacy::icon_sheet::legacy_icon_export,
             legacy::own_format::legacy_texture_replace,
             legacy::own_format::legacy_texture_save,
             legacy::own_format::legacy_texture_save_as,

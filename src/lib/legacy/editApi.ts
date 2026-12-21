@@ -4,9 +4,11 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
-import type { ArchiveView } from "../api";
+import type { ArchiveView, IconCell } from "../api";
 import { useApp } from "../../stores/app";
 import { openOver } from "../../features/legacy/changes";
+import { iconChanges } from "../../features/table/atlases";
+import { useIconChanges } from "../../features/table/iconSource";
 
 type ChangeKind = "add" | "replace" | "renameFile" | "renameFolder" | "deleteFile" | "deleteFolder" | "createFolder";
 
@@ -70,6 +72,16 @@ interface SaveOutcome {
   changes: ClientChanges | null;
 }
 
+/** What replacing one icon of a sheet did (icon_sheet.rs): the change list, the sheet, the icon's size there and what
+ *  the sheet's form dropped of the picture. */
+export interface IconReplaced {
+  client: ClientChanges;
+  sheet: string;
+  width: number;
+  height: number;
+  notes: string[];
+}
+
 /** A file (its entry) or a folder (its place in the tree). */
 type Target = { file: number } | { folder: number };
 
@@ -83,10 +95,17 @@ export const editApi = {
   createFolder: (id: number, seen: string, folder: number, name: string) => invoke<ClientChanges>("legacy_create_folder", { id, seen, folder, name }),
   undo: (id: number, change: number, paired?: "both" | "client") => invoke<ClientChanges>("legacy_undo", { id, change, paired }),
   save: (id: number, seen: string, at: string) => invoke<SaveOutcome>("legacy_save", { id, seen, at }),
+  /** One icon of its sheet replaced by the picture file `picture`: one Replace of the sheet in the change list. */
+  iconReplace: (archiveId: number, cell: IconCell, picture: string, seen: string | null) => invoke<IconReplaced>("legacy_icon_replace", { archiveId, cell, picture, seen }),
+  /** One icon as it is now, written as a PNG to `file`; the PNG's size in bytes. */
+  iconExport: (archiveId: number, cell: IconCell, file: string) => invoke<number>("legacy_icon_export", { archiveId, cell, file }),
 };
 
 /** Each open client's change list, by archive id. */
 export const useChanges = create<Record<number, ClientChanges | undefined>>(() => ({}));
+// The table's icons are read again when a change touches a file of the icon folder (an icon replaced, a sheet
+// imported, either taken back).
+useChanges.subscribe((lists) => useIconChanges.setState(Object.fromEntries(Object.entries(lists).map(([id, list]) => [id, iconChanges(list?.rows)])), true));
 
 /** Keeps a change's answer as its client's list, and says what it did beyond itself; the tabs open on
  *  a file it gave new bytes show them, but `own`, the tab that made it and shows it already. */

@@ -50,15 +50,15 @@ pub struct OwnSaved {
     pub client: ClientChanges,
 }
 
-fn refuse(message: impl Into<String>) -> CommandError {
+pub(crate) fn refuse(message: impl Into<String>) -> CommandError {
     CommandError::new("invalid_input", message)
 }
 
-fn read_file(path: &Path) -> CommandResult<Vec<u8>> {
+pub(crate) fn read_file(path: &Path) -> CommandResult<Vec<u8>> {
     std::fs::read(path).map_err(|e| CommandError::new("io", format!("{}: {e}", path.display())))
 }
 
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> CommandResult<T> + Send + 'static,
 ) -> CommandResult<T> {
     tauri::async_runtime::spawn_blocking(f)
@@ -378,7 +378,7 @@ pub(crate) async fn save_texture(
 /// Keeps `bytes` as entry `entry` of archive `id`, built on its bytes of SHA-256 `base`. `with_doc` locks the editor's
 /// document, checks it, calls the save it is given and updates the document; it runs after the client's change list is
 /// held (the order the list's save and Undo take them in).
-fn save_bytes(
+pub(crate) fn save_bytes(
     state: &AppState,
     id: u64,
     entry: usize,

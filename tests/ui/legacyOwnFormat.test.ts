@@ -86,3 +86,18 @@ test("a picture dropped or picked from disk has one tab, however its path is spe
   assert.deepEqual(dropped, { pictures: ["D:\\a\\One.DDS", "D:\\a\\two.gif"], others: ["D:\\a\\Item.SData", "D:\\a\\moving.avi"] });
   assert.equal(pictureKey("D:/a/One.DDS"), pictureKey("d:\\A\\one.dds"));
 });
+
+test("a KTX2 texture, a GIF and a cursor open in the picture viewer, from the disk and from a client", () => {
+  assert.deepEqual(picturesOf(["D:\\a\\stone.KTX2", "D:\\a\\arrow.cur"]).others, []);
+  // A client's file goes by its format id (registry.rs) to the viewer for it (assets.ts).
+  const assets = readFileSync(new URL("../../src/features/assets.ts", import.meta.url), "utf8");
+  assert.ok(assets.includes('texture: ["legacy-texture", "legacy-cur", "gif", "ktx2"],'));
+  const registry = readFileSync(new URL("../../crates/studio-formats/src/registry.rs", import.meta.url), "utf8");
+  for (const id of ["gif", "ktx2"]) assert.match(registry, new RegExp(`rule\\("${id}", "[^"]+", C::Texture, S::ReadOnly, &\\["${id}"\\]\\)`), id);
+  // The same kinds on both sides: the files Rust opens from disk and the ones the page offers.
+  const rust = readFileSync(new URL("../../src-tauri/src/commands/textures.rs", import.meta.url), "utf8");
+  const listed = /const PICTURES: \[&str; 9\] = \[([^\]]+)\]/.exec(rust)![1]!.match(/[a-z0-9]+/g);
+  const rules = readFileSync(new URL("../../src/features/legacy/ownRules.ts", import.meta.url), "utf8");
+  const offered = /export const PICTURE_FILES = \[([^\]]+)\]/.exec(rules)![1]!.match(/[a-z0-9]+/g);
+  assert.deepEqual(listed, offered);
+});

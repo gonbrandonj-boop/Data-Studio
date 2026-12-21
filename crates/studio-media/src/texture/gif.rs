@@ -48,6 +48,26 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Passes a frame whose start ([`Self::next_frame`]) was just read: its place and size, its own colours and its
+    /// packed pixels.
+    fn skip_frame(&mut self) -> Result<()> {
+        self.take(8)?;
+        let flags = self.byte()?;
+        self.colours(flags)?;
+        self.byte()?;
+        self.skip_blocks()
+    }
+
+    /// Passes a run of sub-blocks without keeping it.
+    fn skip_blocks(&mut self) -> Result<()> {
+        loop {
+            match self.byte()? {
+                0 => return Ok(()),
+                n => drop(self.take(usize::from(n))?),
+            }
+        }
+    }
+
     /// Goes to the next frame: whether there is one, and the transparent colour told of on the way.
     fn next_frame(&mut self) -> Result<(bool, Option<u8>)> {
         let mut clear = None;
@@ -116,18 +136,34 @@ pub fn read(bytes: &[u8]) -> Result<Image> {
             *out = [colour[0], colour[1], colour[2], 255];
         }
     }
-    // The first frame is whole: what is wrong after it changes nothing shown.
-    let more = file.next_frame().is_ok_and(|(more, _)| more);
-    let kind = if more {
-        "GIF, only the first frame shown"
-    } else {
-        "GIF"
+    // The first frame is whole: what is wrong after it changes nothing shown, and ends the count.
+    let (mut frames, mut cut) = (1usize, false);
+    loop {
+        match file.next_frame() {
+            Ok((true, _)) if file.skip_frame().is_ok() => frames += 1,
+            Ok((false, _)) => break,
+            _ => {
+                cut = true;
+                break;
+            }
+        }
+    }
+    let palette = format!("{} colours", colours.len() / 3);
+    let kind = match (frames, cut) {
+        (1, false) => format!("GIF, {palette}"),
+        (1, true) => format!("GIF, {palette}, cut after its first frame"),
+        (n, false) => format!("GIF animation of {n} frames, only the first shown, {palette}"),
+        (n, true) => {
+            format!(
+                "GIF animation of at least {n} frames (cut after them), only the first shown, {palette}"
+            )
+        }
     };
     Ok(Image {
         width: width as u32,
         height: height as u32,
         stored: Stored::Rgba(vec![rgba]),
-        kind: kind.to_owned(),
+        kind,
     })
 }
 
@@ -261,7 +297,10 @@ mod tests {
     #[test]
     fn an_interlaced_frame_with_transparency_is_put_in_its_place() {
         let image = read(&interlaced()).unwrap();
-        assert_eq!((image.width, image.height, &*image.kind), (4, 7, "GIF"));
+        assert_eq!(
+            (image.width, image.height, &*image.kind),
+            (4, 7, "GIF, 4 colours")
+        );
         let pixels = rgba(&image);
         let want = [[0, 0], [0, 3], [2, 2], [3, 1], [1, 1]];
         for (n, got) in pixels.iter().enumerate() {
@@ -284,7 +323,24 @@ mod tests {
         let one = frame(3, 2, 0x80, &own, &run);
         let bytes = gif(4, 3, &[&one, &one, b";"]);
         let image = read(&bytes).unwrap();
-        assert_eq!(image.kind, "GIF, only the first frame shown");
+        assert_eq!(
+            image.kind,
+            "GIF animation of 2 frames, only the first shown, 2 colours"
+        );
+        // Three frames, the file cut inside the third: the two whole ones are counted, and the cut is said.
+        let three = gif(4, 3, &[&one, &one, &one, b";"]);
+        let cut = read(&three[..three.len() - 4]).unwrap();
+        assert_eq!(
+            cut.kind,
+            "GIF animation of at least 2 frames (cut after them), only the first shown, 2 colours"
+        );
+        assert_eq!(rgba(&cut), rgba(&image));
+        let whole = read(&three).unwrap();
+        assert!(
+            whole.kind.starts_with("GIF animation of 3 frames"),
+            "{}",
+            whole.kind
+        );
         let shown = rgba(&image)
             .iter()
             .filter(|p| **p == [2, 3, 4, 255])

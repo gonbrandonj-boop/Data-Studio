@@ -6,7 +6,7 @@ import { useApp } from "../stores/app";
 
 /** Format ids (from the registry) per asset editor. */
 const ASSET_FORMATS: Record<AssetType, string[]> = {
-  texture: ["legacy-texture", "legacy-cur"],
+  texture: ["legacy-texture", "legacy-cur", "gif", "ktx2"],
   sound: ["wave"],
   model: ["legacy-3dc", "legacy-3do", "legacy-smod", "legacy-vani", "legacy-dg", "legacy-mlx", "legacy-ani"],
   effect: ["legacy-eft", "legacy-3de", "legacy-seff"],

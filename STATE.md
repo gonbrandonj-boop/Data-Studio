@@ -108,26 +108,19 @@
 
 <!-- task:public-six-milestones -->
 ### Task: public-six-milestones
-- Goal: Shaiya Data Studio public edition, the owner's six-milestone brief; work the "still missing" list in the agreed order.
+- Goal: Shaiya Data Studio public edition: deliver the brief's six milestones on local main (never pushed); order (owner, 2026-12-21): sound/text, performance, accessibility, pictures (all done), then the rest of the missing list.
 - Checkout: shaiya-data-studio-phase-1-c19e85@65c37151
 - Branch: claude/shaiya-data-studio-phase-1-c19e85
-- Revision: 8bf91d38c28e
-- Dirty inputs: none
-- Verified: local main = 8bf91d3; each piece through it (clone/scale, where used, model files, quests and cash shop, find and replace, problems list, episode evidence, database row adds, sound trim and level, text files) passed fmt, clippy, cargo test --workspace, test:ui (1,777), npm build and a real-exe run on the EP4 copy; details in git log and TASKS.local.md.
-- Verified: public folder: data-studio.exe is the 4e5dd86 build (the owner's studio, pid 220800, runs from it); "data-studio (newest, 2026-12-21).exe" beside it is the 8bf91d3 build, SHA-256 637D2F1D...BB6DFD06.
-- Unverified: real SQL Server / PostgreSQL never used; server-file writes only by tests (this PC's live guard refuses them in the app).
-- Unverified: any .fbx made by Blender/3ds Max/Maya; the EP8 item mall in "Put it into a cash shop product"; Check tables on a client with real errors.
-- Unverified: a sound trimmed here played by a game client (none is run here); an ADPCM sound shaped in the real app; a real client's own .fx/.lua/.json (the EP4 archive holds none: probes were my own files).
-- Decision: owner 2026-12-21: go in the order given; dependencies are authorized (say which and why). Nothing is pushed.
-- Decision: database rows are never removed by the studio (server_link.rs compare: players may hold them); an add is off until ticked.
-- Decision: data.spk stays read only (2026-12-21): four fields of v3 are unknown and no real file or consumer is here; docs/FORMAT_MATRIX.md says what evidence is needed.
-- Gotcha: file names that differ only in case clash on Windows (SoundShape.tsx vs soundShape.ts): name rules files differently.
-- Gotcha: the app's preferences.json and recent-projects.json are always the real ones: in test runs never switch a preference, never open or create a project, never print preferences.
-- Gotcha: cargo test relinks the debug exe, and a release build's page is the one Vite built at its start: run the app from a copy, and rebuild after page edits.
-- Gotcha: a scripted click under an open dialog makes states a user cannot reach; do not read them as app faults.
-- Gotcha: the secret-path hook also blocks a grep pattern that names the keys folder, and a command that names the npm settings file.
-- Gotcha: never start the exe in the public folder (it runs on the owner's real profile); never replace it while the owner's studio runs: put the new build beside it.
-- Gotcha: a file open in a tab cannot be undone from the change list: close its tab first. The EP4 archive holds no text files; they are beside data.sah (Client folder page).
+- Revision: 190d4c440c6f
+- Dirty inputs: CHANGELOG.md@d3a0993e, crates/studio-formats/src/registry.rs@7e6a6e9f, crates/studio-media/src/texture/gif.rs@f81a2759, crates/studio-media/src/texture/ktx2_file.rs@ee2fd92b, crates/studio-media/src/texture/ktx2_file_tests.rs@562b4c16, crates/studio-media/src/texture/legacy_write.rs@8fe0b93f, crates/studio-media/src/texture/mod.rs@0f81e9e4, crates/studio-media/src/texture/region.rs@f2ae43ce, crates/studio-media/src/texture/region_tests.rs@bc5ec423, docs/FORMAT_MATRIX.md@fd2739e6, src-tauri/src/commands/textures.rs@c060ef55, src-tauri/src/legacy/icon_sheet.rs@fad62582, src-tauri/src/legacy/icon_sheet_tests.rs@7df22e74, src-tauri/src/legacy/mod.rs@665d62e4, src-tauri/src/legacy/own_format.rs@365afeba, src-tauri/src/lib.rs@8b520f09, src/features/assets.ts@946996cc, src/features/legacy/ownRules.ts@f48608b0, src/features/table/IconPicker.tsx@4a1bb4e2, src/features/table/IconSprite.tsx@ad86719c, src/features/table/atlases.ts@dcda1a12, src/features/table/iconSource.ts@5926a4a3, src/features/table/icons.ts@66dc1cc6, src/lib/legacy/editApi.ts@d43e8b06, tests/ui/atlases.test.ts@11228622, tests/ui/icons.test.ts@667a3c2f, tests/ui/legacyOwnFormat.test.ts@60fafcbc
+- Verified: sound trim/level 59b35e9, text files 8bf91d3, performance 567946a, accessibility 190d4c4: full checks and real-app runs at those revisions (docs/PERFORMANCE.md, docs/ACCESSIBILITY.md).
+- Verified: pictures (the commit after 190d4c4): fmt, clippy (0 warnings), cargo test --workspace 3,043 passed 0 failed, npm test:ui 1,790 passed, typecheck, release build; real-data test over every icon sheet of the four samples (0 refused, 0 pixels outside the icon changed).
+- Verified: real exe on the EP4 scratch copy: "Replace picture…" and "Save as PNG…" through the real Windows dialog; 31 of 32 icons byte-equal after a replace; saved into data.saf and read back equal; EP4 icons draw whole; a KTX2 and a 3-frame GIF open from disk with their kind in words; 01.cur opens with hotspot boxes.
+- Unverified: nothing of the pictures piece tried in a running game; KTX2 and GIF opened from disk only, not from inside a client; cursor hotspot write not re-tested here.
+- Unverified: EP8 22.dds/40.dds are 8 icons across where the grid names 4 (recorded in docs/FORMAT_MATRIX.md, not changed).
+- Decision: data.spk stays read only; icon rows are counted from the sheet; GIF and KTX2 are never written (rulings 2026-12-21, docs/FORMAT_MATRIX.md).
+- Gotcha: the app's invoke is locked (isolation), so a file dialog cannot be stood in for in the page: a small script answers the dialog of the scratch app by window messages, with Windows-style paths. Save is refused while a table of the client is open.
+- Gotcha: clippy wants as_chunks::<4>() not chunks_exact(4); cargo test takes one name filter.
 - Question: [open] SPK write: do you have a real data.spk (version 3) I may read on this PC, and may a copy saved by the studio be tried in its game client? | options: yes, here is its path / no, leave data.spk read only | recommendation: leave it read only until a real file is here; four fields of the format are not known and a guess would make a client that does not start | blocks: data.spk write and repack only
-- Next: performance: an ignored test that writes a 100,000-row client to a scratch folder, then timings in the release exe over CDP (scroll frames, filter, sort, paste, global search p95), written to docs with hardware and sample counts; then accessibility, pictures.
+- Next: the rest of the missing list: visual editors per family; one editable asset document for both viewer entry points; comparison across clients/episodes; clipboard round trips; Phase 5 leftovers (versioned registry, translation diff, conversion counts); binary DAT structure checks. Ask the owner the queued SPK question at the next stop.
 <!-- /task:public-six-milestones -->

@@ -148,6 +148,17 @@ lines, and may start with a `**short name**`.
 
 ### Clients and tables
 
+- **Change one icon's picture:** the icon picker of an item now has "Replace picture…" and "Save as PNG…" for the
+  icon the keys are on. A picture file (PNG, DDS, TGA, BMP or JPG) is made the icon's size and put in its place in
+  the sheet; the sheet's other icons stay exactly as they were, and its file keeps its kind and length. The picker
+  says which other rows show the same icon, since the new picture is theirs too. The change waits in the client's
+  change list like any other.
+- **Episode 4 icons are whole:** its icon sheets are half as high as later episodes', and the studio drew the upper
+  half of each icon stretched. A sheet's icons are now counted from the sheet itself, and an icon number past the
+  sheet's end shows as empty instead of repeating the sheet.
+- **KTX2 textures and GIFs open in the picture viewer,** from a file on your disk or inside a client: a KTX2 shows
+  its format, colour space and levels, a GIF how many frames and colours it has (its first frame is shown). Both are
+  to look at and to save as another kind; neither is ever written back, so an animation cannot lose its frames.
 - **Easier to see, to press and to use by keyboard:** the edges of boxes you type into, of drop-downs and of switches
   that are off are stronger in both themes, a drop-down shows a full ring when the keyboard is on it, and the light
   theme's gold line (the ring and the active cell) is a little deeper. Small buttons are bigger: the Columns panel's

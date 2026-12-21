@@ -84,6 +84,8 @@ const RULES: &[Rule] = &[
     rule("saf", "Archive data (data.saf), read through its data.sah", C::Archive, S::ReadOnly, &["saf"]),
     Rule { magic: &[b"DDS "], ..rule(DDS, "Texture (.dds)", C::Texture, S::Editable, &["dds"]) },
     rule(DDS, "Picture (.tga .bmp .jpg .png)", C::Texture, S::Editable, &["tga", "bmp", "jpg", "png"]),
+    Rule { magic: &[b"GIF8"], ..rule("gif", "Picture or animation (.gif), its first frame shown", C::Texture, S::ReadOnly, &["gif"]) },
+    Rule { magic: &[b"\xABKTX 20\xBB\r\n\x1A\n"], ..rule("ktx2", "Texture (.ktx2)", C::Texture, S::ReadOnly, &["ktx2"]) },
     Rule { magic: &[b"RIFF"], ..rule(WAVE, "Sound (.wav)", C::Audio, S::Editable, &["wav"]) },
     rule("legacy-sdata", "Table (.SData)", C::Table, S::Editable, &["sdata"]),
     rule("legacy-mon", "Model list (.MON)", C::Model, S::Editable, &["mon"]),

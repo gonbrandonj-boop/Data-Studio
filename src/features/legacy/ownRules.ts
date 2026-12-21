@@ -72,7 +72,7 @@ export const formatBuilt = (label: string, now: number, then: number): string =>
 export const fileOf = (file: string, itself: string): string => file.split(/[\\/]/).pop() || itself;
 
 /** The files that open in the texture editor from disk. */
-export const PICTURE_FILES = ["dds", "tga", "bmp", "png", "jpg", "jpeg", "gif", "cur"];
+export const PICTURE_FILES = ["dds", "tga", "bmp", "png", "jpg", "jpeg", "gif", "cur", "ktx2"];
 
 /** The pictures among dropped paths, and the rest. */
 export function picturesOf(paths: string[]): { pictures: string[]; others: string[] } {
