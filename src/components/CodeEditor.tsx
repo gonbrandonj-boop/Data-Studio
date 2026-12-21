@@ -6,8 +6,11 @@ import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } fr
 import { json } from "@codemirror/lang-json";
 import { xml } from "@codemirror/lang-xml";
 import { HighlightStyle, StreamLanguage, bracketMatching, foldGutter, indentOnInput, syntaxHighlighting } from "@codemirror/language";
+import { lua } from "@codemirror/legacy-modes/mode/lua";
 import { properties } from "@codemirror/legacy-modes/mode/properties";
+import { msSQL } from "@codemirror/legacy-modes/mode/sql";
 import { toml } from "@codemirror/legacy-modes/mode/toml";
+import { unifiedMergeView } from "@codemirror/merge";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { Annotation, Compartment, EditorSelection, EditorState, Transaction, type Extension } from "@codemirror/state";
 import {
@@ -22,6 +25,7 @@ import {
 } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { useCodeFont, type CodeFont } from "../lib/codeFont.ts";
+import { hlsl } from "./hlslMode.ts";
 import { useTheme } from "../lib/useTheme.ts";
 
 /** Each text's cursor, undo history and scroll position, kept while its tab is not shown; used again only on the same text. */
@@ -36,7 +40,7 @@ function lineSeparatorOf(text: string): "\r\n" | "\n" {
   return text.includes("\r\n") ? "\r\n" : "\n";
 }
 
-type CodeLanguage = "toml" | "ini" | "json" | "xml" | "text";
+type CodeLanguage = "toml" | "ini" | "json" | "xml" | "lua" | "sql" | "fx" | "text";
 
 const themeSpec = {
   "&": { height: "100%", backgroundColor: "var(--color-bg-0)", color: "var(--color-text-0)" },
@@ -54,7 +58,31 @@ const themeSpec = {
   ".cm-searchMatch-selected": { backgroundColor: "color-mix(in oklab, var(--color-gold) 40%, transparent)" },
   ".cm-textfield": { backgroundColor: "var(--color-bg-2)", border: "1px solid var(--color-line-strong)", color: "var(--color-text-0)" },
   ".cm-button": { backgroundImage: "none", backgroundColor: "var(--color-bg-3)", border: "1px solid var(--color-line-strong)", color: "var(--color-text-0)" },
+  // The changes against the text as read: what was there (struck out above), what is there now, and Put back.
+  ".cm-deletedChunk": { backgroundColor: "color-mix(in oklab, var(--color-err) 12%, transparent)", paddingLeft: "6px" },
+  ".cm-deletedChunk .cm-deletedText": { backgroundColor: "color-mix(in oklab, var(--color-err) 30%, transparent)" },
+  ".cm-changedLine, .cm-insertedLine": { backgroundColor: "color-mix(in oklab, var(--color-ok) 12%, transparent) !important" },
+  ".cm-changedText": { background: "color-mix(in oklab, var(--color-ok) 30%, transparent)" },
+  ".cm-changeGutter .cm-changedLineGutter": { background: "var(--color-ok)" },
+  ".cm-changeGutter .cm-deletedLineGutter": { background: "var(--color-err)" },
+  ".cm-chunkButtons button": { backgroundColor: "var(--color-bg-3)", border: "1px solid var(--color-line-strong)", borderRadius: "3px", color: "var(--color-text-0)", cursor: "pointer", fontSize: "11px", padding: "0 6px" },
 };
+
+/** The one button of a changed stretch: Put back gives it the text as it was read. The view's other button (take the
+ *  typed text as the text read) has no meaning here, so it is an empty mark. */
+function chunkButton(type: "reject" | "accept", action: (e: MouseEvent) => void): HTMLElement {
+  if (type === "accept") return document.createElement("span");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Put back";
+  button.title = "Give these lines back the text they had when the file was read";
+  button.onmousedown = action;
+  return button;
+}
+
+/** The editor showing what differs from `original` (null: nothing shown). */
+const changesAgainst = (original: string | null | undefined): Extension =>
+  original == null ? [] : unifiedMergeView({ original, mergeControls: chunkButton, syntaxHighlightDeletions: false });
 // CodeMirror's own defaults (selection, panels, tooltips) differ for a dark theme, so the flag follows the app's theme.
 const editorTheme = (dark: boolean, { font, size }: CodeFont): Extension =>
   EditorView.theme(
@@ -70,6 +98,8 @@ const highlight = HighlightStyle.define([
   { tag: [t.comment, t.lineComment, t.blockComment], color: "var(--color-text-3)", fontStyle: "italic" },
   { tag: [t.keyword, t.heading, t.className, t.namespace], color: "var(--color-gold-strong)" },
   { tag: [t.propertyName, t.attributeName, t.definition(t.variableName)], color: "var(--color-info)" },
+  // A language's own types and functions (float4x4, mul; a SQL type; a Lua library name).
+  { tag: [t.typeName, t.standard(t.variableName), t.standard(t.name)], color: "var(--color-info)" },
   { tag: [t.string, t.special(t.string)], color: "var(--color-ok)" },
   { tag: [t.number, t.bool, t.atom, t.null], color: "var(--color-warn)" },
   { tag: [t.tagName], color: "var(--color-err)" },
@@ -87,6 +117,12 @@ function language(lang: CodeLanguage): Extension {
       return json();
     case "xml":
       return xml();
+    case "lua":
+      return StreamLanguage.define(lua);
+    case "sql":
+      return StreamLanguage.define(msSQL);
+    case "fx":
+      return StreamLanguage.define(hlsl);
     default:
       return [];
   }
@@ -98,11 +134,14 @@ export function CodeEditor({
   readOnly = false,
   onChange,
   place,
+  against = null,
 }: {
   value: string;
   language: CodeLanguage;
   readOnly?: boolean;
   onChange: (text: string) => void;
+  /** The text to show changes against (the file as read); null shows none. */
+  against?: string | null;
   /** The name this text's cursor, undo history and scroll position are kept under. */
   place: string;
 }) {
@@ -113,6 +152,9 @@ export function CodeEditor({
   const onChangeRef = useRef(onChange);
   const readOnlyCompartment = useRef(new Compartment());
   const themeCompartment = useRef(new Compartment());
+  const changesCompartment = useRef(new Compartment());
+  const againstRef = useRef(against);
+  againstRef.current = against;
   const [appTheme] = useTheme();
   const darkRef = useRef(appTheme === "dark");
   darkRef.current = appTheme === "dark";
@@ -168,6 +210,7 @@ export function CodeEditor({
         language(lang),
         syntaxHighlighting(highlight),
         themeCompartment.current.of(editorTheme(darkRef.current, fontRef.current)),
+        changesCompartment.current.of(changesAgainst(againstRef.current)),
         EditorView.lineWrapping,
         EditorView.updateListener.of((u) => {
           if (u.docChanged && !u.transactions.some((tr) => tr.annotation(External))) onChangeRef.current(u.state.sliceDoc());
@@ -218,6 +261,11 @@ export function CodeEditor({
   useEffect(() => {
     view.current?.dispatch({ effects: readOnlyCompartment.current.reconfigure([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]) });
   }, [readOnly]);
+
+  // The changes shown follow the text they are told against: switched on or off, or a new text read after a save.
+  useEffect(() => {
+    view.current?.dispatch({ effects: changesCompartment.current.reconfigure(changesAgainst(against)) });
+  }, [against]);
 
   return <div ref={host} className="h-full min-h-0 overflow-hidden" />;
 }

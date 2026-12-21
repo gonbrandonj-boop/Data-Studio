@@ -1,5 +1,6 @@
-// The text editor of an old client's .txt, .ini, .cfg, .xml, .fx and .lua files, with a
-// word wrap switch, Find (Ctrl+F) and a hex view. A file in data.saf saves into the client's change list; one beside
+// The text editor of an old client's .txt, .ini, .cfg, .xml, .fx, .lua, .json and .sql files, with a
+// word wrap switch, the changes against the file as read, a note when JSON or XML does not parse, Find (Ctrl+F) and a
+// hex view. A script is shown as text only: nothing here runs it. A file in data.saf saves into the client's change list; one beside
 // data.sah (the "Client folder") is written in place once asked, the old one kept in the client's place. Every line not
 // edited saves back byte for byte, in the file's own encoding; a character it cannot store is refused, naming its line.
 
@@ -15,10 +16,12 @@ import { CodeEditor } from "../../components/CodeEditor";
 import { useFront } from "../../components/paneFocus";
 import { localStamp } from "./extract";
 import HexView from "./HexView";
-import { textLanguage } from "./text";
+import { CHECKED_CHARACTERS, jsonProblem, problemWords, textLanguage, xmlProblemOf, type TextProblem } from "./text";
 import { SERVER_AT_START } from "./route";
 
 const UNSAVED = "edits that are not saved";
+/** A text is parsed this long after the last key. */
+const CHECK_AFTER_MS = 400;
 
 /** The text as saved or read, and the bytes, index and encoding it was read from: a save over others is refused. */
 interface Base extends Shown {
@@ -43,6 +46,8 @@ export default function TextEditor({ tabKey, archiveId, at }: { tabKey: string; 
   const [base, setBase] = useState<Base | null>(null);
   const [wrap, setWrap] = useState(true);
   const [hex, setHex] = useState(false);
+  const [changes, setChanges] = useState(false);
+  const [problem, setProblem] = useState<TextProblem | null>(null);
   const [busy, setBusy] = useState(false);
   const textRef = useRef(text); // the newest text: a save, or leaving the tab, can come before it is rendered
   const baseRef = useRef(base);
@@ -74,6 +79,17 @@ export default function TextEditor({ tabKey, archiveId, at }: { tabKey: string; 
   }, [archiveId, atKey, tabKey]);
 
   const dirty = base !== null && text !== base.text;
+  // JSON and XML are parsed a moment after the last key: a text that does not parse is said, never refused.
+  const language = file ? textLanguage(file.name) : "text";
+  useEffect(() => {
+    if ((language !== "json" && language !== "xml") || text.length > CHECKED_CHARACTERS) return setProblem(null);
+    const timer = window.setTimeout(() => {
+      if (language === "json") return setProblem(jsonProblem(text));
+      const parsed = new DOMParser().parseFromString(text, "application/xml");
+      setProblem(xmlProblemOf(parsed.querySelector("parsererror")?.textContent));
+    }, CHECK_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [language, text]);
   useEffect(() => {
     if (base) useApp.getState().setPending(tabKey, dirty ? UNSAVED : null);
   }, [base, dirty, tabKey]);
@@ -160,7 +176,15 @@ export default function TextEditor({ tabKey, archiveId, at }: { tabKey: string; 
         {!entry && <Badge title={server ? "In the old server's Data folder: a save writes it in place" : "Beside data.sah: a save writes it in place"}>{server ? "Server folder" : "Client folder"}</Badge>}
         {file.readOnly && <Badge tone="warn">Read only</Badge>}
         {dirty && <Badge tone="gold">Unsaved edits</Badge>}
+        {problem && !hex && (
+          <Badge tone="warn" title={problemWords(language, problem).title}>
+            {problemWords(language, problem).text}
+          </Badge>
+        )}
         <div className="flex-1" />
+        <Switch on={changes} onChange={setChanges} disabled={hex} title="Show what you typed against the file as it was read: the old lines above the new, each with Put back">
+          Changes
+        </Switch>
         <Switch on={wrap} onChange={setWrap} disabled={hex} title="Long lines wrap at the edge of the editor">
           Word wrap
         </Switch>
@@ -189,7 +213,7 @@ export default function TextEditor({ tabKey, archiveId, at }: { tabKey: string; 
         {hex ? (
           <HexView archiveId={archiveId} at={at} />
         ) : (
-          <CodeEditor value={text} language={textLanguage(file.name)} readOnly={!!file.readOnly} onChange={setText} place={tabKey} />
+          <CodeEditor value={text} language={language} readOnly={!!file.readOnly} onChange={setText} place={tabKey} against={changes ? base.text : null} />
         )}
       </div>
     </div>

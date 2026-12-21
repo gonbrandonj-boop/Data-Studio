@@ -111,39 +111,24 @@
 - Goal: Shaiya Data Studio public edition, the owner's six-milestone brief; work the "still missing" list in the agreed order.
 - Checkout: shaiya-data-studio-phase-1-c19e85@65c37151
 - Branch: claude/shaiya-data-studio-phase-1-c19e85
-- Revision: 74e6bb6faf13
-- Dirty inputs: CHANGELOG.md@045f9a82, crates/studio-tables/src/server_link.rs@7a9cc4c0, src-tauri/src/commands/legacy_db.rs@6e8ff377, src-tauri/src/legacy/db/edit.rs@b480c756, src-tauri/src/legacy/db/mod.rs@08585269, src-tauri/src/legacy/db/rows.rs@ffdfd062, src-tauri/src/legacy/db/rows_tests.rs@2241a99c, src-tauri/src/legacy/db/save.rs@039b04f1, src-tauri/src/legacy/db/save_tests.rs@f54fecca, src-tauri/src/legacy/db/sync.rs@ada3fcdc, src-tauri/src/legacy/db/sync_tests.rs@444a20a4, src/components/cloneRules.ts@96b89af0, src/features/legacy/dbPairs.ts@b8585ff9, src/features/review/AddRows.tsx@95034ace, src/features/review/ReviewChanges.tsx@810df90b, src/features/review/rules.ts@f9fa3ed1, src/lib/legacy/dbApi.ts@94e8b159, tests/ui/legacyDbPairs.test.ts@b617d0ab, tests/ui/review.test.ts@900daaa3
-- Verified: local main = ae67d1d (clone in Quick edit, scale several columns, scale the server's EXP/gold/drop rates through Review changes); fmt, clippy 0, 2,979 Rust tests with real data 0 failed, 1,749 page tests, npm build, diff check at that revision.
-- Verified: real app on the EP4 copy + scratch SQLite: item cloned over an unused row and undone; HP scaled for a level range and undone; 5 server values scaled, kept, reviewed, saved and read back with sqlite3.
-- Verified: public folder data-studio.exe is the ae67d1d build (SHA-256 47A66FA6...E1604E, same as target); the previous one kept as data-studio-2026-12-21-afternoon.exe.
-- Verified: "Where it is used" for an item in Quick edit (merchants, quests, cash shop, sets; take out of a merchant, put into a merchant, show the NPC or quest): real app on the EP4 copy, each path run; 2,983 Rust tests with real data 0 failed, 1,754 page tests.
-- Verified: model files both ways on local main cf58cbb (FBX in c728407, gltf/obj in d14bd5a, export of gltf/fbx/obj in cf58cbb); fmt, clippy, typecheck, test:ui 1754, cargo test --workspace (app 1147, art 363), npm build, release build all pass at cf58cbb
-- Verified: real-data test every_creature_plays_from_its_fbx_as_from_its_glb: 5,023 creatures of EP4/EP5/EP6/EP8, at most 0.0052 apart; real exe on the EP4 copy exports an item as 4 kinds and a monster as gltf/fbx and puts them back, one Undo
-- Verified: public folder exe is the cf58cbb build, SHA-256 96CB7A28...49BD8E; previous kept as "data-studio (where used, 2026-12-21).exe"
-- Verified: item into/out of a quest's rewards and a cash shop product from "Where it is used", local main 5784ab4; test:ui 1757, typecheck, npm build pass; real exe on the EP4 copy put, refused and took out in Cash.SData and NpcQuest.SData (values read back)
-- Verified: public folder exe is the 5784ab4 build, SHA-256 C264FEFC...5D599842; previous kept as "data-studio (model files, 2026-12-21).exe"
-- Verified: find and replace with Ctrl+H and "any case", local main 7a88d4f; cargo test --workspace, clippy, fmt, test:ui 1758, npm build pass; real exe on the EP4 copy replaced "wolf" in 38 monster names and one undo took it back
-- Verified: public folder exe is the 7a88d4f build, SHA-256 52ABC2DA...1B64D507; previous kept as "data-studio (quests and cash shop, 2026-12-21).exe"
-- Verified: "Check tables" and the client's three checks in the Problems drawer, local main 4e5dd86; fmt, clippy, cargo test --workspace (26 results ok, 0 failed), test:ui 1762, build pass; real exe on the EP4 copy found one unsaved wrong quest number and opened it on its Id cell
-- Verified: public folder exe is the 4e5dd86 build; previous kept as "data-studio (find and replace, 2026-12-21).exe"
-- Verified: a client's Properties says which episode its tables fit, local main 74e6bb6; the four sample clients name exactly 4, 5, 6 and 8; full checks pass (27 Rust results ok, test:ui 1764); real exe on the EP4 copy shows "Episode 4" with eight tables
-- Verified: public folder exe is the 74e6bb6 build; previous kept as "data-studio (problems list, 2026-12-21).exe"
-- Verified: Review changes adds a changed record's row to the database (INSERT in the save's transaction, model row, undo DELETE); fake-database and real SQLite tests (rows_tests.rs, 4); full checks pass (26 Rust results ok, app 1156; test:ui 1765); real exe on the EP4 copy: item copied over 1:3, "Add Test Dagger" like row 1001 wrote (1003, Test Dagger, 1, 3, 70, 1200, 5, old) into a scratch SQLite file, and the kept undo script removed it on a copy and left a row changed since alone
-- Unverified: real SQL Server / PostgreSQL never used; the server-file write only by tests (this PC's live guard refuses it in the app).
-- Unverified: any .fbx made by Blender/3ds Max/Maya; the studio's text .fbx opened in those programs; binary FBX is not written
-- Unverified: the EP8 item mall (DBItemSellData) in "Put it into a cash shop product"; only the classic Cash.SData was run
-- Unverified: Check tables on a client with real errors (the four originals have none); the drawer's lists with thousands of lines
-- Unverified: a row added on real SQL Server or PostgreSQL (no such server here); a model column of a date or other non-number, non-text type; a skill's levels added in the real app
+- Revision: 59b35e96923b
+- Dirty inputs: none
+- Verified: local main = 59b35e9; each piece through it (clone/scale, where used, model files, quests and cash shop, find and replace, problems list, episode evidence, database row adds, sound trim and level) passed fmt, clippy, cargo test --workspace, test:ui, npm build and a real-exe run on the EP4 copy; details in git log and TASKS.local.md.
+- Verified: sound trim and level at 59b35e9: real data 4,526 PCM sounds of the four samples; real exe: bgm_quest01.wav 0.5-2.5 s at -1 dB saved to the change list, read back by Python wave (88,200 frames, peak -1.00 dB), then undone.
+- Verified: public folder: data-studio.exe is the 4e5dd86 build (the owner's studio runs from it); "data-studio (newest, 2026-12-21).exe" beside it is the 36bc20f build, SHA-256 20223714...B2520158.
+- Unverified: real SQL Server / PostgreSQL never used; server-file writes only by tests (this PC's live guard refuses them in the app).
+- Unverified: any .fbx made by Blender/3ds Max/Maya; the EP8 item mall in "Put it into a cash shop product"; Check tables on a client with real errors.
+- Unverified: a sound trimmed here played by a game client (none is run here); an ADPCM sound shaped in the real app.
 - Decision: owner 2026-12-21: go in the order given; dependencies are authorized (say which and why). Nothing is pushed.
-- Decision: database rows are never removed by the studio (server_link.rs compare: players may hold them); an add is off until ticked
-- Gotcha: file names that differ only in case clash on Windows (ScaleServer.tsx vs scaleServer.ts): name rules files differently.
-- Gotcha: the app's preferences.json and recent-projects.json are always the real ones (APPDATA does not redirect them): in test runs never switch a preference, never open or create a project, never print preferences.
+- Decision: database rows are never removed by the studio (server_link.rs compare: players may hold them); an add is off until ticked.
+- Decision: data.spk stays read only (2026-12-21): four fields of v3 are unknown and no real file or consumer is here; docs/FORMAT_MATRIX.md says what evidence is needed.
+- Gotcha: file names that differ only in case clash on Windows (SoundShape.tsx vs soundShape.ts): name rules files differently.
+- Gotcha: the app's preferences.json and recent-projects.json are always the real ones: in test runs never switch a preference, never open or create a project, never print preferences.
 - Gotcha: cargo test relinks the debug exe, and a release build's page is the one Vite built at its start: run the app from a copy, and rebuild after page edits.
 - Gotcha: a scripted click under an open dialog makes states a user cannot reach; do not read them as app faults.
-- Gotcha: ufbx 0.11.8 gives a take the next element's curve for a property it does not key (worked round by held() + create_anim in model/fbx.rs); its Rust binding frees StringOpt::Owned names in an owned list (lend names from the scene)
-- Gotcha: the secret-path hook also blocks a grep pattern that names the keys folder; leave that word out of private-text greps
-- Gotcha: never start the exe in the public folder (it runs on the owner's real profile); one start with an unknown argument exited at once and wrote no profile file (checked by file times)
-- Gotcha: 2026-12-21 11:29 the owner's studio runs from the public folder (the 4e5dd86 build): data-studio.exe there was NOT replaced; the 74e6bb6 build is beside it as "data-studio (newest, 2026-12-21).exe" (SHA-256 57BDD6E5...52F8AA14). Swap it in only once that studio is closed
+- Gotcha: the secret-path hook also blocks a grep pattern that names the keys folder; leave that word out of private-text greps.
+- Gotcha: never start the exe in the public folder (it runs on the owner's real profile); never replace it while the owner's studio runs: put the new build beside it.
+- Gotcha: a file open in a tab cannot be undone from the change list: close its tab first.
 - Question: [open] SPK write: do you have a real data.spk (version 3) I may read on this PC, and may a copy saved by the studio be tried in its game client? | options: yes, here is its path / no, leave data.spk read only | recommendation: leave it read only until a real file is here; four fields of the format are not known and a guess would make a client that does not start | blocks: data.spk write and repack only
-- Next: SPK write, then media, performance measurements, accessibility
+- Next: text files (json and sql open as text; highlighting for lua, sql, fx, json; a structure check for JSON and XML), then one release build with a real-app run and the exe placed beside the running one; then pictures (icon sheets), performance measurements, accessibility.
 <!-- /task:public-six-milestones -->

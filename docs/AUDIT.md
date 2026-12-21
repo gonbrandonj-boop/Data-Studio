@@ -16,7 +16,7 @@ the state of the code. The plan lives in `docs/PROGRESS.md` and the decisions in
 | Tailwind | 4 | `tailwindcss ^4.3.5` + `@tailwindcss/vite` |
 | Zustand | 5 | `zustand ^5.1.0` |
 | Three.js | yes | `three 0.187.0` |
-| CodeMirror | 6 | `@codemirror/* 6.x` (json, xml, legacy-modes, search) |
+| CodeMirror | 6 | `@codemirror/* 6.x` (json, xml, legacy-modes, search, merge) |
 | Virtual list | `@tanstack/react-virtual` | `^3.14.31` |
 | Build tool | | `vite ^8.4.0`, `@vitejs/plugin-react ^6.3.0` |
 | Fonts | Geist + Geist Mono | Geist and Geist Mono bundled as local woff2 (`src/assets/fonts`), with IBM Plex Sans and JetBrains Mono as fallbacks for missing glyphs (`src/styles/index.css:10-26`) |

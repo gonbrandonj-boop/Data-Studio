@@ -1,4 +1,4 @@
-//! An old client's text files: `.txt`, `.ini`, `.cfg`, `.xml`, `.fx` and `.lua`, shown as
+//! An old client's text files: `.txt`, `.ini`, `.cfg`, `.xml`, `.fx`, `.lua`, `.json` and `.sql`, shown as
 //! text and saved back. A byte order mark names the encoding (UTF-8, or UTF-16 as `sysmsg-uni.txt` has it); without one
 //! an XML file is in the encoding its declaration names (UTF-8 when it names none), and any other file in the place's
 //! code page, Korean (949) unless another is set, or UTF-8 when only UTF-8 reads it exactly. The text holds every line
@@ -15,7 +15,7 @@ use crate::error::{FormatError, Result};
 use crate::tables::text::{CODE_PAGES, CodePage};
 
 /// The extensions opened as text.
-pub const TEXT_EXTENSIONS: [&str; 6] = ["txt", "ini", "cfg", "xml", "fx", "lua"];
+pub const TEXT_EXTENSIONS: [&str; 8] = ["txt", "ini", "cfg", "xml", "fx", "lua", "json", "sql"];
 
 /// Whether the file `name` (a name or a path, `\` or `/`) opens as text: one of [`TEXT_EXTENSIONS`], in any case.
 pub fn is_text_name(name: &str) -> bool {
@@ -514,6 +514,8 @@ mod tests {
             "a/b.XML",
             "x.fx",
             "Lua\\x.lua",
+            "Data\\list.JSON",
+            "make.sql",
         ] {
             assert!(is_text_name(name), "{name}");
         }

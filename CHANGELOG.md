@@ -148,6 +148,10 @@ lines, and may start with a `**short name**`.
 
 ### Clients and tables
 
+- **Text files:** `.json` and `.sql` files of a client open in the text editor now, and Lua, SQL, shader (`.fx`) and
+  JSON files are coloured as what they are. A script is only shown, never run. JSON or XML that does not parse gets
+  a note in the toolbar with the line it stops at; the file is still saved as you typed it. A new Changes switch
+  shows what you typed against the file as it was read, the old lines above the new, each with Put back.
 - **Trim and level a sound:** a sound opened from a client has a Trim and level panel under its waveform. Type the
   seconds to keep from and to, and tick "Bring the loudest sample to" a level in dB; Build makes a replacement to
   listen to, in the sound's own encoding, channels and rate, every other chunk of its file kept. It works on a sound
