@@ -8,7 +8,7 @@ import { afterRun, reopening } from "./pending";
 import { DRILL, modalUp, stepsEqual, type Editing } from "./common";
 import { eraseColumns, eraseProblem } from "./record";
 import { blockOf, oneBlockProblem, move, select, type Bounds, type Selection } from "./selection";
-import { mustSee, seenAt, seenOfRow, staleText, staleWrite, type Seen } from "./seen";
+import { VALUE_NOW_OTHER, againText, mustSee, seenAgain, seenAt, seenOfRow, staleText, staleWrite, type Seen } from "./seen";
 import type { Run } from "./useChange";
 import { useApp } from "../../stores/app";
 
@@ -60,8 +60,11 @@ export const leftLists = new WeakSet<Step[]>();
  * that may hold another row, or a value changed meanwhile, is refused with nothing changed, and the typed text stays
  * in a toast. An editor that noted no read of its row (`e.seen` absent) goes by the table as it is just before the
  * write: no better than the count, and said here so that such a caller is seen.
+ *
+ * `seen` also hears why Rust refused (`stale`). Answering true to "value" (the row is the same, only its value is
+ * another one now) says the caller brings its editor back with the typed text: the message then leaves the text out.
  */
-export const typedSet = (tableId: number, e: Pick<Editing, "path" | "rows" | "seen">, text: string, seen?: (count: number) => void, write?: (at: Seen) => Promise<TableState>) => async () => {
+export const typedSet = (tableId: number, e: Pick<Editing, "path" | "rows" | "seen">, text: string, seen?: (count: number, stale?: "rows" | "value") => boolean | void, write?: (at: Seen) => Promise<TableState>) => async () => {
   if (e.rows) {
     const now = leftLists.has(e.rows.list) ? -1 : (await api.tableView(tableId, e.rows.list, 0, 1, "", [])).count;
     seen?.(now);
@@ -74,10 +77,12 @@ export const typedSet = (tableId: number, e: Pick<Editing, "path" | "rows" | "se
   } catch (refused) {
     const why = staleWrite(refused);
     if (!why) throw refused;
-    seen?.(-1); // no editor comes back at that place
+    // No editor comes back at that place, unless the caller answers true: it brings its own back with the text
+    // (`valueAgain`), which then keeps it, or puts it in a toast that stays.
+    const back = seen?.(-1, why) === true;
     // The list is read again, so what is on screen is what is there now; the typed text stays in the message.
     void api.tableInfo(tableId).then((now) => useApp.getState().setTableState(tableId, now.state), () => undefined);
-    throw Object.assign(new Error(staleText(why, text)), { sticky: true });
+    throw back ? Object.assign(new Error(VALUE_NOW_OTHER), { saidByCaller: true }) : Object.assign(new Error(staleText(why, text)), { sticky: true });
   }
 };
 
@@ -100,6 +105,26 @@ export function useCellEdit(a: CellEditArgs) {
     else if (warn === undefined) focusGrid();
   };
 
+  /** After Rust refused `text` because the value at `e` was changed elsewhere: the editor comes back on that cell with
+   *  the text, over the value as it is now, so one Enter applies it. The row is read again first (`seenAgain`); when
+   *  it cannot be known to be the same, or the cell is not there to edit, the text stays in a toast instead. */
+  const valueAgain = async (e: Editing, text: string, closing: boolean) => {
+    const place = e.path[e.path.length - 2];
+    const read = typeof place === "number" ? await api.tableView(info.tableId, e.path.slice(0, -2), place, 1, "", []).catch(() => null) : null;
+    const fresh = read && seenAgain(e.seen, e.path, read);
+    const l = latest.current;
+    const r = l.row(e.row);
+    const c = l.columns[l.display[e.col] ?? -1];
+    const shown = l.scrollRef.current !== null && !l.tiles && !!r && !!c && stepsEqual(l.cellPath(r, c), e.path);
+    // Nothing was said yet (`saidByCaller`): one message, with the text when no editor holds it.
+    if (!fresh || afterRefusal(shown, fieldInUse(), closing) === "toast") return toast("error", staleText("value", text), true);
+    reopening.set(info.tableId, text);
+    a.setSel(select({ row: e.row, col: e.col }));
+    a.setEditing({ ...e, text, base: fresh.text, seen: fresh.seen, replaceWith: undefined });
+    toast("warn", againText(fresh.text));
+    announce(againText(fresh.text));
+  };
+
   /** Saves the text, moves the active cell by dRow/dCol and hands focus back to the grid. */
   const commit = async (e: Editing, text: string, dRow: number, dCol: number, blur = false) => {
     a.setEditing(null);
@@ -112,9 +137,11 @@ export function useCellEdit(a: CellEditArgs) {
     if (e.base === text) return;
     const rows = e.rows;
     let now = rows?.count ?? 0;
-    const set = typedSet(info.tableId, e, text, (n) => (now = n));
+    let valueChanged = false; // Rust refused: the row is the same, its value is another one than the one typed over
+    const set = typedSet(info.tableId, e, text, (n, stale) => ((now = n), (valueChanged = stale === "value")));
     const done = await afterRun(info.tableId, run(set, undefined, undefined, true));
     if (done.kept) return announce(`${columns[display[e.col] ?? -1]?.key ?? "Cell"} changed`);
+    if (valueChanged) return valueAgain(e, text, done.closing);
     // Refused (run has toasted and announced why): the editor comes back on the same cell with what was typed, unless
     // another editor or field is in use, or the grid is gone (another tab, the tiles): then a toast that stays keeps the
     // text. Never after rows moved: its row index is another record now, and rowsMoved's toast has the text.

@@ -144,8 +144,8 @@
     pointer-events: none;
     background: var(--color-line);
   }
-  /* An area draws nothing over the other one or the Inspector. */
-  .studio-area-of-two {
+  /* An area that shares the window, with the other area or with the right drawer, draws nothing over them. */
+  .studio-area-shared {
     overflow: hidden;
   }
   .studio-area-of-two[data-front]::before {
@@ -346,8 +346,8 @@
 .studio-area-of-two [data-tight] [class*="in-data-tight:max-[1439px]:px-1.5"] {
   padding-inline: calc(var(--spacing) * 1.5);
 }
-/* What still does not fit goes to a second line: in half a window no tool is out of reach. */
-.studio-area-of-two [data-tight] {
+/* What still does not fit goes to a second line: in an area that shares the window no tool is out of reach. */
+.studio-area-shared [data-tight] {
   flex-wrap: wrap;
   height: auto;
   min-height: calc(var(--spacing) * 11);
@@ -355,6 +355,144 @@
   row-gap: calc(var(--spacing) * 1.5);
 }
 /* The table's name keeps room to be read; the tools wrap around it. */
-.studio-area-of-two [data-tight] > .flex-1:first-child {
+.studio-area-shared [data-tight] > .flex-1:first-child {
   flex-basis: calc(var(--spacing) * 44);
+}
+
+/* The left rail collapsed to icons (Ctrl+B). Every row keeps its words in the page, drawn at no size: a screen reader
+   reads them as before, and the label beside a row shows them on hover and on keyboard focus (Shell.tsx). */
+.studio-sidebar[data-rail="icons"] {
+  padding-inline: 8px;
+}
+.studio-sidebar[data-rail="icons"] .studio-links {
+  margin-inline: -8px;
+  padding-inline: 8px;
+  scrollbar-width: none;
+}
+.studio-sidebar[data-rail="icons"] :is(.nav-row, .studio-find, .studio-quick > button) {
+  justify-content: center;
+  gap: 0;
+  padding-inline: 0;
+  font-size: 0;
+}
+.studio-sidebar[data-rail="icons"] kbd {
+  display: none;
+}
+/* A heading is its line alone. */
+.studio-sidebar[data-rail="icons"] .nav-heading {
+  gap: 0;
+  margin: 8px 6px;
+  font-size: 0;
+  line-height: 0;
+}
+/* The dot of unsaved work sits on its row's corner. */
+.studio-sidebar[data-rail="icons"] .nav-row > span.rounded-full {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+}
+.studio-sidebar[data-rail="icons"] .studio-foot > div {
+  flex-direction: column;
+  justify-content: center;
+  height: auto;
+  margin-top: 0;
+  padding: 0;
+  font-size: 0;
+}
+.studio-sidebar[data-rail="icons"] .studio-foot > div > span.font-mono {
+  display: none;
+}
+
+/* The rail's Clients list (components/ClientList.tsx): each client a compact row, its pages under it behind a thin
+   guide. The client in front keeps its mark when folded. */
+.studio-sidebar .client-name {
+  position: relative;
+  transition: color .12s, background-color .12s;
+}
+.studio-sidebar .client-name > svg:first-child {
+  color: var(--color-text-2);
+}
+.studio-sidebar .client-row[data-front] .client-name {
+  font-weight: 600;
+}
+.studio-sidebar .client-row[data-front] .client-name > svg:first-child {
+  color: var(--text-color-gold);
+}
+.studio-sidebar .client-row[data-front]::before {
+  content: "";
+  position: absolute;
+  inset: 20% auto 20% -5px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--background-color-gold);
+}
+.studio-sidebar .client-chevron > svg {
+  transition: transform .16s ease;
+}
+.studio-sidebar .client-pages {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows .16s ease;
+}
+.studio-sidebar .client-pages[data-open="false"] {
+  grid-template-rows: 0fr;
+}
+.studio-sidebar .client-pages > div {
+  min-height: 0;
+  overflow: hidden;
+}
+.studio-sidebar .client-guide {
+  margin-left: 9px;
+  padding-left: 9px;
+  border-left: 1px solid var(--color-line);
+}
+/* Where a carried client would land. */
+.studio-sidebar .client-group[data-drop]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 2px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--background-color-gold);
+  pointer-events: none;
+}
+.studio-sidebar .client-group[data-drop="before"]::after { top: -1px; }
+.studio-sidebar .client-group[data-drop="after"]::after { bottom: -1px; }
+.studio-sidebar .client-list[data-moving] { cursor: grabbing; user-select: none; }
+@media (prefers-reduced-motion: reduce) {
+  .studio-sidebar .client-pages,
+  .studio-sidebar .client-chevron > svg {
+    transition: none;
+  }
+}
+/* Collapsed to icons: a client is its folder, the pages of the one in front under it; no chevron, no guide. */
+/* The icon rail scrolls as one, as it did: the list takes the room it needs. */
+.studio-sidebar[data-rail="icons"] .client-list {
+  flex-shrink: 0;
+  overflow: visible;
+}
+.studio-sidebar[data-rail="icons"] .client-name {
+  justify-content: center;
+  gap: 0;
+  padding-inline: 0;
+  font-size: 0;
+}
+.studio-sidebar[data-rail="icons"] .client-marks > svg {
+  display: none;
+}
+.studio-sidebar[data-rail="icons"] .client-marks > span.rounded-full {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+}
+.studio-sidebar[data-rail="icons"] .client-guide {
+  margin-left: 0;
+  padding-left: 0;
+  border-left: 0;
+}
+.studio-sidebar[data-rail="icons"] .client-guide .nav-row > span {
+  display: none;
+}
+.studio-sidebar[data-rail="icons"] .client-row[data-front]::before {
+  inset-inline-start: -3px;
 }

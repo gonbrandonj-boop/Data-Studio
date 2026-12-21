@@ -31,6 +31,8 @@ export interface ToolbarProps {
   near: RowView | undefined;
   text: string;
   setText: (text: string) => void;
+  /** A place of the typed filter the list did not understand, cut out of the text, and why (filters.ts `typedProblem`). */
+  filterSaid: { before: string; at: string; after: string; message: string } | null;
   filterRef: RefObject<HTMLInputElement | null>;
   /** The combined filter (expression and chips) is not empty. */
   filtered: boolean;
@@ -174,6 +176,25 @@ export function RowActions({ canGrow, canRemove, busy, selectedCount, insertRow,
   );
 }
 
+const FILTER_SAID = "filter-said";
+
+/** Under the toolbar, over the grid (the toolbar keeps its height) and never wider than it: the filter as typed with the place the list
+ *  did not understand marked, and why. The rows shown are those the filter finds as the list read it. */
+function FilterSaid({ before, at, after, message }: { before: string; at: string; after: string; message: string }) {
+  return (
+    <div id={FILTER_SAID} role="status" className="absolute top-full left-3 z-30 mt-1 w-fit max-w-[calc(100%-1.5rem)] rounded-sm border border-warn/60 bg-bg-1 px-2.5 py-1.5 text-xs shadow-lg">
+      {at && (
+        <p className="font-mono break-all whitespace-pre-wrap text-text-1">
+          {before}
+          <mark className="rounded-xs bg-warn/25 text-text-0 underline decoration-warn decoration-wavy underline-offset-2">{at}</mark>
+          {after}
+        </p>
+      )}
+      <p className={cx("text-text-0", at && "mt-1")}>{message}</p>
+    </div>
+  );
+}
+
 /** `tools`: the switch to the page that can take the grid's place. `quick`: the list's quick filters. `about`: the map
  *  inspector's About this list button (the header has its own). */
 export function Toolbar(p: ToolbarProps & { tools?: ReactNode; quick?: ReactNode; about?: ReactNode }) {
@@ -183,7 +204,8 @@ export function Toolbar(p: ToolbarProps & { tools?: ReactNode; quick?: ReactNode
   const shownCount = `${p.cols.columns.length - hiddenColumns}/${p.cols.columns.length}`;
   return (
     // One height in every view of a table, so the grid under it never jumps.
-    <div data-tight={p.quick ? "full" : ""} className={cx("flex shrink-0 items-center gap-2 border-b border-line bg-bg-0 px-3", "h-11")}>
+    <div data-tight={p.quick ? "full" : ""} className={cx("relative flex shrink-0 items-center gap-2 border-b border-line bg-bg-0 px-3", "h-11")}>
+      {isList && p.filterSaid && <FilterSaid {...p.filterSaid} />}
       {p.tools}
       {isList && (
         <>
@@ -193,11 +215,14 @@ export function Toolbar(p: ToolbarProps & { tools?: ReactNode; quick?: ReactNode
               ref={p.filterRef}
               className={cx("w-full pl-7", text && "pr-7")}
               aria-label="Filter rows"
+              aria-invalid={p.filterSaid ? true : undefined}
+              aria-describedby={p.filterSaid ? FILTER_SAID : undefined}
               placeholder={p.quick ? "level>=60, name~wolf" : "Find text, or level>=60, name~wolf"}
-              title="Plain text matches any cell. To combine conditions, separate them with commas (level>=60, name~wolf). Operators: = != < <= > >= ~ !~"
+              title="Plain text matches any cell. Conditions: level>=60, name~wolf (a comma: both). With brackets: level>=60 && (country=0 || country=2), !(grade=0). Signs: = != < <= > >= ~ !~ ^= @"
               value={text}
               onChange={(e) => setText(e.target.value)}
             />
+
             {text && (
               <button type="button" aria-label="Clear filter" className="absolute top-0 right-0 flex size-7 items-center justify-center rounded-sm text-text-2 hover:text-text-0" onClick={() => { setText(""); p.filterRef.current?.focus(); }}>
                 <X size={14} />

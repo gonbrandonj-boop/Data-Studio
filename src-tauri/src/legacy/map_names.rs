@@ -372,6 +372,12 @@ impl Named {
         read.names.get(&target)
     }
 
+    /// Every name of `target` that is kept, with its key (Find's search of a client's records).
+    pub(crate) fn all(&self, target: Target) -> impl Iterator<Item = (u64, &str)> + '_ {
+        let names = self.of(target).into_iter();
+        names.flat_map(|of| of.iter().map(|(key, name)| (*key, name.as_str())))
+    }
+
     /// The rows of `target` whose name holds `query`, which is lower case ([`find_named`]); `category`: only items of it.
     pub(crate) fn find(
         &self,

@@ -3,6 +3,7 @@ import { api, errorMessage, isCommandError, type ArchiveView } from "../../lib/a
 import { legacyApi } from "../../lib/legacy/openApi";
 import { FORMS, inUse, useApp } from "../../stores/app";
 import { valueBeingEdited } from "../table/autoSave";
+import { fold, identityOf } from "../../components/clientsRules";
 import { clientTitle } from "./clients";
 import { PICTURE_FILES, pictureKey, picturesOf } from "./ownRules";
 import { afterView, dropRoute } from "./tree";
@@ -40,6 +41,19 @@ const SLOW_OPEN_MS = 300;
 
 /** The client view `open` gives for `picked` in its tab, in `front`; one open already comes to the front. A refusal
  *  `asked` takes is a question, not an error. Its id, or null. */
+/** The tab of a client that was opened: added once, and in front when asked. */
+export function showClientView(view: ArchiveView, front: boolean): void {
+  const key = `archive:${view.id}`;
+  useApp.setState((s) => ({
+    archives: { ...s.archives, [view.id]: s.archives[view.id] ?? view },
+    tabs: s.tabs.some((t) => t.key === key) ? s.tabs : [...s.tabs, { key, kind: "archive", title: clientTitle(view.path), archiveId: view.id }],
+    activeTab: front ? key : s.activeTab,
+  }));
+  // A client the user opens shows its pages in the rail; one reopened behind the others keeps what was remembered.
+  const s = useApp.getState();
+  if (front) s.setClients(fold(s.clients, identityOf(view), false));
+}
+
 async function openView(picked: string, open: (path: string) => Promise<ArchiveView>, asked?: (e: unknown) => boolean, front = true): Promise<number | null> {
   // An open that takes a while says so: a folder's first open reads every file once (Make patch counts from them).
   let opening: number | undefined;
@@ -48,12 +62,7 @@ async function openView(picked: string, open: (path: string) => Promise<ArchiveV
   }, SLOW_OPEN_MS);
   try {
     const view = await open(picked);
-    const key = `archive:${view.id}`;
-    useApp.setState((s) => ({
-      archives: { ...s.archives, [view.id]: s.archives[view.id] ?? view },
-      tabs: s.tabs.some((t) => t.key === key) ? s.tabs : [...s.tabs, { key, kind: "archive", title: clientTitle(view.path), archiveId: view.id }],
-      activeTab: front ? key : s.activeTab,
-    }));
+    showClientView(view, front);
     return view.id;
   } catch (e) {
     if (!asked?.(e)) useApp.getState().toast("error", `${picked} did not open: ${errorMessage(e)}`, "message");

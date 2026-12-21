@@ -27,7 +27,9 @@ function HexView({ bytes }: { bytes: Uint8Array }) {
 
 const INSPECTOR = "flex h-full w-[clamp(316px,24vw,370px)] shrink-0 flex-col border-l border-line bg-bg-1";
 
-function InspectorHeader({ onClear, onHide }: { onClear?: () => void; onHide?: () => void }) {
+function InspectorHeader({ onClear, onHide, embedded }: { onClear?: () => void; onHide?: () => void; embedded: boolean }) {
+  // In the drawer its tabs are the heading; only a file's own Close is left to show.
+  if (embedded) return onClear ? <div className="flex h-9 shrink-0 items-center justify-end border-b border-line pr-2"><IconButton icon={X} label="Close file details" onClick={onClear} /></div> : null;
   return (
     <header className="flex h-[49px] shrink-0 items-center gap-2 border-b border-line pr-2 pl-4">
       <FileSearch size={16} className="text-text-2" />
@@ -148,7 +150,9 @@ function ArchiveOverview({ archive }: { archive: ArchiveView }) {
   );
 }
 
-export function Inspector() {
+/** `embedded`: as the Properties of the right drawer (features/drawer), which has the frame, the heading and the way
+ *  to hide it. */
+export function Inspector({ embedded = false }: { embedded?: boolean } = {}) {
   const current = useApp((s) => {
     const tab = s.tabs.find((t) => t.key === s.activeTab);
     return tab?.kind === "archive" && tab.archiveId !== undefined ? s.archives[tab.archiveId] : undefined;
@@ -182,19 +186,21 @@ export function Inspector() {
     setShowBytes(false);
   };
 
-  if (collapsed) {
+  const Frame = embedded ? "div" : "aside";
+  const frame = embedded ? "flex min-h-0 flex-1 flex-col" : INSPECTOR;
+  if (collapsed && !embedded) {
     return (
       <aside className="flex w-11 shrink-0 justify-center border-l border-line bg-bg-1 pt-2.5">
         <IconButton icon={PanelRightOpen} label="Show inspector" onClick={() => setCollapsed(false)} />
       </aside>
     );
   }
-  const hide = () => setCollapsed(true);
+  const hide = embedded ? undefined : () => setCollapsed(true);
 
   if (!inspector || elsewhere) {
     return (
-      <aside className={INSPECTOR}>
-        <InspectorHeader onHide={hide} />
+      <Frame className={frame}>
+        <InspectorHeader onHide={hide} embedded={embedded} />
         {current ? <ArchiveOverview key={current.id} archive={current} /> : (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 px-8 text-center">
             <ListFilter size={26} strokeWidth={1.35} className="mb-2 text-text-3" />
@@ -202,7 +208,7 @@ export function Inspector() {
             <span className="text-xs text-text-2">Select a file to check its format, storage and integrity or preview its bytes.</span>
           </div>
         )}
-      </aside>
+      </Frame>
     );
   }
 
@@ -218,8 +224,8 @@ export function Inspector() {
     </div>
   );
   return (
-    <aside className={INSPECTOR}>
-      <InspectorHeader onClear={clear} onHide={hide} />
+    <Frame className={frame}>
+      <InspectorHeader onClear={clear} onHide={hide} embedded={embedded} />
       <div key={inspector.archiveId + ":" + d.index} className="min-h-0 flex-1 overflow-y-auto p-4">
         <div className="mb-3">
           <div className="flex items-start gap-2">
@@ -303,6 +309,6 @@ export function Inspector() {
           </Button>
         )}
       </div>
-    </aside>
+    </Frame>
   );
 }

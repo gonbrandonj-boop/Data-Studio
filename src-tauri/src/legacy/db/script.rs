@@ -235,6 +235,11 @@ pub(crate) fn render(
     Ok(out)
 }
 
+/// Whether `column` holds numbers: whole, or with a fraction ([`DECIMAL`]).
+pub(crate) fn is_number(column: &DbColumn) -> bool {
+    column.is_int() || DECIMAL.contains(&browse::known(&column.kind).as_str())
+}
+
 /// The value of `text`, a value of `column`, as it goes: a whole number for a number column, else text. A value of the
 /// wrong type, or outside the range of the type the catalog reports, is refused before anything is sent.
 pub(crate) fn value_of(column: &DbColumn, text: Option<&str>) -> CommandResult<Value> {

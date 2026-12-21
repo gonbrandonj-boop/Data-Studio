@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { parseAst } from "vite";
-import { nameQuery, numberedRow, offers, rankFiles, TAKES_AWAY, type FileHit } from "../../src/features/findRules.ts";
+import { KIND_NAME, RECORD_KINDS, WHY, asked, keysAsked, kindsAsked, nameQuery, numberedRow, offers, rankFiles, recordId, TAKES_AWAY, type FileHit } from "../../src/features/findRules.ts";
 
 const file = (name: string, index: number): FileHit => ({ name, index, archiveId: 1, folder: "", formatId: "unknown" });
 
@@ -55,7 +55,8 @@ function wordsIn(node: unknown): string[] {
   return Object.values(n).flatMap(wordsIn);
 }
 
-/** Every button of the source that Find offers while it shows: its file, and the words it can say. */
+/** Every button of the source that Find offers while it shows: its file, and the words it can say. Only a button its
+ *  page marks (`data-find`) is offered; the studio's own commands are a list (commandRules.ts, commands.test.ts). */
 function offered(file: string): string[] {
   const text = readFileSync(file, "utf8");
   const out: string[] = [];
@@ -67,9 +68,9 @@ function offered(file: string): string[] {
     if (tag && /button$/i.test(text.slice((tag["name"] as Node).start, (tag["name"] as Node).end))) {
       const at = new Map((tag["attributes"] as Node[]).filter((a) => a.type === "JSXAttribute").map((a) => [text.slice((a["name"] as Node).start, (a["name"] as Node).end), a["value"]]));
       const says = wordsIn(at.get("aria-label") ?? at.get("label") ?? n["children"]);
-      const [popup, marked] = [at.has("aria-haspopup"), at.has("data-find")];
-      const can = says.filter((w) => offers(w, popup, marked));
-      if (can.length || ((popup || marked) && !says.length)) out.push(`${file.replaceAll("\\", "/").replace("src/", "")}: ${can.join(" | ") || "(a name of data)"}`);
+      const marked = at.has("data-find");
+      const can = marked ? says.filter((w) => offers(w, false, true)) : [];
+      if (can.length || (marked && !says.length)) out.push(`${file.replaceAll("\\", "/").replace("src/", "")}: ${can.join(" | ") || "(a name of data)"}`);
     }
     Object.values(n).forEach(visit);
   };
@@ -87,4 +88,67 @@ test("Find says that there is more when it left names out or did not look at eve
   assert.match(readFileSync("src/features/findMore.ts", "utf8"), /more: head\.matched > head\.rows\.length/);
   assert.match(readFileSync("src/features/findMore.ts", "utf8"), /more: found\.length > MOST_NAMED \|\| all\.some/);
   assert.match(readFileSync("src/features/Find.tsx", "utf8"), /names\?\.more\s*\? "Only the first matches are shown/);
+});
+
+test("a first word says what is looked for; alone it is a name like any other", () => {
+  assert.deepEqual(asked("item 1001"), { scope: "item", text: "1001" });
+  assert.deepEqual(asked("  MOB   wolf "), { scope: "monster", text: "wolf" });
+  assert.deepEqual(asked("skill heal"), { scope: "playerSkill", text: "heal" });
+  assert.deepEqual(asked("file .3dc"), { scope: "file", text: ".3dc" });
+  assert.deepEqual(asked("> compare"), { scope: "command", text: "compare" });
+  assert.deepEqual(asked(">"), { scope: "command", text: "" }, "every command");
+  assert.deepEqual(asked("npc guard"), { scope: "npc", text: "guard" });
+  assert.deepEqual(asked("quest first mission"), { scope: "quest", text: "first mission" });
+  assert.deepEqual(asked("item"), { scope: "any", text: "item" }, "a record can be called Item");
+  assert.deepEqual(asked("item "), { scope: "any", text: "item" });
+  assert.deepEqual(asked("long sword"), { scope: "any", text: "long sword" });
+  assert.deepEqual(asked("1:1"), { scope: "any", text: "1:1" });
+  assert.deepEqual(asked(""), { scope: "any", text: "" });
+});
+
+test("a number names a record the way people write it for that kind, and no key is made up", () => {
+  const item = (type: number, id: number) => type * 256 + id;
+  assert.deepEqual(keysAsked("item", "1001"), [{ target: "item", key: item(1, 1) }], "an ItemID is type x 1000 + type id");
+  assert.deepEqual(keysAsked("item", "1:1"), [{ target: "item", key: item(1, 1) }]);
+  assert.deepEqual(keysAsked("item", "25043"), [{ target: "item", key: item(25, 43) }]);
+  assert.deepEqual(keysAsked("item", "1256"), [], "no item has type id 256");
+  assert.deepEqual(keysAsked("item", "256:1"), [], "nor type 256");
+  assert.deepEqual(keysAsked("item", "999"), [], "an ItemID has a type");
+  // One item, three writings, one key: 1:2 is ItemID 1002 is key 258. None is read as another.
+  for (const text of ["1:2", "1002", "#258"]) assert.deepEqual(keysAsked("item", text), [{ target: "item", key: 258 }], text);
+  assert.deepEqual(keysAsked("item", "258"), [], "258 alone is an ItemID without a type, not a key");
+  assert.deepEqual(keysAsked("item", "#1002"), [{ target: "item", key: 1002 }], "and #1002 is the key 1002 (3:234), not ItemID 1002");
+  assert.equal(recordId("item", 1002), "3:234 (3234)");
+  // Past 32,767, and to the last item there can be: nothing is narrowed.
+  assert.deepEqual(keysAsked("item", "150255"), [{ target: "item", key: 150 * 256 + 255 }]);
+  assert.deepEqual(keysAsked("item", "255:255"), [{ target: "item", key: 65535 }]);
+  assert.deepEqual(keysAsked("item", "#65535"), [{ target: "item", key: 65535 }]);
+  // A half too large for its byte is no item: never the low eight bits of it.
+  for (const text of ["#65536", "256255", "1:256", "300:1", "1256"]) assert.deepEqual(keysAsked("item", text), [], text);
+  assert.deepEqual(keysAsked("npc", "#524371"), [{ target: "npc", key: 8 * 65536 + 83 }]);
+  assert.deepEqual(keysAsked("monster", "#2008"), [{ target: "monster", key: 2008 }]);
+  assert.deepEqual(keysAsked("monster", "2008"), [{ target: "monster", key: 2008 }]);
+  assert.deepEqual(keysAsked("npc", "8:83"), [{ target: "npc", key: 8 * 65536 + 83 }]);
+  assert.deepEqual(keysAsked("npc", "83"), [], "an NPC is a type and a number");
+  assert.deepEqual(keysAsked("quest", "1:1"), []);
+  assert.deepEqual(keysAsked("monster", "wolf"), []);
+  assert.deepEqual(keysAsked("monster", "12345678901234567"), [], "too long to be a number of a row");
+  // Unqualified: every kind the text can name, so the same number shows once per kind and says which.
+  assert.deepEqual(keysAsked("any", "1001").map((k) => k.target), ["item", "monster", "quest", "playerSkill", "npcSkill", "set"]);
+  assert.deepEqual(keysAsked("any", "1:1"), [{ target: "item", key: item(1, 1) }, { target: "npc", key: 65537 }]);
+  assert.deepEqual(keysAsked("file", "1001"), []);
+  assert.deepEqual(keysAsked("command", "1"), []);
+});
+
+test("which kinds a client is asked for, and what a hit says", () => {
+  assert.deepEqual(kindsAsked("any"), RECORD_KINDS);
+  assert.deepEqual(kindsAsked("monster"), ["monster"]);
+  assert.deepEqual(kindsAsked("file"), []);
+  assert.deepEqual(kindsAsked("command"), []);
+  assert.equal(recordId("item", 257), "1:1 (1001)");
+  assert.equal(recordId("npc", 8 * 65536 + 83), "8:83");
+  assert.equal(recordId("monster", 2008), "2008");
+  assert.equal(WHY.key, "number");
+  for (const by of ["key", "whole", "start", "word", "part"] as const) assert.ok(WHY[by]);
+  assert.equal(KIND_NAME.playerSkill, "Skill");
 });

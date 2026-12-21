@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Compared, Dropper, Droppers, Monster, Shown, Skill } from "../../src/lib/legacy/dbApi.ts";
-import { droppersText, editable, gradedText, gradePicks, monsterEdits, skillChanges, skillKey } from "../../src/features/legacy/dbEdits.ts";
+import { droppersText, editable, gradedText, gradePicks, keptWords, monsterEdits, skillChanges, skillKey } from "../../src/features/legacy/dbEdits.ts";
+
+test("a save says where its script is, and the script that takes it back", () => {
+  assert.equal(keptWords({ script: "a.sql", scriptProblem: null, undo: "a-undo.sql" }), "The script is in a.sql; the script that takes it back is a-undo.sql");
+  assert.equal(keptWords({ script: "a.sql", scriptProblem: null, undo: null }), "The script is in a.sql; no script to take it back was kept");
+  assert.equal(keptWords({ script: null, scriptProblem: "the folder is read only", undo: null }), "Its script was not kept: the folder is read only");
+});
 
 const monster: Monster = {
   mob: 1,

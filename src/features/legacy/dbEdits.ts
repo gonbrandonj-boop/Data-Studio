@@ -1,7 +1,14 @@
 // The rules of the database editors: which of a monster's columns are edited, what a
 // monster's changes are, and which grades a Set Grade leaves to save. Pure: no React, no Tauri.
-import type { Change, Compared, DbColumn, Droppers, Edit, Monster, Plan, Skill } from "../../lib/legacy/dbApi.ts";
+import type { Change, Compared, DbColumn, Droppers, Edit, Monster, Plan, Saved, Skill } from "../../lib/legacy/dbApi.ts";
 import { pickKey } from "./dbPairs.ts";
+
+/** Where a save's scripts are, in words (src-tauri legacy/db/save.rs `Saved`): the save's own, and the one beside it
+ *  that takes the save back, which is read and run by hand. */
+export function keptWords(saved: Pick<Saved, "script" | "scriptProblem" | "undo">): string {
+  if (!saved.script) return `Its script was not kept: ${saved.scriptProblem}`;
+  return saved.undo ? `The script is in ${saved.script}; the script that takes it back is ${saved.undo}` : `The script is in ${saved.script}; no script to take it back was kept`;
+}
 
 /** A monster's column its editor changes: not its key, not one the database numbers itself. */
 export const editable = (c: DbColumn): boolean => !c.identity && c.name.toLowerCase() !== "mobid";

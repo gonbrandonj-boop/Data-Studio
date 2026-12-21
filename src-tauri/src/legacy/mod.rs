@@ -37,6 +37,7 @@ pub(crate) mod glb;
 pub(crate) mod glb_replace;
 // An extracted folder's episode and the listing its patches count from.
 pub(crate) mod faces;
+pub(crate) mod find_records;
 pub(crate) mod folder_facts;
 mod groups;
 mod hold;
@@ -238,6 +239,24 @@ pub(crate) fn client_folders(state: &AppState) -> CommandResult<Vec<PathBuf>> {
             false => a.pack.path().parent().map(Path::to_path_buf),
         })
         .collect())
+}
+
+/// The folder of the client open as `id`: its `data.sah`'s folder; an extracted folder's own.
+pub(crate) fn client_folder(state: &AppState, id: u64) -> CommandResult<PathBuf> {
+    let archives = state
+        .archives
+        .read()
+        .map_err(|_| CommandError::new("internal", "archive lock poisoned"))?;
+    let archive = archives
+        .get(&id)
+        .ok_or_else(|| CommandError::not_found(format!("client {id} is not open")))?;
+    let path = archive.pack.path();
+    Ok(match archive.pack.client().is_folder() {
+        true => path.to_path_buf(),
+        false => path
+            .parent()
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
+    })
 }
 
 /// The nearest folder at or above `path` (made absolute) that holds an old client's `data.sah` or `data.saf`, as spelled,

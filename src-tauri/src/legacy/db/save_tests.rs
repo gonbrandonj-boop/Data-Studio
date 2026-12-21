@@ -89,12 +89,29 @@ fn a_commit_whose_answer_is_lost_keeps_the_staged_file_and_says_so() {
     assert_eq!(f.writes().1, [Txn::Begin, Txn::Commit]);
     assert_eq!(f.list().changes.len(), 1, "the client's file stays staged");
     assert!(!f.dirty());
-    let scripts = f.scripts();
+    let mut scripts = f.scripts();
+    scripts.sort();
+    // The save's script, and beside it what takes the save back: the database may hold the values.
     assert!(
-        scripts.len() == 1 && scripts[0].ends_with("-unconfirmed.sql"),
+        scripts.len() == 2
+            && scripts[0].ends_with("-unconfirmed-undo.sql")
+            && scripts[1].ends_with("-unconfirmed.sql"),
         "{scripts:?}"
     );
-    assert!(lost.message.contains(&scripts[0]), "{}", lost.message);
+    for kept in &scripts {
+        assert!(lost.message.contains(kept), "{}", lost.message);
+    }
+    let undo = std::fs::read_to_string(f.work().join("database").join(&scripts[0])).unwrap();
+    // The old value again (11), in the row 1001 finds, only while it still holds the value the save wrote (70).
+    assert!(
+        undo.contains(
+            "EXEC sp_executesql N'UPDATE [dbo].[Items] SET [Reqlevel] = @P1 WHERE [ItemID] = @P2 AND [Reqlevel] = @P3', \
+             N'@P1 bigint, @P2 bigint, @P3 bigint', @P1 = 11, @P2 = 1001, @P3 = 70;"
+        ),
+        "{undo}"
+    );
+    assert!(undo.contains("the studio never runs it"), "{undo}");
+    assert!(!undo.contains("NOT taken back"), "{undo}");
     let view = setup_of(&f.state, f.id).unwrap();
     assert_eq!(view.connections[0].state, ConnectionState::Offline);
 }

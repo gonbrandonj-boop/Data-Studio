@@ -55,5 +55,5 @@ test("a message that keeps typed text gives it back whole, and a refused write r
   const page = readFileSync("src/components/Messages.tsx", "utf8");
   assert.match(page, /\{typed !== null && \(\s+<button[\s\S]{0,400}navigator\.clipboard\.writeText\(typed\)[\s\S]{0,200}\{copied \? "Copied" : "Copy your text"\}/);
   const write = readFileSync("src/features/table/useCellEdit.ts", "utf8");
-  assert.match(write, /void api\.tableInfo\(tableId\)\.then\(\(now\) => useApp\.getState\(\)\.setTableState\(tableId, now\.state\), \(\) => undefined\);\s+throw Object\.assign\(new Error\(staleText\(why, text\)\), \{ sticky: true \}\);/);
+  assert.match(write, /void api\.tableInfo\(tableId\)\.then\(\(now\) => useApp\.getState\(\)\.setTableState\(tableId, now\.state\), \(\) => undefined\);\s+throw back \? Object\.assign\(new Error\(VALUE_NOW_OTHER\), \{ saidByCaller: true \}\) : Object\.assign\(new Error\(staleText\(why, text\)\), \{ sticky: true \}\);/);
 });

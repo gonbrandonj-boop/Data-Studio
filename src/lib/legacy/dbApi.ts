@@ -91,11 +91,13 @@ export interface Plan {
   writing: boolean;
 }
 
-/** A save that committed; its script kept in the client's place, or why not (the save stands either way). */
+/** A save that committed; its script kept in the client's place, or why not (the save stands either way). `undo` is
+ *  the script beside it that takes the save back, to read and run by hand; null when none was kept. */
 export interface Saved {
   rows: number;
   script: string | null;
   scriptProblem: string | null;
+  undo: string | null;
   staged: boolean;
 }
 

@@ -1,4 +1,5 @@
-//! An old client's mesh into a new file, in the other layout (333 or 444) or scaled by three factors;
+//! An old client's mesh into a new file, in the other layout (333 or 444), scaled by three factors, or (an item mesh)
+//! moved, turned and its UVs changed;
 //! its `.MLX` sets, each drawn on a whole character of its profile and changed or added
 //! as one Replace of the file in the change list; and the rows and sets of the client that name a file ("The model is
 //! used by"). A new file never goes into a client's folder; the client's own files change only through its change list.
@@ -7,7 +8,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use studio_formats::crypto::sha256;
 use studio_formats::file_name::decode_ansi;
 use studio_formats::legacy::Reader;
@@ -39,9 +40,30 @@ pub struct MeshMade {
     pub changed: usize,
 }
 
+/// An item mesh's edit as the page sends it ([`convert::Reshape`]).
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReshapeAsked {
+    turned: [f32; 3],
+    moved: [f32; 3],
+    flip_u: bool,
+    flip_v: bool,
+    uv_scaled: [f32; 2],
+    uv_moved: [f32; 2],
+}
+
+/// What the new file is of the mesh it is made from.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum MeshWanted {
+    Layout(u32),
+    Scale([f32; 3]),
+    Reshape(convert::Reshape),
+}
+
 /// Saves the mesh at `entry` of the client `archive_id`, read by `reader`, as a new file `target`: in layout `to` (333
-/// or 444), else scaled by `factors`.
+/// or 444), scaled by `factors`, or (an item mesh) with `reshape` made. Exactly one of the three.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn legacy_mesh_save_as(
     app: AppHandle,
     archive_id: u64,
@@ -49,15 +71,34 @@ pub async fn legacy_mesh_save_as(
     reader: Reader,
     to: Option<u32>,
     factors: Option<[f32; 3]>,
+    reshape: Option<ReshapeAsked>,
     target: PathBuf,
 ) -> CommandResult<MeshMade> {
+    let wanted = match (to, factors, reshape) {
+        (Some(to), None, None) => MeshWanted::Layout(to),
+        (None, Some(factors), None) => MeshWanted::Scale(factors),
+        (None, None, Some(r)) => MeshWanted::Reshape(convert::Reshape {
+            turned: r.turned,
+            moved: r.moved,
+            flip_u: r.flip_u,
+            flip_v: r.flip_v,
+            uv_scaled: r.uv_scaled,
+            uv_moved: r.uv_moved,
+        }),
+        _ => {
+            return Err(refuse(
+                "Give a layout, three factors or an edit, and one of them only",
+            ));
+        }
+    };
     on_state(&app, move |state| {
-        mesh_save_as(state, archive_id, entry, reader, to, factors, &target)
+        mesh_made(state, archive_id, entry, reader, wanted, &target)
     })
     .await
 }
 
-/// [`legacy_mesh_save_as`] on the app state.
+/// [`mesh_made`] for a layout or three factors.
+#[cfg(test)]
 pub(crate) fn mesh_save_as(
     state: &AppState,
     archive_id: u64,
@@ -65,6 +106,23 @@ pub(crate) fn mesh_save_as(
     reader: Reader,
     to: Option<u32>,
     factors: Option<[f32; 3]>,
+    target: &std::path::Path,
+) -> CommandResult<MeshMade> {
+    let wanted = match (to, factors) {
+        (Some(to), None) => MeshWanted::Layout(to),
+        (None, Some(factors)) => MeshWanted::Scale(factors),
+        _ => return Err(refuse("Give a layout or three factors")),
+    };
+    mesh_made(state, archive_id, entry, reader, wanted, target)
+}
+
+/// [`legacy_mesh_save_as`] on the app state.
+pub(crate) fn mesh_made(
+    state: &AppState,
+    archive_id: u64,
+    entry: usize,
+    reader: Reader,
+    wanted: MeshWanted,
     target: &std::path::Path,
 ) -> CommandResult<MeshMade> {
     super::import::refuse_key(target).map_err(|_| {
@@ -79,10 +137,15 @@ pub(crate) fn mesh_save_as(
         )));
     }
     let bytes = bytes_now(state, archive_id, entry)?;
-    let made: Converted = match (to, factors) {
-        (Some(to), None) => convert::layout(reader, &bytes, to)?,
-        (None, Some(factors)) => convert::scale(reader, &bytes, factors)?,
-        _ => return Err(refuse("Give a layout or three factors")),
+    let made: Converted = match wanted {
+        MeshWanted::Layout(to) => convert::layout(reader, &bytes, to)?,
+        MeshWanted::Scale(factors) => convert::scale(reader, &bytes, factors)?,
+        MeshWanted::Reshape(edit) if reader == Reader::Item => convert::reshape(&bytes, &edit)?,
+        MeshWanted::Reshape(_) => {
+            return Err(refuse(
+                "Move, turn and UV changes are offered for a .3DO item mesh: this file is read by another of the client's readers. Nothing was written.",
+            ));
+        }
     };
     crate::file_io::write_new(target, &made.bytes)?;
     tracing::info!("mesh saved as a new file: {}", target.display());

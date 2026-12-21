@@ -54,6 +54,7 @@ mod sync_real_tests;
 mod sync_tests;
 #[cfg(test)]
 mod tests;
+mod undo;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

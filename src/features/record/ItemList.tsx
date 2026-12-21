@@ -11,7 +11,7 @@ import { Button, cx, TextInput } from "../../components/ui/primitives";
 import { formatCount } from "../../lib/format";
 import { PAGE } from "../table/common";
 import { IconSprite } from "../table/IconSprite";
-import { MOST_COMPARED } from "../table/menu.ts";
+import { MOST_COMPARED, MOST_COMPARED_SAID } from "../table/menu.ts";
 import { chosen } from "../table/quick.ts";
 import { nextSort } from "../table/sort";
 import { useOwnNames } from "../table/ownTypes";
@@ -107,7 +107,7 @@ export function ItemList({ id, label, table, onPick, onAdd, onCompare, rowProps,
   const full = marked.size >= MOST_COMPARED;
   const mark = (item: ListedItem) => {
     const was = marked.has(item.key);
-    if (full && !was) return announce(`${MOST_COMPARED} items at most`);
+    if (full && !was) return announce(MOST_COMPARED_SAID);
     const next = was ? new Map([...marked].filter(([k]) => k !== item.key)) : new Map(marked).set(item.key, item.name);
     setMarked(next);
     announce(`${was ? "Unmarked" : "Marked"} ${item.name} (${next.size} of ${MOST_COMPARED})`);
@@ -164,7 +164,7 @@ export function ItemList({ id, label, table, onPick, onAdd, onCompare, rowProps,
         <p aria-live="polite">{error ?? (!head ? "Loading…" : `${formatCount(count)} ${count === 1 ? "item" : "items"}`)}</p>
         {onCompare && marked.size > 0 && (
           <span className="ml-auto flex items-center gap-2">
-            <span title={[...marked.values()].join(", ")}>{marked.size} of {MOST_COMPARED} marked{full ? `: ${MOST_COMPARED} items at most` : ""}</span>
+            <span title={[...marked.values()].join(", ")}>{marked.size} of {MOST_COMPARED} marked{full ? ": no more fit" : ""}</span>
             <Button className="h-7 text-xs" disabled={marked.size < 2} title={marked.size < 2 ? "Mark one more item" : undefined} onClick={() => onCompare([...marked.keys()])}>Compare…</Button>
             <Button tone="ghost" className="h-7 text-xs" onClick={() => setMarked(new Map())}>Unmark all</Button>
           </span>
@@ -209,7 +209,7 @@ export function ItemList({ id, label, table, onPick, onAdd, onCompare, rowProps,
                   {r && item && (
                     <>
                       <span role="gridcell" className="flex justify-center">
-                        {onCompare && <input type="checkbox" tabIndex={-1} aria-label={`Compare ${item.name}`} title={full && !marked.has(item.key) ? `${MOST_COMPARED} items at most` : "Mark to compare (Space)"} disabled={full && !marked.has(item.key)} checked={marked.has(item.key)} onChange={() => mark(item)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} className="h-3.5 w-3.5 accent-gold" />}
+                        {onCompare && <input type="checkbox" tabIndex={-1} aria-label={`Compare ${item.name}`} title={full && !marked.has(item.key) ? MOST_COMPARED_SAID : "Mark to compare (Space)"} disabled={full && !marked.has(item.key)} checked={marked.has(item.key)} onChange={() => mark(item)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} className="h-3.5 w-3.5 accent-gold" />}
                       </span>
                       <span role="gridcell" className="px-1 font-mono tabular" title={cell(r, "type")?.label}>{item.type}</span>
                       <span role="gridcell" className="px-1 font-mono tabular">{item.id}</span>

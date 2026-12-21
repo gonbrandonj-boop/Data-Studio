@@ -17,6 +17,7 @@ import { DbConnect } from "../legacy/route";
 import { fieldMatches, type Group } from "./form.ts";
 import { FieldView, Groups, type Form } from "./FormFields";
 import GradeBag from "./GradeBag";
+import { oddsOf, oddsWords, rateScale } from "./dropOdds.ts";
 import { dropFields, DROPS, dropPlaces, ofSource } from "./monsterGroups.ts";
 import type { Source } from "./useMonsterSource.ts";
 
@@ -130,19 +131,24 @@ function Drops({ own, form, group, from }: { own: boolean; form: Form; group: Gr
   const listed = places.length, hidden = keys.filter((k) => /^grade\d+$/.test(k) && !places.includes(Number(k.slice(5)))).length;
   const dropped = places.some((n) => Number(form.get(dropFields(group, n)[0].at[0] as Step[])) > 0);
   const why = dropped ? noItemsWhy(databasesOf(setups, archiveId), archiveId) : null;
+  // Odds only where the rate's scale is the 2011 server's (dropOdds.ts): a file's own number may be on another.
+  const scaled = !(own || from?.ep8);
+  const heads = ["Place", "Grade", "Items of the grade", "Rate", ...(scaled ? ["Odds of the grade"] : [])];
   return (
     <section data-group={group.name} className="scroll-mt-2 border-b border-line py-4">
       <h3 className="mb-1 text-[16px] font-semibold tracking-tight text-text-0">{group.name}</h3>
       <p className="mb-3 max-w-[78ch] text-xs text-text-2">A place drops one item of its grade; grade 0 drops nothing. {own || from?.ep8 ? "The rate is the number in the file; a server may count it on another scale." : "The 2011 server reads the rate of places 1 to 6 as times in 100, of places 7 to 9 as times in 1,000,000."}{last > listed && ` This file has ${last} places: those past 9 that are not listed are empty.`}{why && ` ${why}`}</p>
       <table className="w-full max-w-[720px] border-collapse text-sm">
         <thead className="text-left text-xs text-text-2">
-          <tr>{["Place", "Grade", "Items of the grade", "Rate"].map((h) => <th key={h} scope="col" className={cx("py-1 pr-4 font-normal last:pr-0", !own && "last:text-right")}>{h}</th>)}</tr>
+          <tr>{heads.map((h) => <th key={h} scope="col" title={h === "Odds of the grade" ? "The share of kills on which this place drops an item of its grade, and how many kills one drop takes on average when every kill is rolled alone" : undefined} className={cx("py-1 pr-4 font-normal last:pr-0", !own && "last:text-right")}>{h}</th>)}</tr>
         </thead>
         <tbody>
           {places.map((n) => {
             const fields = dropFields(group, n), [grade, rate] = fields.map((f) => form.get(f.at[0] as Step[]) ?? "") as [string, string];
             const empty = grade === "0";
             const bag = empty ? <span className="text-xs text-text-2">Drops nothing</span> : <GradeBag tableId={form.tableId} grade={grade} />;
+            const scale = rateScale(n, scaled);
+            const odds = empty || scale === null ? "" : oddsWords(oddsOf(rate, scale));
             return (
               <tr key={n} className="border-t border-line align-baseline text-text-0">
                 <td className="py-1.5 pr-4 text-text-1 tabular">{n}</td>
@@ -150,13 +156,15 @@ function Drops({ own, form, group, from }: { own: boolean; form: Form; group: Gr
                   <>
                     <td className="py-1.5 pr-4 font-mono tabular" data-selectable>{empty ? <span className="text-text-2">0</span> : shown(grade) || <span className="font-sans text-xs text-text-2">{form.none}</span>}</td>
                     <td className="w-full min-w-0 py-1.5 pr-4">{bag}</td>
-                    <td className="py-1.5 text-right font-mono tabular" data-selectable>{shown(rate)}</td>
+                    <td className={cx("py-1.5 font-mono tabular", scaled ? "pr-4" : "text-right")} data-selectable>{shown(rate)}</td>
+                    {scaled && <td className="py-1.5 text-right text-xs whitespace-nowrap text-text-1 tabular" data-selectable>{odds || <span className="text-text-3">–</span>}</td>}
                   </>
                 ) : (
                   <>
                     <td className="min-w-28 py-1.5 pr-4"><FieldView bare form={form} f={fields[0]} /></td>
                     <td className="w-full min-w-0 py-1.5 pr-4">{bag}</td>
-                    <td className="min-w-32 py-1.5"><FieldView bare form={form} f={fields[1]} /></td>
+                    <td className={cx("min-w-32 py-1.5", scaled && "pr-4")}><FieldView bare form={form} f={fields[1]} /></td>
+                    {scaled && <td className="py-1.5 text-right text-xs whitespace-nowrap text-text-1 tabular" data-selectable>{odds || <span className="text-text-3">–</span>}</td>}
                   </>
                 )}
               </tr>
@@ -164,6 +172,7 @@ function Drops({ own, form, group, from }: { own: boolean; form: Form; group: Gr
           })}
         </tbody>
       </table>
+      {scaled && dropped && <p className="mt-2 max-w-[78ch] text-2xs text-text-2">The odds are of the grade dropping, counted from the rate on the 2011 server's scale. Which item of the grade it is, is the server's choice: how the server picks one is not known here, so no odds are given for one item.</p>}
       {own && hidden > 0 && <Button className="mt-3" onClick={() => setAll(true)}>Show the {hidden} empty places too</Button>}
     </section>
   );

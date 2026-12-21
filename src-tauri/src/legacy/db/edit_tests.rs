@@ -123,9 +123,23 @@ fn a_drop_set_into_a_place_without_a_row_inserts_it() {
     assert_eq!(f.db_rows("MobItems", "MobID", "2").len(), 1, "rolled back");
 
     f.db.lock().unwrap().trigger = None;
-    edit::save(&f.state, f.id, 0, 2, &edits, &plan.token).unwrap();
+    let saved = edit::save(&f.state, f.id, 0, 2, &edits, &plan.token).unwrap();
     assert_eq!(place(&f, "2", "4"), some("6", "7"));
     assert_eq!(f.db_rows("MobItems", "MobID", "2").len(), 2);
+    // What takes it back removes that row, and only while it holds what was written; its script says so.
+    let undo = std::fs::read_to_string(saved.undo.unwrap()).unwrap();
+    assert!(
+        undo.contains(
+            "EXEC sp_executesql N'DELETE FROM [dbo].[MobItems] WHERE [MobID] = @P1 AND [ItemOrder] = @P2 AND \
+             [Grade] = @P3 AND [DropRate] = @P4', N'@P1 bigint, @P2 bigint, @P3 bigint, @P4 bigint', @P1 = 2, \
+             @P2 = 4, @P3 = 6, @P4 = 7;"
+        ),
+        "{undo}"
+    );
+    assert!(
+        undo.contains("Each DELETE removes the row that save added"),
+        "{undo}"
+    );
 }
 
 /// Clear sets a place's grade and rate to 0 and keeps its row; a place with no row is refused, nothing sent; a place

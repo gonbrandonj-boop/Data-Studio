@@ -23,7 +23,7 @@ import { ApplyPatches, BuildDialog, ClientCheck, ClientFolder, CompareClients, E
 import { patchDialog, type PatchDialog } from "./patch";
 import type { BuildKind } from "./build";
 import { RootButtons, RootMenu } from "./RootMenus";
-import { firstBeside, newCutOff, usePageAsk, useShownBeside, useShownRoots, type Beside } from "./shownRoots";
+import { firstBeside, newCutOff, useActionAsk, usePageAsk, useRootAsk, useShownBeside, useShownRoots, type Beside } from "./shownRoots";
 import { DbConnect, DbTables } from "./route";
 import { chooseTitle, connectionText, DATABASES_NOTE, linkedText, rootItems, serverDrop, serverLeaf, STATE_LABEL, type Root, type RootAction, type RootItem } from "./setup";
 
@@ -340,6 +340,23 @@ export default function LegacyHome({ archiveId }: { archiveId: number }) {
     usePageAsk.setState({ asked: null });
     show("client", page);
   }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A root the status line asked for shows the same way.
+  const rootAsked = useRootAsk((s) => (s.asked?.id === archiveId ? s.asked.root : undefined));
+  useEffect(() => {
+    if (rootAsked === undefined) return;
+    useRootAsk.setState({ asked: null });
+    show(rootAsked);
+  }, [rootAsked]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A dialog the rail asked for opens as this page's own menus open it.
+  const actionAsked = useActionAsk((s) => (s.asked?.id === archiveId ? s.asked.action : undefined));
+  useEffect(() => {
+    if (actionAsked === undefined) return;
+    useActionAsk.setState({ asked: null });
+    if (actionAsked === "compare") setChecking("compare");
+    else setPatching(patchDialog("patch"));
+  }, [actionAsked]);
 
   if (!client) return null;
   const run = (action: RootAction) => {

@@ -147,6 +147,19 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
   const { run } = st;
   usePlace({ tableId, path, head, filter, sort, row, focus, scrollRef, selRef, setSel, toast, stage: st }); // after useFocusRow, which clears the selection
 
+  // The right drawer shows the selection of the table in front (features/drawer): told here, with the table's own row
+  // and columns as it read them, and taken back when the table closes.
+  // Only what is of the list shown: while another list's rows are on their way, its columns are not this one's.
+  const settled = !!head && stepsEqual(head.path, path) && known.columns === head.columns;
+  const picked = sel && isList && settled ? row(sel.active.row) : undefined;
+  const listCount = settled ? head.count : 0;
+  useEffect(() => {
+    useApp.getState().selectRows(tableId, { list: path, rows: span.count, count: listCount, row: picked, columns: known.columns, identityField: known.identityField });
+  }, [tableId, path, span.count, listCount, picked, known.columns, known.identityField]);
+  useEffect(() => {
+    return () => useApp.getState().selectRows(tableId, null);
+  }, [tableId]);
+
   const cellPath = (r: RowView, c: ColumnView): Step[] => cellPathOf(path, isList, r, c);
 
   useAskedList(tableId, path, navigate, views.ready, focusView);
@@ -272,7 +285,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
   };
 
   const bar: ToolbarProps = {
-    info, head, isList, busy, total, selectedCount: span.count, near: sel ? row(sel.active.row) : undefined, text, setText, filterRef, filtered: filter !== "", filterOpen: adding !== null,
+    info, head, isList, busy, total, selectedCount: span.count, near: sel ? row(sel.active.row) : undefined, text, setText, filterSaid: views.problemOf(head?.filterProblems), filterRef, filtered: filter !== "", filterOpen: adding !== null,
     toggleFilter: () => setAdding((a) => (a === null ? "" : null)),
     canGrow, canRemove, positionLocked, undo, redo, insertRow, insertKey: () => void insertKey(), seen, create: (like, form, read) => void (form ? createRow(form, read) : insertKey(like, true)), createNumbered: (open, at, key) => insertRow(false, at, undefined, open, key), removeRows, openBatch: () => setBatchOpen(true),
     openExport: tr.openExport, openImport: tr.openImport, showShortcuts: sc.show, setCodePage, density, setDensity,

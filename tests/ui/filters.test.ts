@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ColumnView } from "../../src/lib/api.ts";
-import { chipError, chipFilter, chipLabel, combineFilter, highlight, opsFor, withKeys } from "../../src/features/table/filters.ts";
+import { readFileSync } from "node:fs";
+import { chipError, chipFilter, chipLabel, combineFilter, highlight, opsFor, typedProblem, withKeys } from "../../src/features/table/filters.ts";
 
 test("text chips quote their value", () => {
   assert.equal(chipFilter({ key: "name", op: "contains", value: 'a, "b"' }), 'name~"a, ""b"""');
@@ -67,6 +68,56 @@ test("a real key wins over a shown name, and a name over several columns stays a
   // Nor does its end become another column's name when two columns have it.
   assert.equal(withKeys("damage, hp>=9, hp<5", [...damage, col("damage2", "DAMAGE, HP")]), "damage, hp>=9, cost<5");
   assert.equal(withKeys("hp>5", [...damage, col("restore", "HP, SP", [["HP", "restore[0]"]])]), "hp>5");
+});
+test("every condition of an expression with && and brackets gets its key", () => {
+  const items = [col("required_level", "Level"), col("nation", "Country"), col("name", "Name")];
+  for (const [typed, filter] of [
+    ["Level>=60 && (Country=0 || Country=2)", "required_level>=60 && (nation=0 || nation=2)"],
+    ["level>=60&&country=0", "required_level>=60&&nation=0"],
+    ["!(Level<5) && !( Country=1 )", "!(required_level<5) && !( nation=1 )"],
+    ["((level=1))", "((required_level=1))"],
+    ['name~"a && level=5" && level=6', 'name~"a && level=5" && required_level=6'],
+    ["wolf, (level=1 || Other=2) && nation=0", "wolf, (required_level=1 || Other=2) && nation=0"],
+    ["required_level>=60 && (nation=0)", "required_level>=60 && (nation=0)"],
+    // A ! that is a sign's, and brackets that are a value's, are left alone.
+    ["level!=5 && name~f(x)", "required_level!=5 && name~f(x)"],
+  ] as const) assert.equal(withKeys(typed, items), filter);
+});
+test("a place the list did not understand is marked in the text as it was typed", () => {
+  const items = [col("required_level", "Level"), col("nation", "Country")];
+  const marked = (typed: string, said: string, chips = "") => {
+    const sent = [withKeys(typed, items).trim(), chips].filter(Boolean).join(", ");
+    const from = sent.indexOf(said);
+    assert.ok(from >= 0, `${said} in ${sent}`);
+    const p = typedProblem({ from, to: from + said.length, message: "why" }, typed, items);
+    assert.equal(p.before + p.at + p.after, typed, "nothing of the text is lost");
+    assert.equal(p.message, "why");
+    return p.at;
+  };
+  assert.equal(marked("Level>=60 && (Countr=0)", "Countr"), "Countr");
+  // The names typed are shorter or longer than their keys: the place moves with them.
+  assert.equal(marked("  Level>=60 && (Country=0 || Countr=2)", "Countr=2".slice(0, 6)), "Countr");
+  assert.equal(marked("Level>=60 && (Country=0", "("), "(");
+  assert.equal(marked("Level>=60 && Country=0)", ")"), ")");
+  // A place that is a key the list read is the whole name typed.
+  assert.equal(marked("Level@x && Country=0", "required_level@x"), "Level@x");
+  assert.equal(marked("Country=0 && Level", "required_level".slice(0, 0) + "Level"), "Level");
+  // In a filter chip after the text, or in text typed over since: the reason, with nothing marked.
+  const chip = typedProblem({ from: 30, to: 34, message: "why" }, "Level>=60", items);
+  assert.deepEqual([chip.before, chip.at, chip.after], ["Level>=60", "", ""]);
+});
+test("the filter box says where the list stopped understanding, without moving the grid, and never for other text", () => {
+  const bar = readFileSync("src/features/table/Toolbar.tsx", "utf8");
+  assert.match(bar, /aria-invalid=\{p\.filterSaid \? true : undefined\}\s+aria-describedby=\{p\.filterSaid \? FILTER_SAID : undefined\}/);
+  assert.match(bar, /<div id=\{FILTER_SAID\} role="status" className="absolute top-full /, "over the grid: the toolbar keeps its height");
+  assert.match(bar, /<mark [^>]*>\{at\}<\/mark>/);
+  const views = readFileSync("src/features/table/useViews.ts", "utf8");
+  assert.match(views, /if \(!first \|\| work\.expression !== expr\) return null;/, "not while the box holds text the list has not read");
+  assert.match(readFileSync("src/features/TableEditor.tsx", "utf8"), /filterSaid: views\.problemOf\(head\?\.filterProblems\)/);
+  // The bounds are the list's (Rust): the page sends the text and shows what comes back.
+  const rust = readFileSync("crates/studio-tables/src/tables/session/expr.rs", "utf8");
+  assert.match(rust, /pub\(super\) const DEEPEST: usize = 8;/);
+  assert.match(rust, /pub\(super\) const MOST_LEAVES: usize = 64;/);
 });
 test("opsFor picks operators by column kind", () => {
   assert.deepEqual(opsFor("integer"), ["eq", "gt", "lt", "between"]);

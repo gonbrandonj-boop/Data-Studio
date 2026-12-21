@@ -4,6 +4,7 @@
 // hex. A save of a file here, however it was opened, writes it in place, the old one kept in the client's place first;
 // on a PC that runs the live game every write here is refused (the setting is switched here). Loads in its own chunk.
 
+import { noteLiveGuard } from "../../lib/liveGuard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Binary, CornerLeftUp, FileText, Folder, FolderOpen, Map as MapIcon, RefreshCw, Table2, type LucideIcon } from "lucide-react";
 import { api, errorMessage } from "../../lib/api";
@@ -44,7 +45,7 @@ function LiveSwitch({ live, setLive }: { live: boolean | null; setLive: (on: boo
   const write = (on: boolean) =>
     void api
       .prefsSetLiveGamePc(on)
-      .then((p) => setLive(p.liveGamePc))
+      .then((p) => (noteLiveGuard(p.liveGamePc), setLive(p.liveGamePc)))
       .catch((e) => toast("error", `The setting was not changed: ${errorMessage(e)}`, "message"));
   const change = (on: boolean) =>
     on
@@ -89,8 +90,8 @@ export default function ServerTree({ archiveId }: { archiveId: number }) {
     let alive = true;
     api
       .prefsGet()
-      .then((p) => alive && setLive(p.liveGamePc))
-      .catch(() => alive && setLive(null));
+      .then((p) => (noteLiveGuard(p.liveGamePc), alive && setLive(p.liveGamePc)))
+      .catch(() => (noteLiveGuard(null), alive && setLive(null)));
     return () => void (alive = false);
   }, []);
 

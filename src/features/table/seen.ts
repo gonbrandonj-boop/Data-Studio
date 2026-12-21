@@ -37,6 +37,43 @@ export function staleText(why: "rows" | "value", text: string): string {
   return `Not applied: ${what}. Nothing was changed. Your text: «${text}»`;
 }
 
+/** The error of a `value` refusal whose writer brings its editor back with the typed text (`seenAgain`). It is not
+ *  shown: that writer says what happened itself, with the value as it is now (`againText`), or keeps the text in a
+ *  toast when no editor can come back (`staleText`). */
+export const VALUE_NOW_OTHER = "Not applied: the value was changed elsewhere while you typed. Nothing was changed.";
+
+/** What the editor that comes back says: the value as it is now, and the one press that puts the typed text over it. */
+export function againText(now: string): string {
+  return `Not applied yet: the value was changed elsewhere while you typed and is now «${now}». Your text is back in the cell: Enter puts it over «${now}», Escape leaves «${now}».`;
+}
+
+/** A read of one row of a list, unfiltered and unsorted, asked for at its place (`api.tableView(id, list, place, 1, "", [])`). */
+interface RowRead {
+  tableRevision: number;
+  shape: number;
+  columns: readonly { step: string | number | null }[];
+  rows: readonly { index: number; cells: readonly { text: string }[] }[];
+}
+
+/**
+ * After a `value` refusal: what an editor at `path` comes back on, from a read of its row made after the refusal.
+ * `text` is the value as it is now and `seen` what that read saw, so the next commit is checked against it.
+ *
+ * Null when the row read cannot be known to be the one the editor opened on: `opened` (what the page saw then) is
+ * absent, the rows' shape is another one than then (Rust refused for the value alone, so it was the same at the
+ * refusal: a row added or removed since can have put another row at that place), the place is not a row number, or
+ * the read holds no such row or column. Then no editor comes back and the typed text stays in a toast.
+ */
+export function seenAgain(opened: Seen | undefined, path: readonly (string | number)[], read: RowRead): { seen: Seen; text: string } | null {
+  const place = path[path.length - 2];
+  const field = path[path.length - 1];
+  if (!opened || typeof place !== "number" || field === undefined || read.shape !== opened.shape) return null;
+  const row = read.rows[0];
+  const column = read.columns.findIndex((c) => c.step === field);
+  const text = row?.index === place ? row.cells[column]?.text : undefined;
+  return text === undefined ? null : { seen: seenAt(read, text), text };
+}
+
 /** The counts of the view each row shown was read with. A row kept from an older read (its values the same) gets the
  *  newer read's: it was seen again. */
 const readAt = new WeakMap<object, { revision: number; shape: number }>();

@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { PART_NAMES, addSet, factorsOf, folderOf, otherLayout, partPath, sameSets, shownSets, usersText, withName, withPart } from "../../src/features/legacy/mlxRules.ts";
+import { NO_RESHAPE, PART_NAMES, addSet, factorsOf, folderOf, otherLayout, partPath, reshapeOf, sameSets, shownSets, usersText, withName, withPart } from "../../src/features/legacy/mlxRules.ts";
 import { renameOf, rowFileLines } from "../../src/features/legacy/rowFiles.ts";
 import { openOver } from "../../src/features/legacy/changes.ts";
 import { menuFor, type MenuContext } from "../../src/features/table/menu.ts";
@@ -117,7 +117,7 @@ test("the commands send the keys the Rust side takes, and are registered", () =>
     ["legacy_mlx_target", ["archiveId", "entry", "set", "body", "sets"], "convert"],
     ["legacy_mlx_save", ["archiveId", "seen", "entry", "base", "sets"], "convert"],
     ["legacy_file_users", ["archiveId", "path"], "convert"],
-    ["legacy_mesh_save_as", ["archiveId", "entry", "reader", "target", "to", "factors"], "convert"],
+    ["legacy_mesh_save_as", ["archiveId", "entry", "reader", "target", "to", "factors", "reshape"], "convert"],
     ["legacy_row_files", ["tableId", "row"], "row_files"],
     ["legacy_rename_row_files", ["tableId", "row", "seen", "names", "confirm"], "row_files"],
   ];
@@ -156,4 +156,28 @@ test("an .MLX opens its own page, loaded on first use; a mesh page has the new-f
   assert.ok(editor.split("\n").length <= 421, "TableEditor stays within 420 lines");
   // A yes is asked before a file another row or set names is renamed.
   assert.match(read("src/features/legacy/RowFilesDialog.tsx"), /if \(r\.asked\) return void \(question = r\.asked\);/);
+});
+
+test("an item mesh's edit is read from its boxes: empty changes nothing, and an edit of nothing is none", () => {
+  assert.deepEqual(reshapeOf(NO_RESHAPE), { why: "Type a move, a turn or a UV change first" });
+  assert.deepEqual(reshapeOf({ ...NO_RESHAPE, turned: ["0", " 0 ", ""], uvScaled: ["1", "1.0"] }), { why: "Type a move, a turn or a UV change first" });
+  assert.deepEqual(reshapeOf({ ...NO_RESHAPE, turned: ["", "", "90"], moved: ["1.5", "", "-2"] }), {
+    edit: { turned: [0, 0, 90], moved: [1.5, 0, -2], flipU: false, flipV: false, uvScaled: [1, 1], uvMoved: [0, 0] },
+  });
+  assert.deepEqual(reshapeOf({ ...NO_RESHAPE, flipV: true }), { edit: { turned: [0, 0, 0], moved: [0, 0, 0], flipU: false, flipV: true, uvScaled: [1, 1], uvMoved: [0, 0] } });
+  assert.deepEqual(reshapeOf({ ...NO_RESHAPE, uvScaled: ["2", ""], uvMoved: ["", "0.5"] }), { edit: { turned: [0, 0, 0], moved: [0, 0, 0], flipU: false, flipV: false, uvScaled: [2, 1], uvMoved: [0, 0.5] } });
+  assert.deepEqual(reshapeOf({ ...NO_RESHAPE, moved: ["a", "", ""] }), { why: "Move needs numbers" });
+  assert.deepEqual(reshapeOf({ ...NO_RESHAPE, turned: ["Infinity", "", ""] }), { why: "Turn needs numbers" });
+  assert.deepEqual(reshapeOf({ ...NO_RESHAPE, uvScaled: ["0", ""] }), { why: "A UV scale of 0 would put the whole picture on one line" });
+});
+
+test("the item mesh's edit is a new file only, offered for the reader that keeps frames with vertices", () => {
+  const page = readFileSync("src/features/legacy/MeshFile.tsx", "utf8");
+  assert.match(page, /\{reader === "item" && \(\s+<form aria-label="Move, turn and UVs"/);
+  assert.match(page, /if \("edit" in reshape\) void saveAs\(\{ reshape: reshape\.edit \}, "_edited"\);/);
+  assert.match(page, /disabled=\{"why" in reshape\}/);
+  const api = readFileSync("src/lib/legacy/mlxApi.ts", "utf8");
+  assert.match(api, /reshape: "reshape" in change \? change\.reshape : null/);
+  const rust = readFileSync("crates/studio-art/src/legacy/reshape.rs", "utf8");
+  assert.match(rust, /read\(Reader::Item, &out, false, 0\)\.map_err/, "what is made is read again before it is given");
 });

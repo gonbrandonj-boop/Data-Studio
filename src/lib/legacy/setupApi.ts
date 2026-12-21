@@ -37,6 +37,8 @@ export interface Setup {
 
 export const setupApi = {
   get: (id: number) => invoke<Setup>("legacy_setup", { id }),
+  /** "Reveal in File Explorer": the open client's own folder in Windows' file window. */
+  showFolder: (id: number) => invoke<void>("legacy_client_show", { id }),
   /** Choose: links the folder `path` to the client open as `id`, replacing a linked one; only the setup changes. */
   chooseServer: (id: number, path: string) => invoke<Setup>("legacy_setup_server", { id, path }),
   /** A folder dropped on the Server root: linked only when no folder is linked, even one that cannot be found now. */
@@ -50,5 +52,5 @@ export const setupApi = {
   disconnect: (id: number) => invoke<Setup>("legacy_db_disconnect", { id }),
 };
 
-/** Each open client's setup as last read, by archive id. Loads with the client's view (its chunk). */
+/** Each open client's setup as last read, by archive id. The client's view reads it; the status line shows it. */
 export const useSetups = create<Record<number, Setup>>(() => ({}));

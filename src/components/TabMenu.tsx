@@ -38,9 +38,10 @@ export default function TabMenu({ at, onClose }: { at: TabMenuAt; onClose: () =>
     ...(beside ? [{ action: "back" as const, label: "Move back to the first area", shortcut: "Ctrl+\\" }] : []),
     ...(!beside && !narrow && tab && canGoBeside(tab, isMapTab(tab, tables)) ? [{ action: "beside" as const, label: "Show beside the others", shortcut: "Ctrl+\\" }] : []),
     ...(layout.side.length ? [{ action: "one" as const, label: "One area again" }] : []),
+    // Always there: the way back from any arrangement of the areas, the right drawer and the left rail.
+    { action: "reset" as const, label: "Reset layout" },
   ];
   const close = () => (onClose(), at.from?.isConnected && at.from.focus());
-  if (items.length === 0) return null;
   return (
     <ContextMenu
       label="Tab menu"
@@ -53,6 +54,7 @@ export default function TabMenu({ at, onClose }: { at: TabMenuAt; onClose: () =>
         if (act === "close") useApp.getState().closeTab(at.key);
         else if (act === "others") closeOthers(at.key);
         else if (act === "one") useApp.getState().resetLayout();
+        else if (act === "reset") useApp.getState().resetWorkspace();
         else place(at.key, act === "beside" ? 1 : 0);
       }}
     />

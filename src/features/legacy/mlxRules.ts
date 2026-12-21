@@ -57,3 +57,24 @@ export function factorsOf(texts: string[]): [number, number, number] | null {
   const values = texts.map((t) => Number(t.trim()));
   return values.length === 3 && texts.every((t) => t.trim() !== "") && values.every((v) => Number.isFinite(v) && v > 0) ? (values as [number, number, number]) : null;
 }
+
+/** A move, a turn and UV changes of an item mesh, as `reshape.rs` takes them. */
+export interface Reshape { turned: [number, number, number]; moved: [number, number, number]; flipU: boolean; flipV: boolean; uvScaled: [number, number]; uvMoved: [number, number] }
+
+/** What the edit's boxes hold: an empty box is the number that changes nothing. */
+export interface ReshapeTexts { turned: string[]; moved: string[]; uvScaled: string[]; uvMoved: string[]; flipU: boolean; flipV: boolean }
+export const NO_RESHAPE: ReshapeTexts = { turned: ["", "", ""], moved: ["", "", ""], uvScaled: ["", ""], uvMoved: ["", ""], flipU: false, flipV: false };
+
+/** The edit typed, or why it is none: a box that holds no number, a UV scale of 0, or nothing to change. */
+export function reshapeOf(t: ReshapeTexts): { edit: Reshape } | { why: string } {
+  const numbers = (texts: string[], empty: number, what: string): number[] | string => {
+    const values = texts.map((x) => (x.trim() === "" ? empty : Number(x.trim())));
+    return values.every(Number.isFinite) ? values : `${what} needs numbers`;
+  };
+  const turned = numbers(t.turned, 0, "Turn"), moved = numbers(t.moved, 0, "Move"), uvScaled = numbers(t.uvScaled, 1, "UV scale"), uvMoved = numbers(t.uvMoved, 0, "UV move");
+  for (const part of [turned, moved, uvScaled, uvMoved]) if (typeof part === "string") return { why: part };
+  if ((uvScaled as number[]).includes(0)) return { why: "A UV scale of 0 would put the whole picture on one line" };
+  const nothing = [...(turned as number[]), ...(moved as number[]), ...(uvMoved as number[])].every((v) => v === 0) && (uvScaled as number[]).every((v) => v === 1) && !t.flipU && !t.flipV;
+  if (nothing) return { why: "Type a move, a turn or a UV change first" };
+  return { edit: { turned: turned as Reshape["turned"], moved: moved as Reshape["moved"], flipU: t.flipU, flipV: t.flipV, uvScaled: uvScaled as Reshape["uvScaled"], uvMoved: uvMoved as Reshape["uvMoved"] } };
+}

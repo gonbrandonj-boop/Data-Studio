@@ -132,8 +132,10 @@ test("a window too narrow for two usable areas shows the tab in front alone, and
   const store = read("src/stores/app.ts");
   assert.match(store, /return \(key: string\) => narrow \|\| maps\.has\(key\);/);
   assert.match(store, /if \(to === 1 && get\(\)\.narrow\) return "The window is too narrow for two tabs side by side: make it wider first";/);
-  assert.match(read("src/App.tsx"), /setNarrow\(!fitsTwo\(whole\.getBoundingClientRect\(\)\.width\)\)/);
-  assert.match(read("src/styles/studio.css"), /\.studio-area-of-two \{\s+overflow: hidden;\s+\}/, "an area draws nothing over the other one");
-  assert.match(read("src/styles/studio.css"), /\.studio-area-of-two \[data-tight\] \{\s+flex-wrap: wrap;/, "a tool that does not fit goes to a second line");
-  assert.match(read("src/App.tsx"), /\{showInspector && !two && <Inspector \/>\}/, "the inspector's room goes to the two areas");
+  assert.match(read("src/App.tsx"), /setRoom\(whole\.getBoundingClientRect\(\)\.width\)/);
+  assert.match(store, /const narrow = !fitsTwo\(width\), roomy = fitsDrawer\(width, 2\);/);
+  assert.match(read("src/styles/studio.css"), /\.studio-area-shared \{\s+overflow: hidden;\s+\}/, "an area draws nothing over the other one");
+  assert.match(read("src/styles/studio.css"), /\.studio-area-shared \[data-tight\] \{\s+flex-wrap: wrap;/, "a tool that does not fit goes to a second line");
+  assert.match(read("src/App.tsx"), /\(two \|\| beside\) && "studio-area-shared"/, "beside the drawer too");
+  assert.match(read("src/App.tsx"), /const drawer = wanted && \(!two \|\| roomy\);/, "the drawer's room goes to the two areas unless the window holds all three");
 });

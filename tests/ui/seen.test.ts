@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ROWS_MOVED, VALUE_CHANGED, mustSee, oldestRead, seenAt, seenOfRow, stampRows, staleText, staleWrite } from "../../src/features/table/seen.ts";
+import { ROWS_MOVED, VALUE_CHANGED, VALUE_NOW_OTHER, againText, mustSee, oldestRead, seenAgain, seenAt, seenOfRow, stampRows, staleText, staleWrite } from "../../src/features/table/seen.ts";
 import { rowsMoved } from "../../src/features/table/autoSave.ts";
 
 const read = (path: string) => readFileSync(path, "utf8");
@@ -64,7 +64,8 @@ test("the grid, the record panel, the pickers and the form each send what they s
   const typed = read("src/features/table/useCellEdit.ts");
   const write = typed.slice(typed.indexOf("export const typedSet"), typed.indexOf("/** A text field has focus"));
   assert.match(write, /return await \(write \? write\(at\) : api\.tableSet\(tableId, e\.path, text, at\)\);/);
-  assert.match(write, /const why = staleWrite\(refused\);\s+if \(!why\) throw refused;\s+seen\?\.\(-1\);[^\n]*\n(?:[^\n]*\n){2}\s+throw Object\.assign\(new Error\(staleText\(why, text\)\), \{ sticky: true \}\);/, "the text stays in a toast, and no editor comes back at that place");
+  // The text stays in a toast and no editor comes back at that place, unless the caller says it brings its own back.
+  assert.match(write, /const why = staleWrite\(refused\);\s+if \(!why\) throw refused;\s+(?:\/\/[^\n]*\n\s+){2}const back = seen\?\.\(-1, why\) === true;[^\n]*\n(?:[^\n]*\n){2}\s+throw back \? Object\.assign\(new Error\(VALUE_NOW_OTHER\), \{ saidByCaller: true \}\) : Object\.assign\(new Error\(staleText\(why, text\)\), \{ sticky: true \}\);/);
   assert.equal(typed.match(/seen: seenOfRow\(r, cell\.text\)/g)?.length, 2, "an editor and a yes/no flip, of the row as read");
   const panel = read("src/features/table/RecordPanel.tsx");
   assert.equal(panel.match(/seen: seenOfRow\(row, cell\.text\)/g)?.length, 2);
@@ -145,4 +146,40 @@ test("the record form's own change to a list inside the row is not taken for a c
   assert.doesNotMatch(form, /rec \? seenAt\(rec\.head\) : undefined\)\)\.state/, "no list change is sent on the row's first read alone");
   // A table's counts after a change stand for the read: the rows moved last at that very change.
   assert.deepEqual(seenAt({ revision: 9, shape: 9 }), { revision: 9, shape: 9 });
+});
+
+test("after a value was changed elsewhere, the editor comes back over the value as it is now, only on the same row", () => {
+  // The editor opened on Model = 3 of the row at place 5 of `items`; meanwhile it became 9.
+  const opened = seenAt({ tableRevision: 4, shape: 2 }, "3");
+  const path = ["items", 5, "model"];
+  const read = (shape: number, index = 5) => ({
+    tableRevision: 6,
+    shape,
+    columns: [{ step: "key" }, { step: "model" }, { step: null }],
+    rows: [{ index, cells: [{ text: "257" }, { text: "9" }, { text: "" }] }],
+  });
+  assert.deepEqual(seenAgain(opened, path, read(2)), { seen: { revision: 6, shape: 2, old: "9" }, text: "9" }, "the next commit is checked against 9");
+  assert.equal(seenAgain(opened, path, read(3)), null, "a row was added or removed since: the place may hold another row");
+  assert.equal(seenAgain(opened, path, read(2, 6)), null, "the read is of another place");
+  assert.equal(seenAgain(opened, path, { ...read(2), rows: [] }), null, "the row is gone");
+  assert.equal(seenAgain(opened, ["items", 5, "price"], read(2)), null, "no such column in the read");
+  assert.equal(seenAgain(undefined, path, read(2)), null, "an editor that noted no read of its row gets none back");
+  assert.equal(seenAgain(opened, ["items", "first", "model"], read(2)), null, "a place that is not a row number");
+  assert.equal(seenAgain(opened, ["model"], read(2)), null);
+  assert.match(againText("9"), /^Not applied yet: .*now «9».*Enter puts it over «9», Escape leaves «9»/);
+  assert.doesNotMatch(VALUE_NOW_OTHER, /Your text/, "never shown with the text: its writer says what happened");
+});
+
+test("the grid's editor is the one that comes back; every other writer keeps the typed text in a toast that stays", () => {
+  const cell = read("src/features/table/useCellEdit.ts");
+  assert.match(cell, /const back = seen\?\.\(-1, why\) === true;/);
+  assert.match(cell, /throw back \? Object\.assign\(new Error\(VALUE_NOW_OTHER\), \{ saidByCaller: true \}\) : Object\.assign\(new Error\(staleText\(why, text\)\), \{ sticky: true \}\);/);
+  assert.match(cell, /if \(valueChanged\) return valueAgain\(e, text, done\.closing\);/);
+  // Read again at its own place, unfiltered and unsorted, and never reopened without that read or over another field.
+  assert.match(cell, /api\.tableView\(info\.tableId, e\.path\.slice\(0, -2\), place, 1, "", \[\]\)/);
+  assert.match(cell, /if \(!fresh \|\| afterRefusal\(shown, fieldInUse\(\), closing\) === "toast"\) return toast\("error", staleText\("value", text\), true\);/);
+  assert.match(read("src/features/table/useChange.ts"), /if \(!told\?\.saidByCaller && !askInstead\(e, tableId\)\) toast\("error", errorMessage\(e\), !!told\?\.sticky\);/, "one message, and it is the writer's");
+  assert.match(cell, /a\.setEditing\(\{ \.\.\.e, text, base: fresh\.text, seen: fresh\.seen, replaceWith: undefined \}\);/);
+  // The record panel's callback answers nothing, so its refusal still carries the text.
+  assert.match(read("src/features/table/RecordPanel.tsx"), /typedSet\(info\.tableId, e, text, \(n\) => void \(now = n\)\)/);
 });

@@ -62,8 +62,11 @@ const ORDER: Record<MenuTarget, MenuAction[]> = {
   range: ["editor", "copy", "cut", "paste", "clear", "copyRecords", "compare", "materials", "category", "batch", "deleteRows", "erase"],
 };
 
-/** The most columns Compare items has (compareRows.ts, its own chunk). */
-export const MOST_COMPARED = 6;
+/** The most columns Compare items has (compareRows.ts, its own chunk): the one the others are compared with, and six
+ *  others. */
+export const MOST_COMPARED = 7;
+/** What is said when one more is asked for. */
+export const MOST_COMPARED_SAID = `${MOST_COMPARED} items at most: the one the others are compared with, and ${MOST_COMPARED - 1} others`;
 /** The most single items of a category (own_names.rs `MAX_ITEMS`). */
 const MOST_KEPT = 2000;
 const FIXED = "This list has a fixed length";
@@ -89,7 +92,7 @@ function whyNot(a: MenuAction, c: MenuContext): string | null {
     case "cut": case "paste": case "pasteRecords": case "clear": case "batch": case "materials": case "erase": case "rowFiles": case "glbReplace":
       return ro;
     case "compare":
-      return c.items! < 2 ? "Select two or more rows first" : c.items! > MOST_COMPARED ? `${MOST_COMPARED} items at most: select fewer rows` : null;
+      return c.items! < 2 ? "Select two or more rows first" : c.items! > MOST_COMPARED ? `${MOST_COMPARED_SAID}. Select fewer rows` : null;
     case "category":
       return c.items! > MOST_KEPT ? `${MOST_KEPT} items at most: put whole types in the category instead` : null;
     case "pasteNew":

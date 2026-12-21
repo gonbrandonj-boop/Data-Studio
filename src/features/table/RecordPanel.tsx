@@ -124,7 +124,7 @@ export function RecordPanel(p: RecordPanelProps) {
     closeEdit(e.si, !blur);
     if (text === e.base) return;
     let now = e.rows?.count;
-    const done = await afterRun(info.tableId, run(typedSet(info.tableId, e, text, (n) => (now = n)), undefined, undefined, true));
+    const done = await afterRun(info.tableId, run(typedSet(info.tableId, e, text, (n) => void (now = n)), undefined, undefined, true));
     if (done.kept) return p.announce(`${columns[e.si]?.key ?? "Value"} changed`);
     // Refused (run has toasted why): the editor comes back with the typed text while the selected row is that row and
     // no other editor or field is in use. After rows moved it does not (another row may sit at that index): run's toast

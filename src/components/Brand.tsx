@@ -14,18 +14,19 @@ export function Wordmark({ className }: { className?: string }) {
   );
 }
 
-export function Brand() {
+/** `compact`: the mark alone, for the rail collapsed to icons. */
+export function Brand({ compact = false }: { compact?: boolean } = {}) {
   return (
     <div
       role="img"
       aria-label="Data Studio"
-      className="flex w-[178px] max-w-full items-center text-text-0"
+      className={cx("flex max-w-full items-center text-text-0", compact ? "w-7" : "w-[178px]")}
     >
-      <svg aria-hidden="true" viewBox="0 0 1000 1000" className="mr-[5.5%] w-[16%] shrink-0">
+      <svg aria-hidden="true" viewBox="0 0 1000 1000" className={cx("shrink-0", compact ? "w-full" : "mr-[5.5%] w-[16%]")}>
         <path d={STRAND} fill="currentColor" fillRule="evenodd" />
         <path d={STRAND} fill="var(--background-color-gold)" fillRule="evenodd" transform="rotate(180 500 500)" />
       </svg>
-      <Wordmark className="min-w-0 flex-1" />
+      {!compact && <Wordmark className="min-w-0 flex-1" />}
     </div>
   );
 }

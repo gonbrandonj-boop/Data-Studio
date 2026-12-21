@@ -16,6 +16,7 @@ import { Signature } from "../components/Signature";
 import { legacyApi, type RecentPlace } from "../lib/legacy/openApi";
 import { keepClient, openClient, openExtractedFolder, openPicture } from "./legacy/actions";
 import { OpenFromWindowsDialog, SDataTool } from "./legacy/route";
+import { SessionOffer } from "./workspace/SessionOffer";
 
 const Knight = lazy(() => import("./Knight"));
 
@@ -82,6 +83,7 @@ function StudioStart({ recent, places, loading, unavailable, open, setFromWindow
         </div>
       </div>
       <div className="mx-auto grid max-w-[1440px] grid-cols-[minmax(320px,0.76fr)_minmax(0,1.24fr)] items-start gap-x-[clamp(32px,6cqw,100px)] gap-y-7 px-[clamp(26px,4.5cqw,72px)] pt-[clamp(18px,4cqh,52px)] pb-4 [@container(width<760px)]:grid-cols-1">
+        <SessionOffer />
         <section>
           <h2 className={heading}>Files and tools</h2>
           <div className="-mx-2.5 flex flex-col">

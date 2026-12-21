@@ -300,6 +300,9 @@ export interface GridView {
   matched: number;
   /** The filter's plain words, lower-cased and unquoted. */
   search: string[];
+  /** Where the filter is not understood, as places in the filter sent (`session/expr.rs`); the rows are those it
+   *  finds as read. */
+  filterProblems?: { from: number; to: number; message: string }[];
   rows: RowView[];
   /** The table's change count and its rows' when the view was read (session.rs `GridView`): sent back with an edit of a
    *  row by its place (`features/table/seen.ts`). */
@@ -1095,6 +1098,16 @@ export const api = {
   tableDraft: (tableId: number, row: Step[], edits: FieldEdit[]) => invoke<{ row: RowView; problems: [number, string][] }>("table_draft", { tableId, row, edits }),
   /** What `tableSetRef` would write: the fields and their text. */
   tableRefValues: (tableId: number, row: Step[], column: string, key: number) => invoke<[string, string][]>("table_ref_values", { tableId, row, column, key }),
+  /** The records of an open old client that `keys` name or whose name answers `text`, among `kinds`, whether or not
+   *  their table is open in a tab (src-tauri legacy/find_records.rs). `read`: names not read yet are read first (a
+   *  second or two, once); without it the search is of what is kept and `late` says so. */
+  legacyFindRecords: (id: number, kinds: readonly LabelTarget[], keys: readonly [LabelTarget, number][], text: string, read: boolean) =>
+    invoke<{ hits: { target: LabelTarget; key: number; name: string; by: "key" | "whole" | "start" | "word" | "part" }[]; more: boolean; late: boolean; failed: string | null; missing: LabelTarget[] }>("legacy_find_records", { id, kinds, keys, text, read }),
+  /** What the reference column `column` of the row at `row` names, as the row is now: the kind of record and its key
+   *  as the client makes it from the row's values. Null for an empty reference; a column naming no single row is refused. */
+  tableRefTarget: (tableId: number, row: Step[], column: string) => invoke<{ target: LabelTarget; key: number } | null>("table_ref_target", { tableId, row, column }),
+  /** The first row of the table that `key` of `target` names: its list and its place there. Null: no such row here. */
+  tableRowNamed: (tableId: number, target: LabelTarget, key: number) => invoke<{ list: string; row: number } | null>("table_row_named", { tableId, target, key }),
   /** Reads the names an old client's table showed without (`GridView.namesLate`); `readNames` asks. */
   tableReadNames: (tableId: number) => invoke<void>("table_read_names", { tableId }),
   tableFileNames: (tableId: number, target: LabelTarget, query: string, category?: number) => invoke<FileHit[]>("table_file_names", { tableId, target, query, category }),

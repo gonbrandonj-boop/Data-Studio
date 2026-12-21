@@ -568,6 +568,8 @@ pub(super) struct Planned {
     pub(super) checks: Vec<Check>,
     /// What the plan was made from, besides the statements: the database's values it replaces.
     pub(super) from: String,
+    /// What takes each of `writes` back, in their order ([`super::undo`]); never sent.
+    pub(super) undo: Vec<super::undo::Back>,
 }
 
 /// A read after the writes: one row holding `wanted` (each column's value as written).
@@ -617,6 +619,7 @@ pub(super) fn statements(
         writes: Vec::new(),
         checks: Vec::new(),
         from,
+        undo: Vec::new(),
     };
     for (key, sets) in rows {
         let keys = key_of(pair, &key)?;
@@ -630,6 +633,9 @@ pub(super) fn statements(
                 browse::param(engine, params.len())
             ));
         }
+        let news: Vec<(&DbColumn, Value)> = (sets.iter().zip(&params))
+            .map(|((c, _), v)| (c, v.clone()))
+            .collect();
         let mut found = Vec::new();
         let mut key_params = Vec::new();
         for (column, text) in &keys {
@@ -656,6 +662,13 @@ pub(super) fn statements(
                 None => found.push(format!("{} IS NULL", target.name(&column.name))),
             }
         }
+        let by: Vec<(&DbColumn, Value)> = (keys.iter().zip(&key_params))
+            .map(|((c, _), v)| (*c, v.clone()))
+            .collect();
+        let olds: Vec<(&DbColumn, Option<String>)> = (sets.iter())
+            .map(|(c, _)| (c, sides.was(&key, c).map(str::to_owned)))
+            .collect();
+        (planned.undo).push(super::undo::update(target, &name, &by, &news, &olds));
         planned.writes.push(Statement {
             text: format!(
                 "UPDATE {name} SET {} WHERE {}",

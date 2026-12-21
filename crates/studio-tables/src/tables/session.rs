@@ -18,6 +18,7 @@ mod create;
 #[cfg(test)]
 mod create_tests;
 mod draft;
+mod expr;
 mod find;
 mod group;
 mod inside;
@@ -208,6 +209,15 @@ pub struct RowView {
     pub form: Option<&'static str>,
 }
 
+/// A place in a filter that is not understood: `from..to` of the filter's text, counted as JavaScript counts a
+/// string (UTF-16 units), and why. Only of a part written with `&&` or brackets (`session/expr.rs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FilterProblem {
+    pub from: usize,
+    pub to: usize,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GridView {
@@ -223,6 +233,9 @@ pub struct GridView {
     pub matched: usize,
     /// The filter's plain words, lower-cased and unquoted, for the UI to highlight.
     pub search: Vec<String>,
+    /// Where the filter is not understood as it seems meant ([`FilterProblem`]); the rows are those it finds as read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub filter_problems: Vec<FilterProblem>,
     pub rows: Vec<RowView>,
     /// The table's change count ([`Session::revision`]) and its rows' ([`Session::shape`]) the view was read at: an edit
     /// of a row by its place says which rows it was made on.
@@ -1396,6 +1409,7 @@ impl Session {
                 columns,
                 count,
                 matched,
+                filter_problems: filter.problems,
                 search: filter.text.into_iter().map(|(word, _)| word).collect(),
                 rows,
                 table_revision: self.revision,
@@ -2618,6 +2632,63 @@ impl Session {
             })
             .collect();
         self.set_fields(row, &edits)
+    }
+
+    /// The entity the reference column `column` of the row at `row` names, and that entity's key as the client makes
+    /// it from the row's values ([`labels::key_of`]): what the column's label is read with. `None` for an empty
+    /// reference. A column without a reference to one row ([`ColumnView::refers`]; a list of ids is none) is refused.
+    pub fn ref_target(&self, row: &[Step], column: &str) -> Result<Option<(labels::Target, u64)>> {
+        let schema = self.schema();
+        let not_one = || refuse(format!("{column} does not name one row"));
+        let (rule, held) = match resolve(schema, &self.doc.root, row)? {
+            At::Table(t) => {
+                let object = schema.object(t.object)?.short_name();
+                let rule = self.ref_rule(object, column).ok_or_else(not_one)?;
+                let held = labels::held(schema, rule, |name| labels::table_values(schema, t, name));
+                (rule, held)
+            }
+            At::Bytes(bytes, Inline::Struct(o)) => {
+                let object = schema.object(o)?.short_name();
+                let rule = self.ref_rule(object, column).ok_or_else(not_one)?;
+                let held = labels::held(schema, rule, |name| {
+                    labels::struct_values(schema, o, bytes, name)
+                });
+                (rule, held)
+            }
+            _ => return Err(refuse("that is not a row")),
+        };
+        match held {
+            Some(labels::Held::One(values)) => {
+                Ok(labels::key_of(rule.formula, &values).map(|key| (rule.target, key)))
+            }
+            _ => Err(not_one()),
+        }
+    }
+
+    /// The first row of this table the key `key` of `target` names: its root list and its place there. The first,
+    /// as the client's lookups take the first match. `None` when this table's lists name no such rows
+    /// ([`RowRule::names`](super::rules::RowRule::names)) or none has the key.
+    pub fn row_named(
+        &self,
+        target: labels::Target,
+        key: u64,
+    ) -> Result<Option<(&'static str, usize)>> {
+        let Some(rules) = self.rules else {
+            return Ok(None);
+        };
+        for list in rules.rows {
+            let Some((names, key_of)) = list.names else {
+                continue;
+            };
+            if names != target {
+                continue;
+            }
+            let rows = labels::read_rows(&self.doc, list.field, key_of, &[], &[])?;
+            if let Some(place) = rows.iter().position(|r| r.key == key) {
+                return Ok(Some((list.field, place)));
+            }
+        }
+        Ok(None)
     }
 
     /// The fields [`Session::set_ref`] writes and their text.
@@ -3928,6 +3999,9 @@ struct Filter {
     text: Vec<(String, Vec<Condition>)>,
     /// Every entry must hold: one of its conditions does.
     conditions: Vec<Vec<Condition>>,
+    /// Every part written with `&&` or brackets must hold (`session/expr.rs`).
+    exprs: Vec<expr::Expr>,
+    problems: Vec<FilterProblem>,
 }
 
 impl Filter {
@@ -3942,32 +4016,56 @@ impl Filter {
     /// of its sides. `*~word` is the plain text `word`, which as the first side may stand beside conditions
     /// (`*~"ring" || key@5632..5887`). Anything else is plain text, as `Filter::matches_words` says. A value or a plain-text part may be
     /// double-quoted to hold commas (`""` inside is one `"`); every comparison ignores case.
+    ///
+    /// A part with `&&` outside quotes, or one that opens with a bracket, is first read as an expression over such
+    /// conditions: `Level>=60 && (Country=0 || Country=2)`, `!(grade=0)` (`session/expr.rs`). When it is one, it must
+    /// hold. When none of its leaves is a condition it is plain text as before. When some are and it still does not
+    /// read, the place and the reason are kept in `problems` and the part is read as before.
     fn parse(input: &str, columns: &[ColumnView]) -> Self {
         let mut f = Filter {
             text: Vec::new(),
             conditions: Vec::new(),
+            exprs: Vec::new(),
+            problems: Vec::new(),
         };
         let condition = |part: &str| -> Option<Condition> {
-            ["!~", "<=", ">=", "!=", "^=", "~", "=", "<", ">", "@"]
-                .into_iter()
-                .find_map(|op| {
-                    let (left, value) = part.split_once(op)?;
-                    let left = Left::parse(left.trim(), columns)?;
-                    let value = unquote(value.trim()).to_lowercase();
-                    let ranges = if op == "@" {
-                        ranges(&value)?
-                    } else {
-                        Vec::new()
-                    };
-                    Some(Condition {
-                        left,
-                        op,
-                        value,
-                        ranges,
-                    })
+            expr::SIGNS.into_iter().find_map(|op| {
+                let (left, value) = part.split_once(op)?;
+                let left = Left::parse(left.trim(), columns)?;
+                let value = unquote(value.trim()).to_lowercase();
+                let ranges = if op == "@" {
+                    ranges(&value)?
+                } else {
+                    Vec::new()
+                };
+                Some(Condition {
+                    left,
+                    op,
+                    value,
+                    ranges,
                 })
+            })
         };
         for part in split_parts(input, ",") {
+            if expr::looks_like(part) {
+                match expr::parse(part, &condition, columns) {
+                    expr::Parsed::Expr(e) => {
+                        f.exprs.push(e);
+                        continue;
+                    }
+                    expr::Parsed::Problem(p) => {
+                        // `part` is a slice of `input`: where it starts there.
+                        let at = part.as_ptr() as usize - input.as_ptr() as usize;
+                        let units = |byte: usize| input[..at + byte].encode_utf16().count();
+                        f.problems.push(FilterProblem {
+                            from: units(p.from),
+                            to: units(p.to),
+                            message: p.message,
+                        });
+                    }
+                    expr::Parsed::Plain => {}
+                }
+            }
             let mut sides = split_parts(part, "||").into_iter();
             if let Some(word) = part.strip_prefix("*~").and(sides.next()) {
                 let word = unquote(word[2..].trim()).to_lowercase();
@@ -3994,7 +4092,7 @@ impl Filter {
     }
 
     fn is_empty(&self) -> bool {
-        self.text.is_empty() && self.conditions.is_empty()
+        self.text.is_empty() && self.conditions.is_empty() && self.exprs.is_empty()
     }
 
     /// Plain text matches the row number, the row's name, any cell's text or the names a cell's label shows (a label
@@ -4029,7 +4127,9 @@ impl Filter {
     /// is inside one of these.
     fn narrows(&self, was: &Filter) -> bool {
         let plain = |f: &Filter| {
-            f.conditions.is_empty() && f.text.iter().all(|(_, others)| others.is_empty())
+            f.conditions.is_empty()
+                && f.exprs.is_empty()
+                && f.text.iter().all(|(_, others)| others.is_empty())
         };
         plain(self)
             && plain(was)
@@ -4040,6 +4140,7 @@ impl Filter {
     /// Conditions compare cell text only: `text` gives it.
     fn matches_conditions(&self, text: impl Fn(&Left) -> Option<String>) -> bool {
         (self.conditions.iter()).all(|any| any.iter().any(|c| c.holds(&text)))
+            && self.exprs.iter().all(|e| e.holds(&text))
     }
 }
 

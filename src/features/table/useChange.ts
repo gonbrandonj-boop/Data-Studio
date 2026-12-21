@@ -70,7 +70,9 @@ export function useChange(a: {
             return true;
           } catch (e) {
             namesChanged(e);
-            if (!askInstead(e, tableId)) toast("error", errorMessage(e), !!(e as { sticky?: boolean } | null)?.sticky);
+            // `saidByCaller`: the writer says it itself, with what it does next (useCellEdit's `valueAgain`).
+            const told = e as { sticky?: boolean; saidByCaller?: boolean } | null;
+            if (!told?.saidByCaller && !askInstead(e, tableId)) toast("error", errorMessage(e), !!told?.sticky);
             return false;
           } finally {
             setBusy(false);

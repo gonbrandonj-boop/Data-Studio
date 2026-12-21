@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction 
 import { api, errorMessage, type ColumnView, type SortKey, type Step, type TableInfo, type ViewsOf } from "../../lib/api";
 import { keyedCache } from "../../lib/keyedCache";
 import { useApp } from "../../stores/app";
-import { combineFilter, withKeys, type Chip } from "./filters";
+import { combineFilter, typedProblem, withKeys, type Chip, type FilterProblem } from "./filters";
 import type { ColumnLayout, Density } from "./layout";
 import { ownSearch, useOwn } from "./ownShown";
 import { lastView, listKey } from "./usePlace";
@@ -104,6 +104,17 @@ export function useViews(a: ViewsArgs) {
   const typed = useMemo(() => (own && ownSearch.typed ? ownSearch.typed(expr, own) : expr), [expr, own]);
   const byKeys = useMemo(() => withKeys(typed, named), [typed, named]);
   const filter = useMemo(() => combineFilter(byKeys, work.chips, keys), [byKeys, work.chips, keys]);
+  /** The first place of the filter the list did not understand, marked in the text of the box. None while the box
+   *  holds text the list has not read yet: the place would be of other text. */
+  const problemOf = useCallback(
+    (problems: FilterProblem[] | undefined) => {
+      const first = problems?.[0];
+      if (!first || work.expression !== expr) return null;
+      // The items' own search words are rewritten before they are sent: the reason then, with nothing marked.
+      return typed === expr ? typedProblem(first, typed, named) : { before: expr, at: "", after: "", message: first.message };
+    },
+    [work.expression, expr, typed, named],
+  );
   const byKind = active.id === BY_KIND;
   /** The layout of the list's columns as they are shown now. */
   const layoutFor = useCallback((of: ColumnView[], w = work) => shownColumns(w, byKind, of, byKeys), [work, byKind, byKeys]);
@@ -158,6 +169,7 @@ export function useViews(a: ViewsArgs) {
     setTextNow,
     focus,
     filter,
+    problemOf,
     chips: work.chips,
     setChips,
     sort: work.sort,

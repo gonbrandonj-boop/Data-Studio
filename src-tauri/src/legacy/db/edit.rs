@@ -245,14 +245,15 @@ pub(super) fn values(
             Ok((c, script::value_of(c, Some(&value.to_string()))?))
         })
         .collect::<CommandResult<Vec<_>>>()?;
+    let name = target.table(&page.table);
+    (planned.undo).push(super::undo::update(target, &name, &key, &columns, &olds));
     let mut params = Vec::new();
     let set = assigned(target, &columns, &mut params);
     let mut by = assigned(target, &key, &mut params);
     by.extend(matching(target, &olds, &mut params));
     planned.writes.push(Statement {
         text: format!(
-            "UPDATE {} SET {} WHERE {}",
-            target.table(&page.table),
+            "UPDATE {name} SET {} WHERE {}",
             set.join(", "),
             by.join(" AND ")
         ),
@@ -298,6 +299,7 @@ fn drop_place(
             let mut by = assigned(target, &key, &mut params);
             let olds = [grade, rate]
                 .map(|c| (c, row[column_at(page, &c.name).unwrap_or_default()].clone()));
+            (planned.undo).push(super::undo::update(target, &name, &key, &values, &olds));
             by.extend(matching(target, &olds, &mut params));
             format!(
                 "UPDATE {name} SET {} WHERE {}",
@@ -311,6 +313,7 @@ fn drop_place(
             )));
         }
         None => {
+            (planned.undo).push(super::undo::insert(target, &name, &key, &values));
             let all = [key.as_slice(), values.as_slice()].concat();
             let names: Vec<String> = all.iter().map(|(c, _)| target.name(&c.name)).collect();
             let marks: Vec<String> = (1..=all.len())
@@ -337,6 +340,7 @@ pub(super) fn nothing() -> Planned {
         writes: Vec::new(),
         checks: Vec::new(),
         from: String::new(),
+        undo: Vec::new(),
     }
 }
 
@@ -482,6 +486,7 @@ pub(super) fn save_of(
         rows: planned.writes.len(),
         script: kept.script,
         script_problem: kept.problem,
+        undo: kept.undo,
         staged: false,
     })
 }

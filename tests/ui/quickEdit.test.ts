@@ -14,7 +14,7 @@ test("Quick edit is in the sidebar: a table search first, then the pins, then th
   assert.match(read("src/components/Shell.tsx"), /^ {6}<QuickEdit \/>$/m);
   assert.match(read("src/components/QuickEdit.tsx"), /<QuickTables /);
   const body = read("src/components/QuickTables.tsx");
-  const [search, pins, most] = ['aria-label="Find a table"', "<Pins ", ">Most edited</h2>"].map((s) => body.indexOf(s));
+  const [search, pins, most] = ['aria-label="Find a table or a record"', "<Pins ", ">Most edited</h2>"].map((s) => body.indexOf(s));
   assert.ok(search > 0 && search < pins && pins < most, "in that order");
   assert.match(body, /<input\s+autoFocus/, "the search has the keys on open");
 });
@@ -23,7 +23,7 @@ test("Quick edit reads the tables the Tables page reads and opens them as it doe
   const body = read("src/components/QuickTables.tsx");
   assert.match(body, /invoke<ClientTables>\("legacy_client_tables", \{ id: archiveId \}\)/);
   assert.match(body, /openClientTable\(archiveId, table, storedLanguage\(\)\)/);
-  assert.match(body, /if \(e\.key !== "Enter" \|\| e\.nativeEvent\.isComposing \|\| !found\[0\]\) return;[\s\S]{0,60}open\(found\[0\]\)/);
+  assert.match(body, /if \(e\.key !== "Enter" \|\| e\.nativeEvent\.isComposing \|\| e\.repeat\) return;[\s\S]{0,260}if \(found\[0\]\) open\(found\[0\]\);\s+else run\(async \(\) => record!\.open\(\)\);/, "a table the text names first, then the first record");
   const page = read("src/features/legacy/ClientTables.tsx");
   assert.match(page, /const open = \(\) => void openClientTable\(archiveId, table, language\);/);
   // Its keys: the search box keeps left and right for its caret, and is a row the arrows reach.
@@ -45,12 +45,15 @@ test("the client in front is the old client of the tab in front", async () => {
 test("the sidebar lists Tables, Client folder and Maps under the client in front; each asks its tab for that page", async () => {
   const { CLIENT_PAGES } = await import("../../src/features/legacy/shownRoots.ts");
   assert.deepEqual(CLIENT_PAGES.map((p) => `${p.to}: ${p.label}`), ["tables: Tables", "folder: Client folder", "maps: Maps", "effects: Effects"]);
-  const shell = read("src/components/Shell.tsx");
-  assert.match(shell, /\{t\.archiveId === front && <ClientPages tabKey=\{t\.key\} archiveId=\{front\} \/>\}/);
-  assert.match(shell, /activate\(tabKey\);\s*usePageAsk\.setState\(\{ asked: \{ id: archiveId, to \} \}\);/);
-  // The client's own name opens its root, as the button with its name above its tab does.
-  assert.match(shell, /activate\(t\.key\), t\.archiveId !== undefined && usePageAsk\.setState\(\{ asked: \{ id: t\.archiveId, to: null \} \}\)/);
-  assert.match(shell, /const on = shown && root === "client" && beside === to;/);
+  // Each open client has them under its own row (components/ClientList.tsx), in the rail between Home and Studio.
+  assert.match(read("src/components/Shell.tsx"), /\{!g\.title && <ClientList wide=\{rail === "wide"\} \/>\}/);
+  const list = read("src/components/ClientList.tsx");
+  assert.match(list, /s\.activate\(tab\.key\);\s*if \(to === "server" \|\| to === "databases"\) useRootAsk\.setState\(\{ asked: \{ id, root: to \} \}\);/);
+  assert.match(list, /else usePageAsk\.setState\(\{ asked: \{ id, to \} \}\);/);
+  // A client's name brings it back where it was last; already in front, it opens its own page.
+  assert.match(list, /if \(!front && last && s\.tabs\.some\(\(t\) => t\.key === last\)\) return s\.activate\(last\);/);
+  assert.match(list, /if \(front && pages\) usePageAsk\.setState\(\{ asked: \{ id, to: null \} \}\);/);
+  assert.match(list, /root === "client" && beside === to/);
   // The client's view shows it as its own buttons do, and clears the ask.
   const home = read("src/features/legacy/LegacyHome.tsx");
   assert.match(home, /usePageAsk\.setState\(\{ asked: null \}\);\s*show\("client", page\);/);
@@ -60,4 +63,13 @@ test("the Tables page keeps its Quick edit cards, as Ctrl+E holds them too", () 
   const page = read("src/features/legacy/ClientTables.tsx");
   assert.match(page, /quickTables\(list\)\.map/);
   assert.match(page, />Quick edit</);
+});
+
+test("Quick edit finds the records of the client in front by the search Find uses, and opens nothing on a highlight", () => {
+  const body = read("src/components/QuickTables.tsx");
+  assert.match(body, /m\.clientRecords\(scope, text, false, archiveId\)/, "the same search, of this client alone");
+  assert.match(body, /if \(!now\.late \|\| !live\) return;\s+const read = await m\.clientRecords\(scope, text, true, archiveId\);/, "kept names first, read once behind it");
+  assert.match(body, /const named = records\?\.for === query\.trim\(\) \? records : null;/, "never the records of text typed over");
+  assert.doesNotMatch(body, /onMouseEnter|onFocus=\{\(\) => .*open/, "a row opens on a press or Enter only");
+  assert.match(read("src/features/findMore.ts"), /filter\(\(a\) => a\.client && \(only === undefined \|\| a\.id === only\)\)/);
 });

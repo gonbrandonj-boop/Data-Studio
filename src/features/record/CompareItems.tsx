@@ -9,7 +9,7 @@ import { isEpisode8 } from "../../lib/legacyTables";
 import { useApp } from "../../stores/app";
 import { Button, cx, IconButton, Switch } from "../../components/ui/primitives";
 import { Modal } from "../../components/Modal";
-import { MOST_COMPARED } from "../table/menu.ts";
+import { MOST_COMPARED, MOST_COMPARED_SAID } from "../table/menu.ts";
 import { useAnnounce } from "../table/Announcer";
 import { rowKey } from "../table/common";
 import { IconSprite } from "../table/IconSprite";
@@ -100,7 +100,7 @@ export default function CompareItems({ table, list, keys, draft, onOpen, openLab
   const full = here.length >= MOST_COMPARED;
   const add = (key: number, name: string) => {
     if (here.includes(key)) return announce(`${name} is already here`);
-    if (full) return announce(`${MOST_COMPARED} items at most`);
+    if (full) return announce(MOST_COMPARED_SAID);
     setOrder([...here, key]); // what is gone is not waited for any more
     announce(`${name} added`);
   };
@@ -117,7 +117,7 @@ export default function CompareItems({ table, list, keys, draft, onOpen, openLab
           <Switch on={onlyDiffers} onChange={setOnlyDiffers}>Only differences</Switch>
           <p aria-live="polite" className="text-xs text-text-2">{items.length > 1 ? `${differ} of ${all.length} values differ` : "Add an item to compare with"}</p>
           <div className="ml-auto flex gap-2">
-            <Button icon={Plus} aria-pressed={adding} disabled={full && !adding} title={full ? `${MOST_COMPARED} items at most` : undefined} onClick={() => setAdding((on) => !on)}>{adding ? "Close the search" : "Add an item…"}</Button>
+            <Button icon={Plus} aria-pressed={adding} disabled={full && !adding} title={full ? MOST_COMPARED_SAID : undefined} onClick={() => setAdding((on) => !on)}>{adding ? "Close the search" : "Add an item…"}</Button>
             <Button disabled={shown.length === 0} title="Tab separated, for a spreadsheet: the rows shown here" onClick={copy}>Copy as text</Button>
           </div>
         </div>

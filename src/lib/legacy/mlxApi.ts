@@ -4,6 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { LookBody } from "../api";
 import type { ClientChanges } from "./editApi";
+import type { Reshape } from "../../features/legacy/mlxRules";
 import type { MeshReader } from "./modelsApi";
 import type { ClientTarget } from "./stageApi";
 
@@ -27,6 +28,10 @@ export interface RowFiles { table: string; files: RowFile[] }
 /** `asked`: what still names an old file; nothing was changed. */
 interface RowRenamed { asked: string | null; changes: ClientChanges | null }
 
+/** What a new mesh file is of the one it is made from: another layout (333 or 444), scaled by three factors, or an
+ *  item mesh moved, turned and its UVs changed. */
+export type MeshChange = { to: 333 | 444 } | { factors: [number, number, number] } | { reshape: Reshape };
+
 export const mlxApi = {
   open: (archiveId: number, entry: number) => invoke<MlxView>("legacy_mlx_open", { archiveId, entry }),
   /** Set `set` drawn on `body` (null: the profile's first body); `sets`: the page's, not saved, instead of the file's. */
@@ -36,8 +41,8 @@ export const mlxApi = {
   save: (archiveId: number, seen: string, entry: number, base: string, sets: MlxSet[]) => invoke<ClientChanges>("legacy_mlx_save", { archiveId, seen, entry, base, sets }),
   users: (archiveId: number, path: string) => invoke<FileUsers[]>("legacy_file_users", { archiveId, path }),
   /** A new mesh file: in layout `to` (333 or 444), else scaled by `factors`. */
-  meshSaveAs: (archiveId: number, entry: number, reader: MeshReader, target: string, change: { to: 333 | 444 } | { factors: [number, number, number] }) =>
-    invoke<{ notes: string[]; changed: number }>("legacy_mesh_save_as", { archiveId, entry, reader, target, to: "to" in change ? change.to : null, factors: "factors" in change ? change.factors : null }),
+  meshSaveAs: (archiveId: number, entry: number, reader: MeshReader, target: string, change: MeshChange) =>
+    invoke<{ notes: string[]; changed: number }>("legacy_mesh_save_as", { archiveId, entry, reader, target, to: "to" in change ? change.to : null, factors: "factors" in change ? change.factors : null, reshape: "reshape" in change ? change.reshape : null }),
   rowFiles: (tableId: number, row: number) => invoke<RowFiles>("legacy_row_files", { tableId, row }),
   renameRowFiles: (tableId: number, row: number, seen: string, names: [string, string][], confirm: boolean) =>
     invoke<RowRenamed>("legacy_rename_row_files", { tableId, row, seen, names, confirm }),

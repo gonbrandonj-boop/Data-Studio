@@ -142,6 +142,16 @@ pub async fn legacy_setup_unlink(app: AppHandle, id: u64) -> CommandResult<Setup
     on_state(&app, move |state| unlink_server(state, id)).await
 }
 
+/// "Reveal in File Explorer": the folder of the client open as `id` in Windows' file window. The page names no path:
+/// only an open client's own folder is ever shown.
+#[tauri::command]
+pub async fn legacy_client_show(app: AppHandle, id: u64) -> CommandResult<()> {
+    on_state(&app, move |state| {
+        crate::process::show_folder(&super::client_folder(state, id)?)
+    })
+    .await
+}
+
 /// [`legacy_setup`] on the app state.
 pub(crate) fn setup_of(state: &AppState, id: u64) -> CommandResult<SetupView> {
     let work = work_of(state, id)?;

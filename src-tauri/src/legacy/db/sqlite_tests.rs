@@ -482,9 +482,30 @@ fn sqlite_saves_a_skill_levels_damage_and_heal() {
 
     let saved = save(&shown().token).unwrap();
     assert!(saved.script.unwrap().is_file());
-    assert_eq!(
-        rows(),
-        [(1, 5, Some(10), Some(0)), (100, 0, Some(350), Some(25)),]
-    );
+    let after = [(1, 5, Some(10), Some(0)), (100, 0, Some(350), Some(25))];
+    assert_eq!(rows(), after);
     super::disconnect(&state, id).unwrap();
+
+    // The script kept beside it takes the save back, run by hand on the database itself.
+    let undo = saved.undo.expect("a take-back script beside the save's");
+    assert!(
+        undo.file_name()
+            .is_some_and(|n| n.to_string_lossy().ends_with("-undo.sql")),
+        "{undo:?}"
+    );
+    let back = std::fs::read_to_string(&undo).unwrap();
+    assert!(!back.contains("NOT taken back"), "{back}");
+    // A row changed since the save is left alone, all of it.
+    sql("UPDATE Skills SET HealHP1 = 26 WHERE SkillLevel = 100");
+    sql(&back);
+    assert_eq!(rows()[1], (100, 0, Some(350), Some(26)));
+    // As the save left it, it goes back to what the save replaced: 310, and the NULL a NULL again.
+    sql("UPDATE Skills SET HealHP1 = 25 WHERE SkillLevel = 100");
+    assert_eq!(rows(), after);
+    sql(&back);
+    let before = [(1, 5, Some(10), Some(0)), (100, 0, Some(310), None)];
+    assert_eq!(rows(), before);
+    // Run twice, it changes nothing more.
+    sql(&back);
+    assert_eq!(rows(), before);
 }

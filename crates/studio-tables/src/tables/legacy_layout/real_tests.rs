@@ -333,6 +333,82 @@ fn value_at(doc: &TableDocument, path: &[Step]) -> Option<u64> {
     }
 }
 
+/// Every `.SData` of the four clients by its path, with the role the studio gives it: a table it opens (by its kind), a
+/// text file opened with its data file, or a gap (a file it does not open, with why). Nothing is left uncounted, and
+/// the gaps are named here, so a new one fails this test instead of going unseen.
+#[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
+fn every_sdata_of_the_four_clients_has_a_role_or_is_a_named_gap() {
+    let Some(samples) = samples() else { return };
+    let store = store().unwrap();
+    let before = listing(&samples);
+    let mut counts = Vec::new();
+    let mut gaps = Vec::new();
+    for client in CLIENTS {
+        let all = tables(&samples.join(client));
+        let (mut files, mut opened, mut texts) = (0, 0, 0);
+        let mut kinds = BTreeMap::<String, usize>::new();
+        for (path, bytes) in &all {
+            if !path.to_ascii_lowercase().ends_with(".sdata") {
+                continue;
+            }
+            files += 1;
+            match open(path, bytes, &all, &store) {
+                // A text file: read with its data file, never alone.
+                None => texts += 1,
+                Some(openings) if openings.iter().all(|(_, o)| o.is_ok()) => {
+                    opened += 1;
+                    *kinds.entry(kind(path)).or_default() += 1;
+                }
+                Some(openings) => {
+                    let why = (openings.iter())
+                        .find_map(|(_, o)| o.as_ref().err().map(ToString::to_string))
+                        .unwrap_or_default();
+                    gaps.push(format!("{client}: {path}: {why}"));
+                }
+            }
+        }
+        println!(
+            "{client}: {files} .SData files: {opened} opened as tables {kinds:?}, {texts} text files"
+        );
+        counts.push((files, opened, texts));
+    }
+    println!("gaps: {gaps:#?}");
+    let total: usize = counts.iter().map(|c| c.0).sum();
+    println!("total: {total}");
+    for (files, opened, texts) in &counts {
+        assert!(*files > 0 && opened + texts <= *files);
+    }
+    assert_eq!(
+        counts.iter().map(|c| c.1 + c.2).sum::<usize>() + gaps.len(),
+        total,
+        "every file is a table, a text file or a named gap"
+    );
+    assert_eq!((total, counts, gaps), EVERY_SDATA.clone());
+    assert!(
+        listing(&samples) == before,
+        "a sample client was written to"
+    );
+}
+
+/// All files, then per client (files, opened as tables, text files), then the gaps.
+type EverySdata = (usize, Vec<(usize, usize, usize)>, Vec<String>);
+
+/// What [`every_sdata_of_the_four_clients_has_a_role_or_is_a_named_gap`] counts: all files, then per client (files,
+/// opened as tables, text files), then the gaps.
+/// Observed on 2026-12-20: 101 files. Episode 8's quests are the one gap: its text file is three rows short of its data
+/// file, so the pair is not opened as one table (the studio shows it damaged, to read only).
+static EVERY_SDATA: std::sync::LazyLock<EverySdata> = std::sync::LazyLock::new(|| {
+    (
+            101,
+            vec![(8, 8, 0), (9, 9, 0), (13, 13, 0), (71, 22, 48)],
+            vec![
+                "EP8: data\\BinarySData\\NpcQuest.SData: NpcQuestTrans has 456 rows where NpcQuest has 459"
+                    .to_owned(),
+            ],
+        )
+});
+
 /// What one client gave: per table kind, files saved back byte for byte; the files refused, with why; the edits that
 /// changed one byte of a file's body, by kind.
 #[derive(Default, Debug)]

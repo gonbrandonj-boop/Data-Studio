@@ -3,8 +3,9 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { cancelLogFlush, losses, runningWrites, stillWorking } from "./stores/app";
 import { api, errorMessage, events } from "./lib/api";
-import { aloneTabs, useApp, type Tab } from "./stores/app";
-import { MAX_SPLIT, MIN_SPLIT, SPLIT_STEP, areaOf, fitsTwo, shownIn } from "./components/panes";
+import { aloneTabs, isMapTab, useApp, type Tab } from "./stores/app";
+import { noteLiveGuard } from "./lib/liveGuard";
+import { MAX_SPLIT, MIN_SPLIT, SPLIT_STEP, areaOf, shownIn } from "./components/panes";
 import { PaneTab } from "./components/paneFocus";
 import { cx } from "./components/ui/primitives";
 import { Announcer } from "./features/table/Announcer";
@@ -13,7 +14,7 @@ import { autoSaveFromPrefs, typedToasts, valueBeingEdited } from "./features/tab
 import { Messages } from "./components/Messages";
 import { Sidebar, StatusLine, TopRow } from "./components/Shell";
 import { Dashboard } from "./features/Dashboard";
-import { Inspector } from "./features/Inspector";
+import { isDrawerKey, isOpen, subjectOf, type Subject } from "./features/drawer/rules";
 import { ConfirmDialog } from "./components/Modal";
 import { TableEditor } from "./features/TableEditor";
 import { AssetTab, Loading } from "./features/AssetTab";
@@ -41,6 +42,8 @@ const Launched = lazy(() =>
   ),
 );
 
+// The right drawer, with the client's file details in it: after first paint, on first use.
+const Drawer = lazy(() => import("./features/drawer/Drawer"));
 const DragOut = lazy(() => import("./features/dragOut/DragOut").then((m) => ({ default: m.DragOut })));
 
 function TableTab({ tabKey, tableId }: { tabKey: string; tableId: number }) {
@@ -137,8 +140,9 @@ function Divider({ box }: { box: RefObject<HTMLDivElement | null> }) {
 }
 
 /** The open tabs' one or two areas. Each tab shown keeps its place in the page while it is shown, whichever area it is
- *  in and whichever has the focus: its editor is never made anew for that, so nothing typed in it is dropped. */
-function Workspace() {
+ *  in and whichever has the focus: its editor is never made anew for that, so nothing typed in it is dropped.
+ *  `beside`: the right drawer is shown, so an area has less than the window's width. */
+function Workspace({ beside }: { beside: boolean }) {
   const tabs = useApp((s) => s.tabs);
   const activeTab = useApp((s) => s.activeTab);
   const layout = useApp((s) => s.layout);
@@ -146,12 +150,12 @@ function Workspace() {
   const activate = useApp((s) => s.activate);
   const narrow = useApp((s) => s.narrow);
   const box = useRef<HTMLDivElement>(null);
-  // By the width of the whole workspace, the Inspector's part included: it comes and goes with the tab in front, and
+  // By the width of the whole workspace, the drawer's part included: it comes and goes with the tab in front, and
   // the areas must not come and go with it.
   useEffect(() => {
     const whole = box.current?.closest("main");
     if (!whole) return;
-    const seen = new ResizeObserver(() => useApp.getState().setNarrow(!fitsTwo(whole.getBoundingClientRect().width)));
+    const seen = new ResizeObserver(() => useApp.getState().setRoom(whole.getBoundingClientRect().width));
     seen.observe(whole);
     return () => seen.disconnect();
   }, []);
@@ -177,7 +181,7 @@ function Workspace() {
             data-area={area}
             data-front={two && front ? "" : undefined}
             // No background of its own: the game view's picture shows through its parent's only (index.css, `game-view`).
-            className={cx("studio-area relative min-h-0 min-w-0", two && "studio-area-of-two")}
+            className={cx("studio-area relative min-h-0 min-w-0", two && "studio-area-of-two", (two || beside) && "studio-area-shared")}
             style={{ gridColumn: two && area === 1 ? 3 : 1, gridRow: 1 }}
             // A press or a focus inside an area makes its tab the one keys and commands go to.
             onPointerDownCapture={take}
@@ -194,6 +198,22 @@ function Workspace() {
       {two && <Divider box={box} />}
     </div>
   );
+}
+
+/** Ctrl+Alt+B shows or hides the right drawer for what is in front. Not with AltGr, which is Ctrl+Alt on Windows and
+ *  types a character with B on some keyboards. */
+function useDrawerKey(subject: Subject) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isDrawerKey(e) || e.defaultPrevented || e.getModifierState("AltGraph")) return;
+      if (subject === "none" || document.querySelector('[role="dialog"], [aria-modal]')) return;
+      e.preventDefault();
+      const s = useApp.getState();
+      s.setDrawer({ open: !isOpen(s.drawer, subject) });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [subject]);
 }
 
 /** The keys of the two areas: Ctrl+\ puts the tab in front beside (or back), Ctrl+1 and Ctrl+2 give an area the focus. */
@@ -237,8 +257,17 @@ export function App() {
   // Its effect workspace has an inspector of its own, of the effect chosen, and takes the room.
   const onEffects = useShownBeside((b) => front?.archiveId !== undefined && b[front.archiveId] === "effects");
   const showInspector = front?.kind === "archive" && onClientRoot && !onEffects;
-  // With two tabs side by side the room is theirs: the inspector comes back with one area.
+  // The right drawer is about the tab in front. With two tabs side by side the room is theirs, unless the window
+  // holds all three (drawer/rules.ts `fitsDrawer`).
   const two = useApp((s) => shownIn(s.tabs, s.activeTab, s.layout, aloneTabs(s.tabs, s.tables, s.narrow))[1] !== null);
+  const roomy = useApp((s) => s.roomy);
+  // A map has the whole window and panels of its own (the map editor is as it was): no drawer beside it.
+  const mapInFront = useApp((s) => !!front && isMapTab(front, s.tables));
+  const subject = mapInFront ? "none" : subjectOf(front, showInspector);
+  const wanted = useApp((s) => isOpen(s.drawer, subject));
+  const drawer = wanted && (!two || roomy);
+  const details = { subject, shown: drawer, noRoom: wanted && !drawer };
+  useDrawerKey(subject);
   useAreaKeys();
 
   useEffect(() => {
@@ -250,8 +279,9 @@ export function App() {
     // Copies opened outside the studio that changed and were not put back are asked about at start.
     void import("./features/legacy/openOutside").then((m) => m.watchOutside(), () => undefined);
     void api.prefsGet().then(
-      (p) => useApp.setState(autoSaveFromPrefs(p)),
+      (p) => (noteLiveGuard(p.liveGamePc), useApp.setState(autoSaveFromPrefs(p))),
       (e) => {
+        noteLiveGuard(null);
         useApp.setState(autoSaveFromPrefs({ error: errorMessage(e) }));
         useApp.getState().toast("error", `Preferences could not be read: ${errorMessage(e)}. Auto-save stays off`);
       },
@@ -319,13 +349,17 @@ export function App() {
     <div className="flex h-full">
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopRow />
+        <TopRow details={details} />
         <main className="studio-workspace mr-2 mb-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-line bg-bg-0">
           <div className="flex min-h-0 flex-1">
             <div className="min-w-0 flex-1 bg-bg-0">
-              <Workspace />
+              <Workspace beside={drawer} />
             </div>
-            {showInspector && !two && <Inspector />}
+            {drawer && (
+              <Suspense fallback={<aside aria-busy="true" className="w-[clamp(340px,24vw,370px)] shrink-0 border-l border-line bg-bg-1" />}>
+                <Drawer subject={subject} />
+              </Suspense>
+            )}
           </div>
           <Messages />
           <StatusLine />

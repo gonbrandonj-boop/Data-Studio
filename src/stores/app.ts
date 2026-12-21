@@ -9,6 +9,8 @@ import {
   type LogRecord,
   type ProjectView,
   type Step,
+  type ColumnView,
+  type RowView,
   type TableInfo,
   type TableState,
   type AssetType,
@@ -25,7 +27,11 @@ import { closeAfter, holdClose, runningChange, upToDate } from "../features/tabl
 import { assetTitle } from "../features/legacy/clients";
 import { freeKey, keyNow } from "../features/legacy/tabKeys";
 import type { ClientPart, ClientRow, ClientTarget } from "../lib/legacy/stageApi";
-import { behindAfter, canGoBeside, fromKept, moved, pruned, resized, toKeep, type Layout } from "../components/panes";
+import { behindAfter, canGoBeside, fitsTwo, fromKept, moved, pruned, resized, toKeep, type Layout } from "../components/panes";
+import { drawerFromKept, drawerToKeep, fitsDrawer, type DrawerState } from "../features/drawer/rules";
+import { RAIL_KEPT, railFromKept, type Rail } from "../components/railRules";
+import { CLIENTS_KEPT, clientsFromKept, clientsToKeep, type ClientsKept } from "../components/clientsRules";
+import { keepNow, SESSION_KEPT, sessionFromKept, sessionOf, sessionToKeep, type KeptTab } from "../features/workspace/lastSession";
 import { isServerMap } from "../lib/tableNames";
 
 /** A table save: done, or why not (with the validation issues, which an auto-save checks first). */
@@ -118,9 +124,32 @@ interface AppStore {
   moveSplit: (by: number | null) => void;
   /** One area again, the divider in the middle: every tab stays open. */
   resetLayout: () => void;
+  /** Reset layout: one area, the divider in the middle, the right drawer and the left rail as at the first run. Every
+   *  tab stays open and nothing in them changes. */
+  resetWorkspace: () => void;
   /** The workspace is too narrow for two areas (`panes.ts` `fitsTwo`): the tab in front is shown alone. Not kept. */
   narrow: boolean;
-  setNarrow: (narrow: boolean) => void;
+  /** The workspace also holds the right drawer beside two areas (`drawer/rules.ts` `fitsDrawer`). Not kept. */
+  roomy: boolean;
+  /** The workspace's width, as it is measured: sets `narrow` and `roomy`. */
+  setRoom: (width: number) => void;
+  /** The right drawer (features/drawer): whether the user opened or closed it, and its tab. Kept between runs. */
+  drawer: DrawerState;
+  setDrawer: (next: Partial<DrawerState>) => void;
+  /** The tabs of the run before that can open again (features/workspace/lastSession.ts): Home offers them until they
+   *  are opened or dismissed. Nothing opens by itself. */
+  lastSession: KeptTab[];
+  dismissSession: () => void;
+  /** The left rail: wide, or collapsed to icons (components/railRules.ts). Kept between runs. */
+  rail: Rail;
+  setRail: (rail: Rail) => void;
+  /** The rail's Clients list: which clients are folded, their own names, pins and order, by each client's place
+   *  (components/clientsRules.ts). Kept between runs, and apart from the tabs and from which client is in front. */
+  clients: ClientsKept;
+  setClients: (clients: ClientsKept) => void;
+  /** What each open table has selected, told by the table itself for the drawer (TableEditor.tsx). */
+  tableSelection: Record<number, TableSelection>;
+  selectRows: (tableId: number, selection: TableSelection | null) => void;
   archives: Record<number, ArchiveView>;
   inspector: { archiveId: number; detail: EntryDetail } | null;
   logs: LogRecord[];
@@ -272,8 +301,63 @@ export const aloneTabs = (tabs: readonly Tab[], tables: Record<number, { schemaI
   return (key: string) => narrow || maps.has(key);
 };
 
+/** What a table has selected: the list shown, how many rows, and the one row and its columns when it is one. The
+ *  objects are the table's own, as it read them: nothing is copied or kept beyond the selection. */
+export interface TableSelection {
+  list: Step[];
+  /** Rows selected, and rows in the list (unfiltered). */
+  rows: number;
+  count: number;
+  row: RowView | undefined;
+  columns: ColumnView[];
+  identityField: string | null;
+}
+
 /** Where the layout is kept between runs (components/panes.ts `toKeep`). */
 const LAYOUT_KEY = "studio.layout";
+/** Where the drawer's choice is kept between runs (features/drawer/rules.ts `drawerToKeep`). */
+const DRAWER_KEY = "studio.drawer";
+function keptDrawer(): string | null {
+  try {
+    return localStorage.getItem(DRAWER_KEY);
+  } catch {
+    return null; // storage switched off: the plain drawer
+  }
+}
+function keptSession(): string | null {
+  try {
+    return localStorage.getItem(SESSION_KEPT);
+  } catch {
+    return null; // storage switched off: nothing to offer
+  }
+}
+/** Whether this run has had a tab that can open again; until then the run before stays on offer. */
+let everOpened = false;
+let sessionKept: string | null = null;
+function keepSession(tabs: readonly KeptTab[]): void {
+  const text = sessionToKeep(tabs);
+  if (text === sessionKept) return;
+  sessionKept = text;
+  try {
+    localStorage.setItem(SESSION_KEPT, text);
+  } catch {
+    // not kept: Home offers nothing the next time
+  }
+}
+function keptRail(): string | null {
+  try {
+    return localStorage.getItem(RAIL_KEPT);
+  } catch {
+    return null; // storage switched off: the wide rail
+  }
+}
+function keptClients(): string | null {
+  try {
+    return localStorage.getItem(CLIENTS_KEPT);
+  } catch {
+    return null; // storage switched off: every client unfolded, by its own name
+  }
+}
 function keptLayout(): string | null {
   try {
     return localStorage.getItem(LAYOUT_KEY);
@@ -314,8 +398,33 @@ export const useApp = create<AppStore>((set, get) => ({
   },
   moveSplit: (by) => set((s) => ({ layout: { ...s.layout, split: by === null ? resized(Number.NaN, 0) : resized(s.layout.split, by) } })),
   resetLayout: () => set({ layout: fromKept(null) }),
+  resetWorkspace: () => set({ layout: fromKept(null), drawer: drawerFromKept(null), rail: railFromKept(null) }),
   narrow: false,
-  setNarrow: (narrow) => get().narrow !== narrow && set({ narrow }),
+  roomy: false,
+  setRoom: (width) => {
+    const narrow = !fitsTwo(width), roomy = fitsDrawer(width, 2);
+    if (get().narrow !== narrow || get().roomy !== roomy) set({ narrow, roomy });
+  },
+  drawer: drawerFromKept(keptDrawer()),
+  setDrawer: (next) => set((s) => ({ drawer: { ...s.drawer, ...next } })),
+  lastSession: sessionFromKept(keptSession()),
+  dismissSession: () => {
+    set({ lastSession: [] });
+    // Dismissed in a run that opened nothing: there is nothing to offer the next time either.
+    if (!everOpened) keepSession([]);
+  },
+  rail: railFromKept(keptRail()),
+  setRail: (rail) => set({ rail }),
+  clients: clientsFromKept(keptClients()),
+  setClients: (clients) => set({ clients }),
+  tableSelection: {},
+  selectRows: (tableId, selection) =>
+    set((s) => {
+      const rest = { ...s.tableSelection };
+      if (selection) rest[tableId] = selection;
+      else delete rest[tableId];
+      return { tableSelection: rest };
+    }),
   archives: {},
   inspector: null,
   logs: [],
@@ -702,6 +811,34 @@ export const useApp = create<AppStore>((set, get) => ({
 // The layout follows the tabs, whoever changes them: a tab chosen in the other area leaves the one before it shown in
 // its own, a closed tab leaves the second area, and the divider's place is kept for the next run.
 useApp.subscribe((s, was) => {
+  if (s.tabs !== was.tabs || s.tables !== was.tables || s.archives !== was.archives) {
+    const keep = keepNow(sessionOf(s), everOpened);
+    if (keep !== null) {
+      everOpened = true;
+      keepSession(keep);
+    }
+  }
+  if (s.rail !== was.rail) {
+    try {
+      localStorage.setItem(RAIL_KEPT, s.rail);
+    } catch {
+      // not kept: the rail starts wide
+    }
+  }
+  if (s.clients !== was.clients) {
+    try {
+      localStorage.setItem(CLIENTS_KEPT, clientsToKeep(s.clients));
+    } catch {
+      // not kept: the list starts unfolded next time
+    }
+  }
+  if (s.drawer !== was.drawer) {
+    try {
+      localStorage.setItem(DRAWER_KEY, drawerToKeep(s.drawer));
+    } catch {
+      // not kept: the drawer starts as it does the first time
+    }
+  }
   let layout = s.layout;
   if (s.activeTab !== was.activeTab) layout = { ...layout, behind: behindAfter(s.tabs, layout, was.activeTab, s.activeTab) };
   if (s.tabs !== was.tabs) layout = pruned(s.tabs, layout);

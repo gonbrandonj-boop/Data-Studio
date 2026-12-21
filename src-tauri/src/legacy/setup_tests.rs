@@ -310,3 +310,20 @@ fn the_ep5_client_and_the_old_servers_data_in_one_setup() {
     assert!(setup.connections.is_empty());
     assert_eq!(before, (super::real_tests::listing(&samples), top(&server)));
 }
+
+/// "Reveal in File Explorer" shows an open client's own folder, the one its `data.sah` is in, and nothing else: an id
+/// no client is open as names no folder.
+#[test]
+fn the_folder_shown_for_a_client_is_its_own_and_only_while_it_is_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sah, _, profile) = three(dir.path());
+    let state = state(&profile);
+    let id = open(&state, &sah).unwrap().id;
+    let folder = super::client_folder(&state, id).unwrap();
+    assert_eq!(
+        crate::commands::archive::canonical(&folder),
+        crate::commands::archive::canonical(sah.parent().unwrap())
+    );
+    let none = super::client_folder(&state, id + 1).unwrap_err();
+    assert_eq!(none.code, "not_found", "{}", none.message);
+}

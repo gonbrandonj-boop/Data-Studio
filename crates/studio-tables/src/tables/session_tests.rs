@@ -2212,6 +2212,124 @@ fn filter_quoted_plain_words_are_one_search_word() {
     assert_eq!(matched(&v), vec![1, 2]);
     assert_eq!(v.search, vec!["d mission".to_owned()]);
 }
+/// The quests are (id, npc type, previous): (1, 8, 0), (2, 7, 9999), (3, 8, 65535).
+#[test]
+fn filter_expressions_join_conditions_with_and_or_not_and_brackets() {
+    let s = session(document());
+    let rows = |filter: &str| {
+        let v = s.view_sorted(&quests(), 0, 10, filter, &[], None).unwrap();
+        assert_eq!(v.filter_problems, vec![], "{filter}");
+        matched(&v)
+    };
+    assert_eq!(rows("id>=2 && start_npc_type=8"), vec![2]);
+    assert_eq!(rows("start_npc_type=8 && (id=1 || id=3)"), vec![0, 2]);
+    assert_eq!(
+        rows("id>=2 && (start_npc_type=7 || previous_quest_id=65535)"),
+        vec![1, 2]
+    );
+    // && binds before ||, as in the languages it is taken from.
+    assert_eq!(rows("id=1 || id=2 && start_npc_type=8"), vec![0]);
+    assert_eq!(rows("(id=1 || id=2) && start_npc_type=8"), vec![0]);
+    assert_eq!(rows("!(start_npc_type=8)"), vec![1]);
+    assert_eq!(rows("!(id=1 || id=3) || id=3"), vec![1, 2]);
+    assert_eq!(rows("((id=2))"), vec![1]);
+    // Text values, quoted or not, and the other parts of the filter beside it.
+    assert_eq!(rows("name~\"d mission\" && id<3"), vec![1]);
+    assert_eq!(rows("name^=third && id>0, mission"), vec![2]);
+    assert_eq!(rows("id>1 && id<4, start_npc_type=8"), vec![2]);
+    // A list inside the row, as a condition reads it.
+    assert_eq!(rows("id<3 && start_items[0].type=1"), vec![0]);
+}
+
+/// What was a filter before `&&` and brackets still finds what it found.
+#[test]
+fn filters_written_before_expressions_read_as_they_did() {
+    let mut s = session(document());
+    s.set(&path(&["quests", "0", "name"]), "Rock && Roll (live)")
+        .unwrap();
+    let rows = |s: &Session, filter: &str| {
+        let v = s.view_sorted(&quests(), 0, 10, filter, &[], None).unwrap();
+        (matched(&v), v.filter_problems.len(), v.search)
+    };
+    assert_eq!(
+        rows(&s, "rock && roll"),
+        (vec![0], 0, vec!["rock && roll".to_owned()])
+    );
+    assert_eq!(rows(&s, "(live)"), (vec![0], 0, vec!["(live)".to_owned()]));
+    assert_eq!(rows(&s, "name~\"rock && roll\""), (vec![0], 0, vec![]));
+    assert_eq!(rows(&s, "name~(live)"), (vec![0], 0, vec![]));
+    assert_eq!(rows(&s, "id=1 || id=3"), (vec![0, 2], 0, vec![]));
+    assert_eq!(
+        rows(&s, "*~\"third\" || id=1"),
+        (vec![0, 2], 0, vec!["third".to_owned()])
+    );
+    // A value with && in it and no quotes: the rows it found, and a word about how it reads now.
+    assert_eq!(rows(&s, "name~rock && roll"), (vec![0], 1, vec![]));
+}
+
+#[test]
+fn a_filter_expression_that_does_not_read_says_where_and_why() {
+    let s = session(document());
+    let said = |filter: &str| {
+        let v = s.view_sorted(&quests(), 0, 10, filter, &[], None).unwrap();
+        let p = v
+            .filter_problems
+            .first()
+            .unwrap_or_else(|| panic!("{filter}: no problem"));
+        (
+            filter
+                .encode_utf16()
+                .skip(p.from)
+                .take(p.to - p.from)
+                .collect::<Vec<u16>>(),
+            p.message.clone(),
+        )
+    };
+    let at = |filter: &str| String::from_utf16(&said(filter).0).unwrap();
+    assert_eq!(at("id>=2 && (start_npc_typ=8 || id=1)"), "start_npc_typ");
+    assert!(
+        said("id>=2 && (start_npc_typ=8 || id=1)")
+            .1
+            .contains("is not a column of this list")
+    );
+    assert_eq!(at("id>=2 && (start_npc_type=8"), "(");
+    assert!(said("id>=2 && (start_npc_type=8").1.contains("not closed"));
+    assert_eq!(at("id>=2 && start_npc_type=8)"), ")");
+    assert_eq!(at("id>=2 && "), "&&");
+    assert_eq!(at("id>=2 && && id=1"), "&&");
+    assert_eq!(at("(id>=2 || )"), ")");
+    assert_eq!(at("id=1 && ()"), ")");
+    assert_eq!(at("id>=2 && mission"), "mission");
+    assert!(said("id>=2 && mission").1.contains("after a comma"));
+    assert_eq!(at("(id=1) id=2"), "id=2");
+    assert_eq!(at("id@x && id=1"), "x");
+    // Counted as the page counts its text: a name outside the first plane before it is two units.
+    assert_eq!(at("name~\"\u{1F600}\" && (idd=1)"), "idd");
+    assert_eq!(at("mission, id=1 && (idd=1)"), "idd");
+    // Too deep, and too many: said, never worked through.
+    let deep = format!("{}id=1{}", "(".repeat(9), ")".repeat(9));
+    assert!(said(&deep).1.contains("at most 8 deep"));
+    let many = vec!["id=1"; 65].join(" || ");
+    assert!(
+        said(&format!("({many})"))
+            .1
+            .contains("at most 64 conditions")
+    );
+    assert_eq!(
+        s.view_sorted(
+            &quests(),
+            0,
+            10,
+            &format!("({})", vec!["id=1"; 64].join(" || ")),
+            &[],
+            None
+        )
+        .unwrap()
+        .filter_problems,
+        vec![]
+    );
+}
+
 #[test]
 fn view_lists_its_search_words() {
     let s = session(document());
@@ -3368,6 +3486,53 @@ fn set_ref_refuses_a_column_without_a_reference_and_a_value_out_of_range() {
             .is_err()
     );
     assert!(!s.can_undo(), "a refused pick changes nothing");
+}
+
+/// What a reference names is read as the labels read it: a pair gives one key, a sentinel keeps its key, and a column
+/// that holds no reference is refused.
+#[test]
+fn ref_target_gives_the_entity_and_key_a_reference_names() {
+    let s = session(document());
+    let at = |row: &str, column: &str| s.ref_target(&path(&["quests", row]), column);
+    assert_eq!(
+        at("0", "start_npc_template_id").unwrap(),
+        Some((Target::Npc, (8 << 16) | 83))
+    );
+    assert_eq!(
+        at("1", "start_npc_template_id").unwrap(),
+        Some((Target::Npc, 7 << 16)),
+        "a sentinel keeps its key: whether a row has it is row_named's answer"
+    );
+    assert_eq!(at("0", "previous_quest_id").unwrap(), None, "empty");
+    assert_eq!(
+        at("1", "previous_quest_id").unwrap(),
+        Some((Target::Quest, 9999))
+    );
+    assert!(at("0", "name").is_err());
+    assert!(
+        at("0", "start_npc_type").is_err(),
+        "the pair's second field"
+    );
+    assert!(at("9", "previous_quest_id").is_err(), "no such row");
+}
+
+/// The row a key names is the first that has it, in the list that names such rows; none when the table names no
+/// such rows or no row has the key.
+#[test]
+fn row_named_finds_the_row_a_key_names() {
+    let s = session(document());
+    assert_eq!(
+        s.row_named(Target::Npc, (8 << 16) | 83).unwrap(),
+        Some(("npcs", 0))
+    );
+    assert_eq!(
+        s.row_named(Target::Npc, (1 << 16) | 2).unwrap(),
+        Some(("npcs", 1))
+    );
+    assert_eq!(s.row_named(Target::Quest, 2).unwrap(), Some(("quests", 1)));
+    assert_eq!(s.row_named(Target::Quest, 9999).unwrap(), None);
+    assert_eq!(s.row_named(Target::Npc, 7 << 16).unwrap(), None);
+    assert_eq!(s.row_named(Target::Monster, 1).unwrap(), None);
 }
 
 fn typed(fields: &[(&[&str], &str)]) -> Vec<FieldEdit> {

@@ -1207,6 +1207,58 @@ pub(crate) fn set_ref(
     })
 }
 
+/// What a reference of a row names ([`table_ref_target`]): the entity and its key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefNamed {
+    pub target: Target,
+    pub key: u64,
+}
+
+/// What the reference column `column` of the row at `row` names, read from the row as it is now; `None` when the
+/// reference is empty. A column that names no single row is refused.
+#[tauri::command]
+pub async fn table_ref_target(
+    app: AppHandle,
+    table_id: u64,
+    row: Path,
+    column: String,
+) -> CommandResult<Option<RefNamed>> {
+    crate::state::on_state(&app, move |state| {
+        with_doc(state, table_id, |doc| {
+            let named = doc.session.ref_target(&row, &column)?;
+            Ok(named.map(|(target, key)| RefNamed { target, key }))
+        })
+    })
+    .await
+}
+
+/// Where the row `key` of `target` names is in this table ([`table_row_named`]): its list and its place there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RowAt {
+    pub list: &'static str,
+    pub row: usize,
+}
+
+/// The first row of the table that `target`'s key `key` names; `None` when the table has no such row, or its rows
+/// are not what `target` names.
+#[tauri::command]
+pub async fn table_row_named(
+    app: AppHandle,
+    table_id: u64,
+    target: Target,
+    key: u64,
+) -> CommandResult<Option<RowAt>> {
+    crate::state::on_state(&app, move |state| {
+        with_doc(state, table_id, |doc| {
+            let at = doc.session.row_named(target, key)?;
+            Ok(at.map(|(list, row)| RowAt { list, row }))
+        })
+    })
+    .await
+}
+
 /// The fields [`table_set_ref`] would write and their text, for a draft.
 #[tauri::command]
 pub async fn table_ref_values(

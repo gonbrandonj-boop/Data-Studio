@@ -17,7 +17,7 @@ import { placeOf, saveWhy } from "./dbPairs";
 import { useDbWindow } from "./useDbWindow";
 import { connectionText, STATE_LABEL } from "./setup";
 import { bagText, gradesOf } from "./dropRules";
-import { editable, monsterConfirm, monsterEdits, type TypedDrop } from "./dbEdits";
+import { editable, keptWords, monsterConfirm, monsterEdits, type TypedDrop } from "./dbEdits";
 
 /** The items of a grade named beside its drop place. */
 const NAMED = 6;
@@ -79,7 +79,7 @@ export default function MobEditor({ archiveId, index: first, mob, drops: only = 
     const saved = await step("Saving: one transaction…", () => dbApi.monsterSave(archiveId, index, mob, edits, plan.token), { save: true });
     // Back to the values after a refusal: the next plan reads the connection's state again.
     if (!saved) return setPlan(null);
-    toast("ok", `Monster ${mob}: ${saved.rows} statement${saved.rows === 1 ? "" : "s"} saved and read back. ${saved.script ? `The script is in ${saved.script}` : `Its script was not kept: ${saved.scriptProblem}`}`);
+    toast("ok", `Monster ${mob}: ${saved.rows} statement${saved.rows === 1 ? "" : "s"} saved and read back. ${keptWords(saved)}`);
     setPlan(null);
     await load();
   };

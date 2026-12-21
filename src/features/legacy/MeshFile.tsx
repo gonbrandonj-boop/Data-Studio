@@ -1,15 +1,16 @@
 // An old client's mesh into a new file, never into the client: a character mesh in the other layout
-// (333 or 444), or any mesh scaled by three factors; and what names the mesh ("Used by").
+// (333 or 444), any mesh scaled by three factors, or an item mesh (.3DO) moved, turned and its UVs changed; and what
+// names the mesh ("Used by").
 
 import { useState, type FormEvent } from "react";
 import { api, errorMessage } from "../../lib/api";
-import { mlxApi } from "../../lib/legacy/mlxApi";
+import { mlxApi, type MeshChange } from "../../lib/legacy/mlxApi";
 import type { MeshReader } from "../../lib/legacy/modelsApi";
 import { useApp } from "../../stores/app";
 import { Button } from "../../components/ui/primitives";
 import { FormatButton } from "./FileFormat";
 import { GlbButtons } from "./GlbDialog";
-import { factorsOf, otherLayout, usersText } from "./mlxRules";
+import { NO_RESHAPE, factorsOf, otherLayout, reshapeOf, usersText, type ReshapeTexts } from "./mlxRules";
 
 /** The readers whose meshes are scaled (convert.rs `scale`). */
 const SCALED: MeshReader[] = ["character", "cloth", "item"];
@@ -18,12 +19,14 @@ const FIELD = "h-7 w-16 rounded-sm border border-line-strong bg-bg-2 px-1 text-s
 export function MeshFile({ archiveId, entry, reader, byPath, layout, path }: { archiveId: number; entry: number; reader: MeshReader; byPath: MeshReader | null; layout: string; path: string }) {
   const [factors, setFactors] = useState(["1", "1", "1"]);
   const [lines, setLines] = useState<string[] | null>(null);
+  const [edit, setEdit] = useState<ReshapeTexts>(NO_RESHAPE);
+  const reshape = reshapeOf(edit);
   const toast = useApp((s) => s.toast);
   const name = path.split("\\").pop() ?? path;
   const other = otherLayout(reader, layout);
   const scale = factorsOf(factors);
 
-  const saveAs = async (change: { to: 333 | 444 } | { factors: [number, number, number] }, suffix: string) => {
+  const saveAs = async (change: MeshChange, suffix: string) => {
     try {
       const target = await api.saveFile("Save the mesh as a new file", name.replace(/(\.[^.]*)?$/, `${suffix}$1`), [name.split(".").pop() ?? ""], "Mesh");
       if (!target) return;
@@ -45,6 +48,20 @@ export function MeshFile({ archiveId, entry, reader, byPath, layout, path }: { a
     e.preventDefault();
     if (scale) void saveAs({ factors: scale }, "_scaled");
   };
+
+  const onReshape = (e: FormEvent) => {
+    e.preventDefault();
+    if ("edit" in reshape) void saveAs({ reshape: reshape.edit }, "_edited");
+  };
+  /** The boxes of one group of the edit: `axes` names each, `empty` is what an empty box means. */
+  const boxes = (label: string, key: "turned" | "moved" | "uvScaled" | "uvMoved", axes: string[], empty: string) => (
+    <span className="flex items-center gap-1">
+      <span>{label}</span>
+      {axes.map((axis, i) => (
+        <input key={axis} aria-label={`${label} ${axis}`} placeholder={empty} title={`${label} ${axis}: empty is ${empty}`} className={FIELD} inputMode="decimal" value={edit[key][i]} onChange={(e) => setEdit({ ...edit, [key]: edit[key].map((v, j) => (j === i ? e.target.value : v)) })} />
+      ))}
+    </span>
+  );
 
   return (
     <div className="border-b border-line px-3 py-1.5 text-xs text-text-2">
@@ -70,6 +87,21 @@ export function MeshFile({ archiveId, entry, reader, byPath, layout, path }: { a
           </>
         )}
       </form>
+      {/* An item mesh alone: its file is a name, vertices, triangles and vertex frames, all of which the edit keeps
+          together (reshape.rs). The axes are the file's own. */}
+      {reader === "item" && (
+        <form aria-label="Move, turn and UVs" className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5" onSubmit={onReshape}>
+          {boxes("Turn°", "turned", ["X", "Y", "Z"], "0")}
+          {boxes("Move", "moved", ["X", "Y", "Z"], "0")}
+          {boxes("UV scale", "uvScaled", ["U", "V"], "1")}
+          {boxes("UV move", "uvMoved", ["U", "V"], "0")}
+          <label className="flex items-center gap-1"><input type="checkbox" checked={edit.flipU} onChange={(e) => setEdit({ ...edit, flipU: e.target.checked })} />Flip U</label>
+          <label className="flex items-center gap-1"><input type="checkbox" checked={edit.flipV} onChange={(e) => setEdit({ ...edit, flipV: e.target.checked })} />Flip V</label>
+          <Button type="submit" disabled={"why" in reshape} title={"why" in reshape ? reshape.why : "A new file with the edit made, its vertex frames with it; this one stays as it is. Turns go about the file's X, then Y, then Z; the move comes after"}>
+            Save edited as…
+          </Button>
+        </form>
+      )}
       {lines && (
         <ul role="status" className="mt-1 max-h-24 overflow-auto">
           {lines.map((l, i) => (

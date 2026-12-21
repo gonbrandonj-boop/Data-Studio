@@ -11,7 +11,7 @@ import { Modal } from "../../components/Modal";
 import { NumberChoice } from "../record/NumberChoice";
 import { saveWhy } from "./dbPairs";
 import { useDbWindow } from "./useDbWindow";
-import { monsterConfirm, skillChanges } from "./dbEdits";
+import { keptWords, monsterConfirm, skillChanges } from "./dbEdits";
 import { DAMAGE_HINT, DAMAGE_KINDS, OVER_TIME_HINT, OVER_TIME_KINDS } from "../record/forms.ts";
 
 /** The columns whose number is a choice, in lower case: the database may write them in any. */
@@ -52,7 +52,7 @@ export default function SkillEditor({ archiveId, index, skill, level, onClose }:
     const saved = await step("Saving: one transaction…", () => dbApi.skillSave(archiveId, index, skill, level, changes, plan.token), { save: true });
     setPlan(null); // after a refusal, back to the values typed
     if (!saved) return;
-    toast("ok", `Skill ${skill} level ${level} saved and read back. ${saved.script ? `The script is in ${saved.script}` : `Its script was not kept: ${saved.scriptProblem}`}`);
+    toast("ok", `Skill ${skill} level ${level} saved and read back. ${keptWords(saved)}`);
     await load();
   };
 

@@ -32,6 +32,12 @@ export const CLIENT_PAGES: readonly { to: Exclude<Beside, null>; label: string }
 ];
 /** A page the sidebar asks a client's tab to show; its view shows it, as its own buttons do, and clears the ask. */
 export const usePageAsk = create<{ asked: { id: number; to: Beside } | null }>(() => ({ asked: null }));
+/** A root the status line asks a client's tab to show (its server folder, its databases); its view shows it, as its
+ *  own buttons do, and clears the ask. */
+export const useRootAsk = create<{ asked: { id: number; root: Root } | null }>(() => ({ asked: null }));
+/** A dialog of a client's own page the rail asks for (its Patches row, "Compare with another client"): its view opens
+ *  it, as its own menus do, and clears the ask. */
+export const useActionAsk = create<{ asked: { id: number; action: "patch" | "compare" } | null }>(() => ({ asked: null }));
 /** Whether a client read again has a cut-off save it had not: its files then show, as at its first open. */
 export const newCutOff = (was: Pick<CutOff, "name" | "atMs">[] | undefined, now: Pick<CutOff, "name" | "atMs">[] | undefined): boolean =>
   !!now?.some((c) => !was?.some((w) => w.name === c.name && w.atMs === c.atMs));

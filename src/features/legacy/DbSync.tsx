@@ -15,7 +15,7 @@ import { Modal } from "../../components/Modal";
 import { connectionText, STATE_LABEL } from "./setup";
 import { refreshSetup, useDbWindow } from "./useDbWindow";
 import { chosenConnection, comparedText, confirmText, databaseWhy, DIALECT_LABEL, DIALECTS, onlyClientText, openConnections, pickable, pickKey, picksFor, saveWhy, scriptName } from "./dbPairs";
-import { gradedText, gradePicks } from "./dbEdits";
+import { gradedText, gradePicks, keptWords } from "./dbEdits";
 
 const GradesView = lazy(() => import("./GradesView"));
 
@@ -115,7 +115,7 @@ export default function DbSync({ tableId, archiveId, grade, onClose }: { tableId
     const saved = await step("Saving: the client's file into its change list, then one transaction…", () => dbApi.save(tableId, index, picksFor(differences, picked, "save"), plan.token, newBag), { save: true });
     await refresh().catch(() => undefined);
     if (!saved) return;
-    const kept = saved.script ? `The script is in ${saved.script}` : `Its script was not kept: ${saved.scriptProblem}`;
+    const kept = keptWords(saved);
     toast("ok", `${saved.rows} row${saved.rows === 1 ? "" : "s"} saved and read back${saved.staged ? "; the client's file is staged" : ""}. ${kept}`);
     setPlan(null);
     await compare();

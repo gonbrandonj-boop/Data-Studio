@@ -89,14 +89,14 @@ test("items go into a category from one row on, also in a file that cannot be ch
   }
 });
 
-test("items offer Compare with two to six rows selected, and say why not otherwise; other rows never", () => {
+test("items offer Compare with two to seven rows selected (one and six others), and say why not otherwise; other rows never", () => {
   const ro = { ...base, editable: false, readOnlyReason: "ro" };
   for (const target of ["cell", "row", "range"] as const) {
     assert.ok(actions(menuFor(target, { ...ro, items: 2 })).includes("compare"), `${target}: also in a file that cannot be changed`);
-    assert.ok(actions(menuFor(target, { ...ro, items: 6 })).includes("compare"));
+    assert.ok(actions(menuFor(target, { ...ro, items: 7 })).includes("compare"), "the one the others are compared with, and six others");
     const why = (items: number) => menuFor(target, { ...base, items }).absent.find((a) => a.label === "Compare items…")?.reason;
     assert.match(why(1)!, /two or more/);
-    assert.match(why(7)!, /6 items at most/);
+    assert.match(why(8)!, /7 items at most: the one the others are compared with, and 6 others/);
     assert.ok(![...menuFor(target, base).items, ...menuFor(target, base).absent].some((i) => i.label === "Compare items…"));
   }
 });

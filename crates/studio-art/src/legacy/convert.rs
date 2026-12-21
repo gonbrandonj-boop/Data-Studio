@@ -314,6 +314,10 @@ pub fn scale(reader: Reader, bytes: &[u8], factors: [f32; 3]) -> Result<Converte
     })
 }
 
+#[path = "reshape.rs"]
+mod reshape;
+pub use reshape::{Reshape, reshape};
+
 #[cfg(test)]
 #[path = "convert_real_tests.rs"]
 mod real_tests;

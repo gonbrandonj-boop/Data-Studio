@@ -77,35 +77,71 @@ export function combineFilter(expression: string, chips: Chip[], keys: string[] 
 }
 
 const OPERATORS = ["!~", "<=", ">=", "!=", "^=", "~", "=", "<", ">", "@"];
-/** Up to the next comma or `||` outside double quotes, and that sign. */
-const partOf = (text: string) => (/^(?:"[^"]*(?:"|$)|(?!\|\|)[^",])*(?:,|\|\|)?/.exec(text) as RegExpExecArray)[0];
+/** Up to the next comma, `||` or `&&` outside double quotes, and that sign. */
+const partOf = (text: string) => (/^(?:"[^"]*(?:"|$)|(?!\|\||&&)[^",])*(?:,|\|\||&&)?/.exec(text) as RegExpExecArray)[0];
+/** What may stand before a condition: spaces, opening brackets, and a `!` before a bracket (`!(level>5)`). */
+const leadOf = (text: string) => (/^(?:\s|\(|!(?=\s*\())*/.exec(text) as RegExpExecArray)[0];
 
-/** A typed expression with the names the grid shows over its columns written as their keys, for the filter grammar. A
- *  real key wins over a shown name, and a name over several columns stays as typed: it could mean a hidden one. */
-export function withKeys(expression: string, columns: ColumnView[]): string {
+/** A shown name written as its key: where it is in the text typed and in the text sent. */
+interface Renamed { typed: number; typedLength: number; sent: number; sentLength: number }
+
+/** A typed expression with the names the grid shows over its columns written as their keys, for the filter grammar
+ *  (`tables/session.rs` `Filter::parse`, `session/expr.rs`), and what was renamed. A real key wins over a shown name,
+ *  and a name over several columns stays as typed: it could mean a hidden one. */
+function keyed(expression: string, columns: ColumnView[]): { text: string; renamed: Renamed[] } {
   const keys = new Set(columns.map((c) => c.key.toLowerCase()));
   const onKey = (part: string) => OPERATORS.some((op) => part.includes(op) && keys.has(keyColumn(part.slice(0, part.indexOf(op)).trim())));
   const titles = columns.flatMap((c): [string, string][] => (c.title ? [[c.title, c.key]] : []));
   // The longest first: a name may have a comma in it ("Damage, HP").
   const names = [...titles, ...columns.flatMap((c) => c.inside ?? [])].sort((a, b) => b[0].length - a[0].length);
+  const renamed: Renamed[] = [];
   let out = "";
   for (let rest = expression; rest; ) {
-    const typed = rest.trimStart();
+    const typed = rest.slice(leadOf(rest).length);
     const starts = ([name]: [string, string]) => {
       const after = typed.slice(name.length).trimStart();
       return typed.slice(0, name.length).toLowerCase() === name.toLowerCase() && OPERATORS.some((op) => after.startsWith(op)) && !keys.has((name.split(",").at(-1) as string).trim().toLowerCase());
     };
-    const shown = onKey(partOf(rest)) ? undefined : names.find(starts);
+    const shown = onKey(partOf(typed)) ? undefined : names.find(starts);
+    out += rest.slice(0, rest.length - typed.length);
+    rest = typed;
     if (shown) {
       const once = names.filter(([name]) => name.toLowerCase() === shown[0].toLowerCase()).length === 1;
-      out += rest.slice(0, rest.length - typed.length) + (once ? shown[1] : typed.slice(0, shown[0].length));
+      if (once) renamed.push({ typed: expression.length - rest.length, typedLength: shown[0].length, sent: out.length, sentLength: shown[1].length });
+      out += once ? shown[1] : typed.slice(0, shown[0].length);
       rest = typed.slice(shown[0].length);
     }
     const part = partOf(rest);
     out += part;
     rest = rest.slice(part.length);
   }
-  return out;
+  return { text: out, renamed };
+}
+
+export const withKeys = (expression: string, columns: ColumnView[]): string => keyed(expression, columns).text;
+
+/** A place of the filter the list did not understand, as the list counts the text it was sent (`GridView.filterProblems`). */
+export interface FilterProblem { from: number; to: number; message: string }
+
+/** `problem` as a place in the text typed: the text cut before, at and after it. The list reads the names typed as keys
+ *  and the text without the spaces around it, so its places are not the box's. Nothing is marked (`at` empty) when the
+ *  place is in a filter chip, or not in this text any more (it was typed over since). */
+export function typedProblem(problem: FilterProblem, typed: string, columns: ColumnView[]): { before: string; at: string; after: string; message: string } {
+  const { text, renamed } = keyed(typed, columns);
+  const lead = text.length - text.trimStart().length;
+  /** A place in the text sent, in the text typed; a place inside a key is the start or the end of its name. */
+  const back = (sent: number, end: boolean): number => {
+    let moved = 0;
+    for (const r of renamed) {
+      if (sent <= r.sent && !(end && sent === r.sent + r.sentLength)) break;
+      if (sent < r.sent + r.sentLength || (end && sent === r.sent + r.sentLength)) return r.typed + (end ? r.typedLength : 0);
+      moved += r.typedLength - r.sentLength;
+    }
+    return sent + moved;
+  };
+  const [from, to] = [back(problem.from + lead, false), back(problem.to + lead, true)];
+  const inside = problem.to + lead <= text.trimEnd().length && from < to && to <= typed.length;
+  return inside ? { before: typed.slice(0, from), at: typed.slice(from, to), after: typed.slice(to), message: problem.message } : { before: typed, at: "", after: "", message: problem.message };
 }
 
 /** `text` cut into runs, the case-insensitive matches of any word marked as hits. */

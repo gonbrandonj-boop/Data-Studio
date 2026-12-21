@@ -37,6 +37,8 @@ pub(crate) struct Saved {
     pub rows: usize,
     pub script: Option<PathBuf>,
     pub script_problem: Option<String>,
+    /// The script that takes the save back ([`super::undo`]), when one was kept beside `script`.
+    pub undo: Option<PathBuf>,
     pub staged: bool,
 }
 
@@ -105,6 +107,7 @@ pub(crate) fn save_bag(
         rows: planned.writes.len(),
         script: kept.script,
         script_problem: kept.problem,
+        undo: kept.undo,
         staged: was_staged,
     })
 }
@@ -134,6 +137,8 @@ pub(super) struct Place<'a> {
 pub(super) struct Kept {
     pub(super) script: Option<PathBuf>,
     pub(super) problem: Option<String>,
+    /// The script that takes the save back, kept beside `script`; `None` when there is none or it was not kept.
+    pub(super) undo: Option<PathBuf>,
 }
 
 /// Runs `planned` as the save's one transaction on `s`, then keeps its script. When nothing of it reached the database,
@@ -173,7 +178,8 @@ pub(super) fn transact<F: FnOnce() -> String>(
                 error.message
             );
             let script = keep_script(place, planned, UNCONFIRMED);
-            return Err(unconfirmed(&error, staged, script));
+            let undo = (script.as_ref().ok()).and_then(|path| keep_undo(place, planned, path));
+            return Err(unconfirmed(&error, staged, script, undo));
         }
     }
     tracing::info!(
@@ -190,6 +196,7 @@ pub(super) fn transact<F: FnOnce() -> String>(
         );
     }
     Ok(Kept {
+        undo: (script.as_ref().ok()).and_then(|path| keep_undo(place, planned, path)),
         problem: script.as_ref().err().map(|e| e.message.clone()),
         script: script.ok(),
     })
@@ -212,11 +219,22 @@ enum Ended {
 }
 
 /// The words of a commit whose answer was lost, and where the save's script is kept.
-fn unconfirmed(error: &CommandError, staged: bool, script: CommandResult<PathBuf>) -> CommandError {
-    let kept = match script {
+fn unconfirmed(
+    error: &CommandError,
+    staged: bool,
+    script: CommandResult<PathBuf>,
+    undo: Option<PathBuf>,
+) -> CommandError {
+    let mut kept = match script {
         Ok(path) => format!("The save's script is kept at {}.", path.display()),
         Err(e) => format!("The save's script could not be kept ({}).", e.message),
     };
+    if let Some(path) = undo {
+        kept.push_str(&format!(
+            " What takes the save back, if the database took it, is kept at {}.",
+            path.display()
+        ));
+    }
     let (stays, undo) = match staged {
         true => (
             " The client's file stays staged with them.",
@@ -360,6 +378,39 @@ fn keep_script(place: &Place<'_>, planned: &Planned, end: &str) -> CommandResult
     crate::project::refuse_export_into(place.state, &path, "The save's script")?;
     write_atomically(&path, text.as_bytes())?;
     Ok(path)
+}
+
+/// Writes the script that takes a save back ([`super::undo`]) beside the save's own script `beside`, through the same
+/// guard. `None`: the save has nothing to take back, or the script was not kept (logged: the save stands either way).
+fn keep_undo(place: &Place<'_>, planned: &Planned, beside: &std::path::Path) -> Option<PathBuf> {
+    let connection = &place.connection;
+    let target = Target::of(connection.engine, connection.engine, "");
+    let header = script::header(
+        &format!(
+            "What takes back the values of {} saved into {}",
+            place.table, connection.database
+        ),
+        &connection.database,
+        &target,
+    );
+    let stem = beside.file_stem()?.to_string_lossy();
+    let path = beside.with_file_name(format!("{stem}{}.sql", super::undo::END));
+    let kept = super::undo::script_of(&target, header, &planned.undo).and_then(|text| {
+        let Some(text) = text else { return Ok(None) };
+        crate::project::refuse_export_into(place.state, &path, "The save's take-back script")?;
+        write_atomically(&path, text.as_bytes())?;
+        Ok(Some(path))
+    });
+    match kept {
+        Ok(path) => path,
+        Err(e) => {
+            tracing::warn!(
+                "the take-back script of a save to a database was not kept: {}",
+                e.message
+            );
+            None
+        }
+    }
 }
 
 /// The client's change list and table before a save staged the table: what [`put_back`] gives back.
