@@ -5,7 +5,7 @@ import type { Identity } from "../../lib/api";
 
 export type MenuTarget = "cell" | "row" | "column" | "range";
 export type MenuAction =
-  | "edit" | "pick" | "open" | "copy" | "cut" | "paste" | "clear" | "copyRecords" | "pasteRecords" | "pasteNew" | "insertAbove" | "insertBelow" | "duplicate"
+  | "edit" | "pick" | "open" | "copy" | "cut" | "paste" | "clear" | "copyRecords" | "copyRecordsJson" | "pasteRecords" | "pasteNew" | "insertAbove" | "insertBelow" | "duplicate"
   | "deleteRows" | "erase" | "selectRow" | "sortAsc" | "sortDesc" | "clearSort" | "filter" | "hide" | "pin" | "unpin" | "fit"
   | "fitAll" | "batch" | "inspect" | "model" | "editor" | "compare" | "category" | "materials" | "dbDroppers" | "dbDrops" | "rowFiles" | "glbExport" | "glbReplace";
 export type MenuItem = { action: MenuAction; label: string; shortcut?: string };
@@ -47,7 +47,7 @@ const LINKS: MenuAction[] = ["dbDroppers", "dbDrops"];
 
 const LABELS: Record<MenuAction, [string, string?]> = {
   edit: ["Edit", "F2"], pick: ["Pick…", "F4"], open: ["Open"], copy: ["Copy", "Ctrl+C"], cut: ["Cut", "Ctrl+X"], paste: ["Paste", "Ctrl+V"],
-  clear: ["Clear", "Backspace"], copyRecords: ["Copy records"], pasteRecords: ["Paste records over"], pasteNew: ["Paste as new rows", "Ctrl+Shift+V"], insertAbove: ["Insert above"], insertBelow: ["Insert below", "Insert"],
+  clear: ["Clear", "Backspace"], copyRecords: ["Copy records"], copyRecordsJson: ["Copy records as JSON"], pasteRecords: ["Paste records over"], pasteNew: ["Paste as new rows", "Ctrl+Shift+V"], insertAbove: ["Insert above"], insertBelow: ["Insert below", "Insert"],
   duplicate: ["Duplicate row"], deleteRows: ["Delete rows", "Delete"], erase: ["Erase rows", "Shift+Delete"], selectRow: ["Select row", "Shift+Space"],
   sortAsc: ["Sort ascending"], sortDesc: ["Sort descending"], clearSort: ["Clear sort"], filter: ["Filter…"],
   hide: ["Hide column"], pin: ["Pin column"], unpin: ["Unpin column"], fit: ["Fit to content"],
@@ -56,10 +56,10 @@ const LABELS: Record<MenuAction, [string, string?]> = {
 };
 
 const ORDER: Record<MenuTarget, MenuAction[]> = {
-  cell: ["editor", "edit", "pick", "copy", "cut", "paste", "clear", "copyRecords", "compare", "materials", "category", "inspect", "model", "rowFiles", "glbExport", "glbReplace", ...LINKS],
-  row: ["editor", "selectRow", "copyRecords", "pasteRecords", "pasteNew", "insertAbove", "insertBelow", "duplicate", "deleteRows", "erase", "compare", "materials", "category", "inspect", "model", "rowFiles", "glbExport", "glbReplace", ...LINKS],
+  cell: ["editor", "edit", "pick", "copy", "cut", "paste", "clear", "copyRecords", "copyRecordsJson", "compare", "materials", "category", "inspect", "model", "rowFiles", "glbExport", "glbReplace", ...LINKS],
+  row: ["editor", "selectRow", "copyRecords", "copyRecordsJson", "pasteRecords", "pasteNew", "insertAbove", "insertBelow", "duplicate", "deleteRows", "erase", "compare", "materials", "category", "inspect", "model", "rowFiles", "glbExport", "glbReplace", ...LINKS],
   column: ["sortAsc", "sortDesc", "clearSort", "filter", "hide", "pin", "fit", "fitAll"],
-  range: ["editor", "copy", "cut", "paste", "clear", "copyRecords", "compare", "materials", "category", "batch", "deleteRows", "erase"],
+  range: ["editor", "copy", "cut", "paste", "clear", "copyRecords", "copyRecordsJson", "compare", "materials", "category", "batch", "deleteRows", "erase"],
 };
 
 /** The most columns Compare items has (compareRows.ts, its own chunk): the one the others are compared with, and six

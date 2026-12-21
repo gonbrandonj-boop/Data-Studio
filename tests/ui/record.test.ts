@@ -63,6 +63,23 @@ test("record text starts with a line of this list's column keys", () => {
   assert.equal(isRecordText("", keys), false);
   assert.equal(isRecordText("name\n1", ["name"]), true);
 });
+test("JSON records are records when they name a column of this list", () => {
+  const keys = ["key", "name", "level"];
+  assert.equal(isRecordText('[\r\n  {"key": 1, "name": "A"}\r\n]', keys), true);
+  assert.equal(isRecordText(' {"Name": "A"}', keys), true, "one object is one record; the case of a name aside");
+  // A name the list lacks beside one it has: still records, so that the paste refuses it by name.
+  assert.equal(isRecordText('[{"name": "A", "nope": 1}]', keys), true);
+  // No name of this list, not objects, or not JSON at all: text for the cells, as before.
+  assert.equal(isRecordText('[{"nope": 1}]', keys), false);
+  assert.equal(isRecordText("[1, 2]", keys), false);
+  assert.equal(isRecordText("[]", keys), false);
+  assert.equal(isRecordText('[{"name": "A"', keys), false);
+  assert.equal(isRecordText("[name]", keys), false);
+  assert.equal(pasteKind('[{"name": "A"}]', keys, "rows", false), "over");
+  assert.equal(pasteKind('[{"name": "A"}]', keys, "cells", true), "new");
+  assert.equal(pasteKind('[{"name": "A"}]', keys, "cells", false), "needRows");
+  assert.equal(pasteKind("[1, 2]", keys, "cells", false), "block");
+});
 test("pasteKind sends records over whole rows only", () => {
   const rec = "key\tname\n1\tA", keys = ["key", "name"];
   assert.equal(pasteKind(rec, keys, "rows", false), "over");

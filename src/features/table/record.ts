@@ -59,8 +59,25 @@ export function eraseColumns(display: number[], columns: ColumnView[], protected
   return display.filter((i) => !kept.includes(columns[i]?.key.toLowerCase() ?? ""));
 }
 
-/** Clipboard text is records when its first line, split at tabs, holds only this list's column keys (case aside): two or more cells, one for a one-column list. */
+/** The names of JSON records (a list of objects, or one object: "Copy records as JSON"), or null for any other text. Only
+ *  the names of the first one: the paste itself reads and checks them all. */
+export function jsonRecordNames(text: string): string[] | null {
+  if (!/^\s*[[{]/.test(text)) return null;
+  try {
+    const all: unknown = JSON.parse(text);
+    const first: unknown = Array.isArray(all) ? all[0] : all;
+    return first !== null && typeof first === "object" && !Array.isArray(first) ? Object.keys(first) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Clipboard text is records when its first line, split at tabs, holds only this list's column keys (case aside): two or more cells, one for a one-column list.
+ *  JSON records are records when one of their names is a column key: a name the list does not have is then refused by
+ *  the paste with its name, not pasted into cells as text. */
 export function isRecordText(text: string, keys: string[]): boolean {
+  const names = jsonRecordNames(text);
+  if (names) return names.some((n) => keys.some((k) => k.toLowerCase() === n.trim().toLowerCase()));
   const cells = (text.split(/\r?\n/, 1)[0] ?? "").split("\t").map((c) => c.trim().toLowerCase());
   const known = keys.map((k) => k.toLowerCase());
   return cells.length >= Math.min(2, keys.length) && cells.every((c) => known.includes(c));

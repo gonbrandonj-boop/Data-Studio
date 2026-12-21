@@ -91,17 +91,18 @@ export function useClipboard(a: ClipboardArgs) {
       return r.state;
     }, undefined, kind === "over"); // new rows shift the document indexes: the selection is dropped
   };
-  const copyRecords = async () => {
+  /** `json`: as a JSON list of objects, for scripts and other tools; it pastes back like the tab-separated text. */
+  const copyRecords = async (json = false) => {
     if (!sel) return toast("warn", "Select a row first");
     const spans = spansOf(sel, a.bounds);
     try {
-      await navigator.clipboard.writeText(await api.tableCopyRecords(info.tableId, a.path, a.filter, a.sortKeys, spans, a.names()));
+      await navigator.clipboard.writeText(await api.tableCopyRecords(info.tableId, a.path, a.filter, a.sortKeys, spans, json, a.names()));
     } catch (e) {
       namesChanged(e);
       return toast("error", errorMessage(e));
     }
     const n = spans.reduce((t, s) => t + s.rows, 0);
-    toast("ok", `Copied ${n} record${n === 1 ? "" : "s"}`);
+    toast("ok", `Copied ${n} record${n === 1 ? "" : "s"}${json ? " as JSON" : ""}`);
   };
 
   // Ctrl+Shift+V arms this; the paste event that follows within a second adds new rows.
@@ -126,7 +127,7 @@ export function useClipboard(a: ClipboardArgs) {
     return () => document.removeEventListener("paste", listener);
   }, []);
 
-  return { copy: () => void copy(false), cut: () => void copy(true), copyRecords: () => void copyRecords(), pasteText: (text: string) => routed(text, false),
+  return { copy: () => void copy(false), cut: () => void copy(true), copyRecords: (json?: boolean) => void copyRecords(json), pasteText: (text: string) => routed(text, false),
     pasteRecordsText: (text: string, asNew: boolean) => void pasteRecords(asNew ? "new" : sel?.mode === "rows" ? "over" : "needRows", text),
     armPasteNew: () => void (armed.current = Date.now()) };
 }

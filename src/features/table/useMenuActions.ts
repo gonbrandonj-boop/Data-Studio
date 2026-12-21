@@ -25,7 +25,7 @@ interface MenuActionsArgs {
   startEdit: (position: number, col: number) => void;
   copy: () => void;
   cut: () => void;
-  copyRecords: () => void;
+  copyRecords: (json?: boolean) => void;
   pasteText: (text: string) => void;
   pasteRecordsText: (text: string, asNew: boolean) => void;
   clear: () => void;
@@ -67,6 +67,7 @@ function useMenuActions(a: MenuActionsArgs): (action: MenuAction, at: At) => voi
       case "paste": return fromClipboard(a.pasteText);
       case "pasteRecords": case "pasteNew": return fromClipboard((text) => a.pasteRecordsText(text, action === "pasteNew"));
       case "copyRecords": return a.copyRecords();
+      case "copyRecordsJson": return a.copyRecords(true);
       case "insertAbove": return index === null ? undefined : a.insertRow(false, index);
       case "insertBelow": return index === null ? undefined : a.insertRow(false, index + 1);
       case "duplicate": return a.insertRow(true);

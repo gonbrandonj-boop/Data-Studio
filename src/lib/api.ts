@@ -999,8 +999,9 @@ export const api = {
    *  at those places: rows moved, or a value changed and the list is sorted or filtered (`features/table/seen.ts`). */
   tablePaste: (tableId: number, list: Step[], filter: string, sort: SortKey[], selection: Block, text: string, columns: number[], seen: Seen, names?: string) =>
     invoke<EditResult>("table_paste", { tableId, list, filter, sort, selection, text, columns, seen, names }),
-  tableCopyRecords: (tableId: number, list: Step[], filter: string, sort: SortKey[], spans: Span[], names?: string) =>
-    invoke<string>("table_copy_records", { tableId, list, filter, sort, spans, names }),
+  /** `json`: a JSON list of objects named by the column keys, instead of tab-separated lines under a header. */
+  tableCopyRecords: (tableId: number, list: Step[], filter: string, sort: SortKey[], spans: Span[], json: boolean, names?: string) =>
+    invoke<string>("table_copy_records", { tableId, list, filter, sort, spans, names, json }),
   tablePasteRecords: (tableId: number, list: Step[], filter: string, sort: SortKey[], text: string, target: RecordTarget, seen: Seen, names?: string) =>
     invoke<EditResult>("table_paste_records", { tableId, list, filter, sort, text, target, seen, names }),
   tableRows: (tableId: number, list: Step[], filter: string, sort: SortKey[], spans: Span[], seen: Seen | undefined, names?: string) =>

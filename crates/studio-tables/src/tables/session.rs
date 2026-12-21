@@ -39,6 +39,9 @@ mod numbers;
 #[cfg(test)]
 mod numbers_tests;
 mod records;
+mod records_json;
+#[cfg(test)]
+mod records_json_tests;
 mod rows_edit;
 mod scale;
 #[cfg(test)]

@@ -893,7 +893,8 @@ pub async fn table_paste(
     .await
 }
 
-/// The rows at `spans` of the view as records (a header of column keys, then one line per row).
+/// The rows at `spans` of the view as records (a header of column keys, then one line per row). `json`: as a JSON list
+/// of objects named by the same keys instead, which a paste reads back as the same records.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn table_copy_records(
@@ -904,18 +905,21 @@ pub async fn table_copy_records(
     sort: Vec<SortKey>,
     spans: Vec<Span>,
     names: Option<String>,
+    json: Option<bool>,
 ) -> CommandResult<String> {
     crate::state::on_state(&app, move |state| {
         let labels = labels_read(state, table_id)?;
         same_names(names_of(&labels).as_deref(), names.as_deref())?;
         with_doc(state, table_id, |doc| {
-            Ok(doc.session.copy_records(
-                &list,
-                &filter,
-                &sort_refs(&sort),
-                Some(&*labels),
-                &spans,
-            )?)
+            let sort = sort_refs(&sort);
+            let labels: Option<&dyn LabelSource> = Some(&*labels);
+            Ok(if json == Some(true) {
+                doc.session
+                    .copy_records_json(&list, &filter, &sort, labels, &spans)?
+            } else {
+                doc.session
+                    .copy_records(&list, &filter, &sort, labels, &spans)?
+            })
         })
     })
     .await

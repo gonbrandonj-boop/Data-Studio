@@ -155,6 +155,11 @@ lines, and may start with a `**short name**`.
   gives it to the first item: one change of the table, checked like a typed one and taken back with Undo. A value
   that says which item it is, or that the first item's table cannot hold, is refused with the reason. Nothing else
   of the item, and nothing of the other items, is written.
+- **Records as JSON:** a table's row menu has "Copy records as JSON" beside "Copy records": the same rows as a
+  list of objects named by the column keys, for scripts and other tools. Pasting such JSON over rows, or as new
+  rows with Ctrl+Shift+V, goes through the same checks as the tab-separated records: a name the list does not
+  have, a record that lacks a name the first one has, a name written twice or a value that is not text, a number,
+  true or false is refused with its record's number, and nothing is changed.
 - **Change one icon's picture:** the icon picker of an item now has "Replace picture…" and "Save as PNG…" for the
   icon the keys are on. A picture file (PNG, DDS, TGA, BMP or JPG) is made the icon's size and put in its place in
   the sheet; the sheet's other icons stay exactly as they were, and its file keeps its kind and length. The picker

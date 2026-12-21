@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::block::typed;
 use super::monsters::monsters_left;
 use super::numbers::{Chosen, GOODS_ID, Pasted};
+use super::records_json::{format_json, is_json, json_lines};
 use super::{
     ColumnView, Edit, GridView, LabelSource, Result, RowView, Session, Span, Step, refuse,
 };
@@ -60,6 +61,21 @@ fn check_lines(header: &[String], records: &[Vec<String>]) -> Result<()> {
     Ok(())
 }
 
+/// The columns of a view that records carry: every typed one, in schema order.
+fn typed_columns(view: &GridView) -> Vec<usize> {
+    (0..view.columns.len())
+        .filter(|&c| typed(view.columns[c].kind))
+        .collect()
+}
+
+/// The rows of a view as records' lines: the text of each of `cols`.
+fn record_lines(view: &GridView, cols: &[usize]) -> Vec<Vec<String>> {
+    view.rows
+        .iter()
+        .map(|r| cols.iter().map(|&c| r.cells[c].text.clone()).collect())
+        .collect()
+}
+
 impl Session {
     /// The view's rows at the spans' positions, each once, in view order (one page per run of positions).
     pub(super) fn span_view(
@@ -95,16 +111,27 @@ impl Session {
         spans: &[Span],
     ) -> Result<String> {
         let view = self.span_view(list, filter, sort, labels, spans)?;
-        let cols: Vec<usize> = (0..view.columns.len())
-            .filter(|&c| typed(view.columns[c].kind))
-            .collect();
+        let cols = typed_columns(&view);
         let mut lines = vec![cols.iter().map(|&c| view.columns[c].key.clone()).collect()];
-        lines.extend(
-            view.rows
-                .iter()
-                .map(|r| cols.iter().map(|&c| r.cells[c].text.clone()).collect()),
-        );
+        lines.extend(record_lines(&view, &cols));
         Ok(format_tsv(&lines))
+    }
+
+    /// [`Session::copy_records`] as JSON: a list of objects, one a record, named by the same column keys in the same
+    /// order. Pasted back it is the same records ([`Session::paste_records`] reads either).
+    pub fn copy_records_json(
+        &self,
+        list: &[Step],
+        filter: &str,
+        sort: &[(&str, bool)],
+        labels: Option<&dyn LabelSource>,
+        spans: &[Span],
+    ) -> Result<String> {
+        let view = self.span_view(list, filter, sort, labels, spans)?;
+        let cols = typed_columns(&view);
+        let keys: Vec<String> = cols.iter().map(|&c| view.columns[c].key.clone()).collect();
+        let kinds: Vec<_> = cols.iter().map(|&c| view.columns[c].kind).collect();
+        Ok(format_json(&keys, &kinds, &record_lines(&view, &cols)))
     }
 
     /// Pastes records (clipboard text whose first line names this list's columns) over the rows at the spans of the
@@ -125,7 +152,12 @@ impl Session {
         self.require_editable()?;
         let columns = self.view_sorted(list, 0, 0, "", &[], None)?.columns;
         let keys: Vec<&str> = columns.iter().map(|c| c.key.as_str()).collect();
-        let mut clip = parse_tsv(text);
+        let json = is_json(text);
+        let mut clip = if json {
+            json_lines(text)?
+        } else {
+            parse_tsv(text)
+        };
         let wider = clip
             .first()
             .is_some_and(|header| self.of_wider_monsters(header, &columns));
@@ -148,9 +180,11 @@ impl Session {
         self.note = None;
         let Some((header, records)) = clip.split_first().filter(|(h, _)| is_header_row(h, &keys))
         else {
-            return Err(refuse(
-                "the clipboard holds no records: its first line must name this list's columns",
-            ));
+            return Err(refuse(if json {
+                "the JSON records name none of this list's columns"
+            } else {
+                "the clipboard holds no records: its first line must name this list's columns"
+            }));
         };
         let column = |name: &str| {
             keys.iter()

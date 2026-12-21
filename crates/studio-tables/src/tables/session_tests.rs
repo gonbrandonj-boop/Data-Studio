@@ -2610,6 +2610,96 @@ fn copy_records_writes_every_typed_column_under_a_header() {
 }
 
 #[test]
+fn records_copied_as_json_paste_back_as_the_same_records() {
+    let mut s = session(document());
+    let span = [Span { top: 0, rows: 2 }];
+    let json = s
+        .copy_records_json(&quests(), "", &[], None, &span)
+        .unwrap();
+    assert!(
+        json.starts_with("[\r\n  {\"id\": 1, \"name\": \"First Mission\", \"start_npc_type\": 8, "),
+        "{json}"
+    );
+    let before = s.copy_records(&quests(), "", &[], None, &span).unwrap();
+    // Over the rows they came from: nothing changes, and no undo step is made.
+    assert_eq!(
+        s.paste_records(&quests(), "", &[], None, &json, &over(0, 2))
+            .unwrap(),
+        0
+    );
+    assert!(!s.can_undo());
+    // As new rows: the same values under new identities, and the tab-separated copy of the two agrees but for those.
+    let added = s
+        .paste_records(
+            &quests(),
+            "",
+            &[],
+            None,
+            &json,
+            &RecordTarget::New { at: None },
+        )
+        .unwrap();
+    assert_eq!(added, 2);
+    let count = texts(&s, "name").len();
+    assert_eq!(texts(&s, "name")[count - 2..], texts(&s, "name")[..2]);
+    s.undo().unwrap();
+    assert_eq!(
+        s.copy_records(&quests(), "", &[], None, &span).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn json_records_go_through_the_same_checks_as_tab_separated_ones() {
+    let mut s = session(document());
+    let refused = |s: &mut Session, text: &str| {
+        s.paste_records(&quests(), "", &[], None, text, &over(0, 1))
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(
+        refused(&mut s, "[{\"nope\": 1}]"),
+        "the JSON records name none of this list's columns"
+    );
+    assert!(
+        refused(&mut s, "[{\"name\": \"A\", \"nope\": 1}]")
+            .contains("columns this list does not have: nope")
+    );
+    assert!(
+        refused(&mut s, "[{\"name\": \"A\"}, {\"name\": \"B\"}]")
+            .contains("2 records for 1 selected rows")
+    );
+    // A number its column cannot hold: refused, and the row is as it was.
+    assert!(
+        s.paste_records(
+            &quests(),
+            "",
+            &[],
+            None,
+            "[{\"start_npc_type\": 1.5}]",
+            &over(0, 1)
+        )
+        .is_err()
+    );
+    assert!(!s.can_undo());
+    // The identity stays the row's own, as with tab-separated records.
+    assert_eq!(
+        s.paste_records(
+            &quests(),
+            "",
+            &[],
+            None,
+            "{\"id\": 99, \"name\": \"Renamed\"}",
+            &over(2, 1)
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(texts(&s, "id"), vec!["1", "2", "3"]);
+    assert_eq!(texts(&s, "name")[2], "Renamed");
+}
+
+#[test]
 fn paste_records_over_keeps_the_identity_field() {
     let mut s = session(document());
     assert_eq!(

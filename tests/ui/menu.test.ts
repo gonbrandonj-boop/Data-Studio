@@ -8,25 +8,25 @@ const base: MenuContext = {
 };
 const actions = (m: ReturnType<typeof menuFor>) => m.items.map((i) => i.action);
 test("a cell menu offers editing and the clipboard", () => {
-  assert.deepEqual(actions(menuFor("cell", base)), ["edit", "copy", "cut", "paste", "clear", "copyRecords", "inspect"]);
-  assert.deepEqual(actions(menuFor("cell", { ...base, drill: true })), ["open", "copy", "cut", "paste", "clear", "copyRecords", "inspect"]);
+  assert.deepEqual(actions(menuFor("cell", base)), ["edit", "copy", "cut", "paste", "clear", "copyRecords", "copyRecordsJson", "inspect"]);
+  assert.deepEqual(actions(menuFor("cell", { ...base, drill: true })), ["open", "copy", "cut", "paste", "clear", "copyRecords", "copyRecordsJson", "inspect"]);
   // No record panel (the map inspector's embedded table): no Inspect, and nothing to explain.
   assert.deepEqual(actions(menuFor("cell", { ...base, editor: true })).slice(0, 2), ["editor", "edit"]);
   assert.equal(actions(menuFor("row", { ...base, editor: true, editable: false, readOnlyReason: "x" }))[0], "editor");
   assert.equal(actions(menuFor("range", { ...base, editor: true, oneRow: true }))[0], "editor");
   assert.ok(!actions(menuFor("range", { ...base, editor: true, oneRow: false })).includes("editor"));
   const embedded = menuFor("cell", { ...base, record: false });
-  assert.deepEqual(actions(embedded), ["edit", "copy", "cut", "paste", "clear", "copyRecords"]);
+  assert.deepEqual(actions(embedded), ["edit", "copy", "cut", "paste", "clear", "copyRecords", "copyRecordsJson"]);
   assert.deepEqual(embedded.absent, []);
 });
 test("a position-numbered list has no insert above or below, and says why", () => {
   const m = menuFor("row", { ...base, identity: "position", identityReason: "Rows are numbered by position: new rows go at the end and only rows at the end can be removed." });
-  assert.deepEqual(actions(m), ["selectRow", "copyRecords", "pasteRecords", "pasteNew", "duplicate", "deleteRows", "erase", "inspect"]);
+  assert.deepEqual(actions(m), ["selectRow", "copyRecords", "copyRecordsJson", "pasteRecords", "pasteNew", "duplicate", "deleteRows", "erase", "inspect"]);
   assert.deepEqual(m.absent.map((a) => a.label), ["Insert above", "Insert below"]);
   assert.match(m.absent[0]!.reason, /numbered by position/);
 });
 test("a locked list keeps selecting, copying and erasing rows (values change; rows are never added or removed)", () => {
-  assert.deepEqual(actions(menuFor("row", { ...base, identity: "locked", identityReason: "never added" })), ["selectRow", "copyRecords", "pasteRecords", "erase", "inspect"]);
+  assert.deepEqual(actions(menuFor("row", { ...base, identity: "locked", identityReason: "never added" })), ["selectRow", "copyRecords", "copyRecordsJson", "pasteRecords", "erase", "inspect"]);
 });
 test("a list that is only shown gives its reason for every row action, not a fixed length", () => {
   const m = menuFor("row", { ...base, identity: "shownOnly", identityReason: "Shown only: x.", growable: false });
@@ -36,7 +36,7 @@ test("a list that is only shown gives its reason for every row action, not a fix
 });
 test("a read-only table keeps only copying, with the reason", () => {
   const m = menuFor("range", { ...base, editable: false, readOnlyReason: "read-only: rules not ported" });
-  assert.deepEqual(actions(m), ["copy", "copyRecords"]);
+  assert.deepEqual(actions(m), ["copy", "copyRecords", "copyRecordsJson"]);
   assert.ok(m.absent.length > 0 && m.absent.every((a) => a.reason === "read-only: rules not ported"));
 });
 test("a column menu sorts, filters, hides, pins and fits", () => {
@@ -51,8 +51,8 @@ test("fixed-length lists, uneditable cells and several rows each give their own 
   assert.equal(menuFor("row", { ...base, oneRow: false }).absent[0]?.reason, "Duplicate needs one selected row");
 });
 test("Erase rows follows Delete rows, and a read-only table lists it as absent", () => {
-  assert.deepEqual(actions(menuFor("row", base)), ["selectRow", "copyRecords", "pasteRecords", "pasteNew", "insertAbove", "insertBelow", "duplicate", "deleteRows", "erase", "inspect"]);
-  assert.deepEqual(actions(menuFor("range", base)), ["copy", "cut", "paste", "clear", "copyRecords", "batch", "deleteRows", "erase"]);
+  assert.deepEqual(actions(menuFor("row", base)), ["selectRow", "copyRecords", "copyRecordsJson", "pasteRecords", "pasteNew", "insertAbove", "insertBelow", "duplicate", "deleteRows", "erase", "inspect"]);
+  assert.deepEqual(actions(menuFor("range", base)), ["copy", "cut", "paste", "clear", "copyRecords", "copyRecordsJson", "batch", "deleteRows", "erase"]);
   const row = menuFor("row", base).items;
   assert.deepEqual(row.filter((i) => ["insertBelow", "deleteRows", "erase"].includes(i.action)).map((i) => i.shortcut), ["Insert", "Delete", "Shift+Delete"]);
   const ro = menuFor("range", { ...base, editable: false, readOnlyReason: "ro" });
