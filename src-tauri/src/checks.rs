@@ -3,6 +3,7 @@
 pub mod effect_users;
 pub mod files;
 pub mod links;
+pub mod used;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::AtomicBool;

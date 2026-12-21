@@ -114,7 +114,7 @@ export default function QuickTables({ from, run, review, onRows }: Props) {
   const note = (text: string) => <p className="px-2.5 py-1 text-xs text-text-2">{text}</p>;
   const waiting = archiveId === null ? note("Open an old client first: its tables show here.") : error ? note(`The client's tables could not be read: ${error}`) : !list ? note("Reading the client's tables…") : null;
 
-  if (shown) return <QuickRecord key={`${shown.archiveId} ${shown.named.target} ${shown.named.key}`} at={shown} run={run} onBack={() => setShown(null)} review={(tableId, at) => review(tableId, at, query)} />;
+  if (shown) return <QuickRecord key={`${shown.archiveId} ${shown.named.target} ${shown.named.key}`} at={shown} run={run} onBack={() => setShown(null)} onGo={setShown} review={(tableId, at) => review(tableId, at, query)} />;
   return (
     <>
       <div className="relative mb-1 flex items-center">

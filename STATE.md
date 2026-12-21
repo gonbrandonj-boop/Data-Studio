@@ -108,27 +108,20 @@
 
 <!-- task:public-six-milestones -->
 ### Task: public-six-milestones
-- Goal: Six-milestone brief for the public Data Studio plus Phase 7 (owner, 2026-12-20). Overnight run approved by the owner: "the entire roadmap/tasklist/phases", in order. Detail and evidence per phase: TASKS.local.md (worktree root, git-excluded).
+- Goal: Shaiya Data Studio public edition, the owner's six-milestone brief; work the "still missing" list in the agreed order.
 - Checkout: shaiya-data-studio-phase-1-c19e85@65c37151
 - Branch: claude/shaiya-data-studio-phase-1-c19e85
-- Revision: 169b99028fc1
-- Dirty inputs: crates/studio-art/src/legacy/convert.rs@2ff31e45, crates/studio-art/src/legacy/reshape.rs@c98935e9, crates/studio-art/src/legacy/reshape_tests.rs@f96a0f1f, crates/studio-tables/src/tables/legacy_layout/real_tests.rs@01fc4adf, crates/studio-tables/src/tables/session.rs@ab316a08, crates/studio-tables/src/tables/session/expr.rs@fec1e7ec, crates/studio-tables/src/tables/session_tests.rs@e12a7917, src-tauri/src/commands/tables.rs@ce95ba9d, src-tauri/src/legacy/convert.rs@2fad146a, src-tauri/src/legacy/db/edit.rs@be682aa8, src-tauri/src/legacy/db/edit_tests.rs@187293c7, src-tauri/src/legacy/db/mod.rs@d2fbcc86, src-tauri/src/legacy/db/save.rs@54fb260a, src-tauri/src/legacy/db/save_tests.rs@d8714155, src-tauri/src/legacy/db/script.rs@bec95928, src-tauri/src/legacy/db/sqlite_tests.rs@b0d228bb, src-tauri/src/legacy/db/sync.rs@bdd4efe4, src-tauri/src/legacy/db/undo.rs@aab44896, src-tauri/src/legacy/find_records.rs@1ab69485, src-tauri/src/legacy/map_names.rs@98259190, src-tauri/src/legacy/mod.rs@135baffe, src-tauri/src/legacy/setup.rs@a3bb8566, src-tauri/src/legacy/setup_tests.rs@dc64b548, src-tauri/src/lib.rs@957da920, src/App.tsx@8ff21d8e, src/components/Brand.tsx@f602cf91, src/components/ClientList.tsx@5b7fb13f, src/components/ClientMenu.tsx@74abf665, src/components/QuickTables.tsx@1fcfa1bc, src/components/Shell.tsx@9e03f14e (+72 more)
-- Verified: Phase 1 safety half committed as 169b990. Everything after it is uncommitted on top.
-- Verified: Phase 1 shell half and leftovers (drawer, status line, rail, reopen last tabs, Go to, refused edit comes back): real app on the EP4 copy.
-- Verified: Phase 2 slice: one record search for Find and Quick edit over every open client; commands as an explicit list.
-- Verified: Phase 3 slice: filter expressions (&&, brackets, !( )) with place-marked reasons; Compare 7; drop odds on the 2011 scale.
-- Verified: Phase 4 slice: .3DO item mesh turn / move / UV edit saved as a new file; real file of the EP4 copy checked number by number.
-- Verified: Phase 5 slice: real-data inventory of all 101 .SData files (1 named gap, EP8 NpcQuest); item ids read as 1:2 = 1002 = #258, never masked.
-- Verified: Phase 6 slice: every database save keeps a take-back script (…-undo.sql); real SQLite round trip.
-- Verified: Phase 7: the Clients list of the left rail (fold, names, pins, order, menu, carry, keyboard, kept between runs); real app with 11 clients (EP4 x8, EP5, EP6, EP8 copies) at 1100x680, both themes, icon rail, restart. Two carry faults found there and fixed.
-- Verified: full checks at this tree, 2026-12-21: cargo fmt --check 0; clippy --workspace --all-targets 0 warnings; cargo test --workspace 2,943 passed 0 failed 215 ignored (real samples set); typecheck clean; test:ui 1,719 pass 0 fail; npm run build ok; git diff --check clean; no private text in changed files.
-- Unverified: what each phase did not build is listed under "Not done" per phase in TASKS.local.md; the take-back script never ran on a real SQL Server or PostgreSQL; Reveal in File Explorer never pressed in the app.
-- Unverified: the 215 ignored real-data tests were not all rerun with --ignored at this tree (only the new inventory test was).
-- Decision: no commit, push, release, deletion or new dependency during the overnight run; those wait for the owner's own yes.
-- Gotcha: a Vite hot reload with unsaved work can leave the app's page stuck: restart the app (start-app.ps1 in the scratchpad).
-- Gotcha: cargo test relinks the debug exe: the app runs from the copy in the scratchpad.
-- Gotcha: the app's preferences.json and recent-projects.json are always the owner's real ones (APPDATA does not redirect them): in test runs never switch a preference, never open or create a project, never print preferences.json.
-- Gotcha: dropping a file path on an open client offers to IMPORT it: a test that calls openDroppedFiles must cancel that dialog.
-- Gotcha: a scripted key sequence must first check the focus is where it should type (an input in the grid, the rename box).
-- Next: the owner's yes for a commit of the working tree; then the "Not done" lists in TASKS.local.md, phase by phase (FBX needs a dependency decision first).
+- Revision: ae67d1d08b66
+- Dirty inputs: CHANGELOG.md@578af50e, crates/studio-tables/src/tables/links.rs@e92446bc, crates/studio-tables/src/tables/links_tests.rs@828b0015, src-tauri/src/checks.rs@258f9a40, src-tauri/src/checks/used.rs@dd5bbf03, src-tauri/src/checks/used_tests.rs@f5ea6302, src-tauri/src/lib.rs@6f4302eb, src/components/QuickRecord.tsx@a0a2d792, src/components/QuickTables.tsx@d0f41227, src/components/QuickUsed.tsx@a1699ac8, src/components/usedRules.ts@85b15b68, src/lib/openRecord.ts@de8ae9d5, tests/ui/usedRules.test.ts@4ba76afe
+- Verified: local main = ae67d1d (clone in Quick edit, scale several columns, scale the server's EXP/gold/drop rates through Review changes); fmt, clippy 0, 2,979 Rust tests with real data 0 failed, 1,749 page tests, npm build, diff check at that revision.
+- Verified: real app on the EP4 copy + scratch SQLite: item cloned over an unused row and undone; HP scaled for a level range and undone; 5 server values scaled, kept, reviewed, saved and read back with sqlite3.
+- Verified: public folder data-studio.exe is the ae67d1d build (SHA-256 47A66FA6...E1604E, same as target); the previous one kept as data-studio-2026-12-21-afternoon.exe.
+- Verified: "Where it is used" for an item in Quick edit (merchants, quests, cash shop, sets; take out of a merchant, put into a merchant, show the NPC or quest): real app on the EP4 copy, each path run; 2,983 Rust tests with real data 0 failed, 1,754 page tests.
+- Unverified: real SQL Server / PostgreSQL never used; the server-file write only by tests (this PC's live guard refuses it in the app).
+- Decision: owner 2026-12-21: go in the order given; dependencies are authorized (say which and why). Nothing is pushed.
+- Gotcha: file names that differ only in case clash on Windows (ScaleServer.tsx vs scaleServer.ts): name rules files differently.
+- Gotcha: the app's preferences.json and recent-projects.json are always the real ones (APPDATA does not redirect them): in test runs never switch a preference, never open or create a project, never print preferences.
+- Gotcha: cargo test relinks the debug exe, and a release build's page is the one Vite built at its start: run the app from a copy, and rebuild after page edits.
+- Gotcha: a scripted click under an open dialog makes states a user cannot reach; do not read them as app faults.
+- Next: FBX import with a new library (say which and why); then the rest of the list in TASKS.local.md "Next runnable action".
 <!-- /task:public-six-milestones -->

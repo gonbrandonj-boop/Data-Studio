@@ -53,6 +53,38 @@ pub fn links(
     Ok(walk.table(&doc.root)?.then_some(walk.out))
 }
 
+/// Where `doc` names row `key` of `target`: each reference to it, at its field or its place in an id list. What the
+/// rules call a reference is one here, read as [`links`] reads it; the data's values for "none" are none. `None` once
+/// `stop` says so.
+pub fn users(
+    doc: &TableDocument,
+    rules: &RootRules,
+    target: Target,
+    key: u64,
+    stop: &dyn Fn() -> bool,
+) -> Result<Option<Vec<Path>>> {
+    /// Every row of the target but the one asked for: the references to that one are then the ones that find no row.
+    struct AllBut(Target, u64);
+    impl LabelSource for AllBut {
+        fn label(&self, target: Target, key: u64) -> Option<super::labels::Label> {
+            ((target, key) != (self.0, self.1)).then(|| super::labels::Label {
+                name: String::new(),
+                server: None,
+                note: None,
+            })
+        }
+
+        fn covers(&self, target: Target) -> bool {
+            target == self.0
+        }
+    }
+    let found = links(doc, rules, &AllBut(target, key), stop)?;
+    Ok(found.map(|found| {
+        let of_it = found.broken.into_iter().filter(|b| b.target == target);
+        of_it.map(|b| b.path).collect()
+    }))
+}
+
 /// The value that finds row `row` of the root list `list`, as the grid's filter takes it; `None` in a list without one.
 pub fn row_key(doc: &TableDocument, rules: &RootRules, list: &str, row: usize) -> Option<String> {
     let rule = rules.rows.iter().find(|r| r.field == list)?;

@@ -44,6 +44,10 @@ lines, and may start with a `**short name**`.
   other record's number moves, and Undo takes the copy back. Where every id of an item's type has a row already (the
   official clients fill each type with 255), the copy is written over a row of that type that you choose from those
   that look unused; that row keeps its number.
+- **Where an item is used:** Quick edit lists the places of the client's own tables that name the item shown: the
+  merchants that sell it with their slots, quests, cash shop products, sets. From there a merchant's slot is emptied
+  ("Take out"), the item is put into a merchant found by name (its first empty slot, or a new one), and an NPC or a
+  quest is shown in Quick edit. Each change is one undo step of the NPCs' table and waits for its Review changes.
 - **Scale several columns:** in Batch edit, tick number columns and type a percent. A level range narrows the rows, the
   values that would change are shown by column first, and a scale can be kept by name as a recipe. One undo step, or
   nothing when one value does not fit its column.

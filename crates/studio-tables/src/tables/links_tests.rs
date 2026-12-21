@@ -186,6 +186,53 @@ fn a_link_to_a_table_that_is_not_there_is_not_checked_and_never_broken() {
 }
 
 #[test]
+fn the_places_that_name_one_row_are_found_and_no_other() {
+    // The merchant sells item 1:5 twice and 1:6 once; quest 2 starts at NPC (1, 1).
+    let root = quests(
+        &[(1, 5), (0, 0), (1, 6), (1, 5)],
+        &[1, 2],
+        (1 << 16) | 1,
+        0,
+        1,
+    );
+    let doc = TableDocument::from_root(*b"NPCQ", LAYOUT, &store().unwrap(), root).unwrap();
+    let rules = rules_for(b"NPCQ").unwrap();
+    let step = |s: &Step| match s {
+        Step::Index(i) => i.to_string(),
+        Step::Field(f) => f.clone(),
+    };
+    let of = |target, key| -> Vec<String> {
+        let found = users(&doc, rules, target, key, &|| false).unwrap().unwrap();
+        let text = |p: &Path| p.iter().map(step).collect::<Vec<_>>().join("/");
+        found.iter().map(text).collect()
+    };
+    assert_eq!(
+        of(Target::Item, (1 << 8) | 5),
+        ["npcs/0/shop_items/0/type_id", "npcs/0/shop_items/3/type_id"]
+    );
+    assert_eq!(
+        of(Target::Item, (1 << 8) | 6),
+        ["npcs/0/shop_items/2/type_id"]
+    );
+    assert_eq!(of(Target::Item, (1 << 8) | 7), Vec::<String>::new());
+    // The empty slot is no item, whatever is asked for.
+    assert_eq!(of(Target::Item, 0), Vec::<String>::new());
+    assert_eq!(
+        of(Target::Quest, 1),
+        ["npcs/0/start_quests/0", "quests/1/previous_quest_id"]
+    );
+    assert_eq!(
+        of(Target::Npc, (1 << 16) | 1),
+        ["quests/1/start_npc_template_id"]
+    );
+    assert!(
+        users(&doc, rules, Target::Item, 261, &|| true)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn it_stops_when_asked() {
     let root = quests(&[(1, 200)], &[77], 0, 0, 0);
     let doc = TableDocument::from_root(*b"NPCQ", LAYOUT, &store().unwrap(), root).unwrap();

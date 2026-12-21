@@ -160,6 +160,7 @@ pub fn run() {
             legacy::tables::legacy_client_tables,
             legacy::check::legacy_check_client,
             checks::links::links_check_client,
+            checks::used::legacy_item_used,
             checks::links::link_row_is,
             checks::effect_users::effect_users,
             checks::files::files_check_client,

@@ -16,6 +16,7 @@ import { seenAt } from "../features/table/seen";
 import { findFields, FIRST_SHOWN, kindFilter, quickFields, rowKey, type QuickField } from "./quickFields";
 import QuickClone from "./QuickClone";
 import QuickServer from "./QuickServer";
+import QuickUsed from "./QuickUsed";
 import { formOf } from "../features/table/create";
 import { useServerDrafts, waitingWords } from "../features/review/serverDrafts";
 import { Button, cx, IconButton } from "./ui/primitives";
@@ -47,7 +48,7 @@ async function readRow(tableId: number, list: string, at: number): Promise<Shown
   return { view, row: view.rows[0]! };
 }
 
-export default function QuickRecord({ at, onBack, run, review }: { at: QuickAt; onBack: () => void; run: (what: () => Promise<unknown>) => void; review: (tableId: number, at: QuickAt) => void }) {
+export default function QuickRecord({ at, onBack, run, review, onGo }: { at: QuickAt; onBack: () => void; run: (what: () => Promise<unknown>) => void; review: (tableId: number, at: QuickAt) => void; /** Shows another record. */ onGo: (at: QuickAt) => void }) {
   const [place, setPlace] = useState<{ tableId: number; list: string; row: number } | null>(null);
   const [shown, setShown] = useState<Shown | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -260,6 +261,16 @@ export default function QuickRecord({ at, onBack, run, review }: { at: QuickAt; 
           </div>
           {!query.trim() && fields.length > FIRST_SHOWN && (
             <button type="button" className="px-2.5 py-1 text-xs text-text-2 hover:text-text-0" onClick={() => setAll(!all)}>{all ? "Show the first fields" : `Show all ${fields.length} fields`}</button>
+          )}
+          {info?.schemaId === "ITEM" && place?.list === "items" && typeof key === "number" && !query.trim() && (
+            <QuickUsed
+              archiveId={at.archiveId}
+              itemKey={key}
+              name={name || "The item"}
+              run={run}
+              onGo={(named, name, kind) => void settle().then((kept) => kept && onGo({ archiveId: at.archiveId, named, name, kind }))}
+              onReview={(tableId) => void settle().then((kept) => kept && review(tableId, { ...at, row: place.row }))}
+            />
           )}
           {cloning && thing && place && <QuickClone tableId={place.tableId} list={place.list} thing={thing} view={ready.view} row={ready.row} name={name} onDone={cloned} onClose={() => setCloning(false)} />}
           <div className="mt-2 flex items-center gap-1.5 border-t border-line pt-2">

@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { api, type LabelTarget } from "./api";
 import { LANGUAGE_KEY, entryFor, quickTables, savedLanguage, type ClientTables } from "./legacy/quick";
 import { TABLE_NAMED, focusOn } from "./recordRules";
-import { openTableBehind, useApp } from "../stores/app";
+import { openTableBehind, tableTitle, useApp } from "../stores/app";
 
 export type Named = { target: LabelTarget; key: number };
 
@@ -47,6 +47,16 @@ export async function openRecordBehind(archiveId: number, named: Named): Promise
   if (row) return { tableId: info.tableId, list: row.list, row: row.row, added };
   if (added) useApp.getState().closeTab(`table:${info.tableId}`);
   throw new Error(`${at.label} has no row for this record`);
+}
+
+/** Opens the client's table that lists records of the kind `target` behind the tab in front; its file's name too.
+ *  Refused in words when the client has none. */
+export async function openTableOf(archiveId: number, target: LabelTarget): Promise<{ tableId: number; table: string }> {
+  const at = await tableOf(archiveId, { target, key: 0 }, "these records");
+  if ("why" in at) throw new Error(at.why);
+  const { info } = await openTableBehind(archiveId, at.entry);
+  if (!info.editable) throw new Error(`${at.label} is read only${info.readOnlyReason ? `: ${info.readOnlyReason}` : ""}`);
+  return { tableId: info.tableId, table: tableTitle(info) };
 }
 
 /** Opens the client's table of `named`'s kind and selects the record there. `what`: the record in words, for the
