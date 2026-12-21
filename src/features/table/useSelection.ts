@@ -38,7 +38,7 @@ interface SelectionArgs {
   armPasteNew: () => void;
   /** F3 / Ctrl+G (Shift: backwards), also from the filter box. */
   filterBox: RefObject<HTMLInputElement | null>;
-  global: { undo: () => void; redo: () => void; save: () => void; find: () => void; shortcuts: () => void; back: () => void; findNext: (back: boolean) => void };
+  global: { undo: () => void; redo: () => void; save: () => void; find: () => void; replace: () => void; shortcuts: () => void; back: () => void; findNext: (back: boolean) => void };
   /** Alt+Enter: the record panel of the active row; F6: its model; Ins, Del (whole rows) and Shift+Del (grid and tiles). */
   record: { inspect: () => void; pick: () => void; model: () => void; insert: () => void; deleteRows: () => void; erase: () => void };
 }
@@ -99,7 +99,7 @@ export function useSelection(a: SelectionArgs) {
       e.preventDefault();
       return a.global.findNext(act.back);
     }
-    if (act.type === "undo" || act.type === "redo" || act.type === "save" || act.type === "find" || act.type === "shortcuts" || act.type === "back") {
+    if (act.type === "undo" || act.type === "redo" || act.type === "save" || act.type === "find" || act.type === "replace" || act.type === "shortcuts" || act.type === "back") {
       e.preventDefault();
       a.global[act.type]();
       return;

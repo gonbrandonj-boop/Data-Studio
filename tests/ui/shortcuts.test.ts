@@ -6,7 +6,7 @@ import { SHORTCUTS, shortcutGroups, type Shortcut } from "../../src/features/tab
 // Every action type gridKey can return. Adding one to keys.ts without a line here and an entry in SHORTCUTS fails.
 const TYPES: Record<GridAction["type"], true> = {
   move: true, page: true, edge: true, edit: true, toggle: true, menu: true, pick: true, model: true, findNext: true, shortcuts: true,
-  clear: true, insert: true, delete: true, erase: true, copy: true, cut: true, undo: true, redo: true, save: true, find: true,
+  clear: true, insert: true, delete: true, erase: true, copy: true, cut: true, undo: true, redo: true, save: true, find: true, replace: true,
   selectAll: true, selectRow: true, selectCol: true, inspect: true, pasteNew: true, back: true,
 };
 

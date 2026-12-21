@@ -4,6 +4,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { api, errorMessage, type Step, type TableInfo, type TableState } from "../../lib/api.ts";
 import { previewApi, type BatchPreview } from "./batchPreview.ts";
 
+/** Where "Find and replace" (Ctrl+H) starts: in the active cell's column when it holds text, else in the list's first
+ *  text column, looking for the filter's first word. Null: the list has no text column a batch may change. */
+export function replaceStart(columns: { key: string; kind: string }[], active: string | undefined, search: string[]): { column: string; op: string } | null {
+  const texts = columns.filter((c) => c.kind === "utf8" || c.kind === "codePage");
+  const column = texts.find((c) => c.key === active) ?? texts[0];
+  return column ? { column: column.key, op: replaceOp(search[0] ?? "", "") } : null;
+}
+/** The rows "Find and replace" is for: the selected rows when more than one is, else every row the list shows. */
+export const replaceIn = (selected: number, shown: number): "selected" | "shown" => (selected > 1 && selected < shown ? "selected" : "shown");
+
 /** The rows of a table a batch is for, as they were at `revision`; `said`: what changes in them, or why nothing can. */
 export interface Part {
   tableId: number;
@@ -50,14 +60,18 @@ export const applyMany = (parts: Part[], list: Step[], column: string, op: strin
     op,
   });
 
-/** Find and replace in text, as an operation of a batch (session/batch.rs `find_and_replace`). */
-export const replaceOp = (find: string, put: string) => `/${JSON.stringify([find, put])}`;
+/** Find and replace in text, as an operation of a batch (session/batch.rs `find_and_replace`). `anyCase`: upper and
+ *  lower case are one. */
+export const replaceOp = (find: string, put: string, anyCase = false) => `/${JSON.stringify(anyCase ? [find, put, "i"] : [find, put])}`;
+/** Whether such an operation takes upper and lower case as one. */
+export const anyCaseOf = (op: string): boolean => wordsOf(op) !== null && (JSON.parse(op.slice(1)) as unknown[]).length === 3;
 /** The words of such an operation, or null. */
 export function wordsOf(op: string): [string, string] | null {
   if (!op.startsWith("/")) return null;
   try {
     const v: unknown = JSON.parse(op.slice(1));
-    return Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "string") ? [v[0] as string, v[1] as string] : null;
+    const shaped = Array.isArray(v) && v.every((x) => typeof x === "string") && (v.length === 2 || (v.length === 3 && v[2] === "i"));
+    return shaped ? [v[0] as string, v[1] as string] : null;
   } catch {
     return null;
   }

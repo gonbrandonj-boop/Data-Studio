@@ -75,6 +75,10 @@ lines, and may start with a `**short name**`.
   product by name and writes the item with a count (1 to 255) into the first empty place: of the reward chosen, or
   of the product. An item is never put twice, a full reward or product is refused, and only that one place is
   written. An item a quest asks for, or is started with, is changed in the quest itself, and the list says why.
+- **Find and replace in a table:** Ctrl+H opens Batch edit on "Find and replace in the text", in the text column the
+  cursor is in (else the list's first), looking for the filter's word: for the selected rows when more than one is
+  selected, else for every row the list shows. "Case as typed" can be switched off, so that "wolf" also finds "Wolf"
+  and "WOLF"; what is put in is always as typed. What would change is shown first, and it is one undo step.
 - **Scale several columns:** in Batch edit, tick number columns and type a percent. A level range narrows the rows, the
   values that would change are shown by column first, and a scale can be kept by name as a recipe. One undo step, or
   nothing when one value does not fit its column.

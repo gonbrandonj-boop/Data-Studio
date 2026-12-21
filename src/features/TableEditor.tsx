@@ -26,7 +26,8 @@ import { useRowIndexes } from "./table/useRowIndexes";
 import { useSel } from "./table/useSel";
 import { useTileMode } from "./table/useTileMode";
 import { stopCompare, useCompared } from "./table/compared";
-import { backFrom, cellPath as cellPathOf, NAMED_NUMBER_COL, NUMBER_COL, stepsEqual, TYPED, type Editing } from "./table/common";
+import { backFrom, cellPath as cellPathOf, NAMED_NUMBER_COL, NUMBER_COL, stepsEqual, type Editing } from "./table/common";
+import { useReplace, type BatchOpen } from "./table/useReplace";
 import { DENSITY, dropColumn, ROW_HEAD, setWidth } from "./table/layout";
 import { useNpcAsk } from "./table/npcAsk";
 import { useChange, WAIT } from "./table/useChange";
@@ -92,7 +93,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
   const [revision, setRevision] = useState(0);
   const { sel, selRef, setSel } = useSel();
   const [editing, setEditing] = useState<Editing | null>(null);
-  const [batchOpen, setBatchOpen] = useState<boolean | "materials">(false), [dbOpen, setDbOpen] = useState(false), [changesOpen, setChangesOpen] = useState(false), [grades, setGrades] = useState(false);
+  const [batchOpen, setBatchOpen] = useState<BatchOpen>(false), [dbOpen, setDbOpen] = useState(false), [changesOpen, setChangesOpen] = useState(false), [grades, setGrades] = useState(false);
   const npcAsk = useNpcAsk((s) => s.ask);
   const other = useCompared((s) => s.names[tableId]);
   const paired = useApp((s) => !!s.archives[info.archiveId]?.client) && info.editable && Object.hasOwn(PAIRED, info.schemaId);
@@ -246,7 +247,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
     columns, display, bounds, row, columnLayout: layout, setColumnLayout: setLayout, fit, setSel, setSort, setAdding,
     startEdit, copy, cut, copyRecords, pasteText, pasteRecordsText, clear, erase, insertRow, removeRows, openBatch: (materials) => setBatchOpen(materials ? "materials" : true), inspect, editRow: rec.open, toast, compareItems: rec.compare,
   });
-
+  const rep = useReplace({ info, head, usable: isList && !st.on, columns, display, sel, total, selected: span.count, filter, rowIndexes, opened: batchOpen, open: setBatchOpen, toast });
   const { findNext } = useFind({ tableId, path, filter, sort: sortKeys, display, head, names, tiles: tm.tiles !== null, selRef, setSel, scrollToCell, toast, announce, uncommitted: text !== views.expr, commitNow: () => views.setTextNow(text) });
   const { onCellDown, onRowDown, onCellEnter, onTileDown, onTileOpen, onTileEnter } = useSelection({
     sel,
@@ -272,7 +273,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
       undo,
       redo,
       save: saveNow,
-      find: () => filterRef.current?.focus(),
+      find: () => filterRef.current?.focus(), replace: rep.open,
       shortcuts: sc.show,
       back,
       findNext: st.on ? () => undefined : findNext,
@@ -379,13 +380,10 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
       {batchOpen && head && (
         <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading Batch edit" />}>
         <BatchDialog
-          materials={batchOpen === "materials"}
-          columns={columns.filter((c) => c.editable && (!head.protectedFields.includes(c.key) || head.oneNumber?.includes(c.key)) && TYPED.includes(c.kind))}
-          count={span.count}
+          materials={batchOpen === "materials"} {...rep.dialog}
           busy={busy}
           tableId={tableId}
           path={path} filter={filter}
-          rowIndexes={rowIndexes}
           names={names()}
           seen={seen}
           run={run}

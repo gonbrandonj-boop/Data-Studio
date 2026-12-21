@@ -14,7 +14,7 @@ export type GridAction =
   | { type: "model" }
   | { type: "shortcuts" }
   | { type: "findNext"; back: boolean }
-  | { type: "clear" | "insert" | "delete" | "erase" | "copy" | "cut" | "undo" | "redo" | "save" | "find" | "selectAll" | "selectRow" | "selectCol" | "inspect" | "pasteNew" | "back" };
+  | { type: "clear" | "insert" | "delete" | "erase" | "copy" | "cut" | "undo" | "redo" | "save" | "find" | "replace" | "selectAll" | "selectRow" | "selectCol" | "inspect" | "pasteNew" | "back" };
 
 type EditorAction = { type: "commit"; dRow: number; dCol: number } | { type: "cancel" } | { type: "newline" };
 
@@ -28,7 +28,7 @@ const ARROWS: Record<string, [number, number]> = {
 export function gridKey(e: KeyLike): GridAction | null {
   // Windows reports AltGr as ctrl+alt: a one-character key is typed text, unless the Ctrl branch maps it.
   // shortcut: the list mirrors the Ctrl branch below, keep them in step.
-  if (e.ctrlKey && e.altKey && e.key.length === 1 && !"acxyzsfg ".includes(e.key.toLowerCase())) {
+  if (e.ctrlKey && e.altKey && e.key.length === 1 && !"acxyzsfgh ".includes(e.key.toLowerCase())) {
     return { type: "edit", replaceWith: e.key };
   }
   const mod = e.ctrlKey || e.metaKey;
@@ -42,6 +42,7 @@ export function gridKey(e: KeyLike): GridAction | null {
     if (key === "y") return { type: "redo" };
     if (key === "s") return e.shiftKey ? null : { type: "save" }; // with Shift: Save all (components/SaveAll)
     if (key === "f") return { type: "find" };
+    if (key === "h") return { type: "replace" };
     if (key === "g") return { type: "findNext", back: e.shiftKey };
     if (key === " ") return { type: "selectCol" };
     if (e.key === "Home") return { type: "edge", row: "first", col: "first", grow: e.shiftKey };

@@ -62,6 +62,7 @@ export const SHORTCUTS: Shortcut[] = [
   { group: "Find", keys: "Ctrl+K", does: "Find: a screen, a table, or an item, monster, NPC, quest, skill or set by name, from any screen. Up, Down and Enter choose, Escape closes. Not from a cell editor or while a form is open" },
   { group: "Find", keys: "Ctrl+E", does: "Quick edit: the tables edited most, from any screen while a client is open" },
   { group: "Find", keys: "Ctrl+F", does: "Go to the filter box", ...keys("Ctrl+F"), action: "find" },
+  { group: "Find", keys: "Ctrl+H", does: "Find and replace in a text column: in the selected rows when more than one is selected, else in every row the list shows. What would change is shown first; one undo step", ...keys("Ctrl+H"), action: "replace" },
   { group: "Find", keys: "F3, Ctrl+G", does: "Next row that matches the filter (also from the filter box)", ...keys("F3", "Ctrl+G"), action: "findNext" },
   { group: "Find", keys: "Shift+F3, Ctrl+Shift+G", does: "Previous row that matches the filter (also from the filter box)", ...keys("Shift+F3", "Ctrl+Shift+G"), action: "findNext" },
   { group: "Panels and pickers", keys: "F1", does: "Show this list, from the grid, the toolbar, the filter box or a drop-down; not from a cell editor or while another panel is open", ...keys("F1"), action: "shortcuts" },

@@ -7,7 +7,7 @@ import { Modal } from "../../components/Modal";
 import { ChangeSample } from "./ChangeSample";
 import { columnName } from "./common";
 import { previewApi, previewKey, previewLine, type BatchPreview } from "./batchPreview";
-import { alike, applyMany, partOf, ready, replaceOp, sameRows, wordsOf, type Part } from "./batchMany";
+import { alike, anyCaseOf, applyMany, partOf, ready, replaceOp, sameRows, wordsOf, type Part } from "./batchMany";
 import { BatchTables } from "./BatchTables";
 import { namesChanged } from "./ownNames";
 import { scalable } from "./scale";
@@ -37,6 +37,8 @@ export default function BatchDialog({
   toast,
   onClose,
   materials = false,
+  start,
+  title,
 }: {
   /** The columns a batch may change: never one that identifies the rows. */
   columns: ColumnView[];
@@ -57,14 +59,19 @@ export default function BatchDialog({
   onClose: () => void;
   /** Opened for the enchant material names at once (the row menu). */
   materials?: boolean;
+  /** The column and operation the dialog opens on ("Find and replace", Ctrl+H). */
+  start?: { column: string; op: string };
+  /** The dialog's title when it is not "Batch edit N rows". */
+  title?: string;
 }) {
   const key = JSON.stringify([tableId, path]);
   const was = kept.get(key);
-  const [column, setColumn] = useState(was && columns.some((x) => x.key === was.column) ? was.column : (columns[0]?.key ?? ""));
-  const [op, setOp] = useState(was?.op ?? "=");
+  const [column, setColumn] = useState(start && columns.some((x) => x.key === start.column) ? start.column : was && columns.some((x) => x.key === was.column) ? was.column : (columns[0]?.key ?? ""));
+  const [op, setOp] = useState(start?.op ?? was?.op ?? "=");
   const [by] = useState(names); // as the dialog opened
   const c = columns.find((x) => x.key === column);
   const words = wordsOf(op);
+  const anyCase = anyCaseOf(op);
   const typed = words ? words[0] !== "" : op.trim().length >= 2;
   const tables = useApp((s) => s.tables);
   const own = tables[tableId];
@@ -141,7 +148,7 @@ export default function BatchDialog({
   const numeric = c && ["integer", "float", "bool"].includes(c.kind);
   return (
     <Modal
-      title={`Batch edit ${formatCount(count)} rows`}
+      title={title ?? `Batch edit ${formatCount(count)} rows`}
       onClose={onClose}
       footer={
         <>
@@ -188,11 +195,15 @@ export default function BatchDialog({
           <div className="flex gap-2">
             <label className="flex flex-1 flex-col gap-1">
               <span className="font-medium text-text-1">Find</span>
-              <TextInput value={words[0]} onChange={(e) => setOp(replaceOp(e.target.value, words[1]))} autoFocus />
+              <TextInput value={words[0]} onChange={(e) => setOp(replaceOp(e.target.value, words[1], anyCase))} autoFocus />
             </label>
             <label className="flex flex-1 flex-col gap-1">
               <span className="font-medium text-text-1">Replace with</span>
-              <TextInput value={words[1]} onChange={(e) => setOp(replaceOp(words[0], e.target.value))} />
+              <TextInput value={words[1]} onChange={(e) => setOp(replaceOp(words[0], e.target.value, anyCase))} />
+            </label>
+            <label className="flex shrink-0 items-center gap-1.5 self-end whitespace-nowrap pb-1.5 text-text-1" title="Off: “wolf” also finds “Wolf” and “WOLF”. What is put in is always as typed.">
+              <input type="checkbox" checked={!anyCase} onChange={(e) => setOp(replaceOp(words[0], words[1], !e.target.checked))} />
+              Case as typed
             </label>
           </div>
         ) : (
@@ -203,7 +214,7 @@ export default function BatchDialog({
         )}
         <p className="text-text-2">
           {words
-            ? "Every place the text is found in the column, upper and lower case as typed. Rows without it stay as they are."
+            ? `Every place the text is found in the column, ${anyCase ? "in upper or lower case" : "upper and lower case as typed"}. Rows without it stay as they are.`
             : numeric
             ? "=value sets it, +n and -n add, *f scales (whole-number columns round). Each value must stay in its column's range; if one does not, nothing changes."
             : "=text sets the same text on every selected row."}

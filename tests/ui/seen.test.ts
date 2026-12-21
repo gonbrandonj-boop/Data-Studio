@@ -133,7 +133,11 @@ test("paste, clear, batch, new rows and removal send the read the grid's rows ar
   assert.match(names, /rows_still\(doc, Some\(&seen\), Named::Rows\)\?;\s+let value = doc\.session\.name_in_text\(/);
   assert.match(read("src/features/table/NameInText.tsx"), /const at = mustSee\(seen\(\)\);\s+const r = await nameApi\.write\(tableId, path, sameRows\(shown\?\.rows \?\? \[\], await rowIndexes\(at\)\), pattern, at\);/);
   assert.match(read("src/features/table/BatchDialog.tsx"), /const at = mustSee\(seen\(\)\);\s+const r = await api\.tableBatch\(tableId, path, sameRows\(plan\?\.rows \?\? \[\], await rowIndexes\(by, at\)\), column, op, at\);/);
-  assert.match(read("src/features/table/useRowIndexes.ts"), /api\.tableRows\(tableId, path, filter, sort, spansOf\(sel, bounds\), at, by\)/);
+  // The selected rows and every row shown are named by one call, with the read and the names it was given.
+  const rows = read("src/features/table/useRowIndexes.ts");
+  assert.match(rows, /api\.tableRows\(tableId, path, filter, sort, spans, at, by\)/);
+  assert.match(rows, /resolve\(spansOf\(sel, bounds\), at, by\)/);
+  assert.match(rows, /resolve\(\[\{ top: 0, rows: bounds\.rows \}\], at, by\)/);
 });
 
 test("the record form's own change to a list inside the row is not taken for a change made elsewhere", () => {

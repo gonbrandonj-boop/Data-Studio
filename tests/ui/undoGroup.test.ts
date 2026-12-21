@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { TableInfo, TableState } from "../../src/lib/api.ts";
-import { alike, ready, replaceOp, sameRows, wordsOf, type Part } from "../../src/features/table/batchMany.ts";
+import { alike, anyCaseOf, ready, replaceIn, replaceOp, replaceStart, sameRows, wordsOf, type Part } from "../../src/features/table/batchMany.ts";
 import { stepped, stepWords } from "../../src/features/table/undoGroup.ts";
 
 const tables = [{ id: 1, title: "a" }, { id: 2, title: "b" }];
@@ -48,9 +48,26 @@ test("find and replace is an operation of a batch, with any text", () => {
   assert.equal(replaceOp('a"', "=/é"), '/["a\\"","=/é"]');
   assert.deepEqual(wordsOf(replaceOp('a"', "=/é")), ['a"', "=/é"]);
   for (const op of ["=/x", "/x", '/["a"]', "/[1,2]"]) assert.equal(wordsOf(op), null, op);
+  // Upper and lower case as one: a third word, and nothing else in its place.
+  assert.equal(replaceOp("a", "b", true), '/["a","b","i"]');
+  assert.deepEqual(wordsOf(replaceOp("a", "b", true)), ["a", "b"]);
+  assert.deepEqual([replaceOp("a", "b"), replaceOp("a", "b", true), "=x", '/["a","b","I"]'].map(anyCaseOf), [false, true, false, false]);
+  assert.equal(wordsOf('/["a","b","I"]'), null);
+  assert.equal(wordsOf('/["a","b","i","i"]'), null);
 });
 
 test("the pages of several tables go back in one call, all or none", () => {
   const text = readFileSync("src/features/table/CodePages.tsx", "utf8");
   assert.match(text, /invoke\("table_put_pages", \{ pages \}\)/);
+});
+
+test("find and replace starts in the active text column, on the selected rows or on all that are shown", () => {
+  const columns = [{ key: "level", kind: "integer" }, { key: "name", kind: "codePage" }, { key: "description", kind: "utf8" }];
+  assert.deepEqual(replaceStart(columns, "description", ["wolf", "cub"]), { column: "description", op: '/["wolf",""]' });
+  // A number column is not replaced in: the list's first text column instead, and nothing typed without a filter.
+  assert.deepEqual(replaceStart(columns, "level", []), { column: "name", op: '/["",""]' });
+  assert.deepEqual(replaceStart(columns, undefined, []), { column: "name", op: '/["",""]' });
+  assert.equal(replaceStart([{ key: "level", kind: "integer" }], "level", []), null);
+  // One row selected is where the cursor is, not a choice of rows; every row selected is the list.
+  assert.deepEqual([replaceIn(0, 50), replaceIn(1, 50), replaceIn(2, 50), replaceIn(50, 50)], ["shown", "shown", "selected", "shown"]);
 });

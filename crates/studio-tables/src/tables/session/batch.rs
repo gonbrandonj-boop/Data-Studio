@@ -150,12 +150,12 @@ impl Session {
                     }
                 }
                 None => match (&replace, op.strip_prefix('=')) {
-                    (Some((find, with)), _) => {
+                    (Some(replace), _) => {
                         let now = self.column_texts(list, &[r], column)?.concat();
-                        if !now.contains(find.as_str()) {
-                            continue;
+                        match replace.in_text(&now) {
+                            Some(next) => next,
+                            None => continue,
                         }
-                        now.replace(find.as_str(), with)
                     }
                     (None, Some(t)) => t.to_owned(),
                     (None, None) => {
@@ -224,17 +224,90 @@ impl Session {
     }
 }
 
-/// The words of a find and replace in text: `/` and the JSON of what is looked for, case and all, and what takes its
-/// place; `None` for any other operation.
-fn find_and_replace(op: &str) -> Result<Option<(String, String)>> {
+/// A find and replace in text.
+struct Replace {
+    find: String,
+    with: String,
+    /// Upper and lower case are one: "wolf" finds "Wolf" and "WOLF".
+    any_case: bool,
+}
+
+impl Replace {
+    /// `text` with every place the words are found replaced, left to right, a place found never looked into again;
+    /// `None` when they are in none.
+    fn in_text(&self, text: &str) -> Option<String> {
+        if !self.any_case {
+            return text
+                .contains(self.find.as_str())
+                .then(|| text.replace(self.find.as_str(), &self.with));
+        }
+        let needle: Vec<char> = self.find.chars().flat_map(char::to_lowercase).collect();
+        let mut out = String::with_capacity(text.len());
+        let (mut rest, mut found) = (text, false);
+        while let Some(c) = rest.chars().next() {
+            let taken = match starts_any_case(rest, &needle) {
+                Some(len) => {
+                    out.push_str(&self.with);
+                    found = true;
+                    len
+                }
+                None => {
+                    out.push(c);
+                    c.len_utf8()
+                }
+            };
+            rest = &rest[taken..];
+        }
+        found.then_some(out)
+    }
+}
+
+/// How many bytes at the start of `text` are `needle` when put in lower case, when `text` starts with it. `needle` is
+/// in lower case and not empty.
+fn starts_any_case(text: &str, needle: &[char]) -> Option<usize> {
+    let mut at = 0;
+    for (i, c) in text.char_indices() {
+        if at == needle.len() {
+            return Some(i);
+        }
+        for lower in c.to_lowercase() {
+            if needle.get(at) != Some(&lower) {
+                return None;
+            }
+            at += 1;
+        }
+    }
+    (at == needle.len()).then_some(text.len())
+}
+
+/// The words of a find and replace in text: `/` and the JSON of what is looked for and what takes its place, case and
+/// all; a third word `"i"` takes upper and lower case as one. `None` for any other operation.
+fn find_and_replace(op: &str) -> Result<Option<Replace>> {
     let Some(words) = op.strip_prefix('/') else {
         return Ok(None);
     };
-    match serde_json::from_str::<(String, String)>(words) {
-        Ok((find, _)) if find.is_empty() => Err(refuse("type the text to look for")),
-        Ok(words) => Ok(Some(words)),
-        Err(_) => Err(refuse("that is not a find and replace")),
+    let not_one = || refuse("that is not a find and replace");
+    let words: Vec<String> = serde_json::from_str(words).map_err(|_| not_one())?;
+    let any_case = match words.get(2).map(String::as_str) {
+        None => false,
+        Some("i") => true,
+        Some(_) => return Err(not_one()),
+    };
+    let [find, with] = words
+        .get(..2)
+        .and_then(|w| <&[String; 2]>::try_from(w).ok())
+        .ok_or_else(not_one)?;
+    if words.len() > 3 {
+        return Err(not_one());
     }
+    if find.is_empty() {
+        return Err(refuse("type the text to look for"));
+    }
+    Ok(Some(Replace {
+        find: find.clone(),
+        with: with.clone(),
+        any_case,
+    }))
 }
 
 #[cfg(test)]
@@ -325,12 +398,61 @@ mod tests {
             ("required_level", r#"/["1","2"]"#),
             ("name_text", r#"/["","2"]"#),
             ("name_text", "/x"),
+            ("name_text", r#"/["a"]"#),
+            ("name_text", r#"/["a","b","I"]"#),
+            ("name_text", r#"/["a","b","i","i"]"#),
+            ("name_text", r#"/["a",2]"#),
         ] {
             assert!(
                 s.batch(&items(), &all, column, op).is_err(),
                 "{column} {op}"
             );
         }
+    }
+
+    #[test]
+    fn a_find_in_any_case_takes_upper_and_lower_as_one_and_only_when_asked() {
+        let any = |find: &str, with: &str, text: &str| {
+            let op = format!("/{}", serde_json::json!([find, with, "i"]));
+            find_and_replace(&op).unwrap().unwrap().in_text(text)
+        };
+        assert_eq!(
+            any("wolf", "Fox", "Wolf, WOLF and wolfwolf").unwrap(),
+            "Fox, Fox and FoxFox"
+        );
+        // What is put in is not looked into again, and a place found is not found twice.
+        assert_eq!(any("aa", "a", "AAAaa").unwrap(), "aaa");
+        assert_eq!(any("É", "e", "é and É").unwrap(), "e and e");
+        // A letter whose lower case is two (İ) is found whole or not at all.
+        assert_eq!(any("i\u{307}", "x", "İi").unwrap(), "xi");
+        assert_eq!(any("wolf", "Fox", "Bear"), None);
+        assert_eq!(any("wolf", "Fox", ""), None);
+        // As typed, when not asked for: the row is left alone.
+        let (mut s, _, _) = open("Item.SData", &item_file());
+        let all = [0, 1, 2];
+        let names = |s: &Session| s.column_texts(&items(), &all, "name_text").unwrap();
+        let before = names(&s);
+        let upper = before[1].to_uppercase();
+        assert_ne!(
+            upper, before[1],
+            "the fixture's name has a lower-case letter"
+        );
+        let exact = format!("/{}", serde_json::json!([upper, "x"]));
+        assert_eq!(
+            s.batch_preview(&items(), &all, "name_text", &exact)
+                .unwrap()
+                .changes,
+            0
+        );
+        let loose = format!("/{}", serde_json::json!([upper, "x", "i"]));
+        let held = before
+            .iter()
+            .filter(|n| n.to_uppercase().contains(&upper))
+            .count();
+        assert_eq!(s.batch(&items(), &all, "name_text", &loose).unwrap(), held);
+        assert_eq!(names(&s)[1], "x");
+        s.undo().unwrap();
+        assert_eq!(names(&s), before);
     }
 
     #[test]
