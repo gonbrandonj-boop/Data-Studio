@@ -1,5 +1,6 @@
 // "Where it is used" in Quick edit: the places of a client's tables that name the item shown (checks/used.rs), in
-// words, and what can be done at each: go to its record, or take the item out of a merchant's goods. Pure.
+// words, and what can be done at each: go to its record, or take the item out of a merchant's goods, a quest's
+// rewards or a cash shop product; and where an item put into one of those goes. Pure.
 import type { FieldEdit, LabelTarget, Step } from "../lib/api";
 
 /** A table that names the item (checks/links.rs `Place`). */
@@ -52,13 +53,62 @@ export function recordOf(p: UsedPlace): { target: LabelTarget; key: number } | n
   return kind === "merchant" ? { target: "npc", key } : kind === "quest" ? { target: "quest", key } : null;
 }
 
-/** The row of the place in its table, and the writes that empty the merchant's slot: type 0 and id 0, the slot kept, as
- *  the merchant's own editor empties one (record/goods.ts). Null: not a merchant's slot. */
-export function takeOut(p: UsedPlace): { list: string; row: number; edits: FieldEdit[] } | null {
+/** The row of the place in its table, the writes that empty the place, and the place in words. The place stays, empty,
+ *  as its own editor empties one: a merchant's slot is type 0 and id 0 (record/goods.ts); a quest's reward or
+ *  received item is type, id and count 0; a product's item is id and count 0. No other place is written. Null: not a
+ *  place the item is taken out of here (see `whyKept`). */
+export function takeOut(p: UsedPlace): { list: string; row: number; edits: FieldEdit[]; where: string } | null {
   const { kind, slot } = useWords(p);
   const [list, row] = p.path;
-  if (kind !== "merchant" || slot === null || typeof list !== "string" || typeof row !== "number") return null;
-  return { list, row, edits: [{ path: ["shop_items", slot, "type"], text: "0" }, { path: ["shop_items", slot, "type_id"], text: "0" }] };
+  if (typeof list !== "string" || typeof row !== "number") return null;
+  const zero = (at: Step[], fields: string[]): FieldEdit[] => fields.map((f) => ({ path: [...at, f], text: "0" }));
+  if (kind === "merchant") {
+    if (slot === null) return null;
+    return { list, row, edits: zero(["shop_items", slot], ["type", "type_id"]), where: `${p.name || "the merchant"}'s goods (slot ${slot + 1}; the slot stays, empty)` };
+  }
+  // The field that names the item is in a row of a list of the record: that row is the place.
+  const inner = p.path.slice(2, -1);
+  const [of, at] = [inner.at(-2), inner.at(-1)];
+  if (typeof at !== "number") return null;
+  if (kind === "quest" && of === "reward_items") {
+    const reward = numberAfter(p.path, "results");
+    return { list, row, edits: zero(inner, ["type", "type_id", "count"]), where: `the rewards of ${p.name || "the quest"} (reward ${(reward ?? 0) + 1}, item ${at + 1}; the place stays, empty)` };
+  }
+  if (kind === "quest" && of === "start_items") return { list, row, edits: zero(inner, ["type", "type_id", "count"]), where: `the items ${p.name || "the quest"} hands out when it starts (item ${at + 1}; the place stays, empty)` };
+  if (kind === "cash" && of === "items") return { list, row, edits: zero(inner, ["item_id", "count"]), where: `${p.name || "the product"} (place ${at + 1} of its items; the place stays, empty)` };
+  return null;
+}
+
+/** Why a quest's place is not emptied from here, where it is not: more of the quest hangs on it than the place. */
+export function whyKept(p: UsedPlace): string | null {
+  if (useWords(p).kind !== "quest" || takeOut(p)) return null;
+  if (p.path.includes("required_items")) return "The quest's rewards count this item by its place among the items to farm: change it in the quest";
+  if (p.path.some((s) => typeof s === "string" && s.startsWith("start_item_type"))) return "This item starts the quest: change how the quest starts in the quest";
+  return null;
+}
+
+/** The cash shop's number of an item: its type times 1000 plus its id (rules.rs `CashItemId`). */
+export const cashId = (key: number): number => (key >> 8) * 1000 + (key & 255);
+
+/** The most of an item a quest or a product holds: a count is one byte in the file. */
+export const MOST_COUNT = 255;
+/** A count as typed: a whole number from 1 to `MOST_COUNT`, else null. */
+export function countOf(text: string): number | null {
+  const t = text.trim();
+  if (!/^\d{1,3}$/.test(t)) return null;
+  const n = Number(t);
+  return n >= 1 && n <= MOST_COUNT ? n : null;
+}
+
+/** A place of a list of fixed length: its step, whether it holds nothing, and whether it holds the item asked about. */
+export interface Fixed { step: Step; empty: boolean; same: boolean }
+/** Where an item goes among `places`: the first empty one. `has`: it is there already, at that place (from 0), and is not
+ *  put twice. `full`: no place is empty; the list is not made longer, as the game reads a fixed number of them. */
+export function freePlace(places: Fixed[]): { step: Step; at: number } | { has: number } | { full: number } {
+  const has = places.findIndex((s) => s.same);
+  if (has >= 0) return { has };
+  const at = places.findIndex((s) => s.empty);
+  return at >= 0 ? { step: places[at]!.step, at } : { full: places.length };
 }
 
 /** Whether `b` is the place `a` was: the same field of the same row of the same table's file. */

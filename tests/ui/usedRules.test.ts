@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { recordOf, samePlace, takeOut, tableName, usedLine, useWords, type Used, type UsedPlace, type UsedTable } from "../../src/components/usedRules.ts";
+import { cashId, countOf, freePlace, recordOf, samePlace, takeOut, tableName, usedLine, useWords, whyKept, type Used, type UsedPlace, type UsedTable } from "../../src/components/usedRules.ts";
 
 const place = (path: (string | number)[], key: string | null = "65537", more: Partial<UsedPlace> = {}): UsedPlace => ({ table: 0, path, key, held: null, name: "Erina", ...more });
 const table = (entry = 7): UsedTable => ({ title: "Data\\Npc\\NpcQuest.SData", tableId: null, archiveId: 1, entry, found: 1 });
@@ -22,14 +22,57 @@ test("an NPC and a quest are records to go to; a product found by its code is no
   assert.equal(recordOf(place(["npcs", 4, "shop_items", 0, "type_id"], "x")), null);
 });
 
-test("taking an item out empties its slot and writes no other", () => {
+test("taking an item out empties its place and writes no other", () => {
   assert.deepEqual(takeOut(place(["npcs", 4, "shop_items", 2, "type_id"])), {
     list: "npcs",
     row: 4,
     edits: [{ path: ["shop_items", 2, "type"], text: "0" }, { path: ["shop_items", 2, "type_id"], text: "0" }],
+    where: "Erina's goods (slot 3; the slot stays, empty)",
   });
-  assert.equal(takeOut(place(["quests", 2, "results", 0, "reward_items", 0, "type_id"])), null);
-  assert.equal(takeOut(place(["products", 24, "items", 2, "item_id"])), null);
+  // A quest's reward: the item's type, id and count of that one place, in that reward.
+  assert.deepEqual(takeOut(place(["quests", 2, "results", 1, "reward_items", 0, "type_id"], "3", { name: "Wolf hunt" })), {
+    list: "quests",
+    row: 2,
+    edits: ["type", "type_id", "count"].map((f) => ({ path: ["results", 1, "reward_items", 0, f], text: "0" })),
+    where: "the rewards of Wolf hunt (reward 2, item 1; the place stays, empty)",
+  });
+  assert.deepEqual(takeOut(place(["quests", 2, "start_items", 2, "type"], "3", { name: null }))?.edits.map((e) => e.path.join("/")), ["start_items/2/type", "start_items/2/type_id", "start_items/2/count"]);
+  // A product's item: its id and its count.
+  assert.deepEqual(takeOut(place(["products", 24, "items", 2, "item_id"], null, { name: "Box" })), {
+    list: "products",
+    row: 24,
+    edits: [{ path: ["items", 2, "item_id"], text: "0" }, { path: ["items", 2, "count"], text: "0" }],
+    where: "Box (place 3 of its items; the place stays, empty)",
+  });
+});
+
+test("what more of a quest hangs on is not emptied from here, and why is said", () => {
+  const farm = place(["quests", 2, "required_items", 1, "type_id"]);
+  assert.equal(takeOut(farm), null);
+  assert.match(whyKept(farm) ?? "", /count this item by its place/);
+  const starts = place(["quests", 2, "start_item_type_id"]);
+  assert.equal(takeOut(starts), null);
+  assert.match(whyKept(starts) ?? "", /starts the quest/);
+  // A place that is emptied, and one that is no quest's, have no such reason.
+  assert.equal(whyKept(place(["quests", 2, "results", 0, "reward_items", 0, "type_id"])), null);
+  assert.equal(whyKept(place(["sets", 2, "members", 0, "second"])), null);
+  assert.equal(takeOut(place(["sets", 2, "members", 0, "second"])), null);
+  assert.equal(takeOut(place(["item_links", 3, "key"])), null);
+});
+
+test("an item goes into the first empty place, never twice, and a full list is not made longer", () => {
+  const at = (empty: boolean, same = false) => ({ step: empty ? "e" : "h", empty, same });
+  assert.deepEqual(freePlace([at(false), { step: 7, empty: true, same: false }, at(true)]), { step: 7, at: 1 });
+  assert.deepEqual(freePlace([at(true), at(false, true)]), { has: 1 });
+  assert.deepEqual(freePlace([at(false), at(false), at(false)]), { full: 3 });
+  assert.deepEqual(freePlace([]), { full: 0 });
+});
+
+test("a count is a whole number of one byte, and the cash shop numbers an item by thousands", () => {
+  assert.deepEqual(["1", " 20 ", "255"].map(countOf), [1, 20, 255]);
+  assert.deepEqual(["0", "256", "1.5", "-1", "", "1e2", "0x10", "1000"].map(countOf), Array(8).fill(null));
+  assert.equal(cashId((25 << 8) | 7), 25007);
+  assert.equal(cashId((100 << 8) | 255), 100255);
 });
 
 test("a place is the same only in the same file, row and field", () => {

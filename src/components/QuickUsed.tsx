@@ -1,25 +1,23 @@
 // Quick edit's "Where it is used", for an item: the places of the client's own tables that name it (a merchant's
 // goods, a quest, a cash shop product, a set), read when asked for (checks/used.rs). From a place: go to its record,
-// or take the item out of a merchant's goods; and the item can be put into a merchant's goods. Each change is one
-// undo step of the NPCs' table, where it waits for that table's Review changes. The rules are usedRules.ts.
+// or take the item out of a merchant's goods, a quest's rewards or a product; and the item can be put into one of
+// those (QuickUsedAdd.tsx finds which). Each change is one undo step of the table it is in, where it waits for that
+// table's Review changes. The rules are usedRules.ts.
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { api, errorMessage, type RowView } from "../lib/api";
-import { openTableOf, type Named } from "../lib/openRecord";
+import type { Named } from "../lib/openRecord";
 import { openTableBehind, useApp } from "../stores/app";
-import { isMerchant, MOST_SLOTS, newSlot } from "../features/record/goods";
-import { quote } from "../features/table/filters";
+import { MOST_SLOTS, newSlot } from "../features/record/goods";
 import { track } from "../features/table/pending";
 import { seenAt } from "../features/table/seen";
-import { recordOf, samePlace, tableName, takeOut, usedLine, useWords, type Used, type UsedPlace } from "./usedRules";
-import { Button, cx } from "./ui/primitives";
-
-const BOX = "h-7 min-w-0 flex-1 rounded-sm border border-line-strong bg-bg-0 px-2 text-text-0 focus:border-gold/70 focus:outline-none";
-/** The merchants a search lists. */
-const LISTED = 30;
+import AddTo, { cell, type AddKind, type Found } from "./QuickUsedAdd";
+import { cashId, freePlace, recordOf, samePlace, tableName, takeOut, usedLine, useWords, whyKept, type Fixed, type Used, type UsedPlace } from "./usedRules";
+import { Button } from "./ui/primitives";
 
 const read = (archiveId: number, key: number) => invoke<Used>("legacy_item_used", { id: archiveId, key });
-const cell = (row: RowView, columns: { key: string }[], key: string): string => row.cells[columns.findIndex((c) => c.key === key)]?.text ?? "";
+/** The words under each "Put it into…" button's kind. */
+const PUT: [AddKind, string][] = [["merchant", "a merchant's goods"], ["quest", "a quest's rewards"], ["cash", "a cash shop product"]];
 
 export default function QuickUsed({ archiveId, itemKey, name, onGo, onReview, run }: {
   archiveId: number;
@@ -37,7 +35,7 @@ export default function QuickUsed({ archiveId, itemKey, name, onGo, onReview, ru
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ text: string; tableId: number; table: string } | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<AddKind | null>(null);
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -60,12 +58,12 @@ export default function QuickUsed({ archiveId, itemKey, name, onGo, onReview, ru
     setUsed(null);
     setDone(null);
     setProblem(null);
-    setAdding(false);
+    setAdding(null);
     if (open) void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- read when opened, and for the item shown
   }, [open, archiveId, itemKey]);
 
-  /** One change of the NPCs' table, said when done; a refusal changes nothing and is said. */
+  /** One change of one table, said when done; a refusal changes nothing and is said. */
   const change = async (what: () => Promise<{ text: string; tableId: number; table: string }>) => {
     if (busy) return;
     setBusy(true);
@@ -88,7 +86,7 @@ export default function QuickUsed({ archiveId, itemKey, name, onGo, onReview, ru
     change(async () => {
       const table = used?.tables[p.table];
       const out = takeOut(p);
-      if (!table || !out) throw new Error("This place is not a merchant's slot.");
+      if (!table || !out) throw new Error("The item is not taken out of this place from here.");
       const { info } = await openTableBehind(archiveId, table.entry);
       if (!info.editable) throw new Error(`${tableName(table.title)} is read only${info.readOnlyReason ? `: ${info.readOnlyReason}` : ""}. Nothing was changed.`);
       const view = await api.tableView(info.tableId, [out.list], out.row, 1, "", []);
@@ -98,19 +96,30 @@ export default function QuickUsed({ archiveId, itemKey, name, onGo, onReview, ru
       const still = now.places.some((q) => samePlace(p, table, q, now.tables[q.table]!));
       // Nor may the table have changed while that was looked up: the slot is written as it was just read.
       const after = await api.tableView(info.tableId, [out.list], out.row, 1, "", []);
-      if (!row || row.index !== out.row || !still || after.tableRevision !== view.tableRevision) throw new Error("The merchant's goods changed since they were read here: nothing was changed. They were read again.");
+      if (!row || row.index !== out.row || !still || after.tableRevision !== view.tableRevision) throw new Error("The table changed since this place was read here: nothing was changed. The places were read again.");
       const state = await track(info.tableId, api.tableSetFields(info.tableId, [out.list, row.step], out.edits, seenAt(view)));
       useApp.getState().setTableState(info.tableId, state);
-      const slot = (useWords(p).slot ?? 0) + 1;
-      return { text: `${name} was taken out of ${p.name || "the merchant"}'s goods (slot ${slot}; the slot stays, empty). One undo step of ${tableName(table.title)}, not saved yet.`, tableId: info.tableId, table: tableName(table.title) };
+      return { text: `${name} was taken out of ${out.where}. One undo step of ${tableName(table.title)}, not saved yet.`, tableId: info.tableId, table: tableName(table.title) };
     });
 
-  const add = (tableId: number, table: string, npc: RowView, npcKey: string, npcName: string) =>
+  /** The row found by a search that can be older than the table, read again: it must still be that row. */
+  const again = async (f: Found, list: string) => {
+    const check = await api.tableView(f.tableId, [list], f.row.index, 1, "", []);
+    const same = check.rows[0];
+    if (!same || same.index !== f.row.index || same.label !== f.row.label || (same.name ?? "") !== (f.row.name ?? "") || (list === "npcs" && cell(same, check.columns, "key") !== f.key)) throw new Error(`${f.table} changed since ${f.name} was found: nothing was changed. Find it once more.`);
+    return { check, same };
+  };
+  /** The places of a list of fixed length at `path`, read while the table stood as `revision`. */
+  const fixed = async (f: Found, path: (string | number)[], revision: number, holds: (r: RowView, key: (k: string) => number) => Omit<Fixed, "step">) => {
+    const view = await api.tableView(f.tableId, path, 0, 64, "", []);
+    if (view.tableRevision !== revision) throw new Error(`${f.table} changed while ${f.name} was read: nothing was changed. Do it once more.`);
+    return { view, free: freePlace(view.rows.map((r) => ({ step: r.step, ...holds(r, (k) => Number(cell(r, view.columns, k))) }))) };
+  };
+
+  const addGoods = (f: Found) =>
     change(async () => {
-      // The merchant was listed by a search that can be older than the table: its row must still be that merchant.
-      const check = await api.tableView(tableId, ["npcs"], npc.index, 1, "", []);
-      const same = check.rows[0];
-      if (!same || same.index !== npc.index || cell(same, check.columns, "key") !== npcKey) throw new Error(`The NPCs' table changed since ${npcName} was found: nothing was changed. Find it once more.`);
+      const { tableId, table, name: npcName } = f;
+      const { check, same } = await again(f, "npcs");
       const path = ["npcs", same.step, "shop_items"];
       const goods = await api.tableView(tableId, path, 0, MOST_SLOTS + 1, "", []);
       if (goods.tableRevision !== check.tableRevision) throw new Error(`The NPCs' table changed while ${npcName}'s goods were read: nothing was changed. Do it once more.`);
@@ -128,9 +137,39 @@ export default function QuickUsed({ archiveId, itemKey, name, onGo, onReview, ru
       if (goods.count >= MOST_SLOTS) throw new Error(`${npcName} has ${goods.count} goods already: the game keeps ${MOST_SLOTS} for a merchant. Nothing was changed.`);
       const made = await track(tableId, api.tableInsertRow(tableId, path, null, null, newSlot({ type, id }), undefined, undefined, seen));
       useApp.getState().setTableState(tableId, made.state);
-      setAdding(false);
+      setAdding(null);
       return { text: `${name} was put into ${npcName}'s goods, in a new slot ${goods.count + 1}. One undo step of ${table}, not saved yet.`, tableId, table };
     });
+
+  const addProduct = (f: Found, count: number) =>
+    change(async () => {
+      const { check, same } = await again(f, "products");
+      const id = cashId(itemKey);
+      const { view, free } = await fixed(f, ["products", same.step, "items"], check.tableRevision, (_, n) => ({ empty: n("item_id") === 0, same: n("item_id") === id }));
+      if ("has" in free) throw new Error(`${f.name} holds ${name} already (place ${free.has + 1}). Nothing was changed.`);
+      if ("full" in free) throw new Error(`${f.name} holds ${free.full} items already, all it has room for. Nothing was changed.`);
+      const edits = [{ path: ["items", free.step, "item_id"], text: String(id) }, { path: ["items", free.step, "count"], text: String(count) }];
+      useApp.getState().setTableState(f.tableId, await track(f.tableId, api.tableSetFields(f.tableId, ["products", same.step], edits, seenAt(view))));
+      return { text: `${count} × ${name} was put into ${f.name}, in place ${free.at + 1}. One undo step of ${f.table}, not saved yet.`, tableId: f.tableId, table: f.table };
+    });
+
+  const addReward = (f: Found, count: number, reward: number) =>
+    change(async () => {
+      const { check, same } = await again(f, "quests");
+      const results = await api.tableView(f.tableId, ["quests", same.step, "results"], 0, 64, "", []);
+      const result = results.rows[reward - 1];
+      if (!result) throw new Error(`${f.name} has ${results.count} ${results.count === 1 ? "reward" : "rewards"}: there is no reward ${reward}. Nothing was changed.`);
+      const [type, id] = [itemKey >> 8, itemKey & 255];
+      const { view, free } = await fixed(f, ["quests", same.step, "results", result.step, "reward_items"], check.tableRevision, (_, n) => ({ empty: n("type") === 0 && n("type_id") === 0, same: n("type") === type && n("type_id") === id }));
+      if ("has" in free) throw new Error(`Reward ${reward} of ${f.name} gives ${name} already (item ${free.has + 1}). Nothing was changed.`);
+      if ("full" in free) throw new Error(`Reward ${reward} of ${f.name} gives ${free.full} items already, all a reward holds. Nothing was changed.`);
+      const at = ["results", result.step, "reward_items", free.step];
+      const edits = [{ path: [...at, "type"], text: String(type) }, { path: [...at, "type_id"], text: String(id) }, { path: [...at, "count"], text: String(count) }];
+      useApp.getState().setTableState(f.tableId, await track(f.tableId, api.tableSetFields(f.tableId, ["quests", same.step], edits, seenAt(view))));
+      return { text: `${count} × ${name} was put into reward ${reward} of ${f.name}, as its item ${free.at + 1}. One undo step of ${f.table}, not saved yet.`, tableId: f.tableId, table: f.table };
+    });
+
+  const put = (f: Found, count: number, reward: number) => (adding === "merchant" ? addGoods(f) : adding === "cash" ? addProduct(f, count) : addReward(f, count, reward));
 
   const several = (used?.tables.length ?? 0) > 1;
   return (
@@ -151,9 +190,9 @@ export default function QuickUsed({ archiveId, itemKey, name, onGo, onReview, ru
                 <span className="min-w-0 flex-1 truncate" title={`${table.title}: ${p.path.join(" / ")}`}>
                   <span className="text-text-0">{p.name || (p.key ? `Row ${p.key}` : "A row with no name")}</span> <span className="text-text-2">{words.what}{several ? ` · ${tableName(table.title)}` : ""}</span>
                 </span>
-                {words.kind === "merchant" && <Button className="h-6 text-xs" disabled={busy} title="Empties this slot of the merchant's goods: one undo step of the NPCs' table" onClick={() => void remove(p)}>Take out</Button>}
+                {takeOut(p) && <Button className="h-6 text-xs" disabled={busy} title={`Empties this place and no other: one undo step of ${tableName(table.title)}`} onClick={() => void remove(p)}>Take out</Button>}
                 {record ? (
-                  <Button tone="ghost" className="h-6 text-xs" onClick={() => onGo(record, p.name ?? "", record.target === "npc" ? "NPC" : "Quest")}>Show</Button>
+                  <Button tone="ghost" className="h-6 text-xs" title={whyKept(p) ?? undefined} onClick={() => onGo(record, p.name ?? "", record.target === "npc" ? "NPC" : "Quest")}>Show</Button>
                 ) : (
                   <Button tone="ghost" className="h-6 text-xs" onClick={() => run(async () => useApp.getState().openTable(archiveId, table.entry))}>Open its table</Button>
                 )}
@@ -168,66 +207,20 @@ export default function QuickUsed({ archiveId, itemKey, name, onGo, onReview, ru
               <Button className="h-6 shrink-0 text-xs" onClick={() => onReview(done.tableId)}>Review {done.table}</Button>
             </p>
           )}
-          {adding ? <AddToMerchant archiveId={archiveId} busy={busy} onAdd={add} onClose={() => setAdding(false)} onProblem={setProblem} /> : used && <div><Button className="h-6 text-xs" disabled={busy} onClick={() => setAdding(true)}>Put it into a merchant's goods…</Button></div>}
+          {adding ? (
+            <AddTo key={adding} archiveId={archiveId} kind={adding} busy={busy} onAdd={(f, count, reward) => void put(f, count, reward)} onClose={() => setAdding(null)} onProblem={setProblem} />
+          ) : (
+            used && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-text-2">Put it into</span>
+                {PUT.map(([kind, words]) => (
+                  <Button key={kind} className="h-6 text-xs" disabled={busy} onClick={() => setAdding(kind)}>{words}…</Button>
+                ))}
+              </div>
+            )
+          )}
         </div>
       )}
-    </div>
-  );
-}
-
-/** The merchants a name finds, to put the item into the goods of one. */
-function AddToMerchant({ archiveId, busy, onAdd, onClose, onProblem }: {
-  archiveId: number;
-  busy: boolean;
-  onAdd: (tableId: number, table: string, npc: RowView, key: string, name: string) => void;
-  onClose: () => void;
-  onProblem: (why: string) => void;
-}) {
-  const [text, setText] = useState("");
-  const [at, setAt] = useState<{ tableId: number; table: string } | null>(null);
-  const [found, setFound] = useState<{ for: string; rows: { row: RowView; key: string }[]; more: boolean } | null>(null);
-  useEffect(() => {
-    let live = true;
-    openTableOf(archiveId, "npc").then(
-      (t) => live && setAt(t),
-      (e: unknown) => live && (onProblem(errorMessage(e)), onClose()),
-    );
-    return () => void (live = false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per client
-  }, [archiveId]);
-  useEffect(() => {
-    const q = text.trim();
-    if (!at || !q) return setFound(null);
-    let live = true;
-    const timer = setTimeout(() => {
-      api.tableView(at.tableId, ["npcs"], 0, 400, `name~${quote(q)}`, []).then(
-        (view) => {
-          const merchants = view.rows.map((row) => ({ row, key: cell(row, view.columns, "key") })).filter((m) => isMerchant(m.key));
-          if (live) setFound({ for: q, rows: merchants.slice(0, LISTED), more: merchants.length > LISTED || view.matched > view.rows.length });
-        },
-        (e: unknown) => live && onProblem(errorMessage(e)),
-      );
-    }, 150);
-    return () => ((live = false), clearTimeout(timer));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [at, text]);
-  const shown = found?.for === text.trim() ? found : null;
-  return (
-    <div className="flex flex-col gap-1 rounded-sm border border-line-strong bg-bg-2 p-2" onKeyDown={(e) => (e.stopPropagation(), e.key === "Escape" && onClose())}>
-      <label className="flex items-center gap-2">
-        <span className="shrink-0 text-text-1">Merchant</span>
-        <input autoFocus aria-label="Find a merchant by name" placeholder={at ? "Type a part of its name" : "Opening the NPCs' table…"} disabled={!at} value={text} spellCheck={false} onChange={(e) => setText(e.target.value)} className={BOX} />
-        <Button tone="ghost" className="h-6 text-xs" onClick={onClose}>Cancel</Button>
-      </label>
-      {shown?.rows.map(({ row: r, key }) => (
-        <button key={r.index} type="button" disabled={busy} className={cx("flex items-center gap-2 rounded-sm px-2 py-0.5 text-left hover:bg-bg-3", busy && "opacity-60")} onClick={() => at && onAdd(at.tableId, at.table, r, key, r.name || r.label)}>
-          <span className="min-w-0 flex-1 truncate text-text-0">{r.name || "No name"}</span>
-          <span className="font-mono text-2xs text-text-2">{r.label}</span>
-        </button>
-      ))}
-      {shown && shown.rows.length === 0 && <p className="text-text-2">No merchant has that in its name.</p>}
-      {shown?.more && <p className="text-text-2">More merchants match: type more of the name.</p>}
-      <p className="text-text-2">It goes into the merchant's first empty slot, or into a new slot after the last. No other slot is written.</p>
     </div>
   );
 }

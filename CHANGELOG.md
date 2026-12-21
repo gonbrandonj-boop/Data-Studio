@@ -70,6 +70,11 @@ lines, and may start with a `**short name**`.
   merchants that sell it with their slots, quests, cash shop products, sets. From there a merchant's slot is emptied
   ("Take out"), the item is put into a merchant found by name (its first empty slot, or a new one), and an NPC or a
   quest is shown in Quick edit. Each change is one undo step of the NPCs' table and waits for its Review changes.
+- **An item into and out of quests and the cash shop:** the same list takes an item out of a quest's reward, out of
+  the items a quest hands out at its start, and out of a cash shop product; and "Put it into" finds a quest or a
+  product by name and writes the item with a count (1 to 255) into the first empty place: of the reward chosen, or
+  of the product. An item is never put twice, a full reward or product is refused, and only that one place is
+  written. An item a quest asks for, or is started with, is changed in the quest itself, and the list says why.
 - **Scale several columns:** in Batch edit, tick number columns and type a percent. A level range narrows the rows, the
   values that would change are shown by column first, and a scale can be kept by name as a recipe. One undo step, or
   nothing when one value does not fit its column.

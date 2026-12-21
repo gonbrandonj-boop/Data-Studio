@@ -111,17 +111,23 @@
 - Goal: Shaiya Data Studio public edition, the owner's six-milestone brief; work the "still missing" list in the agreed order.
 - Checkout: shaiya-data-studio-phase-1-c19e85@65c37151
 - Branch: claude/shaiya-data-studio-phase-1-c19e85
-- Revision: ae67d1d08b66
-- Dirty inputs: CHANGELOG.md@578af50e, crates/studio-tables/src/tables/links.rs@e92446bc, crates/studio-tables/src/tables/links_tests.rs@828b0015, src-tauri/src/checks.rs@258f9a40, src-tauri/src/checks/used.rs@dd5bbf03, src-tauri/src/checks/used_tests.rs@f5ea6302, src-tauri/src/lib.rs@6f4302eb, src/components/QuickRecord.tsx@a0a2d792, src/components/QuickTables.tsx@d0f41227, src/components/QuickUsed.tsx@a1699ac8, src/components/usedRules.ts@85b15b68, src/lib/openRecord.ts@de8ae9d5, tests/ui/usedRules.test.ts@4ba76afe
+- Revision: cf58cbb08d6f
+- Dirty inputs: none
 - Verified: local main = ae67d1d (clone in Quick edit, scale several columns, scale the server's EXP/gold/drop rates through Review changes); fmt, clippy 0, 2,979 Rust tests with real data 0 failed, 1,749 page tests, npm build, diff check at that revision.
 - Verified: real app on the EP4 copy + scratch SQLite: item cloned over an unused row and undone; HP scaled for a level range and undone; 5 server values scaled, kept, reviewed, saved and read back with sqlite3.
 - Verified: public folder data-studio.exe is the ae67d1d build (SHA-256 47A66FA6...E1604E, same as target); the previous one kept as data-studio-2026-12-21-afternoon.exe.
 - Verified: "Where it is used" for an item in Quick edit (merchants, quests, cash shop, sets; take out of a merchant, put into a merchant, show the NPC or quest): real app on the EP4 copy, each path run; 2,983 Rust tests with real data 0 failed, 1,754 page tests.
+- Verified: model files both ways on local main cf58cbb (FBX in c728407, gltf/obj in d14bd5a, export of gltf/fbx/obj in cf58cbb); fmt, clippy, typecheck, test:ui 1754, cargo test --workspace (app 1147, art 363), npm build, release build all pass at cf58cbb
+- Verified: real-data test every_creature_plays_from_its_fbx_as_from_its_glb: 5,023 creatures of EP4/EP5/EP6/EP8, at most 0.0052 apart; real exe on the EP4 copy exports an item as 4 kinds and a monster as gltf/fbx and puts them back, one Undo
+- Verified: public folder exe is the cf58cbb build, SHA-256 96CB7A28...49BD8E; previous kept as "data-studio (where used, 2026-12-21).exe"
 - Unverified: real SQL Server / PostgreSQL never used; the server-file write only by tests (this PC's live guard refuses it in the app).
+- Unverified: any .fbx made by Blender/3ds Max/Maya; the studio's text .fbx opened in those programs; binary FBX is not written
 - Decision: owner 2026-12-21: go in the order given; dependencies are authorized (say which and why). Nothing is pushed.
 - Gotcha: file names that differ only in case clash on Windows (ScaleServer.tsx vs scaleServer.ts): name rules files differently.
 - Gotcha: the app's preferences.json and recent-projects.json are always the real ones (APPDATA does not redirect them): in test runs never switch a preference, never open or create a project, never print preferences.
 - Gotcha: cargo test relinks the debug exe, and a release build's page is the one Vite built at its start: run the app from a copy, and rebuild after page edits.
 - Gotcha: a scripted click under an open dialog makes states a user cannot reach; do not read them as app faults.
-- Next: FBX import with a new library (say which and why); then the rest of the list in TASKS.local.md "Next runnable action".
+- Gotcha: ufbx 0.11.8 gives a take the next element's curve for a property it does not key (worked round by held() + create_anim in model/fbx.rs); its Rust binding frees StringOpt::Owned names in an owned list (lend names from the scene)
+- Gotcha: the secret-path hook also blocks a grep pattern that names the keys folder; leave that word out of private-text greps
+- Next: rest of the missing list in order: item add/remove in quests, grades, cash shop; then search and replace in the grid; problems list; profiles; DB inserts/deletes; SPK write; media; performance; accessibility
 <!-- /task:public-six-milestones -->

@@ -59,6 +59,18 @@ export async function openTableOf(archiveId: number, target: LabelTarget): Promi
   return { tableId: info.tableId, table: tableTitle(info) };
 }
 
+/** Opens the client's table Quick edit lists as `label` (legacy/quick.ts) behind the tab in front; its file's name too.
+ *  For a table whose rows no number finds (the item mall's products). Refused in words when the client has none, or
+ *  it is read only. */
+export async function openQuickTable(archiveId: number, label: string): Promise<{ tableId: number; table: string }> {
+  const list = await invoke<ClientTables>("legacy_client_tables", { id: archiveId });
+  const table = quickTables(list).find((t) => t.label === label)?.table;
+  if (!table) throw new Error(`This client has no ${label} table`);
+  const { info } = await openTableBehind(archiveId, entryFor(table, language()));
+  if (!info.editable) throw new Error(`${label} is read only${info.readOnlyReason ? `: ${info.readOnlyReason}` : ""}`);
+  return { tableId: info.tableId, table: tableTitle(info) };
+}
+
 /** Opens the client's table of `named`'s kind and selects the record there. `what`: the record in words, for the
  *  message when it is not shown. True when it is. */
 export async function openRecord(archiveId: number, named: Named, what: string): Promise<boolean> {
