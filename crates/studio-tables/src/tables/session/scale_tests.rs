@@ -170,6 +170,29 @@ fn a_row_the_list_does_not_have_is_refused_not_counted_as_missing() {
         .to_string();
     assert!(e.contains("row 999 is not in the list"), "{e}");
     assert_eq!(s.revision(), before);
+    let e = s.scale_rows(&at("monsters"), &[999], None).unwrap_err();
+    assert!(e.to_string().contains("row 999 is not in the list"), "{e}");
+}
+
+#[test]
+fn the_rows_of_a_range_are_named_without_a_column_to_scale() {
+    let s = monsters();
+    let list = at("monsters");
+    let levels = texts(&s, "monsters", "level");
+    let all: Vec<usize> = (0..levels.len()).collect();
+    assert_eq!(s.scale_rows(&list, &all, None).unwrap(), all);
+    let level: i64 = levels[1].parse().unwrap();
+    let within = Within {
+        column: "level".to_owned(),
+        from: level,
+        to: level,
+    };
+    let kept = s.scale_rows(&list, &all, Some(&within)).unwrap();
+    let same: Vec<usize> = (all.iter().copied())
+        .filter(|&r| levels[r] == levels[1])
+        .collect();
+    assert_eq!(kept, same);
+    assert!(kept.contains(&1));
 }
 
 #[test]

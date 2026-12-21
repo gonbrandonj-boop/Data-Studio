@@ -321,6 +321,7 @@ pub fn run() {
             batch_preview::table_batch_many,
             commands::scale::table_scale_preview,
             commands::scale::table_scale,
+            commands::scale::table_scale_rows,
             commands::copy_over::table_copy_over,
             npc_numbers::npc_numbers_plan,
             npc_numbers::npc_numbers_apply,

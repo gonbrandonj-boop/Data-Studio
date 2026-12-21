@@ -2,7 +2,7 @@
 //! (`session/scale.rs`).
 
 use studio_formats::tables::Step;
-use studio_formats::tables::session::{Scale, ScalePreview};
+use studio_formats::tables::session::{Scale, ScalePreview, Within};
 use tauri::AppHandle;
 
 use crate::commands::tables::{
@@ -28,6 +28,26 @@ pub async fn table_scale_preview(
             }
             shown_at(doc, seen)?;
             Ok(doc.session.scale_preview(&list, &rows, &scale)?)
+        })
+    })
+    .await
+}
+
+/// Those of `rows` that a scale with the range `within` takes: every one without a range. Changes nothing. For what a
+/// scale does outside the table with the same rows (a monster's values in the server's database).
+#[tauri::command]
+pub async fn table_scale_rows(
+    app: AppHandle,
+    table_id: u64,
+    list: Vec<Step>,
+    rows: Vec<usize>,
+    within: Option<Within>,
+    seen: Option<u64>,
+) -> CommandResult<Vec<usize>> {
+    crate::state::on_state(&app, move |state| {
+        with_doc(state, table_id, |doc| {
+            shown_at(doc, seen)?;
+            Ok(doc.session.scale_rows(&list, &rows, within.as_ref())?)
         })
     })
     .await

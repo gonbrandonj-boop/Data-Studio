@@ -47,6 +47,9 @@ lines, and may start with a `**short name**`.
 - **Scale several columns:** in Batch edit, tick number columns and type a percent. A level range narrows the rows, the
   values that would change are shown by column first, and a scale can be kept by name as a recipe. One undo step, or
   nothing when one value does not fit its column.
+- **Scale EXP, gold and drop rates:** on a client's monsters, the same dialog scales what only the server's database
+  holds, for the same rows, percent and rounding. The values are read from the database and shown before and after,
+  then wait in Review changes, which sends them with its guarded statements. At most 300 monsters at once.
 
 ### The 3D map view
 

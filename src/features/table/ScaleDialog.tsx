@@ -1,7 +1,7 @@
 // "Scale several columns": the ticked number columns of the selected rows times one percent, as one undo step. What
 // would change is read first, by column; a level range narrows the rows; a scale can be kept as a recipe by name.
 // Opened from Batch edit. The rules are scale.ts, the arithmetic the backend's (session/scale.rs).
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, type ColumnView, type Step } from "../../lib/api";
 import { formatCount } from "../../lib/format";
 import { useApp } from "../../stores/app";
@@ -15,6 +15,10 @@ import { scaleApi } from "./scaleApi";
 import type { Run } from "./useChange";
 import { viewKey } from "./views";
 import { mustSee, type Seen } from "./seen";
+import { askReview } from "../review/ask";
+
+// The part only the old server's database has, on the monsters' table (ScaleServer.tsx).
+const ScaleServer = lazy(() => import("./ScaleServer"));
 
 const SELECT = "h-7 rounded-sm border border-line-strong bg-bg-2 px-2 text-sm text-text-0";
 /** How long after the last change of the choices their preview is read. */
@@ -49,7 +53,10 @@ export default function ScaleDialog({
 }) {
   const numbers = useMemo(() => scalable(columns), [columns]);
   const whole = useMemo(() => numbers.filter((c) => c.kind === "integer"), [numbers]);
-  const of = viewKey(useApp((s) => s.tables[tableId]?.schemaId ?? ""), path);
+  const info = useApp((s) => s.tables[tableId]);
+  const of = viewKey(info?.schemaId ?? "", path);
+  // A client's monsters: EXP, gold and drops are in its server's database alone.
+  const server = info?.schemaId === "MONS" && info.archiveId > 0 && path.length === 1 ? info.archiveId : null;
   const revision = useApp((s) => s.tables[tableId]?.state.revision);
   const [by] = useState(names); // as the dialog opened
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
@@ -66,7 +73,7 @@ export default function ScaleDialog({
   const picked = numbers.filter((c) => ticked.has(c.key)).map((c) => c.key);
   const scale: Scale | null = "percent" in pct && "within" in within && picked.length ? { columns: picked, percent: pct.percent, rounding, within: within.within } : null;
   const choice = scale ? JSON.stringify(scale) : "";
-  const why = !picked.length ? "Tick the columns to scale." : "why" in pct ? (percent.trim() ? pct.why : "") : "why" in within ? within.why : "";
+  const why = !picked.length ? (server === null ? "Tick the columns to scale." : "No column of the table is ticked: Scale changes the table's own columns, and the server's values are kept below.") : "why" in pct ? (percent.trim() ? pct.why : "") : "why" in within ? within.why : "";
 
   const [plan, setPlan] = useState<{ choice: string; said: ScalePreview | string; rows?: number[] } | null>(null);
   const [again, setAgain] = useState(0); // after a refused Apply: what it would change now
@@ -215,6 +222,21 @@ export default function ScaleDialog({
             {c.changes > 0 && <ChangeSample sample={c.sample} />}
           </details>
         ))}
+        {server !== null && (
+          <Suspense fallback={null}>
+            <ScaleServer
+              archiveId={server}
+              tableId={tableId}
+              percent={"percent" in pct ? pct.percent : null}
+              rounding={rounding}
+              rows={async () => scaleApi.rows(tableId, path, await rowIndexes(by), "within" in within ? within.within : null)}
+              range={JSON.stringify(within)}
+              rowsWhy={"why" in within ? within.why : null}
+              toast={toast}
+              onReview={() => (onClose(), askReview(tableId))}
+            />
+          </Suspense>
+        )}
         <div className="flex items-end gap-2 border-t border-line pt-2">
           <label className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="font-medium text-text-1">Keep these choices as a recipe</span>

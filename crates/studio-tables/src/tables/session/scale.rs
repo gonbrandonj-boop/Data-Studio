@@ -232,6 +232,29 @@ impl Session {
     }
 
     /// The rows of `rows` that `within` keeps.
+    /// Those of `rows` of the list at `list` that a scale with the range `within` would change: every one without a
+    /// range. Changes nothing. A row the list does not have is refused.
+    pub fn scale_rows(
+        &self,
+        list: &[Step],
+        rows: &[usize],
+        within: Option<&Within>,
+    ) -> Result<Vec<usize>> {
+        let kept = self.rows_within(list, rows, within)?;
+        self.rows_there(list, &kept)?;
+        Ok(kept)
+    }
+
+    /// Refuses a row the list does not have.
+    fn rows_there(&self, list: &[Step], rows: &[usize]) -> Result<()> {
+        for &r in rows {
+            let row = [list, &[Step::Index(r)]].concat();
+            resolve(self.schema(), &self.doc.root, &row)
+                .map_err(|_| refuse(format!("row {r} is not in the list")))?;
+        }
+        Ok(())
+    }
+
     fn rows_within(
         &self,
         list: &[Step],
@@ -287,11 +310,7 @@ impl Session {
         }
         let kept = self.rows_within(list, rows, scale.within.as_ref())?;
         // A row the list does not have is refused: only a value its row has no place for is counted as missing below.
-        for &r in &kept {
-            let row = [list, &[Step::Index(r)]].concat();
-            resolve(self.schema(), &self.doc.root, &row)
-                .map_err(|_| refuse(format!("row {r} is not in the list")))?;
-        }
+        self.rows_there(list, &kept)?;
         let mut columns = Vec::with_capacity(names.len());
         for column in names {
             let mut part = Column {
