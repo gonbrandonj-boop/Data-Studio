@@ -97,11 +97,11 @@ export function firstFields(columns: readonly ColumnView[], identityField: strin
   return [...identity, ...placed, ...others].slice(0, limit).map(({ i }) => i);
 }
 
-/** The row a change or a problem at `path` is about, for the table to select (stores/app.ts `focusTable`); null when it
- *  names no row. `valid` is asked before the row is selected: false once the number can be another row's. */
+/** The row a change or a problem at `path` is about, and its field in that row, for the table to select (stores/app.ts
+ *  `focusTable`); null when it names no row. `valid` is asked before the row is selected: false once the number can be another row's. */
 export function goTo(path: readonly Step[], valid: () => boolean): TableFocus | null {
   if (path.length === 0) return null;
   const list = listOf([...path]);
-  const row = path[list.length];
-  return typeof row === "number" ? { path: list, key: row, row, valid } : null;
+  const row = path[list.length], field = path[list.length + 1];
+  return typeof row === "number" ? { path: list, key: row, row, valid, ...(typeof field === "string" ? { field } : {}) } : null;
 }

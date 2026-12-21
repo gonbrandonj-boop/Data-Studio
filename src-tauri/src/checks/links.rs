@@ -70,6 +70,8 @@ pub struct BrokenLink {
     pub files_found: usize,
     /// The line is no link but an NPC's own number, which the NPC window repairs.
     pub npc: Option<NpcFix>,
+    /// Check tables ([`super::rules`]): `error` when the client refuses the table for it, else `warning`.
+    pub severity: Option<&'static str>,
 }
 
 /// What is wrong with the numbers of the NPCs of type `kind`.
@@ -118,6 +120,8 @@ pub struct LinkCheck {
     /// Check files: those that are not there and that only rows nothing draws name; [`Self::idle`] holds the first.
     pub idle_found: usize,
     pub idle: Vec<IdleFile>,
+    /// Check tables ([`super::rules`]): those of [`Self::found`] the client refuses a table for.
+    pub errors: usize,
 }
 
 /// A file that is not there, and the list that names it in rows that no item, monster or NPC draws.
@@ -169,6 +173,7 @@ pub(super) fn at_row(
         files: Vec::new(),
         files_found: 0,
         npc: None,
+        severity: None,
     }
 }
 

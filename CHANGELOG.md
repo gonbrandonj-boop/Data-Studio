@@ -75,6 +75,12 @@ lines, and may start with a `**short name**`.
   product by name and writes the item with a count (1 to 255) into the first empty place: of the reward chosen, or
   of the product. An item is never put twice, a full reward or product is refused, and only that one place is
   written. An item a quest asks for, or is started with, is changed in the quest itself, and the list says why.
+- **Check tables, and one Problems list for a client:** "Check tables…" in a client's menu looks in every table the
+  game reads for what the game would refuse (an error) and for what it would read in another way than the table
+  looks (a warning: a number two rows have, a row it can never find), an open table with its unsaved changes. The
+  drawer's Problems tab now holds this check, Check links and Check files for the client in front: each is run
+  from there, says what it found, and beside a table lists the lines that are in that table. A click on a line
+  opens its row on the field the problem is in, as a click on one of the table's own problems now does.
 - **Find and replace in a table:** Ctrl+H opens Batch edit on "Find and replace in the text", in the text column the
   cursor is in (else the list's first), looking for the filter's word: for the selected rows when more than one is
   selected, else for every row the list shows. "Case as typed" can be switched off, so that "wolf" also finds "Wolf"

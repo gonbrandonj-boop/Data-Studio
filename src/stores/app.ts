@@ -58,6 +58,8 @@ export interface TableFocus {
   path: Step[];
   key: number | string;
   row: number;
+  /** The row's field to stand on, when the grid shows it; else its first column. */
+  field?: string;
   /** Asked before the row is selected: false once `row` can be another row's number. */
   valid?: () => boolean;
 }

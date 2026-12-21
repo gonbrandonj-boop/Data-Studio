@@ -100,13 +100,15 @@ test("Properties shows the identity first, then the fields that matter for this 
 test("a click on a change or a problem selects its row only while the list is about the table as it is", () => {
   let now = 4;
   const focus = goTo(["items", 7, "level"], () => now === 4);
-  assert.deepEqual({ path: focus?.path, key: focus?.key, row: focus?.row }, { path: ["items"], key: 7, row: 7 });
+  assert.deepEqual({ path: focus?.path, key: focus?.key, row: focus?.row, field: focus?.field }, { path: ["items"], key: 7, row: 7, field: "level" });
+  assert.equal(goTo(["items", 7], () => true)?.field, undefined, "a problem of the whole row names no field");
   assert.equal(focus?.valid?.(), true);
   now = 5;
   assert.equal(focus?.valid?.(), false, "the table changed: the number may be another row's");
   assert.equal(goTo(["items"], () => true), null, "a problem of the whole list names no row");
   assert.equal(goTo([], () => true), null);
-  assert.deepEqual(goTo(["npcs", 3, "shop_items", 2, "type"], () => true)?.path, ["npcs", 3, "shop_items"], "a row of a list inside a record");
+  const inner = goTo(["npcs", 3, "shop_items", 2, "type"], () => true);
+  assert.deepEqual([inner?.path, inner?.row, inner?.field], [["npcs", 3, "shop_items"], 2, "type"], "a row of a list inside a record");
 });
 
 test("the drawer stands where the inspector stood, opens from the top row and from the keyboard, and keeps the tab chosen", () => {

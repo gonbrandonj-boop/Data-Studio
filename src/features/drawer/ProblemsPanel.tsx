@@ -1,11 +1,13 @@
 // Problems: why the table in front cannot be changed, what it was opened with, what the client would refuse in it
-// (the table's own Validate), and the errors in Output. A click on a problem goes to its row.
+// (the table's own Validate), what the checks of its whole client found (ClientProblems.tsx), and the errors in
+// Output. A click on a problem goes to its row, on its field.
 import { CircleAlert, CircleCheck, Lock, Terminal, TriangleAlert } from "lucide-react";
 import { api } from "../../lib/api";
 import { Badge, Button, SectionLabel, cx } from "../../components/ui/primitives";
 import { useApp } from "../../stores/app";
 import { RENEW_DELAY } from "../table/issueList";
 import { runningChange } from "../table/pending";
+import { ClientProblems } from "./ClientProblems";
 import { goTo } from "./rules";
 import { useRenewed } from "./useRenewed";
 
@@ -54,7 +56,7 @@ function TableProblems({ tableId }: { tableId: number }) {
                   <button
                     type="button"
                     aria-disabled={stale || !row}
-                    title={!row ? "This problem names no single row" : stale ? "The table changed: checking again" : "Show this row in the table"}
+                    title={!row ? "This problem names no single row" : stale ? "The table changed: checking again" : "Show this row in the table, on its field"}
                     className={cx("flex w-full items-start gap-2 rounded-sm border border-line bg-bg-0 px-2.5 py-1.5 text-left text-xs", !(stale || !row) && "hover:border-line-strong hover:bg-bg-2")}
                     onClick={() => row && go(issue.path)}
                   >
@@ -74,8 +76,12 @@ function TableProblems({ tableId }: { tableId: number }) {
   );
 }
 
-export function ProblemsPanel({ tableId }: { tableId: number | null }) {
+/** `archiveId`: the client whose page is in front, when no table is. */
+export function ProblemsPanel({ tableId, archiveId = null }: { tableId: number | null; archiveId?: number | null }) {
   const failed = useApp((s) => s.logs.filter((l) => l.level === "error").length);
+  // A table opened from a file on disk has no client (its `archiveId` is 0, which no open archive has).
+  const of = useApp((s) => (tableId === null ? null : (s.tables[tableId] ?? null)));
+  const client = of ? of.archiveId : archiveId;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-4">
       {tableId !== null && (
@@ -84,7 +90,8 @@ export function ProblemsPanel({ tableId }: { tableId: number | null }) {
           <TableProblems key={tableId} tableId={tableId} />
         </>
       )}
-      <SectionLabel className={cx("mb-2", tableId !== null && "mt-5")}>This run</SectionLabel>
+      {client !== null && <ClientProblems key={client} archiveId={client} entry={of ? of.entry : null} className={cx(tableId !== null && "mt-5")} />}
+      <SectionLabel className={cx("mb-2", (tableId !== null || client !== null) && "mt-5")}>This run</SectionLabel>
       {failed === 0 ? (
         <p className="text-xs text-text-2">No errors in Output.</p>
       ) : (

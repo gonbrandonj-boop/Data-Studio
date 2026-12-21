@@ -111,7 +111,7 @@
 - Goal: Shaiya Data Studio public edition, the owner's six-milestone brief; work the "still missing" list in the agreed order.
 - Checkout: shaiya-data-studio-phase-1-c19e85@65c37151
 - Branch: claude/shaiya-data-studio-phase-1-c19e85
-- Revision: 5784ab4b0da5
+- Revision: 7a88d4fd9fda
 - Dirty inputs: none
 - Verified: local main = ae67d1d (clone in Quick edit, scale several columns, scale the server's EXP/gold/drop rates through Review changes); fmt, clippy 0, 2,979 Rust tests with real data 0 failed, 1,749 page tests, npm build, diff check at that revision.
 - Verified: real app on the EP4 copy + scratch SQLite: item cloned over an unused row and undone; HP scaled for a level range and undone; 5 server values scaled, kept, reviewed, saved and read back with sqlite3.
@@ -122,6 +122,8 @@
 - Verified: public folder exe is the cf58cbb build, SHA-256 96CB7A28...49BD8E; previous kept as "data-studio (where used, 2026-12-21).exe"
 - Verified: item into/out of a quest's rewards and a cash shop product from "Where it is used", local main 5784ab4; test:ui 1757, typecheck, npm build pass; real exe on the EP4 copy put, refused and took out in Cash.SData and NpcQuest.SData (values read back)
 - Verified: public folder exe is the 5784ab4 build, SHA-256 C264FEFC...5D599842; previous kept as "data-studio (model files, 2026-12-21).exe"
+- Verified: find and replace with Ctrl+H and "any case", local main 7a88d4f; cargo test --workspace, clippy, fmt, test:ui 1758, npm build pass; real exe on the EP4 copy replaced "wolf" in 38 monster names and one undo took it back
+- Verified: public folder exe is the 7a88d4f build, SHA-256 52ABC2DA...1B64D507; previous kept as "data-studio (quests and cash shop, 2026-12-21).exe"
 - Unverified: real SQL Server / PostgreSQL never used; the server-file write only by tests (this PC's live guard refuses it in the app).
 - Unverified: any .fbx made by Blender/3ds Max/Maya; the studio's text .fbx opened in those programs; binary FBX is not written
 - Unverified: the EP8 item mall (DBItemSellData) in "Put it into a cash shop product"; only the classic Cash.SData was run
@@ -132,5 +134,6 @@
 - Gotcha: a scripted click under an open dialog makes states a user cannot reach; do not read them as app faults.
 - Gotcha: ufbx 0.11.8 gives a take the next element's curve for a property it does not key (worked round by held() + create_anim in model/fbx.rs); its Rust binding frees StringOpt::Owned names in an owned list (lend names from the scene)
 - Gotcha: the secret-path hook also blocks a grep pattern that names the keys folder; leave that word out of private-text greps
-- Next: search and replace in the grid (brief section 3, view 1); then the problems list, profiles, DB inserts/deletes, SPK write, media, performance, accessibility
+- Gotcha: never start the exe in the public folder (it runs on the owner's real profile); one start with an unknown argument exited at once and wrote no profile file (checked by file times)
+- Next: the problems list (brief section 3, "Cross-entity graph and Problems"): duplicate keys or codes and missing assets as issues that open the exact field; then profiles, DB inserts/deletes, SPK write, media, performance, accessibility
 <!-- /task:public-six-milestones -->

@@ -3339,7 +3339,7 @@ impl Session {
                                 } else {
                                     format!("{}: {field} {v} is used by rows {first} and {i}; the client only finds row {}", rows.field, if last { i } else { first })
                                 },
-                                path: vec![Step::Field(rows.field.to_owned()), Step::Index(i)],
+                                path: at_field(rows.field, i, field),
                             });
                         } else {
                             seen.insert(v, i);
@@ -3357,7 +3357,7 @@ impl Session {
                                     rows.field,
                                     i + 1
                                 ),
-                                path: vec![Step::Field(rows.field.to_owned()), Step::Index(i)],
+                                path: at_field(rows.field, i, field),
                             });
                         }
                     }
@@ -3380,7 +3380,7 @@ impl Session {
                                 _ => None,
                             })
                             .unwrap_or_default();
-                        let path = vec![Step::Field(rows.field.to_owned()), Step::Index(i)];
+                        let path = at_field(rows.field, i, field);
                         let shown = show_codepage(&value, self.code_page);
                         if value.is_empty() {
                             issues.push(Issue {
@@ -3654,6 +3654,15 @@ fn strip_origins(t: &mut Table) {
             _ => {}
         }
     }
+}
+
+/// Where a problem with the number or code of row `row` of `list` is: the row's own `field`, which the grid stands on.
+fn at_field(list: &str, row: usize, field: &str) -> Path {
+    vec![
+        Step::Field(list.to_owned()),
+        Step::Index(row),
+        Step::Field(field.to_owned()),
+    ]
 }
 
 fn walk(schema: &Schema, t: &Table, path: &mut Path, f: &mut dyn FnMut(&[Step], &Table)) {

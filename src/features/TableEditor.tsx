@@ -143,7 +143,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
   const rowIdentity = useRowIdentity({ tableId, path, filter, sort: sortKeys, bounds, names });
   const change = useChange({ tableId, setRevision, selRef, setSel, rowIdentity, toast });
   const { busy, setBusy, inFlight} = change;
-  const { showRow } = useFocusRow({ tableId, focus, setFocus, head, row, path, navigate, toast, isList, viewsReady: views.ready, focusView, displayKey, text, filter, sort, revision, setSel, setEditing, scrollToRow, focusGrid: () => scrollRef.current?.focus({ preventScroll: true }) });
+  const { showRow } = useFocusRow({ tableId, focus, setFocus, head, row, path, navigate, toast, isList, viewsReady: views.ready, focusView, display, displayKey, text, filter, sort, revision, setSel, setEditing, scrollToRow, focusGrid: () => scrollRef.current?.focus({ preventScroll: true }) });
   const st = useStage({ stage, info, path, navigate, filter, sort, revision, sel, selRef, setSel, row, change, showRow, setFocus });
   const { run } = st;
   usePlace({ tableId, path, head, filter, sort, row, focus, scrollRef, selRef, setSel, toast, stage: st }); // after useFocusRow, which clears the selection

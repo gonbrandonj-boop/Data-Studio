@@ -481,7 +481,7 @@ fn the_checks_name_the_cell_and_block_nothing() {
     let told = twice
         .iter()
         .find(|i| i.message.contains("monster 1 is in rows 0 and 1"));
-    assert_eq!(told.unwrap().path, cell(1, "mobid")[..2]);
+    assert_eq!(told.unwrap().path, cell(1, "mobid"));
     assert_eq!(told.unwrap().severity, "warning");
     saved(&session, format, &file.write());
 }

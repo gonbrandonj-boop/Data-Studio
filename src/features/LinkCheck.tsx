@@ -1,69 +1,23 @@
-// Check links: the ids in the tables that no row has, as a list; a click opens the row. Check files (`files`): the
-// models, textures and icons that the tables name and are not there, and the files no table names. Read
-// only, as a job with Cancel. Loads in its own chunk.
+// Check links: the ids in the tables that no row has, as a list; a click opens the row. Check files: the models,
+// textures and icons that the tables name and are not there, and the files no table names. Check tables: what the
+// client's own rules find in each table. Read only, as a job with Cancel (checks/store.ts). Loads in its own chunk.
 import { useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { Link2Off } from "lucide-react";
-import { create } from "zustand";
 import { api, errorMessage } from "../lib/api";
 import { formatBytes, formatCount } from "../lib/format";
-import { allThere, byTable, fileSums, linkFocus, linkPlace, linkRest, linkSums, perhapsUsed, type BrokenLink, type LinkCheck as Check, type LinkTable } from "../lib/links";
-import { openStart, showTable, useApp } from "../stores/app";
-import { Button } from "../components/ui/primitives";
+import { allThere, byTable, CHECK_LABEL, linkPlace, linkRest, perhapsUsed, sumsOf, type BrokenLink, type CheckKind, type LinkTable } from "../lib/links";
+import { useApp } from "../stores/app";
+import { Badge, Button } from "../components/ui/primitives";
 import { Modal } from "../components/Modal";
 import { FOLD, OperationProgress } from "./legacy/OperationUI";
+import { checkKey, openLine, startCheck, useChecks } from "./checks/store";
 import { askNpc } from "./table/npcAsk";
-
-/** The last check of each kind of an archive: it outlives the window, so the list is there again after a row was opened, but not its client. */
-const useChecks = create<{ jobs: Record<string, { id: number; of: number }>; done: Record<number, { check: Check; at: Date }> }>(() => ({ jobs: {}, done: {} }));
-useApp.subscribe((now, was) => {
-  if (now.archives === was.archives) return;
-  const { jobs, done } = useChecks.getState();
-  const kept = Object.entries(jobs).filter(([, job]) => job.of in now.archives);
-  if (kept.length === Object.keys(jobs).length) return;
-  const ids = new Set(kept.map(([, job]) => job.id));
-  useChecks.setState({ jobs: Object.fromEntries(kept), done: Object.fromEntries(Object.entries(done).filter(([id]) => ids.has(Number(id)))) });
-});
-/** Heard before the first job starts, and for as long as the studio runs. */
-let heard: Promise<unknown> | null = null;
-const hear = () =>
-  (heard ??= listen<{ jobId: number; check: Check }>("link-check", ({ payload }) =>
-    useChecks.setState((s) => ({ done: { ...s.done, [payload.jobId]: { check: payload.check, at: new Date() } } })),
-  ).catch((e) => {
-    heard = null;
-    throw e;
-  }));
 
 /** Opens the table and asks how the NPC numbers of the line's type are repaired (table/NpcNumbers.tsx). */
 async function repair(table: LinkTable, link: BrokenLink): Promise<void> {
-  const tableId = await open(table, link, undefined); // no row: the question covers it
+  const tableId = await openLine(table, link, undefined); // no row: the question covers it
   if (tableId === null || !link.npc) return; // not opened, which was said
   askNpc({ tableId, about: link.npc.wrong, kind: link.npc.kind });
-}
-
-async function open(table: LinkTable, link: BrokenLink, focus: ReturnType<typeof linkFocus>): Promise<number | null> {
-  const start = openStart();
-  const { tables, archives, openTable, focusTable } = useApp.getState();
-  const there = table.tableId === null ? undefined : tables[table.tableId];
-  // Only its number finds a row without a key, so the row must still be the one that was checked.
-  const still = async (tableId: number) => {
-    const same = link.held === null || (await invoke<boolean>("link_row_is", { tableId, path: link.path, was: link.held }));
-    if (!same) throw new Error(`${table.title} changed since the check: check again`);
-  };
-  if (there) {
-    await still(there.tableId);
-    showTable(there, start, true, undefined, undefined, focus);
-    return there.tableId;
-  }
-  const archive = table.archiveId !== null && table.archiveId in archives ? table.archiveId : null;
-  if (archive === null) throw new Error(`${table.title} was closed since the check: check again`);
-  if (link.held === null || !focus) return openTable(archive, table.entry, focus, undefined, undefined, start);
-  const tableId = await openTable(archive, table.entry, undefined, undefined, undefined, start);
-  if (tableId === null) return null;
-  await still(tableId);
-  focusTable(tableId, focus);
-  return tableId;
 }
 
 /** What a reference leads to, by the backend's name for it. */
@@ -72,9 +26,15 @@ const TARGET_LABEL: Record<string, string> = {
   npcSkill: "NPC skill", set: "Set", costume: "Costume", map: "Map", message: "Message",
 };
 
-export default function LinkCheck({ archiveId, files = false, onClose }: { archiveId: number; files?: boolean; onClose: () => void }) {
-  const command = files ? "files_check_client" : "links_check_client";
-  const of = `${command} ${archiveId}`;
+/** What each check looks for, said above its list. */
+const LOOKS_FOR: Record<CheckKind, string> = {
+  links: "Looks for ids of items, skills, monsters, NPCs, quests and more that no row has, and for wrong NPC numbers, in this client's own tables.",
+  files: "Looks for models, textures and icons that this client's tables name and that are not there, and for files in the model folders that no table names. The cloak lists are not looked at.",
+  rules: "Looks in every table the game reads for what the game would refuse (an error: a list of the wrong length, a number two rows have where it allows one) and for what it would read in another way than the table looks (a warning: a row it can never find).",
+};
+
+export default function LinkCheck({ archiveId, kind, onClose }: { archiveId: number; kind: CheckKind; onClose: () => void }) {
+  const of = checkKey(kind, archiveId);
   const name = useApp((s) => s.archives[archiveId]?.client?.name ?? "");
   const jobId = useChecks((s) => s.jobs[of]?.id);
   const last = useChecks((s) => (jobId === undefined ? undefined : s.done[jobId]));
@@ -90,13 +50,7 @@ export default function LinkCheck({ archiveId, files = false, onClose }: { archi
     starting.current = true;
     setProblem(null);
     try {
-      await hear();
-      const id = await invoke<number>(command, { id: archiveId });
-      useChecks.setState(({ jobs, done }) => {
-        const kept = { ...done };
-        if (jobs[of]) delete kept[jobs[of].id];
-        return { jobs: { ...jobs, [of]: { id, of: archiveId } }, done: kept };
-      });
+      await startCheck(kind, archiveId);
     } catch (e) {
       setProblem(errorMessage(e));
     } finally {
@@ -104,17 +58,17 @@ export default function LinkCheck({ archiveId, files = false, onClose }: { archi
     }
   };
   // Closed first: a table opens behind a window that is still there.
-  const go = (table: LinkTable, link: BrokenLink, to: (table: LinkTable, link: BrokenLink) => Promise<unknown> = (t, l) => open(t, l, linkFocus(l))) => {
+  const go = (table: LinkTable, link: BrokenLink, to: (table: LinkTable, link: BrokenLink) => Promise<unknown> = (t, l) => openLine(t, l)) => {
     onClose();
     window.setTimeout(() => void to(table, link).catch((e) => useApp.getState().toast("error", errorMessage(e))), 0);
   };
 
   const rest = check && linkRest(check);
   const perhaps = check && perhapsUsed(check);
-  const fine = check && allThere(check, files);
+  const fine = check && allThere(check, kind);
   return (
     <Modal
-      title={`Check ${files ? "files" : "links"} of ${name}`}
+      title={`${CHECK_LABEL[kind]} of ${name}`}
       width={760}
       onClose={onClose}
       footer={
@@ -130,18 +84,16 @@ export default function LinkCheck({ archiveId, files = false, onClose }: { archi
     >
       <div className="flex min-h-0 flex-col gap-3 overflow-y-auto">
         <p className="text-xs text-text-2">
-          {files
-            ? `Looks for models, textures and icons that this client's tables name and that are not there, and for files in the model folders that no table names. The cloak lists are not looked at.`
-            : `Looks for ids of items, skills, monsters, NPCs, quests and more that no row has, and for wrong NPC numbers, in this client's own tables.`}{" "}
+          {LOOKS_FOR[kind]}{" "}
           An open table is read with your unsaved changes. Nothing is written.
         </p>
         {problem && <p role="alert" className="text-sm break-words text-err">{problem}</p>}
         {jobId !== undefined && !check && (
-          <OperationProgress label={files ? "Check files" : "Check links"} job={job}>{finished ? finished.message : "Reading the tables…"}</OperationProgress>
+          <OperationProgress label={CHECK_LABEL[kind]} job={job}>{finished ? finished.message : "Reading the tables…"}</OperationProgress>
         )}
         {check && (
           <>
-            <p className="text-sm font-medium text-text-0 tabular" aria-live="polite">{files ? fileSums(check) : linkSums(check)} <span className="text-xs text-text-2">(checked at {last.at.toLocaleTimeString()})</span></p>
+            <p className="text-sm font-medium text-text-0 tabular" aria-live="polite">{sumsOf(check, kind)} <span className="text-xs text-text-2">(checked at {last.at.toLocaleTimeString()})</span></p>
             {fine && <p className="text-xs text-ok">{fine}</p>}
             {rest && <p className="text-xs text-warn">{rest}</p>}
             {byTable(check).map(({ table, links }, i) => (
@@ -152,6 +104,7 @@ export default function LinkCheck({ archiveId, files = false, onClose }: { archi
                   {links.map((link, n) => (
                     <li key={n}>
                       <button type="button" title="Open the row" onClick={() => go(table, link)} className="block w-full rounded-xs px-1.5 py-1.5 text-left text-xs hover:bg-bg-3">
+                        {link.severity && <Badge tone={link.severity === "error" ? "err" : "warn"}>{link.severity}</Badge>}{link.severity && " "}
                         <span className="font-medium text-text-0">{link.name ?? link.key ?? ""}</span> <span className="text-text-2">{linkPlace(link.path)}</span>
                         <span className="block break-words text-text-2">{link.why}</span>
                       </button>

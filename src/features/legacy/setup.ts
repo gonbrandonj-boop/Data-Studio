@@ -17,7 +17,7 @@ export type RootAction = "open" | "extract" | "rebuild" | "build" | "new" | "pat
   // Check client, read only.
   | "check"
   // The links of its tables that lead nowhere.
-  | "links" | "files"
+  | "links" | "files" | "rules"
   // This client beside another.
   | "compare";
 export interface RootItem {
@@ -64,6 +64,7 @@ export function rootItems(root: Root, setup: Setup | undefined, unreadable = fal
         item("maps", "Maps"),
         item("effects", "Effects"),
         item("check", "Check client…"),
+        item("rules", "Check tables…"),
         item("links", "Check links…"),
         item("files", "Check files…"),
         item("compare", "Compare with another client…"),

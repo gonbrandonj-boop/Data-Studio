@@ -20,6 +20,7 @@ export default function Drawer({ subject }: { subject: Subject }) {
   const tab = useApp((s) => s.drawer.tab);
   const setDrawer = useApp((s) => s.setDrawer);
   const tableId = useApp((s) => (subject === "table" ? (s.tabs.find((t) => t.key === s.activeTab)?.tableId ?? null) : null));
+  const archiveId = useApp((s) => (subject === "client" ? (s.tabs.find((t) => t.key === s.activeTab)?.archiveId ?? null) : null));
   // A number, not the list: a list made anew at every look would draw the drawer without end.
   const unsaved = useApp((s) => unsavedTabs(s).length);
   const id = useId();
@@ -63,7 +64,7 @@ export default function Drawer({ subject }: { subject: Subject }) {
         {tab === "properties" && (tableId !== null ? <PropertiesPanel tableId={tableId} /> : <Inspector embedded />)}
         {tab === "references" && (tableId !== null ? <ReferencesPanel tableId={tableId} /> : <OfATable what="References are of a table's row." />)}
         {tab === "changes" && <ChangesPanel tableId={tableId} />}
-        {tab === "problems" && <ProblemsPanel tableId={tableId} />}
+        {tab === "problems" && <ProblemsPanel tableId={tableId} archiveId={archiveId} />}
       </div>
     </aside>
   );

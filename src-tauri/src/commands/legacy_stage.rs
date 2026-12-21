@@ -17,7 +17,7 @@ use studio_formats::model::{
     AssemblyPart, PreviewModel, assemble, asset_ref, sample, to_right_handed,
 };
 use studio_formats::tables::looks::{Body, ItemLook};
-use studio_formats::tables::session::FieldEdit;
+use studio_formats::tables::session::{FieldEdit, Session};
 use studio_formats::tables::{Path as ListPath, Step, TableDocument};
 use tauri::AppHandle;
 use tauri::ipc::Response;
@@ -214,18 +214,31 @@ pub(crate) fn table_at(
     archive_id: u64,
     entry: usize,
 ) -> Result<TableDocument, String> {
-    let open = state.tables().values().find_map(|d| {
-        (d.archive_id == archive_id && d.entry == entry).then(|| d.session.doc.clone())
-    });
-    if let Some(doc) = open {
-        return Ok(doc);
+    with_table(state, archive, archive_id, entry, |s| s.doc.clone())
+}
+
+/// What `look` reads in the client's table at `entry` as it is now: an open one with its edits, else the change list's
+/// copy, else the pack's. An open table is looked at while the open tables are held: `look` asks nothing of them.
+pub(crate) fn with_table<T>(
+    state: &AppState,
+    archive: &Arc<OpenArchive>,
+    archive_id: u64,
+    entry: usize,
+    look: impl FnOnce(&Session) -> T,
+) -> Result<T, String> {
+    {
+        let tables = state.tables();
+        let mut open = tables.values();
+        if let Some(doc) = open.find(|d| d.archive_id == archive_id && d.entry == entry) {
+            return Ok(look(&doc.session));
+        }
     }
-    let read = || -> CommandResult<TableDocument> {
+    let read = || -> CommandResult<Session> {
         let bytes = read_bytes(archive, entry, state.staged_replacement(archive_id, entry))?;
         let route = crate::legacy::route::Entry::of(state, archive_id, archive, entry)?;
-        Ok(route.open(bytes)?.0.doc)
+        Ok(route.open(bytes)?.0)
     };
-    read().map_err(|e| e.message)
+    read().map(|s| look(&s)).map_err(|e| e.message)
 }
 
 /// [`legacy_table_model`] on the app state.

@@ -44,3 +44,11 @@ export function waitingRow(w: { row: number; of: PositionView }, now: PositionVi
   if (JSON.stringify(w.of) !== JSON.stringify(now)) return "drop";
   return w.row < total ? "show" : "wait";
 }
+
+/** The place among the columns shown (`display`: places in `columns`) of the field a row was asked for by; the first
+ *  column when none was named or the grid does not show it. Names are compared in any case, as the identity field's. */
+export function fieldColumn(columns: readonly { key: string }[], display: readonly number[], field: string | undefined): number {
+  if (!field) return 0;
+  const at = display.findIndex((c) => columns[c]?.key.toLowerCase() === field.toLowerCase());
+  return Math.max(at, 0);
+}

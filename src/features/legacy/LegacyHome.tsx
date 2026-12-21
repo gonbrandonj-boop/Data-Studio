@@ -300,7 +300,7 @@ export default function LegacyHome({ archiveId }: { archiveId: number }) {
   const [extracting, setExtracting] = useState(false);
   const [building, setBuilding] = useState<BuildKind | null>(null);
   const [patching, setPatching] = useState<PatchDialog | null>(null);
-  const [checking, setChecking] = useState<"client" | "links" | "files" | "compare" | null>(null);
+  const [checking, setChecking] = useState<"client" | "links" | "files" | "rules" | "compare" | null>(null);
   const [db, setDb] = useState<"add" | "connect" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const tree = useRef<HTMLDivElement>(null);
@@ -373,7 +373,7 @@ export default function LegacyHome({ archiveId }: { archiveId: number }) {
     else if (action === "maps") show("client", "maps");
     else if (action === "effects") show("client", "effects");
     else if (action === "check") setChecking("client");
-    else if (action === "links" || action === "files" || action === "compare") setChecking(action);
+    else if (action === "links" || action === "files" || action === "rules" || action === "compare") setChecking(action);
     else if (action === "importFiles" || action === "importFolder" || action === "save") {
       setRoot("client");
       useEditAsk.setState({ asked: { id: archiveId, action } });
@@ -523,9 +523,9 @@ export default function LegacyHome({ archiveId }: { archiveId: number }) {
           <ApplyPatches archiveId={archiveId} apply={patching === "apply"} onClose={() => setPatching(null)} />
         </Suspense>
       )}
-      {(checking === "links" || checking === "files") && (
+      {(checking === "links" || checking === "files" || checking === "rules") && (
         <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading the check" />}>
-          <LinkCheck archiveId={archiveId} files={checking === "files"} onClose={() => setChecking(null)} />
+          <LinkCheck archiveId={archiveId} kind={checking} onClose={() => setChecking(null)} />
         </Suspense>
       )}
       {checking === "compare" && (

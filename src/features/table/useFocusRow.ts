@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { GridView, RowView, Step, SortKey } from "../../lib/api";
 import { inUse, useApp, type TableFocus } from "../../stores/app";
 import { stepsEqual, type Editing } from "./common";
-import { placeIn, waitingRow, type PositionView } from "./findValid";
+import { fieldColumn, placeIn, waitingRow, type PositionView } from "./findValid";
 import { shouldClearOnDisplay } from "./layout";
 import { select, type Selection } from "./selection";
 
@@ -22,6 +22,8 @@ export function useFocusRow(a: {
   isList: boolean;
   viewsReady: boolean;
   focusView: (query: string) => void;
+  /** The columns shown, as places in the head's columns, in the order shown. */
+  display: number[];
   displayKey: string;
   /** The filter box; `filter` follows it after a pause. */
   text: string;
@@ -33,10 +35,10 @@ export function useFocusRow(a: {
   scrollToRow: (row: number, align?: "center") => void;
   focusGrid: () => void;
 }) {
-  const { tableId, focus, setFocus, head, row, path, navigate, toast, isList, viewsReady, focusView, displayKey, text, filter, sort, revision, setSel, setEditing, scrollToRow, focusGrid } = a;
+  const { tableId, focus, setFocus, head, row, path, navigate, toast, isList, viewsReady, focusView, display, displayKey, text, filter, sort, revision, setSel, setEditing, scrollToRow, focusGrid } = a;
   const asked = useApp((s) => s.tableFocus[tableId]);
   const view: PositionView = { path, text, filter, sort, revision, count: head?.count ?? 0 };
-  const [waiting, setWaiting] = useState<{ row: number; of: PositionView; valid?: () => boolean; asked?: boolean; index?: number } | null>(null);
+  const [waiting, setWaiting] = useState<{ row: number; of: PositionView; valid?: () => boolean; asked?: boolean; index?: number; field?: string } | null>(null);
   const notNow = () => toast("info", "The row you chose was not shown: finish what you are editing, then choose it again");
 
   // Find by name: the row's key in the identity field filters the grid to it, and it is selected among the rows left (two can have one key);
@@ -52,10 +54,10 @@ export function useFocusRow(a: {
     if (id && "field" in id && head.columns.some((c) => c.key.toLowerCase() === id.field.toLowerCase())) {
       const query = `${id.field}=${focus.key}`;
       focusView(query);
-      setWaiting({ row: 0, index: focus.row, asked: true, of: { ...view, text: query, filter: query, sort: [] } });
+      setWaiting({ row: 0, index: focus.row, field: focus.field, asked: true, of: { ...view, text: query, filter: query, sort: [] } });
     } else {
       focusView("");
-      if (focus.row < head.count) setWaiting({ row: focus.row, valid: focus.valid, asked: true, of: { ...view, text: "", filter: "", sort: [] } }); // selected after the commit that applies the cleared layout (see below)
+      if (focus.row < head.count) setWaiting({ row: focus.row, field: focus.field, valid: focus.valid, asked: true, of: { ...view, text: "", filter: "", sort: [] } }); // selected after the commit that applies the cleared layout (see below)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus, head, path, viewsReady]);
@@ -80,7 +82,7 @@ export function useFocusRow(a: {
     if (next === "drop" || waiting.valid?.() === false) return;
     if (inUse()) return notNow(); // an editor opened while the rows loaded
     if (at >= 0) {
-      setSel(select({ row: at, col: 0 }));
+      setSel(select({ row: at, col: fieldColumn(head?.columns ?? [], display, waiting.field) }));
       scrollToRow(at, "center");
     }
     if (waiting.asked) focusGrid(); // the keyboard goes where the user was sent

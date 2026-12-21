@@ -164,6 +164,7 @@ pub fn run() {
             checks::links::link_row_is,
             checks::effect_users::effect_users,
             checks::files::files_check_client,
+            checks::rules::rules_check_client,
             legacy::compare::legacy_compare_clients,
             legacy::compare::legacy_compare_still,
             grade_names::grade_names,

@@ -890,16 +890,32 @@ mod checked_tests {
             );
             let plain = words.contains("is open in another program");
             assert_eq!(plain, crate::error::in_use(source), "{sharing}: {words}");
-            // Let go after the first try: a later one saves it.
+            // Let go after the first try: a later one saves it. The one that lets go is a thread of this test's: on
+            // a machine so busy that it wakes only once the last try is over, the refusal says nothing of the save,
+            // and it is done again (a refused save left everything as it was). Let go in time and refused is a fault.
+            const LATE_RUNS: usize = 4;
+            const LATE: std::time::Duration = std::time::Duration::from_millis(20);
             let target = dir.path().join("map.wld");
-            let held = hold(&target);
-            let kept = std::thread::scope(|s| {
-                s.spawn(move || {
-                    std::thread::sleep(REPLACE_WAIT);
-                    drop(held);
+            let saved = (0..LATE_RUNS).find_map(|_| {
+                let held = hold(&target);
+                let (kept, ended, let_go) = std::thread::scope(|s| {
+                    let letting = s.spawn(move || {
+                        std::thread::sleep(REPLACE_WAIT);
+                        drop(held);
+                        std::time::Instant::now()
+                    });
+                    let kept = write_kept(&target, b"new", yes);
+                    let ended = std::time::Instant::now();
+                    (kept, ended, letting.join().unwrap())
                 });
-                write_kept(&target, b"new", yes).unwrap()
+                if let Err(why) = &kept {
+                    assert!(let_go + LATE > ended, "{sharing}: {}", why.why);
+                }
+                kept.ok()
             });
+            let Some(kept) = saved else {
+                panic!("{sharing}: the file was let go too late every time");
+            };
             assert_eq!(std::fs::read(&target).unwrap(), b"new", "{sharing}");
             assert_eq!(kept.bak, Some(dir.path().join("map.wld.bak")));
             assert_eq!(

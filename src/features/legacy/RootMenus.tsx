@@ -17,7 +17,7 @@ const ICONS: Record<RootAction, LucideIcon> = {
   patch: FileArchive, openPatch: FolderOpen, applyPatches: ListChecks,
   choose: FolderOpen, unlink: Unlink, add: Plus, connect: Plug, disconnect: Unplug,
   importFiles: FilePlus, importFolder: FolderInput, save: Save, tables: Table2, maps: MapIcon, effects: Sparkles,
-  check: ShieldCheck, links: Link2, files: Files, compare: GitCompare,
+  check: ShieldCheck, links: Link2, files: Files, rules: ListChecks, compare: GitCompare,
 };
 const SEPARATE = new Set<RootAction>(["patch", "importFiles", "tables"]);
 
