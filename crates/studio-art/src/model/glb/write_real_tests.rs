@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use super::super::{CLIP_NAMES, GlbClip, to_original};
+use super::super::{CLIP_NAMES, GlbClip, GlbPart, to_fbx, to_original};
 use super::tests::picture;
 use super::*;
 use crate::file_name::decode_ansi;
@@ -13,6 +13,8 @@ use crate::legacy::looks::{Wanted, in_client, wanted};
 use crate::legacy::real_tests::{CLIENTS, listing, samples};
 use crate::legacy::{Reader, ani, read, reader_of};
 use crate::model::PreviewModel;
+use crate::model::fbx;
+use crate::model::skin::skin_mesh;
 use crate::sah::{Saf, Sah};
 use crate::tables::legacy_layout::{self, LAYOUT};
 use crate::tables::path::Step;
@@ -244,68 +246,182 @@ fn every_clip_plays_from_its_glb_as_the_game_plays_it() {
     );
 }
 
+/// Every record of a `.mon` of `client` that the game draws with files the client has: where it is, its meshes and
+/// its clips.
+fn creatures(
+    client: &Client,
+    name: &str,
+    mut one: impl FnMut(&str, &[PreviewModel], &[Animation]),
+) {
+    let store = legacy_layout::store().unwrap();
+    for path in client.files.keys().filter(|p| p.ends_with(".mon")) {
+        let Ok(table) = raw_file::open(*b"MON_", &client.read(path).unwrap(), LAYOUT, &store)
+        else {
+            continue;
+        };
+        let doc = TableDocument::decode(&table, &store).unwrap();
+        let list = [Step::Field("records".to_owned())];
+        let records = crate::sdata::fields::tables_of(&doc.schema, &doc.root, "records").unwrap();
+        for row in 0..records.len() {
+            let found = wanted("MON_", path, &doc.schema, &doc.root, &list, row);
+            // A record the game draws nothing of has no model.
+            let Ok(Wanted::Own { drawn, .. }) = found else {
+                continue;
+            };
+            let bytes = |path: &String| client.read(&path.to_ascii_lowercase());
+            let meshes: Option<Vec<_>> = (drawn.parts.iter())
+                .map(|p| Some(read(p.reader, &bytes(&p.mesh)?, false, 0).ok()?.model))
+                .collect();
+            let clips: Option<Vec<_>> = (drawn.clips.iter())
+                .map(|path| ani::read(&bytes(path)?).ok())
+                .collect();
+            let (Some(meshes), Some(clips)) = (meshes, clips) else {
+                continue;
+            };
+            if meshes.iter().all(|m| m.skeleton.is_some()) {
+                one(&format!("{name} {path} {row}"), &meshes, &clips);
+            }
+        }
+    }
+}
+
+/// A creature as the `.glb` the studio exports of it.
+fn creature(
+    image: &EmbeddedImage,
+    meshes: &[PreviewModel],
+    clips: &[Animation],
+) -> Result<Vec<u8>> {
+    let parts: Vec<_> = (meshes.iter())
+        .filter_map(|m| {
+            let drawn = Drawn {
+                mesh: &m.meshes[0],
+                image,
+                alpha: 0,
+            };
+            Some((drawn, m.skeleton.as_ref()?))
+        })
+        .collect();
+    let clips: Vec<_> = CLIP_NAMES.iter().copied().zip(clips).collect();
+    model(GlbKind::Entity, clips[0].1, &parts, &clips)
+}
+
 #[test]
 #[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
 fn every_creature_comes_back_whole_from_its_glb() {
     let Some(all) = each_client(|client, name| {
         let (mut counts, image) = (Counts::default(), picture());
-        let store = legacy_layout::store().unwrap();
-        for path in client.files.keys().filter(|p| p.ends_with(".mon")) {
-            let Ok(table) = raw_file::open(*b"MON_", &client.read(path).unwrap(), LAYOUT, &store)
-            else {
-                continue;
-            };
-            let doc = TableDocument::decode(&table, &store).unwrap();
-            let list = [Step::Field("records".to_owned())];
-            let records =
-                crate::sdata::fields::tables_of(&doc.schema, &doc.root, "records").unwrap();
-            for row in 0..records.len() {
-                let found = wanted("MON_", path, &doc.schema, &doc.root, &list, row);
-                // A record the game draws nothing of has no model.
-                let Ok(Wanted::Own { drawn, .. }) = found else {
-                    continue;
-                };
-                let bytes = |path: &String| client.read(&path.to_ascii_lowercase());
-                let meshes: Option<Vec<_>> = (drawn.parts.iter())
-                    .map(|p| read(p.reader, &bytes(&p.mesh)?, false, 0).ok())
-                    .collect();
-                let clips: Option<Vec<_>> = (drawn.clips.iter())
-                    .map(|path| ani::read(&bytes(path)?).ok())
-                    .collect();
-                let (Some(meshes), Some(clips)) = (meshes, clips) else {
-                    continue;
-                };
-                let parts: Option<Vec<_>> = (meshes.iter())
-                    .map(|o| {
-                        let drawn = Drawn {
-                            mesh: &o.model.meshes[0],
-                            image: &image,
-                            alpha: 0,
-                        };
-                        Some((drawn, o.model.skeleton.as_ref()?))
-                    })
-                    .collect();
-                let names: Vec<_> = (0..clips.len()).map(|c| CLIP_NAMES[c]).collect();
-                let clips: Vec<_> = names.into_iter().zip(&clips).collect();
-                let Some(parts) = parts else { continue };
-                let made = model(GlbKind::Entity, clips[0].1, &parts, &clips);
-                if let Ok(glb) = &made {
-                    let models: Vec<_> = meshes.iter().map(|o| &o.model).collect();
-                    let made = back(glb, GlbKind::Entity, &models);
-                    for (read, (_, clip)) in made.clips.iter().zip(&clips) {
-                        let (whole, ..) = clip_back(read, clip);
-                        assert!(whole < NEAR, "{name} {path} {row}: {whole}");
-                    }
+        creatures(client, name, |what, meshes, clips| {
+            let made = creature(&image, meshes, clips);
+            if let Ok(glb) = &made {
+                let models: Vec<_> = meshes.iter().collect();
+                let made = back(glb, GlbKind::Entity, &models);
+                for (read, clip) in made.clips.iter().zip(clips) {
+                    let (whole, ..) = clip_back(read, clip);
+                    assert!(whole < NEAR, "{what}: {whole}");
                 }
-                count(&mut counts, &format!("{name} {path} {row}"), made);
             }
-        }
+            count(&mut counts, what, made);
+        });
         println!("{name}: creatures {counts:?}");
         counts
     }) else {
         return;
     };
     assert_eq!(totals(&all), [(663, 43), (866, 58), (2073, 89), (1421, 90)]);
+}
+
+/// Where each corner of each triangle of `part` is at `frame` of `clip`.
+fn corners(part: &GlbPart, clip: &Animation, frame: f32) -> Vec<f32> {
+    let skinned = skin_mesh(&part.mesh, &part.palette, &sample_frame(clip, frame)).unwrap();
+    let corner = |i: &u32| {
+        let at = *i as usize * 3;
+        [
+            skinned.positions[at],
+            skinned.positions[at + 1],
+            skinned.positions[at + 2],
+        ]
+    };
+    part.mesh.indices.iter().flat_map(corner).collect()
+}
+
+/// Every creature the studio exports, written as an `.fbx` and read again by the reader any `.fbx` goes through:
+/// the same triangles, each corner where it was at every frame of every clip. Per client: those that played, the
+/// farthest any corner was from its place, and those not written or not read, by reason.
+#[test]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES, the folder of the sample clients"]
+fn every_creature_plays_from_its_fbx_as_from_its_glb() {
+    let Some(all) = each_client(|client, name| {
+        let image = picture();
+        let (mut played, mut farthest) = (0usize, 0f32);
+        let mut not: BTreeMap<String, usize> = BTreeMap::new();
+        creatures(client, name, |what, meshes, clips| {
+            let Ok(glb) = creature(&image, meshes, clips) else {
+                return;
+            };
+            let was = decode(&glb, GlbKind::Entity).unwrap();
+            let read = to_fbx::write(&glb, "creature").and_then(|made| {
+                let mut open = |name: &str| match made.files.iter().find(|(n, _)| n == name) {
+                    Some((_, bytes)) => Ok(bytes.clone()),
+                    None => Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+                };
+                decode(
+                    &fbx::to_glb(&made.files[0].1, &mut open)?.glb,
+                    GlbKind::Entity,
+                )
+            });
+            let is = match read {
+                Ok(is) => is,
+                Err(e) => {
+                    println!("{what}: {e}");
+                    let why = e.to_string().replace(|c: char| c.is_ascii_digit(), "");
+                    *not.entry(why).or_default() += 1;
+                    return;
+                }
+            };
+            assert_eq!(is.parts.len(), was.parts.len(), "{what}");
+            assert_eq!(is.clips.len(), was.clips.len(), "{what}");
+            let mut far = 0f32;
+            for (now, then) in is.clips.iter().zip(&was.clips) {
+                assert_eq!(now.name, then.name, "{what}");
+                assert_eq!(
+                    now.animation.last_frame, then.animation.last_frame,
+                    "{what}"
+                );
+                for frame in 0..=then.animation.last_frame {
+                    for (a, b) in is.parts.iter().zip(&was.parts) {
+                        let now = corners(a, &now.animation, frame as f32);
+                        let then = corners(b, &then.animation, frame as f32);
+                        assert_eq!(now.len(), then.len(), "{what}");
+                        // An .fbx does not keep the mark of the game's own order, so a triangle may come back
+                        // turned over: the same three corners, the last two the other way round.
+                        for (is, was) in now.as_chunks::<9>().0.iter().zip(then.as_chunks::<9>().0)
+                        {
+                            let turned: [f32; 9] =
+                                std::array::from_fn(|i| was[[0, 1, 2, 6, 7, 8, 3, 4, 5][i]]);
+                            let apart_from =
+                                |was: &[f32; 9]| is.iter().zip(was).map(apart).fold(0.0, f32::max);
+                            far = far.max(apart_from(was).min(apart_from(&turned)));
+                        }
+                    }
+                }
+            }
+            if far > 0.01 {
+                println!("{what}: {far} apart");
+            }
+            farthest = farthest.max(far);
+            played += 1;
+        });
+        println!("{name}: {played} played, at most {farthest} apart, not: {not:?}");
+        (played, farthest, not)
+    }) else {
+        return;
+    };
+    for (_, farthest, not) in &all {
+        assert!(*farthest < 0.01, "{farthest}");
+        assert!(not.is_empty(), "{not:?}");
+    }
+    let played: Vec<usize> = all.iter().map(|(played, ..)| *played).collect();
+    assert_eq!(played, [663, 866, 2073, 1421]);
 }
 
 #[test]

@@ -34,6 +34,7 @@ pub(crate) mod extract;
 pub(crate) mod extracted;
 pub(crate) mod file_format;
 pub(crate) mod glb;
+pub(crate) mod glb_forms;
 pub(crate) mod glb_replace;
 // An extracted folder's episode and the listing its patches count from.
 pub(crate) mod faces;

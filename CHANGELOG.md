@@ -55,6 +55,17 @@ lines, and may start with a `**short name**`.
   pictures beside it (or kept in it as `data:` URIs), and an `.obj` with its `.mtl` and pictures: several materials
   become one mesh on one packed picture, as the old client's item files need. An `.obj` holds no bones and no
   movement, which is said. Only files in the model file's own folder, or below it, are ever opened.
+- **Export a model as glTF, FBX or OBJ:** "Export as a model file…" (it was "Export GLB…") asks which of four kinds
+  to write: the one-file `.glb`; a `.gltf` with its `.bin` and pictures beside it; a text `.fbx` (version 7.4, in
+  metres, Y up, 30 frames a second) with its pictures; or an `.obj` with its `.mtl` and pictures. Each choice says
+  before any file is written what that kind cannot hold: an `.obj` has no bones and no clips; an `.fbx` does not keep
+  a clip's start pose nor the game's own order of a triangle's corners, and vertices no triangle uses do not come
+  back from it. The files are written together as new files,
+  or none is. Each kind is read back by "Replace from a model file…". The `.fbx` was tried on every creature of four
+  clients (5,023): written, read back and played beside the `.glb`, at most 0.006 of a unit apart. Blender opens
+  binary FBX only, so a text `.fbx` is for 3ds Max, Maya and converters; none of these programs was at hand to try.
+- An `.fbx` of several takes is read right where one take moves a bone and another leaves it alone, and a take that
+  starts later than the file's first frame is cut to its own time.
 - **Where an item is used:** Quick edit lists the places of the client's own tables that name the item shown: the
   merchants that sell it with their slots, quests, cash shop products, sets. From there a merchant's slot is emptied
   ("Take out"), the item is put into a merchant found by name (its first empty slot, or a new one), and an NPC or a

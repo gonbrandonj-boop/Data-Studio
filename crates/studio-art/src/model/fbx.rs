@@ -12,14 +12,15 @@
 //! The file comes from a stranger: it is read below [`MAX_FBX_BYTES`], ufbx's memory is bounded, it opens no other file,
 //! and every count is checked before it is kept.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 
 use serde_json::{Value, json};
 use ufbx::{
-    BakeOpts, BakeStepHandling, CoordinateAxes, FileFormat, GeometryTransformHandling,
-    InheritModeHandling, LoadOpts, Material, Matrix, Mesh, MeshPart, PivotHandling, Scene,
-    SkinDeformer, SpaceConversion, Texture,
+    AnimOpts, AnimStack, BakeOpts, BakeStepHandling, CoordinateAxes, FileFormat,
+    GeometryTransformHandling, InheritModeHandling, ListOpt, LoadOpts, Material, Matrix, Mesh,
+    MeshPart, PivotHandling, PropFlags, PropOverrideDesc, Scene, SkinDeformer, SpaceConversion,
+    StringOpt, Texture, Vec3,
 };
 
 use super::anim::FRAMES_PER_SECOND;
@@ -189,8 +190,12 @@ fn primitive(
     skin: Option<(&SkinDeformer, &Bound)>,
 ) -> Result<Primitive> {
     let mut out = Primitive::default();
-    // A corner of the file to its vertex here: one for each position, normal and UV met together.
-    let mut seen: HashMap<(u32, u32, u32), u32> = HashMap::new();
+    // A corner of the file to its vertex here: one for each point with one normal and one UV. By their numbers, not
+    // by where the file keeps them: most programs write a normal a corner, and the same one again at every corner
+    // of a smooth vertex.
+    let mut seen: HashMap<(u32, [u32; 3], [u32; 2]), u32> = HashMap::new();
+    // A zero by either sign is one number.
+    let bits = |x: f32| (x + 0.0).to_bits();
     let mut corners = vec![0u32; mesh.max_face_triangles * 3];
     let outside = || FormatError::invalid("FBX model: a mesh names a vertex it does not have");
     for face in part.face_indices.iter() {
@@ -207,7 +212,21 @@ fn primitive(
                 true => *mesh.vertex_uv.indices.get(at).ok_or_else(outside)?,
                 false => 0,
             };
-            if let Some(known) = seen.get(&(point, normal, uv)) {
+            let n = mesh
+                .vertex_normal
+                .values
+                .get(normal as usize)
+                .ok_or_else(outside)?;
+            let n = [f(n.x), f(n.y), f(n.z)];
+            let t = match mesh.vertex_uv.exists {
+                true => {
+                    let t = mesh.vertex_uv.values.get(uv as usize).ok_or_else(outside)?;
+                    [f(t.x), 1.0 - f(t.y)]
+                }
+                false => [0.0; 2],
+            };
+            let key = (point, n.map(bits), t.map(bits));
+            if let Some(known) = seen.get(&key) {
                 out.indices.push(*known);
                 continue;
             }
@@ -215,16 +234,10 @@ fn primitive(
                 return fail("a mesh has too many vertices");
             };
             let p = mesh.vertices.get(point as usize).ok_or_else(outside)?;
-            let n = mesh
-                .vertex_normal
-                .values
-                .get(normal as usize)
-                .ok_or_else(outside)?;
             out.positions.extend([f(p.x), f(p.y), f(p.z)]);
-            out.normals.extend([f(n.x), f(n.y), f(n.z)]);
+            out.normals.extend(n);
             if mesh.vertex_uv.exists {
-                let t = mesh.vertex_uv.values.get(uv as usize).ok_or_else(outside)?;
-                out.uvs.extend([f(t.x), 1.0 - f(t.y)]);
+                out.uvs.extend(t);
             }
             if let Some((skin, bound)) = skin {
                 let (joints, weights, cut) = influences(skin, bound, point as usize);
@@ -232,7 +245,7 @@ fn primitive(
                 out.weights.extend(weights);
                 out.cut += usize::from(cut);
             }
-            seen.insert((point, normal, uv), new);
+            seen.insert(key, new);
             out.indices.push(new);
         }
     }
@@ -323,9 +336,13 @@ impl Pictures<'_, '_> {
         }
         let mut made = json!({ "name": name, "pbrMetallicRoughness": pbr, "doubleSided": true });
         // A picture on the material's opacity: its clear pixels are cut out, the one transparency the old client has.
-        if material.pbr.opacity.texture.is_some() {
+        // A classic material names it its transparent colour (3ds Max, Blender), a PBR one its opacity. An .fbx
+        // gives no level to cut at, so the picture keeps its alpha as it is and the game cuts where it always does.
+        if material.pbr.opacity.texture.is_some()
+            || material.fbx.transparency_color.texture.is_some()
+        {
             made["alphaMode"] = json!("MASK");
-            made["alphaCutoff"] = json!(0.5);
+            made["alphaCutoff"] = json!(GAME_CUT);
         }
         Ok(made)
     }
@@ -435,6 +452,59 @@ fn clip_name(stack: &str) -> &str {
     stack.rsplit('|').next().unwrap_or(stack)
 }
 
+/// The properties of nodes that `stack` leaves alone though another take keys them, each held at the value the file
+/// gives it: what a take does not key stays as the file has it. The library cannot be left to do this: looking a
+/// node's property up in a take, it walks past the end of the node's own curves and hands it the next node's curve
+/// of that name (`ufbxi_evaluate_props`, ufbx 0.11.8), which moved bones in takes that never keyed them. A property
+/// held here is not looked up.
+fn held<'a>(scene: &'a Scene, stack: &AnimStack) -> Vec<PropOverrideDesc<'a>> {
+    let mut keyed: HashSet<(u32, &str)> = HashSet::new();
+    for layer in stack.layers.iter() {
+        for prop in layer.anim_props.iter() {
+            keyed.insert((prop.element.element_id, &*prop.prop_name));
+        }
+    }
+    let mut out = Vec::new();
+    for node in scene.nodes.iter() {
+        let id = node.element.element_id;
+        for prop in node.element.props.props.iter() {
+            if (prop.flags & PropFlags::ANIMATED).any() && !keyed.contains(&(id, &*prop.name)) {
+                out.push(PropOverrideDesc {
+                    element_id: id,
+                    // Lent from the scene: the binding frees a name it is given to own before the library reads it.
+                    prop_name: StringOpt::Ref(&prop.name),
+                    value: prop.value_vec4,
+                    value_str: StringOpt::Unset,
+                    value_int: prop.value_int,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The times of a baked key list within `range`, the take's own start and end, with a key on each of them; and what
+/// to take from each so that the take starts at 0. Without a range, the keys' own times.
+fn times_of(keys: impl Iterator<Item = f64>, range: Option<(f64, f64)>) -> (Vec<f64>, f64) {
+    let keys: Vec<f64> = keys.collect();
+    match range {
+        Some((begin, end)) if keys.len() > 1 => {
+            let inside = keys.into_iter().filter(|t| *t > begin && *t < end);
+            (
+                [begin].into_iter().chain(inside).chain([end]).collect(),
+                begin,
+            )
+        }
+        _ => (keys, 0.0),
+    }
+}
+
+/// The alpha below which the game cuts a pixel out (what the studio's own `.glb` says of a cut-out picture).
+const GAME_CUT: f64 = 0.01;
+
+/// How near where its node stands a value a take never changes must be to be the node's own.
+const AT_REST: f64 = 1e-6;
+
 /// Every animation stack, sampled at the game's frames.
 fn animations(scene: &Scene, pack: &mut Pack) -> Result<()> {
     if scene.anim_stacks.len() > MAX_STACKS {
@@ -443,6 +513,7 @@ fn animations(scene: &Scene, pack: &mut Pack) -> Result<()> {
             scene.anim_stacks.len()
         ));
     }
+    let wrong = |e: ufbx::Error| FormatError::invalid(format!("FBX model: {}", e.description));
     let mut keys = 0usize;
     for stack in scene.anim_stacks.iter() {
         let opts = BakeOpts {
@@ -452,23 +523,46 @@ fn animations(scene: &Scene, pack: &mut Pack) -> Result<()> {
             step_handling: BakeStepHandling::Ignore,
             ..Default::default()
         };
-        let baked = ufbx::bake_anim(scene, &stack.anim, opts)
-            .map_err(|e| FormatError::invalid(format!("FBX model: {}", e.description)))?;
+        // A take with properties to hold is baked as an animation of its layers and them. Such an animation has no
+        // start and end of its own, so the take's are applied here.
+        let held = held(scene, stack);
+        let (baked, range) = if held.is_empty() {
+            (
+                ufbx::bake_anim(scene, &stack.anim, opts).map_err(wrong)?,
+                None,
+            )
+        } else {
+            let layers: Vec<u32> = (stack.layers.iter()).map(|l| l.element.typed_id).collect();
+            let anim = ufbx::create_anim(
+                scene,
+                AnimOpts {
+                    layer_ids: ListOpt::Owned(layers),
+                    prop_overrides: ListOpt::Owned(held),
+                    ..Default::default()
+                },
+            )
+            .map_err(wrong)?;
+            let range = Some((stack.time_begin, stack.time_end)).filter(|(a, b)| a < b);
+            (ufbx::bake_anim(scene, &anim, opts).map_err(wrong)?, range)
+        };
         let (mut samplers, mut channels) = (Vec::new(), Vec::new());
         for node in baked.nodes.iter() {
             let at = node.typed_id as usize;
             if at >= pack.nodes.len() {
                 continue;
             }
-            let mut channel = |times: Vec<f32>, values: Vec<f32>, kind: &str, width, path: &str| {
-                let input = pack.bounded(&times, "SCALAR", 1);
-                let output = pack.floats(&values, kind, width);
-                samplers
-                    .push(json!({ "input": input, "output": output, "interpolation": "LINEAR" }));
-                channels.push(json!({
-                    "sampler": samplers.len() - 1, "target": { "node": at, "path": path }
-                }));
-            };
+            let mut channel =
+                |times: &[f64], from: f64, values: Vec<f32>, kind: &str, width, path: &str| {
+                    let times: Vec<f32> = times.iter().map(|t| f(t - from)).collect();
+                    let input = pack.bounded(&times, "SCALAR", 1);
+                    let output = pack.floats(&values, kind, width);
+                    samplers.push(
+                        json!({ "input": input, "output": output, "interpolation": "LINEAR" }),
+                    );
+                    channels.push(json!({
+                        "sampler": samplers.len() - 1, "target": { "node": at, "path": path }
+                    }));
+                };
             keys = keys
                 .saturating_add(node.translation_keys.len())
                 .saturating_add(node.rotation_keys.len())
@@ -476,33 +570,74 @@ fn animations(scene: &Scene, pack: &mut Pack) -> Result<()> {
             if keys > MAX_KEYS {
                 return fail(format!("more than {MAX_KEYS} animation keys (the limit)"));
             }
-            let moves = &node.translation_keys;
-            if !moves.is_empty() {
-                let times = moves.iter().map(|k| f(k.time)).collect();
-                let values = moves
+            // What a take holds still where the node itself stands is the node's own, already written: no channel
+            // says it again. What it holds still elsewhere (a mirrored bone a clip plays unmirrored) is the clip's.
+            let own = scene.nodes.get(at).map(|n| n.local_transform);
+            let near = |a: [f64; 3], b: Vec3| {
+                [a[0] - b.x, a[1] - b.y, a[2] - b.z]
                     .iter()
-                    .flat_map(|k| [f(k.value.x), f(k.value.y), f(k.value.z)])
+                    .all(|d| d.abs() <= AT_REST)
+            };
+            let moves = &node.translation_keys;
+            let stays = node.constant_translation
+                && (moves.first().zip(own)).is_some_and(|(k, own)| {
+                    near([k.value.x, k.value.y, k.value.z], own.translation)
+                });
+            if !moves.is_empty() && !stays {
+                let (times, from) = times_of(moves.iter().map(|k| k.time), range);
+                let values = (times.iter())
+                    .map(|t| ufbx::evaluate_baked_vec3(moves, *t))
+                    .flat_map(|v| [f(v.x), f(v.y), f(v.z)])
                     .collect();
-                channel(times, values, "VEC3", 3, "translation");
+                channel(&times, from, values, "VEC3", 3, "translation");
             }
             let turns = &node.rotation_keys;
-            if !turns.is_empty() {
-                let times = turns.iter().map(|k| f(k.time)).collect();
-                let values = turns
-                    .iter()
-                    .flat_map(|k| [f(k.value.x), f(k.value.y), f(k.value.z), f(k.value.w)])
+            let stays = node.constant_rotation
+                && (turns.first().zip(own)).is_some_and(|(k, own)| {
+                    // One turn by either sign.
+                    let (q, r) = (k.value, own.rotation);
+                    (q.x * r.x + q.y * r.y + q.z * r.z + q.w * r.w).abs() >= 1.0 - AT_REST
+                });
+            if !turns.is_empty() && !stays {
+                let (times, from) = times_of(turns.iter().map(|k| k.time), range);
+                let values = (times.iter())
+                    .map(|t| ufbx::evaluate_baked_quat(turns, *t))
+                    .flat_map(|q| [f(q.x), f(q.y), f(q.z), f(q.w)])
                     .collect();
-                channel(times, values, "VEC4", 4, "rotation");
+                channel(&times, from, values, "VEC4", 4, "rotation");
             }
-            // A size that never changes is the node's own, already written.
             let sizes = &node.scale_keys;
-            if !sizes.is_empty() && !node.constant_scale {
-                let times = sizes.iter().map(|k| f(k.time)).collect();
-                let values = sizes
-                    .iter()
-                    .flat_map(|k| [f(k.value.x), f(k.value.y), f(k.value.z)])
+            let stays = node.constant_scale
+                && (sizes.first().zip(own))
+                    .is_some_and(|(k, own)| near([k.value.x, k.value.y, k.value.z], own.scale));
+            if !sizes.is_empty() && !stays {
+                let (times, from) = times_of(sizes.iter().map(|k| k.time), range);
+                let values = (times.iter())
+                    .map(|t| ufbx::evaluate_baked_vec3(sizes, *t))
+                    .flat_map(|v| [f(v.x), f(v.y), f(v.z)])
                     .collect();
-                channel(times, values, "VEC3", 3, "scale");
+                channel(&times, from, values, "VEC3", 3, "scale");
+            }
+        }
+        // A take in which nothing leaves its place is still a take, and has its length: the first node is keyed where
+        // it stands, at the take's start and, if it has one, its end.
+        if let (true, Some(first)) = (channels.is_empty(), baked.nodes.first()) {
+            let at = first.typed_id as usize;
+            if let Some(own) = scene.nodes.get(at).filter(|_| at < pack.nodes.len()) {
+                let place = own.local_transform.translation;
+                let length = f(stack.time_end - stack.time_begin);
+                let times = if length > 0.0 {
+                    vec![0.0, length]
+                } else {
+                    vec![0.0]
+                };
+                let input = pack.bounded(&times, "SCALAR", 1);
+                let still = [f(place.x), f(place.y), f(place.z)].repeat(times.len());
+                let output = pack.floats(&still, "VEC3", 3);
+                samplers
+                    .push(json!({ "input": input, "output": output, "interpolation": "LINEAR" }));
+                channels
+                    .push(json!({ "sampler": 0, "target": { "node": at, "path": "translation" } }));
             }
         }
         if channels.is_empty() {
@@ -615,4 +750,4 @@ pub fn to_glb(bytes: &[u8], open: &mut Open) -> Result<FromFbx> {
 
 #[cfg(test)]
 #[path = "fbx_tests.rs"]
-mod tests;
+pub(crate) mod tests;

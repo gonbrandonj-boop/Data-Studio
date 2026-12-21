@@ -1,18 +1,26 @@
-// "Export as GLB…" and "Replace from a model file…" of an old client's row, mesh or clip: a .glb, or a .gltf, an .fbx
-// or an .obj, each read as the .glb the studio makes of it. What is left out
+// "Export as a model file…" and "Replace from a model file…" of an old client's row, mesh or clip: a .glb, or a
+// .gltf, an .fbx or an .obj, each written from and read as the .glb the studio makes of it. What is left out
 // is said before anything is written; a replacement is one change of the client's change list, which one Undo takes back.
 
 import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api";
 import { keepChanges } from "../../lib/legacy/editApi";
-import { glbApi, type GlbExport, type GlbOf, type GlbReplaced } from "../../lib/legacy/glbApi";
+import { glbApi, type GlbExport, type GlbOf, type GlbReplaced, type ModelForm } from "../../lib/legacy/glbApi";
 import { useApp } from "../../stores/app";
-import { Button } from "../../components/ui/primitives";
+import { Button, cx } from "../../components/ui/primitives";
 import { Modal } from "../../components/Modal";
 import { seenOf } from "./OwnFormat";
 
 /** The model files a replacement is made from (legacy/model_source.rs). */
 const MODEL_ENDINGS = ["glb", "gltf", "fbx", "obj"];
+
+/** The files a model is exported as (legacy/glb_forms.rs), and what each is for. */
+const FORMS: { form: ModelForm; label: string; hint: string }[] = [
+  { form: "glb", label: "GLB", hint: "One file with everything in it. Blender opens it, and it is the surest way back into the client." },
+  { form: "gltf", label: "glTF", hint: "The same model as text (.gltf), with its numbers (.bin) and its pictures as files beside it." },
+  { form: "fbx", label: "FBX", hint: "Text FBX 7.4 with its pictures beside it, for 3ds Max, Maya and MotionBuilder. Blender opens only binary FBX: give it the GLB." },
+  { form: "obj", label: "OBJ", hint: "Meshes and pictures only, with its .mtl: no bones and no movement." },
+];
 
 type Props = { archiveId: number; of: GlbOf; replace: boolean; onClose: () => void };
 
@@ -32,6 +40,7 @@ function Lines({ title, lines }: { title: string; lines: string[] }) {
 
 export default function GlbDialog({ archiveId, of, replace, onClose }: Props) {
   const [out, setOut] = useState<GlbExport | null>(null);
+  const [form, setForm] = useState<ModelForm>("glb");
   const [made, setMade] = useState<{ source: string; dry: GlbReplaced } | null>(null);
   const [three, setThree] = useState(false);
   const [busy, setBusy] = useState(true);
@@ -67,10 +76,10 @@ export default function GlbDialog({ archiveId, of, replace, onClose }: Props) {
       }
     }, false);
   const save = async (name: string) => {
-    const target = await api.saveFile("Export as a new .glb", name, ["glb"], "GLB model");
+    const target = await api.saveFile(`Export as a new .${form}`, name, [form], `${FORMS.find((f) => f.form === form)?.label ?? ""} model`);
     if (!target) return;
-    await glbApi.export(of, index(), target);
-    toast("ok", `Exported as ${target}`);
+    const done = await glbApi.export(of, index(), target, form);
+    toast("ok", done.files.length > 1 ? `Exported as ${target}, with ${done.files.length - 1} ${done.files.length === 2 ? "file" : "files"} beside it` : `Exported as ${target}`);
     onClose();
   };
   const call = (source: string, wide: boolean, base: string | null) => glbApi.replace(of, index(), source, wide, base);
@@ -81,7 +90,13 @@ export default function GlbDialog({ archiveId, of, replace, onClose }: Props) {
     setThree(false);
     setMade({ source, dry });
   };
-  const start = async () => (replace ? choose() : setOut(await glbApi.export(of, index(), null)));
+  const start = async () => (replace ? choose() : setOut(await glbApi.export(of, index(), null, form)));
+  /** What the model would lose as another kind of file; the choice moves only when that is known. */
+  const pick = (next: ModelForm) =>
+    void attempt(async () => {
+      setOut(await glbApi.export(of, index(), null, next));
+      setForm(next);
+    }, false);
   useEffect(() => {
     // React runs an effect twice in development: one file dialog is enough.
     if (started.current) return;
@@ -114,7 +129,7 @@ export default function GlbDialog({ archiveId, of, replace, onClose }: Props) {
   if (out)
     return (
       <Modal
-        title={out.lost.length ? "A .glb cannot hold everything" : "Export as GLB"}
+        title={out.lost.length ? `${form === "fbx" || form === "obj" ? "An" : "A"} .${form} cannot hold everything` : "Export as a model file"}
         onClose={close}
         footer={
           <>
@@ -126,6 +141,15 @@ export default function GlbDialog({ archiveId, of, replace, onClose }: Props) {
         }
       >
         <div className="flex flex-col gap-2 text-sm text-text-1">
+          <div role="radiogroup" aria-label="Kind of file" className="flex gap-1">
+            {FORMS.map((f) => (
+              <button key={f.form} type="button" role="radio" aria-checked={form === f.form} disabled={busy} title={f.hint} onClick={() => form === f.form || pick(f.form)} className={cx("h-7 rounded-sm border px-3 text-sm font-medium", form === f.form ? "border-gold bg-bg-3 text-text-0" : "border-line bg-bg-2 text-text-1 hover:bg-bg-3")}>
+                {f.label}
+              </button>
+            ))}
+          </div>
+          <p>{FORMS.find((f) => f.form === form)?.hint}</p>
+          {out.files.length > 1 && <Lines title="Files written, in one folder" lines={out.files} />}
           <Lines title="Not kept" lines={out.lost} />
           <Lines title="Good to know" lines={out.notes} />
         </div>
@@ -166,7 +190,7 @@ export default function GlbDialog({ archiveId, of, replace, onClose }: Props) {
     );
   }
   return (
-    <Modal title={replace ? "Replace from a model file" : "Export as GLB"} onClose={onClose}>
+    <Modal title={replace ? "Replace from a model file" : "Export as a model file"} onClose={onClose}>
       <p className="text-sm text-text-2">Reading the files…</p>
     </Modal>
   );
@@ -177,8 +201,8 @@ export function GlbButtons({ archiveId, entry }: { archiveId: number; entry: num
   const [open, setOpen] = useState<"export" | "replace" | null>(null);
   return (
     <>
-      <Button onClick={() => setOpen("export")} title="A new .glb file with this model; the client stays as it is">
-        Export as GLB…
+      <Button onClick={() => setOpen("export")} title="A new .glb, .gltf, .fbx or .obj file with this model; the client stays as it is">
+        Export as a model file…
       </Button>
       <Button onClick={() => setOpen("replace")} title="This file made from a .glb, a .gltf, an .fbx or an .obj, as one change in the client's change list">
         Replace from a model file…

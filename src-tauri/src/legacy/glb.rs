@@ -17,6 +17,7 @@ use studio_formats::tables::{Path as ListPath, Step, TableDocument};
 use tauri::AppHandle;
 
 use super::convert::users_by;
+use super::glb_forms::{self, ModelForm};
 use super::rebase::added_copy;
 use super::route::bytes_now;
 use super::{ani6, changes};
@@ -69,21 +70,31 @@ pub(super) struct Shape {
 pub struct GlbExport {
     /// A name for the file.
     pub name: String,
+    /// The files written, or on a dry run those that would be: the one the user names, then those beside it.
+    pub files: Vec<String>,
     pub lost: Vec<String>,
     pub notes: Vec<String>,
 }
 
-/// The model `of` as a new `.glb` at `target`; without one, only what it would leave out. `seen`: the index the view
-/// shows, whose entry numbers `of` speaks of.
+/// The model `of` as a new file of the kind `form` at `target` (a `.glb` without one), with the files that kind
+/// keeps beside itself; without a target, only what it would leave out. `seen`: the index the view shows, whose
+/// entry numbers `of` speaks of.
 #[tauri::command]
 pub async fn legacy_glb_export(
     app: AppHandle,
     of: Of,
     seen: String,
     target: Option<PathBuf>,
+    form: Option<ModelForm>,
 ) -> CommandResult<GlbExport> {
     on_state(&app, move |state| {
-        export(state, &of, &seen, target.as_deref())
+        export(
+            state,
+            &of,
+            &seen,
+            target.as_deref(),
+            form.unwrap_or_default(),
+        )
     })
     .await
 }
@@ -360,37 +371,53 @@ pub(crate) fn export(
     of: &Of,
     seen: &str,
     target: Option<&Path>,
+    form: ModelForm,
 ) -> CommandResult<GlbExport> {
+    // The files beside the chosen one are named after it; a name of another ending is refused before anything.
+    let stem = target.map(|t| form.stem(t)).transpose()?;
     if let Some(target) = target {
-        super::import::refuse_key(target).map_err(|_| {
-            refuse("A place holding key material was chosen: the studio never writes a model there. Nothing was written.")
-        })?;
-        crate::project::refuse_export_into(state, target, "The file")?;
-        if target.exists() {
-            return Err(refuse(format!(
-                "{} is there already: a model is exported as a new file only. Nothing was written: pick another name.",
-                crate::file_io::shown(target)
-            )));
-        }
+        // Before any file of the client is read: the place itself.
+        glb_forms::places(state, target, &[(file_name(target), Vec::new())])?;
     }
     let shape = of.shape(state)?;
     super::changes::client_seen(state, shape.id, seen)?;
-    let (bytes, lost) = written(state, &shape)?;
+    let (glb, mut lost) = written(state, &shape)?;
+    let made = form.files(glb, stem.as_deref().unwrap_or(shape.name()))?;
+    lost.extend(made.lost);
     if let Some(target) = target {
-        crate::file_io::write_new(target, &bytes)?;
-        tracing::info!("model exported as a new file: {}", target.display());
+        let places = glb_forms::places(state, target, &made.files)?;
+        glb_forms::write_all(&places, &made.files)?;
+        tracing::info!(
+            "model exported as {} new file(s): {}",
+            places.len(),
+            target.display()
+        );
     }
-    let name = format!("{}.glb", shape.name());
+    let name = format!("{}.{}", shape.name(), form.ending());
     let mut notes = shape.notes;
-    if !shape.clips.is_empty() {
+    if !shape.clips.is_empty() && form != ModelForm::Obj {
         notes.push("Motion is sampled at 30 fps, the game's whole frames.".to_owned());
     }
-    notes.push(
-        "A .glb does not say how the client's files were stored: the layout of a .3DC (333 or 444), the ANI_V2 mark, \
-         bytes the game does not read."
-            .to_owned(),
-    );
-    Ok(GlbExport { name, lost, notes })
+    notes.extend(made.notes);
+    notes.push(format!(
+        "{} does not say how the client's files were stored: the layout of a .3DC (333 or 444), the ANI_V2 mark, \
+         bytes the game does not read.",
+        form.a()
+    ));
+    let files = made.files.into_iter().map(|(name, _)| name).collect();
+    Ok(GlbExport {
+        name,
+        files,
+        lost,
+        notes,
+    })
+}
+
+/// The last part of `path`, as text.
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// `shape` as a `.glb`, read again by its writer, and what it leaves out.

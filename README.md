@@ -13,8 +13,8 @@ read: an official client's with the keys built in, a private server's with the k
 - **Tables:** the client's `.SData` tables (items, monsters, skills, NPCs, quests, sets, merchants, kill status and
   more, Episodes 4 to 8) in a grid and in forms, with names beside ids, filters, batch edit, find and replace, import
   and export, undo across tables, checks before saving, and comparison with another file or client.
-- **Models, clips and effects:** view meshes, characters, cloaks, clips and effects; export them as GLB and put a GLB
-  back; edit effects; change the format of clips, effects and meshes.
+- **Models, clips and effects:** view meshes, characters, cloaks, clips and effects; export them as GLB, glTF, FBX
+  or OBJ and put a model back from any of the four; edit effects; change the format of clips, effects and meshes.
 - **Textures and sounds:** view and replace DDS, TGA, BMP, PNG and JPG pictures in the formats the game reads; play and
   replace WAV sounds.
 - **Maps:** an old client's maps and the server's `.svmap` files, with their monster areas, NPCs and portals.

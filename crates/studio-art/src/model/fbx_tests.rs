@@ -215,13 +215,13 @@ fn read(fbx: &[u8], kind: GlbKind) -> (GlbModel, Vec<String>, Vec<String>) {
     (decode(&made.glb, kind).unwrap(), made.notes, asked)
 }
 
-fn near(is: &[f32], wanted: &[f32]) -> bool {
+pub(crate) fn near(is: &[f32], wanted: &[f32]) -> bool {
     is.len() == wanted.len() && is.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-4)
 }
 
 /// Each triangle of `mesh` as its three corners' position and UV, in the order drawn; sorted, so that two meshes of the
 /// same triangles compare equal whatever the order of their vertices.
-fn triangles(mesh: &crate::model::PreviewMesh) -> Vec<Vec<[f32; 5]>> {
+pub(crate) fn triangles(mesh: &crate::model::PreviewMesh) -> Vec<Vec<[f32; 5]>> {
     let corner = |i: u32| {
         let (p, t) = (i as usize * 3, i as usize * 2);
         [

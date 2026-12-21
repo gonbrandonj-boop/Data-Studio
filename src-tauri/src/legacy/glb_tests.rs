@@ -11,6 +11,7 @@ use super::super::changes_tests::{AT, copies, kept, seen, write};
 use super::super::convert::tests::client;
 use super::super::extract::open_folder;
 use super::super::glb::{GlbExport, alpha_of, export};
+use super::super::glb_forms::ModelForm;
 use super::super::real_tests::{listing, samples};
 use super::super::route::bytes_now;
 use super::super::route::tests::{entry, state};
@@ -23,6 +24,8 @@ use crate::commands::legacy_stage::tests::{
 
 #[path = "glb_fbx_tests.rs"]
 mod fbx;
+#[path = "glb_forms_tests.rs"]
+mod forms;
 
 const PICTURE: &str = r"Monster\DDS\mob.dds";
 const IDLE: &str = r"Monster\ANI\i.ANI";
@@ -126,7 +129,16 @@ impl Open {
     }
 
     fn export_to(&self, of: &Of, target: Option<&Path>) -> CommandResult<GlbExport> {
-        export(&self.state, of, &seen(&self.state, self.id), target)
+        self.export_as(of, target, ModelForm::Glb)
+    }
+
+    fn export_as(
+        &self,
+        of: &Of,
+        target: Option<&Path>,
+        form: ModelForm,
+    ) -> CommandResult<GlbExport> {
+        export(&self.state, of, &seen(&self.state, self.id), target, form)
     }
 
     fn export(&self, of: &Of) -> (PathBuf, GlbExport) {
@@ -208,7 +220,9 @@ fn a_model_rows_glb_replaces_its_files_as_one_change_that_one_undo_takes_back() 
     // Only a new file is ever written.
     assert!(from.export_to(&of, Some(&glb)).is_err());
     // Nor one of a client that is another by now: its numbers may name other files.
-    let why = export(&from.state, &of, "00", None).unwrap_err().message;
+    let why = export(&from.state, &of, "00", None, ModelForm::Glb)
+        .unwrap_err()
+        .message;
     assert!(why.contains("changed since this view was read"), "{why}");
 
     let to = Open::new(&files(BLUE, 2.0));

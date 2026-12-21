@@ -10,6 +10,9 @@ mod read;
 mod skeleton;
 #[cfg(test)]
 mod tests;
+pub mod to_fbx;
+pub mod to_gltf;
+pub mod to_obj;
 pub mod to_original;
 pub mod write;
 
