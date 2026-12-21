@@ -139,13 +139,32 @@ export function afterStep(path: Step[], before: (number | null)[], after: (numbe
   return moved ?? (after[above.length] == null ? (above.at(-1) ?? null) : null);
 }
 
+/** The gap a panel keeps to the window's lower edge. */
+const UNDER_A_PANEL = 12;
+
+/** How tall a panel whose top is at `top` may be when it is drawn down to `edge`, so that its last line is above it. */
+export const roomBelow = (top: number, edge: number): number => Math.max(0, Math.floor(edge - top - UNDER_A_PANEL));
+
+/** How far down a panel is drawn: to the window's lower edge, or to that of a box around it that cuts what leaves it
+ *  (the table's card does). */
+function lowerEdge(panel: HTMLElement): number {
+  let edge = window.innerHeight;
+  for (let box = panel.parentElement; box; box = box.parentElement)
+    if (getComputedStyle(box).overflowY !== "visible") edge = Math.min(edge, box.getBoundingClientRect().bottom);
+  return edge;
+}
+
 /** Moves a panel that hangs from the right edge of its toolbar button back inside the toolbar: when the toolbar wraps,
- *  the button can be at the left, with less room beside it than the panel is wide. */
+ *  the button can be at the left, with less room beside it than the panel is wide. And no taller than there is room
+ *  for under its top: in a low window the panel's own list scrolls, and its last buttons stay in reach. */
 export function keepInside(panel: HTMLElement | null) {
   const bar = panel?.offsetParent?.parentElement;
   if (!panel || !bar) return;
   panel.style.translate = "";
   panel.style.translate = `${Math.max(0, bar.getBoundingClientRect().left + 8 - panel.getBoundingClientRect().left)}px`;
+  panel.style.maxHeight = "";
+  const room = roomBelow(panel.getBoundingClientRect().top, lowerEdge(panel));
+  if (panel.getBoundingClientRect().height > room) panel.style.maxHeight = `${room}px`;
 }
 
 /** The key of a row of a table that has one; 0 when it has none. */

@@ -91,5 +91,7 @@ export function IconSprite(p: { cell: IconCell; size: number; label: string; qui
       </span>
     );
   }
-  return <span role="img" aria-label={p.label} className="inline-block shrink-0" style={{ width: p.size, height: p.size, backgroundImage: `url(${a.url})`, ...iconStyle(p.cell, p.size) }} />;
+  // Beside the name it draws, the icon says nothing more: with no label it is kept from a screen reader, not an image with no name.
+  const named = p.label ? ({ role: "img", "aria-label": p.label } as const) : ({ "aria-hidden": true } as const);
+  return <span {...named} className="inline-block shrink-0" style={{ width: p.size, height: p.size, backgroundImage: `url(${a.url})`, ...iconStyle(p.cell, p.size) }} />;
 }

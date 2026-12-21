@@ -30,7 +30,7 @@ export function AddMaterial({ form, f, from }: { form: Form; f: Field; from: Ste
   const shown = said?.row === form.row && said.text === textOf(form) && (!said.added || form.changed(f));
   return (
     <div className="flex flex-wrap items-center gap-x-2 text-xs">
-      <button type="button" className="text-gold hover:underline" onClick={() => void form.wait(add())}>Add the enchant material's name</button>
+      <button type="button" className="min-h-6 text-gold hover:underline" onClick={() => void form.wait(add())}>Add the enchant material's name</button>
       <span role="status" className="text-text-2">{shown && said.words}</span>
     </div>
   );

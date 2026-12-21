@@ -142,7 +142,7 @@ export default function EffectWorkspace({ archiveId }: { archiveId: number }) {
           </label>
           <div className="flex flex-wrap gap-1" role="group" aria-label="The kind of effect file">
             {[{ id: null, label: "All", hint: "Every effect file of the client" }, ...EFFECT_KINDS].map((k) => (
-              <button key={k.label} type="button" aria-pressed={kind === k.id} title={k.hint} onClick={() => setKind(k.id)} className={cx("rounded-sm border px-1.5 py-0.5 text-2xs", kind === k.id ? "border-gold/70 bg-gold/15 text-text-0" : "border-line text-text-2 hover:text-text-0")}>
+              <button key={k.label} type="button" aria-pressed={kind === k.id} title={k.hint} onClick={() => setKind(k.id)} className={cx("min-h-6 rounded-sm border px-1.5 py-0.5 text-2xs", kind === k.id ? "border-gold/70 bg-gold/15 text-text-0" : "border-line text-text-2 hover:text-text-0")}>
                 {k.label} {files ? formatCount(k.id === null ? files.length : counts[k.id]) : ""}
               </button>
             ))}

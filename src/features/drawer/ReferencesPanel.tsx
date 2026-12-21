@@ -50,7 +50,7 @@ export function ReferencesPanel({ tableId }: { tableId: number }) {
                 <span className="font-mono tabular text-text-0">{r.value}</span>
                 <span className={r.label ? "min-w-0 flex-1 truncate text-text-1" : "flex-1 text-text-3"} title={r.label ?? undefined}>{r.label ?? "no name read for this number"}</span>
                 {TABLE_NAMED[r.target] && (
-                  <button type="button" onClick={() => go(r)} disabled={going !== null} aria-label={`Go to ${r.label ?? r.value} in ${TABLE_NAMED[r.target]}`} title={`Go to this record in ${TABLE_NAMED[r.target]}`} className="flex shrink-0 items-center gap-0.5 rounded-sm px-1.5 py-0.5 text-2xs text-text-2 hover:bg-bg-2 hover:text-gold disabled:opacity-50">
+                  <button type="button" onClick={() => go(r)} disabled={going !== null} aria-label={`Go to ${r.label ?? r.value} in ${TABLE_NAMED[r.target]}`} title={`Go to this record in ${TABLE_NAMED[r.target]}`} className="flex min-h-6 shrink-0 items-center gap-0.5 rounded-sm px-1.5 py-0.5 text-2xs text-text-2 hover:bg-bg-2 hover:text-gold disabled:opacity-50">
                     Go to
                     <ArrowUpRight aria-hidden size={12} />
                   </button>

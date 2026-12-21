@@ -32,6 +32,9 @@
   --color-bg-4: #373c45; /* pressed / selected */
   --color-line: #30333b;
   --color-line-strong: #505560;
+  /* The edge of a box that is typed into or chosen from, and of a switch that is off: 3:1 on bg-0, bg-1 and bg-2, where
+     line-strong is a quieter line (tests/ui/theme.test.ts). */
+  --color-edge: #6b707c;
 
   --color-text-0: #f6f6f8;
   --color-text-1: #d5d8de;
@@ -118,6 +121,7 @@
     --color-bg-4: #dde3e3;
     --color-line: #dde3e3;
     --color-line-strong: #c3cccc;
+    --color-edge: #818b8b;
     --color-text-0: #0f1716;
     --color-text-1: #36423f;
     --color-text-2: #55625f;
@@ -126,7 +130,7 @@
     --text-color-gold-strong: #885700;
     --background-color-gold: #ecb02e;
     --background-color-gold-strong: #f5c04a;
-    --color-gold: #c98a00;
+    --color-gold: #b87e00; /* a line of it is 3:1 on bg-0, bg-1 and bg-2: the keyboard's ring and the active cell */
     --color-gold-strong: #885700;
     --color-ok: #1a6933;
     --color-warn: #8d5300;
@@ -171,6 +175,16 @@
   :focus-visible {
     outline: 2px solid var(--color-gold);
     outline-offset: 1px;
+  }
+  /* A field's edge is what shows it is one: it takes the stronger line wherever its classes ask for a line, and a
+     lighter one yet under the pointer. The world editor's workspace keeps its own. */
+  :where(input, select, textarea, [role="switch"] > span):not(.workspace *) {
+    --color-line: var(--color-edge);
+    --color-line-strong: var(--color-edge);
+  }
+  :where(input, select, textarea):hover:enabled:not(.workspace *) {
+    --color-line: var(--color-text-3);
+    --color-line-strong: var(--color-text-3);
   }
   * {
     scrollbar-width: thin;
@@ -220,4 +234,11 @@ html.game-view :is(body, .bg-bg-0:has([data-game-box])) {
     var(--game-strip) var(--game-hole-right, 0px) var(--game-hole-top, 0px) / 100% var(--game-hole-high);
   background-repeat: no-repeat;
   background-attachment: fixed;
+}
+
+/* A select has no caret, so the tint of its edge alone does not show where the keyboard is: it keeps the ring its
+   classes take away (`focus:outline-none`). Outside every layer, so that those classes do not win. */
+select:focus-visible {
+  outline: 2px solid var(--color-gold);
+  outline-offset: -2px;
 }

@@ -96,7 +96,7 @@ export function SortHeader<K extends string = SortKey>({
       type="button"
       disabled={!sortKey}
       onClick={() => sortKey && onSort(sortKey)}
-      className={cx("flex items-center gap-1 text-left text-2xs font-medium text-text-3", sortKey && "hover:text-text-1", className)}
+      className={cx("flex min-h-6 items-center gap-1 text-left text-2xs font-medium text-text-3", sortKey && "hover:text-text-1", className)}
     >
       {label}
       {sortKey && sort === sortKey && <SortIcon size={10} />}

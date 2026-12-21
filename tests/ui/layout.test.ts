@@ -1,4 +1,4 @@
-import { atRight, columnWidth } from "../../src/features/table/common.ts";
+import { atRight, columnWidth, roomBelow } from "../../src/features/table/common.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CellKind, ColumnView } from "../../src/lib/api.ts";
@@ -122,4 +122,17 @@ test("the row header (numbers and names) is dragged wider like a column, and kep
   assert.ok(grid.includes("const w0 = hi < 0 ? numberCol"), "dragged from its own width");
   const editor = fs.readFileSync(new URL("../../src/features/TableEditor.tsx", import.meta.url), "utf8");
   assert.ok(editor.includes("const numberCol = layout.widths[ROW_HEAD] ??"), "the dragged width is used");
+});
+
+test("a panel under a toolbar button is no taller than the window has room for", async () => {
+  const fs = await import("node:fs");
+  const common = fs.readFileSync(new URL("../../src/features/table/common.ts", import.meta.url), "utf8");
+  // The Columns panel at the least window (1100 x 680): its top at 222, the table's card cut at 638, where 70% of the
+  // window would end 60 px under the card.
+  assert.equal(roomBelow(222, 638), 404);
+  assert.ok(222 + roomBelow(222, 638) < 638, "its last buttons are in the card");
+  assert.equal(roomBelow(222.4, 920), 685);
+  assert.equal(roomBelow(700, 638), 0, "never negative");
+  assert.ok(common.includes("roomBelow(panel.getBoundingClientRect().top, lowerEdge(panel))"), "down to the box that cuts it, not the window");
+  assert.ok(common.includes("if (panel.getBoundingClientRect().height > room) panel.style.maxHeight = `${room}px`;"), "the panel is held to it");
 });

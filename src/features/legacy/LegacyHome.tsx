@@ -233,7 +233,7 @@ function DatabasesPage({ archiveId, setup, error }: { archiveId: number; setup: 
         {setup.connections.map((c, i) => (
           <li key={i} className="flex items-center gap-3 border-b border-line py-2 text-xs last:border-b-0">
             <Database size={14} className="shrink-0 text-gold" />
-            <span className="min-w-0 flex-1 truncate font-mono text-text-0">{connectionText(c)}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-text-0" title={connectionText(c)}>{connectionText(c)}</span>
             <Badge>{STATE_LABEL[c.state]}</Badge>
           </li>
         ))}

@@ -377,7 +377,7 @@ function GroupView({ form, group, opened, level }: { form: Form; group: Group; o
     <section data-group={level === 3 ? group.name : undefined} className="scroll-mt-2 border-b border-line py-4 last:border-b-0">
       <Heading className={cx("font-semibold text-text-0", level === 3 ? "text-[16px] tracking-tight" : "text-sm", open && "mb-3")}>
         {group.folded ? (
-          <button type="button" aria-expanded={open} onClick={() => setFold((x) => !x)} className="inline-flex items-center gap-1 hover:text-gold-strong">
+          <button type="button" aria-expanded={open} onClick={() => setFold((x) => !x)} className="inline-flex min-h-6 items-center gap-1 hover:text-gold-strong">
             {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
             {group.name}
             <span className="font-normal text-text-2">({fields.length})</span>

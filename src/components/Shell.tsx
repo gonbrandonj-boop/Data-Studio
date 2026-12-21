@@ -206,7 +206,7 @@ export function TopRow({ details }: { details: Details }) {
                 setMenu({ key: t.key, x: e.clientX, y: e.clientY, from: document.activeElement as HTMLElement | null });
               }}
               className={cx(
-                "group flex h-7 max-w-[240px] shrink-0 cursor-pointer items-center gap-2 rounded-sm border pr-1.5 pl-3 text-sm",
+                "group flex h-7 max-w-[240px] shrink-0 cursor-pointer items-center gap-2 rounded-sm border pr-1 pl-3 text-sm",
                 active ? "border-line bg-bg-0 text-text-0" : "border-transparent text-text-2 hover:bg-bg-3 hover:text-text-0",
               )}
             >
@@ -232,7 +232,7 @@ export function TopRow({ details }: { details: Details }) {
                     e.stopPropagation();
                     closeTab(t.key);
                   }}
-                  className="flex h-5 w-5 items-center justify-center rounded-xs text-text-3 opacity-0 group-hover:opacity-100 hover:bg-bg-4 hover:text-text-0 aria-selected:opacity-100"
+                  className="flex h-6 w-6 items-center justify-center rounded-xs text-text-3 opacity-0 group-hover:opacity-100 hover:bg-bg-4 hover:text-text-0 aria-selected:opacity-100"
                   style={active ? { opacity: 1 } : undefined}
                 >
                   <X size={12} />
@@ -565,7 +565,7 @@ function Indicators() {
             aria-label={`${i.text}. ${i.title}`}
             onClick={() => follow(i.go, id)}
             className={cx(
-              "flex h-[22px] min-w-0 items-center gap-1 rounded-xs px-1.5 text-xs hover:bg-bg-3 hover:text-text-0",
+              "flex h-6 min-w-0 items-center gap-1 rounded-xs px-1.5 text-xs hover:bg-bg-3 hover:text-text-0",
               TONE_TEXT[i.tone],
               i.keep ? "shrink-0" : "shrink",
               !i.keep && "max-[1279px]:hidden",
@@ -608,7 +608,7 @@ export function StatusLine() {
             aria-pressed={open && tab === t}
             onClick={() => setBottom(!(open && tab === t), t)}
             className={cx(
-              "flex h-[22px] shrink-0 items-center gap-1.5 rounded-xs px-2 text-xs",
+              "flex h-6 shrink-0 items-center gap-1.5 rounded-xs px-2 text-xs",
               open && tab === t ? "bg-bg-3 text-text-0" : "text-text-2 hover:text-text-0",
             )}
           >
@@ -633,7 +633,7 @@ export function StatusLine() {
           <span aria-hidden className={cx("size-1.5 rounded-full", running ? "bg-gold" : "bg-ok")} />
           {archives}
         </span>
-        <IconButton icon={open ? ChevronDown : ChevronUp} label={open ? "Collapse panel" : "Expand panel"} className="h-[22px]! shrink-0" onClick={() => setBottom(!open)} />
+        <IconButton icon={open ? ChevronDown : ChevronUp} label={open ? "Collapse panel" : "Expand panel"} className="h-6! shrink-0" onClick={() => setBottom(!open)} />
       </div>
     </footer>
   );

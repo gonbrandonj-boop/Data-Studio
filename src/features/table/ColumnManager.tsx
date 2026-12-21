@@ -30,6 +30,11 @@ export default function ColumnManager({ columns, layout, setLayout, groups, fit,
     refocus.current = null;
   });
   useLayoutEffect(() => keepInside(panel.current));
+  useEffect(() => {
+    const refit = () => keepInside(panel.current);
+    window.addEventListener("resize", refit);
+    return () => window.removeEventListener("resize", refit);
+  }, []);
   useEffect(() => panel.current?.focus(), []);
   useEffect(() => {
     const down = (e: MouseEvent) => {
@@ -71,7 +76,7 @@ export default function ColumnManager({ columns, layout, setLayout, groups, fit,
               aria-pressed={on}
               title={`${on ? "Hide" : "Show"} ${g.keys.length} column${g.keys.length === 1 ? "" : "s"}`}
               onClick={() => setLayout(setGroupVisible(layout, keys, g.keys, !on))}
-              className={cx("rounded-sm border px-2 py-0.5", on ? "border-gold/60 bg-gold/10 text-text-0" : "border-line text-text-3 hover:bg-bg-3")}
+              className={cx("min-h-6 rounded-sm border px-2 py-0.5", on ? "border-gold/60 bg-gold/10 text-text-0" : "border-line text-text-3 hover:bg-bg-3")}
             >
               {g.name} ({g.keys.length})
             </button>
@@ -126,13 +131,13 @@ export default function ColumnManager({ columns, layout, setLayout, groups, fit,
               <span className="min-w-0 flex-1 truncate" title={c.note || undefined}>
                 <span className="text-text-0">{c.title ?? key}</span> <span className="font-mono text-2xs text-text-3">{c.title ? `${key} ${c.ty}` : c.ty}</span>
               </span>
-              <button type="button" aria-label={pinned ? `Unpin ${key}` : `Pin ${key}`} title={pinned ? "Unpin" : "Pin to the left"} onClick={() => setLayout(setPinned(layout, key, !pinned))} className={cx("rounded-sm p-0.5 hover:bg-bg-4", pinned ? "text-gold" : "text-text-3")}>
+              <button type="button" aria-label={pinned ? `Unpin ${key}` : `Pin ${key}`} title={pinned ? "Unpin" : "Pin to the left"} onClick={() => setLayout(setPinned(layout, key, !pinned))} className={cx("grid size-6 shrink-0 place-items-center rounded-sm hover:bg-bg-4", pinned ? "text-gold" : "text-text-3")}>
                 {pinned ? <PinOff size={12} /> : <Pin size={12} />}
               </button>
-              <button type="button" aria-label={`Move ${key} up`} disabled={at === 0} onClick={() => move(key, at - 1, `[data-col="${CSS.escape(key)}"] [data-move="up"]`)} data-move="up" className="rounded-sm p-0.5 text-text-2 hover:bg-bg-4 disabled:text-text-3/40">
+              <button type="button" aria-label={`Move ${key} up`} disabled={at === 0} onClick={() => move(key, at - 1, `[data-col="${CSS.escape(key)}"] [data-move="up"]`)} data-move="up" className="grid size-6 shrink-0 place-items-center rounded-sm text-text-2 hover:bg-bg-4 disabled:text-text-3/40">
                 <ChevronUp size={12} />
               </button>
-              <button type="button" aria-label={`Move ${key} down`} disabled={at === order.length - 1} onClick={() => move(key, at + 1, `[data-col="${CSS.escape(key)}"] [data-move="down"]`)} data-move="down" className="rounded-sm p-0.5 text-text-2 hover:bg-bg-4 disabled:text-text-3/40">
+              <button type="button" aria-label={`Move ${key} down`} disabled={at === order.length - 1} onClick={() => move(key, at + 1, `[data-col="${CSS.escape(key)}"] [data-move="down"]`)} data-move="down" className="grid size-6 shrink-0 place-items-center rounded-sm text-text-2 hover:bg-bg-4 disabled:text-text-3/40">
                 <ChevronDown size={12} />
               </button>
               <input
@@ -147,7 +152,7 @@ export default function ColumnManager({ columns, layout, setLayout, groups, fit,
                 onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
                 className="h-6 w-16 rounded-sm border border-line-strong bg-bg-2 px-1 font-mono text-2xs text-text-0 focus:border-gold/70 focus:outline-none"
               />
-              <button type="button" aria-label={`Fit ${key}`} onClick={() => fit([key])} className="rounded-sm px-1 text-text-2 hover:bg-bg-4">
+              <button type="button" aria-label={`Fit ${key}`} onClick={() => fit([key])} className="h-6 min-w-6 shrink-0 rounded-sm px-1 text-text-2 hover:bg-bg-4">
                 Fit
               </button>
             </li>

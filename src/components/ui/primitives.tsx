@@ -67,7 +67,7 @@ export function IconButton({
       aria-label={label}
       title={label}
       className={cx(
-        "inline-flex h-7 w-7 items-center justify-center rounded-sm text-text-2 transition-colors duration-100",
+        "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-text-2 transition-colors duration-100",
         "hover:bg-bg-3 hover:text-text-0 disabled:cursor-not-allowed disabled:text-text-3 disabled:hover:bg-transparent",
         active && "bg-bg-4 text-gold",
         className,

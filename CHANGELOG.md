@@ -148,6 +148,12 @@ lines, and may start with a `**short name**`.
 
 ### Clients and tables
 
+- **Easier to see, to press and to use by keyboard:** the edges of boxes you type into, of drop-downs and of switches
+  that are off are stronger in both themes, a drop-down shows a full ring when the keyboard is on it, and the light
+  theme's gold line (the ring and the active cell) is a little deeper. Small buttons are bigger: the Columns panel's
+  pin and arrows, a tab's close button, the status line's buttons. In a small window the Columns panel no longer
+  hides "Fit all" and "Restore default" under the table's lower edge. What was checked, and what was not, is in
+  `docs/ACCESSIBILITY.md`.
 - **Faster Find and row filter:** what you type into Find (Ctrl+K) or a table's filter box is searched 40 ms after
   the key, where it waited 150 and 200 ms. In the release build, on a table of 65,535 rows and a client of 150,002
   files, the right rows were painted 57 to 62 ms after the key (184 to 234 ms before). The measurements, with the

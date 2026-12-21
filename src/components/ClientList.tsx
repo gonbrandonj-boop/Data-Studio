@@ -168,12 +168,12 @@ function ClientRow({ row, front, wide, renaming, drop, onMenu, onRenamed, onHeld
               aria-label={`${open ? "Collapse" : "Expand"} ${name}`}
               title={open ? "Collapse" : "Expand"}
               onClick={() => toggle()}
-              className="client-chevron flex h-7 w-5 shrink-0 items-center justify-center rounded-xs text-text-3 hover:bg-bg-3 hover:text-text-0"
+              className="client-chevron flex h-7 w-6 shrink-0 items-center justify-center rounded-xs text-text-3 hover:bg-bg-3 hover:text-text-0"
             >
               <ChevronRight size={13} strokeWidth={2} className={cx(open && "rotate-90")} />
             </button>
           ) : (
-            <span className="w-5 shrink-0" />
+            <span className="w-6 shrink-0" />
           ))}
         {renaming ? (
           <input

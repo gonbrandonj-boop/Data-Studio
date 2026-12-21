@@ -22,7 +22,7 @@ export function RowNumber({ label, next, value, onChange, least, most, why, hint
       )}
       {hint && <span className="text-2xs text-text-3">{hint}</span>}
       {next !== null && !place && (
-        <button type="button" className="self-start text-2xs text-gold hover:underline" onClick={() => onChange(value === null ? next : null)}>
+        <button type="button" className="min-h-6 self-start text-2xs text-gold hover:underline" onClick={() => onChange(value === null ? next : null)}>
           {value === null ? (code ? "Choose the code myself" : "Choose the number myself") : "Use the next free one"}
         </button>
       )}
