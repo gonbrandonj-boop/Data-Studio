@@ -224,6 +224,10 @@ pub struct GridView {
     /// The filter's plain words, lower-cased and unquoted, for the UI to highlight.
     pub search: Vec<String>,
     pub rows: Vec<RowView>,
+    /// The table's change count ([`Session::revision`]) and its rows' ([`Session::shape`]) the view was read at: an edit
+    /// of a row by its place says which rows it was made on.
+    pub table_revision: u64,
+    pub shape: u64,
     pub growable: bool,
     pub identity: Option<Identity>,
     /// Whether a new row gets a number, code or place to show ([`Session::next_number`]).
@@ -311,6 +315,40 @@ enum Edit {
 }
 
 impl Edit {
+    /// Whether the edit may put another row, or another element of a list, at a place: a row or element added or
+    /// removed, and a list of rows or a record set whole. A value set in its place moves nothing; a list of numbers or
+    /// of texts typed as one cell is such a value.
+    fn moves_rows(&self) -> bool {
+        let rows = |v: &Option<Value>| {
+            matches!(
+                v,
+                Some(Value::Table(_) | Value::Vector(Vector::Tables(_) | Vector::Structs { .. }))
+            )
+        };
+        match self {
+            Edit::Insert { .. } | Edit::Remove { .. } => true,
+            Edit::Slot { old, new, .. } => rows(old) || rows(new),
+            Edit::Group(edits) => edits.iter().any(Edit::moves_rows),
+            Edit::Bytes { .. }
+            | Edit::Str { .. }
+            | Edit::Source { .. }
+            | Edit::Base { .. }
+            | Edit::Tag(_) => false,
+        }
+    }
+
+    /// Whether applying the edit leaves every value as it is.
+    fn changes_nothing(&self) -> bool {
+        match self {
+            Edit::Slot { old, new, .. } => old == new,
+            Edit::Bytes { old, new, .. } | Edit::Str { old, new, .. } => old == new,
+            Edit::Group(edits) => edits.iter().all(Edit::changes_nothing),
+            Edit::Source { old, new, .. } => old == new,
+            Edit::Insert { .. } | Edit::Remove { .. } | Edit::Base { .. } => false,
+            Edit::Tag(_) => true,
+        }
+    }
+
     fn inverse(&self) -> Edit {
         match self {
             Edit::Tag(_) => self.clone(),
@@ -381,6 +419,8 @@ pub struct Session {
     saved: Saved,
     /// Counts the changes made to the document ([`Session::revision`]).
     revision: u64,
+    /// The revision of the last change that may have moved rows ([`Session::shape`]).
+    shape: u64,
     /// The NPCs that got another number by the edit that made the revision ([`Session::npc_moved`]).
     moved: (u64, Vec<(u64, u64)>),
     /// The filtered, sorted row orders of the last views that needed one, and the rows' search texts.
@@ -574,6 +614,7 @@ impl Session {
             redo: Vec::new(),
             saved: Saved::default(),
             revision: 0,
+            shape: 0,
             moved: (0, Vec::new()),
             views: ViewCache::default(),
             order_builds: AtomicU64::new(0),
@@ -606,6 +647,29 @@ impl Session {
     /// changes it adds one, so anything built from the document can tell it is out of date.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// The revision of the last change that may have put another row, or another element of a list, at a place: a row
+    /// added, removed, a list or a record taken whole, an Undo or Redo of one, a change that failed part way. While it
+    /// stays the same a place in a list names the same row, whatever values changed: an edit of a row by its place is
+    /// checked against it ([`Session::holds`] is the check of the value itself).
+    pub fn shape(&self) -> u64 {
+        self.shape
+    }
+
+    /// Counts a change of the document. `moved`: it may have put another row at a row's place.
+    pub(super) fn count(&mut self, moved: bool) {
+        self.revision += 1;
+        if moved {
+            self.shape = self.revision;
+        }
+    }
+
+    /// Whether the value at `path` is still the one that showed `text`: typing `text` there would change nothing. False
+    /// too for a place that is gone, and for a text the value does not take (it never showed that).
+    pub fn holds(&self, path: &[Step], text: &str) -> bool {
+        self.edit_alone(path, text)
+            .is_ok_and(|edit| edit.changes_nothing())
     }
 
     pub fn mark_saved(&mut self) {
@@ -641,6 +705,7 @@ impl Session {
             entry_name: self.entry_name.clone(),
             kept_keys: self.kept_keys.clone(),
             revision: self.revision,
+            shape: self.shape,
             base: self.base.clone(),
             ..Session::of(self.doc.clone(), self.code_page)
         }
@@ -654,7 +719,7 @@ impl Session {
         self.undo.clear();
         self.redo.clear();
         self.saved = Saved::default();
-        self.revision += 1;
+        self.count(true);
     }
 
     /// Marks the document as differing from anything saved (its staged copy was unstaged or replaced).
@@ -1333,6 +1398,8 @@ impl Session {
                 matched,
                 search: filter.text.into_iter().map(|(word, _)| word).collect(),
                 rows,
+                table_revision: self.revision,
+                shape: self.shape,
                 growable,
                 identity,
                 numbered: self.numbered(path),
@@ -2092,7 +2159,7 @@ impl Session {
         let numbers = self.npc_numbers_before(&edit);
         if let Err(e) = self.apply(&edit) {
             // Still counted: an edit that fails part way may have changed the document.
-            self.revision += 1;
+            self.count(true);
             return Err(e);
         }
         record(self, edit)?;
@@ -2106,7 +2173,7 @@ impl Session {
     fn record(&mut self, edit: Edit) -> Result<()> {
         if let Err(why) = self.refuse_new_gap(&edit) {
             if let Err(e) = self.apply(&edit.inverse()) {
-                self.revision += 1; // as in `commit_as_is`
+                self.count(true); // as in `commit_as_is`
                 return Err(e);
             }
             return Err(why); // the bytes are the same again, and so is the revision
@@ -2117,7 +2184,7 @@ impl Session {
 
     /// [`Session::record`] without the rule: of what Undo would do too, and of an edit the rule let through.
     fn record_as_is(&mut self, edit: Edit) {
-        self.revision += 1;
+        self.count(edit.moves_rows());
         // A saved state on the redo branch can no longer be reached once a new edit replaces that branch (checked
         // before the push: save, undo, edit leaves the undo depth equal to the saved depth with different content).
         if self.saved.at > self.undo.len() {
@@ -2145,7 +2212,7 @@ impl Session {
         let Some(edit) = self.undo.pop() else {
             return Ok(false);
         };
-        self.revision += 1;
+        self.count(back.moves_rows());
         self.apply(&back)?;
         self.redo.push(edit);
         Ok(true)
@@ -2158,7 +2225,7 @@ impl Session {
         let Some(edit) = self.redo.pop() else {
             return Ok(false);
         };
-        self.revision += 1;
+        self.count(edit.moves_rows());
         self.apply(&edit)?;
         self.undo.push(edit);
         Ok(true)

@@ -11,6 +11,7 @@ import { copyShown, freeType, idText, itemKey, itemKinds, kindCount, numberWhy, 
 import { useOwnNames } from "./ownTypes";
 import { RowNumber } from "./RowNumber";
 import { TemplatePick } from "./TemplatePick";
+import type { Seen } from "./seen";
 
 const KIND = "flex w-full items-center justify-between rounded-sm px-2 py-1 text-left hover:bg-bg-3";
 const SELECT = "h-7 rounded-sm border border-line-strong bg-bg-2 px-2 text-xs text-text-0 focus:border-gold/70 focus:outline-none";
@@ -24,7 +25,9 @@ const ID_WHY: Record<Exclude<Thing, "item">, string> = {
 const NONE = -1;
 
 /** `near`: the selected item, whose type and row the choice starts at. */
-export default function NewThing({ tableId, path, thing, near, onCreate, onClose }: { tableId: number; path: Step[]; thing: Thing; near: { row: number; type: number } | null; onCreate: (form: NewRowForm) => void; onClose: () => void }) {
+export default function NewThing({ tableId, path, thing, near, seen, onCreate, onClose }: { tableId: number; path: Step[]; thing: Thing; near: { row: number; type: number } | null; seen: () => Seen | undefined; onCreate: (form: NewRowForm, read: Seen | undefined) => void; onClose: () => void }) {
+  // The read of the table as the form opened: the row it copies is named by its place in that one.
+  const [read] = useState(() => seen());
   const panel = useRef<HTMLFormElement>(null);
   useLayoutEffect(() => keepInside(panel.current));
   const close = useRef(onClose);
@@ -101,7 +104,7 @@ export default function NewThing({ tableId, path, thing, near, onCreate, onClose
     e.preventDefault();
     if (!plan || why || (item && !kind)) return;
     const like = item ? (type ?? 1) << 8 : undefined;
-    onCreate({ like, key: item && id !== null ? itemKey(type ?? 1, Number(id)) : undefined, copy: template || chosen === NONE ? undefined : chosen, template: template ?? undefined, name: name.trim() });
+    onCreate({ like, key: item && id !== null ? itemKey(type ?? 1, Number(id)) : undefined, copy: template || chosen === NONE ? undefined : chosen, template: template ?? undefined, name: name.trim() }, read);
     onClose();
   };
   const note = own.types[type ?? 1]?.note;

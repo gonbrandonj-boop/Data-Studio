@@ -31,10 +31,12 @@ import {
   X,
   Copy,
   Map as MapIcon,
+  PanelRight,
   type LucideIcon,
 } from "lucide-react";
 import { version } from "../../package.json";
-import { useApp } from "../stores/app";
+import { aloneTabs, useApp } from "../stores/app";
+import { areaOf, shownIn } from "./panes";
 import type { AssetType } from "../lib/api";
 import { useTheme } from "../lib/useTheme.ts";
 import { SahKeysDialog } from "../features/legacy/route";
@@ -83,6 +85,11 @@ export function TopRow() {
   const activeTab = useApp((s) => s.activeTab);
   const activate = useApp((s) => s.activate);
   const closeTab = useApp((s) => s.closeTab);
+  const layout = useApp((s) => s.layout);
+  const tables = useApp((s) => s.tables);
+  const narrow = useApp((s) => s.narrow);
+  const alone = aloneTabs(tabs, tables, narrow);
+  const shown = shownIn(tabs, activeTab, layout, alone);
   const [maximized, setMaximized] = useState(false);
   const win = getCurrentWindow();
   const strip = useRef<HTMLDivElement>(null);
@@ -117,13 +124,17 @@ export function TopRow() {
       >
         {tabs.map((t) => {
           const active = t.key === activeTab;
+          const beside = areaOf(layout, t.key) === 1;
+          // On screen in the other area: shown, but keys and commands go to the tab in front.
+          const behind = !active && shown.includes(t.key);
           return (
             <div
               key={t.key}
               role="tab"
               aria-selected={active}
+              data-shown={behind ? "" : undefined}
               tabIndex={active ? 0 : -1}
-              title={t.file ?? t.title}
+              title={`${t.file ?? t.title}${beside ? "\nIn the second area" : ""}${behind ? "\nOn screen; keys go to the tab in front" : ""}`}
               onKeyDown={(e) => {
                 if (e.target !== e.currentTarget || e.altKey || e.ctrlKey || e.metaKey) return;
                 const keys = ["ArrowLeft", "ArrowRight", "Home", "End", "Delete"];
@@ -164,6 +175,7 @@ export function TopRow() {
                   return <Icon size={13} className={active ? "text-gold" : "text-text-3"} />;
                 })()}
               {t.kind !== "table" && <PendingDot tabKey={t.key} />}
+              {beside && <PanelRight size={12} aria-label="In the second area" className="shrink-0 text-text-3" />}
               <span className={cx("truncate", (t.kind === "archive" || t.kind === "table" || t.kind === "asset") && "font-mono text-xs")}>{t.title}</span>
               {t.key !== "dashboard" ? (
                 <button
@@ -420,6 +432,8 @@ export function StatusLine() {
   const jobs = useApp((s) => s.jobs);
   const running = Object.values(jobs).filter((j) => !j.finished).length;
   const errors = logs.filter((l) => l.level === "error").length;
+  // With two tabs on screen: which one keys and commands go to, in words (the gold line says it too).
+  const target = useApp((s) => (shownIn(s.tabs, s.activeTab, s.layout, aloneTabs(s.tabs, s.tables, s.narrow))[1] === null ? null : (s.tabs.find((t) => t.key === s.activeTab)?.title ?? null)));
   return (
     <footer className="studio-status relative shrink-0 border-t border-line">
       {open && (
@@ -447,6 +461,11 @@ export function StatusLine() {
           </button>
         ))}
         <div className="flex-1" />
+        {target !== null && (
+          <span role="status" className="min-w-0 shrink truncate text-text-2" title={`Two tabs are on screen. Keys and commands go to ${target}. Ctrl+1 and Ctrl+2 choose the other; Ctrl+\\ moves the tab back.`}>
+            Keys go to <span className="text-text-0">{target}</span>
+          </span>
+        )}
         {/* The first to give way in a narrow window. */}
         <span
           className="inline-flex min-w-28 shrink-[999] items-center justify-end gap-2 truncate text-right"

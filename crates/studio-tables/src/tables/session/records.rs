@@ -228,7 +228,7 @@ impl Session {
                     Ok(added) => self.record(Edit::Group(applied)).map(|()| added),
                     Err(e) => {
                         // Undone newest first, and counted: the document changed twice.
-                        self.revision += 1;
+                        self.count(true);
                         self.apply(&Edit::Group(applied).inverse())?;
                         Err(e)
                     }
@@ -351,7 +351,7 @@ impl Session {
     }
 
     fn apply_kept(&mut self, edit: Edit, applied: &mut Vec<Edit>) -> Result<()> {
-        self.revision += 1;
+        self.count(edit.moves_rows());
         self.apply(&edit)?;
         applied.push(edit);
         Ok(())

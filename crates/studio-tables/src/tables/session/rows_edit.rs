@@ -86,7 +86,7 @@ impl Session {
     fn take_back(&mut self, steps: usize) {
         for _ in 0..steps {
             let Some(edit) = self.undo.pop() else { break };
-            self.revision += 1;
+            self.count(edit.moves_rows());
             if let Err(why) = self.apply(&edit.inverse()) {
                 tracing::error!("a gesture's part could not be taken back: {why}");
                 self.mark_unsaved();

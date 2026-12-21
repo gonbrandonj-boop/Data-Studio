@@ -12,6 +12,7 @@ import { ASKS, useSaver, type Say } from "../../lib/savers";
 import { useApp } from "../../stores/app";
 import { Badge, Button, EmptyState, Switch, cx } from "../../components/ui/primitives";
 import { CodeEditor } from "../../components/CodeEditor";
+import { useFront } from "../../components/paneFocus";
 import { localStamp } from "./extract";
 import HexView from "./HexView";
 import { textLanguage } from "./text";
@@ -129,8 +130,11 @@ export default function TextEditor({ tabKey, archiveId, at }: { tabKey: string; 
   });
 
   // Ctrl+S saves.
+  const front = useFront();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Another tab is in front: Ctrl+S is that one's.
+      if (!front()) return;
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
         if (baseRef.current && textRef.current !== baseRef.current.text && !file?.readOnly) void save();

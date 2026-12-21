@@ -9,14 +9,17 @@ import { example, nameApi, pattern as used, type NamePlan } from "./namePattern"
 import { sameRows } from "./batchMany";
 import { namesChanged } from "./ownNames";
 import type { Run } from "./useChange";
+import { mustSee, type Seen } from "./seen";
 
 /** Puts each selected item's enchant material's name at the end of its description; what would change is shown first. */
-export default function NameInText({ count, busy, tableId, path, rowIndexes, run, toast, onClose }: {
+export default function NameInText({ count, busy, tableId, path, rowIndexes, seen, run, toast, onClose }: {
   count: number;
   busy: boolean;
   tableId: number;
   path: Step[];
-  rowIndexes: () => Promise<number[]>;
+  rowIndexes: (at?: Seen) => Promise<number[]>;
+  /** The read of the table the rows shown are of (`useGrid`). */
+  seen: () => Seen | undefined;
   run: Run;
   toast: (tone: "ok" | "info" | "warn" | "error", text: string) => void;
   onClose: () => void;
@@ -39,7 +42,9 @@ export default function NameInText({ count, busy, tableId, path, rowIndexes, run
   const plan = typeof said === "object" ? said : null;
   const apply = async () => {
     const ok = await run(async () => {
-      const r = await nameApi.write(tableId, path, sameRows(shown?.rows ?? [], await rowIndexes()), pattern);
+      // Named and changed on one read of the table: Rust refuses both once other rows may be at those places.
+      const at = mustSee(seen());
+      const r = await nameApi.write(tableId, path, sameRows(shown?.rows ?? [], await rowIndexes(at)), pattern, at);
       used.last = pattern;
       toast("ok", `Changed ${formatCount(r.value)} descriptions (one undo step)`);
       return r.state;

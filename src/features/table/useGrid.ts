@@ -4,6 +4,7 @@ import { PAGE } from "./common";
 import { namesShown, pageOutcome, refetchPlan, sameRow, shareRows } from "./pages";
 import { readNames, tellNames } from "./ownNames";
 import type { OwnNames } from "./ownShown";
+import { oldestRead, seenAt, stampRows, type Seen } from "./seen";
 
 /** The forms' names for columns and numbers, loaded with the first table; without them the table shows its own. */
 let naming: Promise<(view: GridView, filter: string, own?: OwnNames) => GridView> | null = null;
@@ -26,6 +27,7 @@ export function useGrid(tableId: number, path: Step[], filter: string, sort: Sor
   const pending = useRef(new Map<number, string>()); // page -> the key it was requested under
   const named = useRef(new Map<number, string | undefined>()); // page -> the names its rows were found by
   const lastNames = useRef<string | undefined>(undefined);
+  const reads = useRef(new Map<number, Seen>()); // page -> the read of the table its rows are of
   const pageReq = useRef(new Map<number, number>()); // page -> number of the request its rows came from
   const reqCount = useRef(0);
   const generation = useRef(0);
@@ -36,7 +38,7 @@ export function useGrid(tableId: number, path: Step[], filter: string, sort: Sor
   // The pages the grid asked for in its last pass (it asks for every page it shows in one synchronous loop).
   const inView = useRef(new Set<number>());
   const passOpen = useRef(false);
-  const drop = (p: number) => (pages.current.delete(p), stale.current.delete(p), named.current.delete(p)); // its request number stays: an older answer still loses
+  const drop = (p: number) => (pages.current.delete(p), stale.current.delete(p), named.current.delete(p), reads.current.delete(p)); // its request number stays: an older answer still loses
   const key = JSON.stringify([tableId, path, filter, sort, revision, shared]);
   const load = useCallback(
     async (page: number) => {
@@ -61,7 +63,11 @@ export function useGrid(tableId: number, path: Step[], filter: string, sort: Sor
         tellNames(tableId, raw.namesFailed);
         pageReq.current.set(page, req);
         named.current.set(page, raw.names);
-        pages.current.set(page, shareRows(pages.current.get(page), view.rows, sameRow));
+        const shown = shareRows(pages.current.get(page), view.rows, sameRow);
+        pages.current.set(page, shown);
+        // Each row says which read of the table it is of, also one kept from the read before: an edit of it names that.
+        stampRows(shown, raw);
+        reads.current.set(page, seenAt(raw));
         for (const r of raw.rows) {
           if (r.name !== undefined) labelled.current.names = true;
           r.cells.forEach((c, i) => {
@@ -80,7 +86,7 @@ export function useGrid(tableId: number, path: Step[], filter: string, sort: Sor
           for (const p of other.refetch) (stale.current.add(p), void load(p));
           if (matched.current !== -1 && view.matched !== matched.current) {
             // The row count moved: the other stale pages are indexed against the old list.
-            for (const p of [...stale.current]) (stale.current.delete(p), pages.current.delete(p));
+            for (const p of [...stale.current]) (stale.current.delete(p), pages.current.delete(p), reads.current.delete(p));
           }
           matched.current = view.matched;
           // Keep the columns object when unchanged: memoised rows compare it by identity.
@@ -121,6 +127,7 @@ export function useGrid(tableId: number, path: Step[], filter: string, sort: Sor
       pageReq.current = new Map();
       named.current = new Map();
       lastNames.current = undefined;
+      reads.current = new Map();
       matched.current = -1;
       labelled.current = { columns: new Set(), names: false };
     }
@@ -133,5 +140,9 @@ export function useGrid(tableId: number, path: Step[], filter: string, sort: Sor
   /** Every cached row, for measuring column widths. */
   const loaded = (): RowView[] => [...pages.current.values()].flat();
   const names = () => namesShown([...pages.current.keys()].map((p) => named.current.get(p)), lastNames.current);
-  return { head, error, row, load, version, labelled: labelled.current, loaded, names };
+  /** The read of the table the rows on screen are of: sent with an act that names rows by their places, which Rust
+   *  refuses once other rows may be there (`seen.ts`). The oldest of the pages held: after a change the pages shown
+   *  are read again one by one, and a block can reach over one that is not yet. */
+  const seen = () => oldestRead(reads.current.values());
+  return { head, error, row, load, version, labelled: labelled.current, loaded, names, seen };
 }

@@ -2,13 +2,14 @@
 
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { cx } from "../../components/ui/primitives";
+import { inFront } from "../../components/paneFocus";
 
 /** `button`: the selector of the button it hangs from, which gets the focus back on Escape. */
 export function Popover({ button, label, className, onClose, children }: { button: string; label: string; className?: string; onClose: () => void; children: ReactNode }) {
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = panel.current;
-    const at = document.querySelector(button)?.getBoundingClientRect();
+    const at = inFront(button)?.getBoundingClientRect();
     if (!el || !at) return;
     el.style.left = `${Math.max(4, Math.min(at.left, window.innerWidth - el.offsetWidth - 12))}px`;
     el.style.top = `${at.bottom + 4}px`;
@@ -37,7 +38,7 @@ export function Popover({ button, label, className, onClose, children }: { butto
         if (e.key !== "Escape") return;
         e.stopPropagation();
         onClose();
-        document.querySelector<HTMLElement>(button)?.focus();
+        inFront(button)?.focus();
       }}
       className={cx("fixed z-30 overflow-auto rounded-md border border-line-strong bg-bg-1 text-xs shadow-xl outline-none", className)}
     >

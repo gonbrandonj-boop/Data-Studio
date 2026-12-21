@@ -5,6 +5,7 @@ import { Check, LayoutList } from "lucide-react";
 import { Button, TextInput, cx } from "../../components/ui/primitives";
 import { keepInside, TIGHT, WORD } from "./common";
 import type { useViews } from "./useViews";
+import { inFront } from "../../components/paneFocus";
 
 type Props = ReturnType<typeof useViews>;
 const ITEM = "flex w-full items-center gap-1.5 rounded-sm px-2 py-1 text-left hover:bg-bg-3 disabled:text-text-3/50 disabled:hover:bg-transparent";
@@ -61,7 +62,7 @@ export function ViewsMenu(p: Props) {
             if (e.key === "Escape") {
               e.stopPropagation();
               close();
-              document.querySelector<HTMLElement>("[data-views-button]")?.focus();
+              inFront("[data-views-button]")?.focus();
             }
           }}
           className="absolute top-full right-0 z-30 mt-1 flex max-h-[70vh] w-[300px] flex-col overflow-auto rounded-md border border-line-strong bg-bg-1 p-1 text-xs shadow-xl outline-none"

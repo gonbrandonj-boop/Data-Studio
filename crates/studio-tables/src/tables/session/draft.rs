@@ -24,7 +24,7 @@ impl Drop for Restore<'_> {
         // table: an unsaved change, never a table that looks untouched.
         if let Err(why) = self.session.apply(&self.undo) {
             tracing::error!("a draft could not be taken back, its values stay in the table: {why}");
-            self.session.revision += 1;
+            self.session.count(true);
             self.session.mark_unsaved();
         }
     }
@@ -153,7 +153,7 @@ impl Session {
         match set.and_then(|set| self.apply(&set).map(|()| set)) {
             Ok(set) => self.record(Edit::Group(vec![insert, set])).map(|()| at),
             Err(e) => {
-                self.revision += 1;
+                self.count(true);
                 self.apply(&insert.inverse())?;
                 Err(e)
             }

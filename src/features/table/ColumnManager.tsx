@@ -6,6 +6,7 @@ import type { ColumnView } from "../../lib/api";
 import { Button, cx } from "../../components/ui/primitives";
 import { keepInside } from "./common";
 import { EMPTY_COLUMNS, fullOrder, groupVisible, moveColumn, setGroupVisible, setHidden, setPinned, setWidth, type ColumnGroup, type ColumnLayout } from "./layout";
+import { inFront } from "../../components/paneFocus";
 
 export interface ColumnManagerProps {
   columns: ColumnView[];
@@ -55,7 +56,7 @@ export default function ColumnManager({ columns, layout, setLayout, groups, fit,
         if (e.key === "Escape") {
           e.stopPropagation();
           onClose();
-          document.querySelector<HTMLElement>("[data-columns-button]")?.focus();
+          inFront("[data-columns-button]")?.focus();
         }
       }}
       className="absolute top-full right-0 z-30 mt-1 flex max-h-[70vh] w-[460px] flex-col rounded-md border border-line-strong bg-bg-1 text-xs shadow-xl outline-none"

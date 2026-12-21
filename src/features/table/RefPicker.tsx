@@ -15,6 +15,7 @@ import { useApp } from "../../stores/app";
 import { materialSearch } from "../record/item.ts";
 import { refEnterPicks, refWords, type PickTarget } from "./pickKeys";
 import { typedSet } from "./useCellEdit";
+import type { Seen } from "./seen";
 import type { Run } from "./useChange";
 
 const NOUN: Partial<Record<LabelTarget, string>> = { item: "item", monster: "monster", npc: "NPC", quest: "quest", playerSkill: "skill", npcSkill: "NPC skill", meshFile: "mesh", textureFile: "texture", action: "action", grade: "grade" };
@@ -32,6 +33,8 @@ export default function RefPicker(p: {
   rowPath: Step[];
   /** The list's row count when the picker opened. */
   count: number;
+  /** What its opener saw of the row (seen.ts): the pick is refused once another row may sit at its place. */
+  seen?: Seen;
   anchor: DOMRect;
   run: Run;
   /** The record editor: the pick goes to its draft, nothing is written. */
@@ -95,7 +98,7 @@ export default function RefPicker(p: {
     if (p.onPick) return p.onPick({ key: to, name: h.name }), onClose();
     setBusy(true);
     const rows = { list: rowPath.slice(0, -1), count: p.count };
-    const write = typedSet(tableId, { path: rowPath, rows }, h.name, undefined, () => api.tableSetRef(tableId, rowPath, column.key, Number(to)));
+    const write = typedSet(tableId, { path: rowPath, rows, seen: p.seen }, h.name, undefined, (at) => api.tableSetRef(tableId, rowPath, column.key, Number(to), at));
     const ok = await run(write, undefined, undefined, false);
     setBusy(false);
     if (ok) p.announce(`${column.key} set to ${h.name}`);

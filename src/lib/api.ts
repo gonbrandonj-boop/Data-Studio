@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { MapOp } from "./legacy/mapEditApi";
 import type { ClientFacts } from "./legacy/openApi";
+import type { Seen } from "../features/table/seen";
 
 export type SupportLevel = "recognized" | "read_only" | "editable";
 export type FormatCategory =
@@ -300,6 +301,10 @@ export interface GridView {
   /** The filter's plain words, lower-cased and unquoted. */
   search: string[];
   rows: RowView[];
+  /** The table's change count and its rows' when the view was read (session.rs `GridView`): sent back with an edit of a
+   *  row by its place (`features/table/seen.ts`). */
+  tableRevision: number;
+  shape: number;
   growable: boolean;
   identity: Identity | null;
   /** Whether a new row gets a number, code or place to show (session/numbers.rs). */
@@ -353,6 +358,8 @@ export interface TableState {
   unsaved: number;
   /** Counts the table's edits: of two states the higher one is newer (`newestState`). */
   revision: number;
+  /** The revision of the last change that may have moved rows (`Session::shape`). */
+  shape: number;
 }
 
 /** `liveGamePc`: this PC runs the live game, so saves into an old server's folder are refused here. */
@@ -983,36 +990,40 @@ export const api = {
   tableCopy: (tableId: number, list: Step[], filter: string, sort: SortKey[], block: Block, columns: number[], names?: string) =>
     invoke<string>("table_copy", { tableId, list, filter, sort, block, columns, names }),
   /** `names`: as the page says them (`GridView.names`). */
-  tablePaste: (tableId: number, list: Step[], filter: string, sort: SortKey[], selection: Block, text: string, columns: number[], names?: string) =>
-    invoke<EditResult>("table_paste", { tableId, list, filter, sort, selection, text, columns, names }),
+  /** `seen` (here and below): the read of the table the rows were named on. Rust refuses the act once other rows may be
+   *  at those places: rows moved, or a value changed and the list is sorted or filtered (`features/table/seen.ts`). */
+  tablePaste: (tableId: number, list: Step[], filter: string, sort: SortKey[], selection: Block, text: string, columns: number[], seen: Seen, names?: string) =>
+    invoke<EditResult>("table_paste", { tableId, list, filter, sort, selection, text, columns, seen, names }),
   tableCopyRecords: (tableId: number, list: Step[], filter: string, sort: SortKey[], spans: Span[], names?: string) =>
     invoke<string>("table_copy_records", { tableId, list, filter, sort, spans, names }),
-  tablePasteRecords: (tableId: number, list: Step[], filter: string, sort: SortKey[], text: string, target: RecordTarget, names?: string) =>
-    invoke<EditResult>("table_paste_records", { tableId, list, filter, sort, text, target, names }),
-  tableRows: (tableId: number, list: Step[], filter: string, sort: SortKey[], spans: Span[], names?: string) =>
-    invoke<number[]>("table_rows", { tableId, list, filter, sort, spans, names }),
+  tablePasteRecords: (tableId: number, list: Step[], filter: string, sort: SortKey[], text: string, target: RecordTarget, seen: Seen, names?: string) =>
+    invoke<EditResult>("table_paste_records", { tableId, list, filter, sort, text, target, seen, names }),
+  tableRows: (tableId: number, list: Step[], filter: string, sort: SortKey[], spans: Span[], seen: Seen | undefined, names?: string) =>
+    invoke<number[]>("table_rows", { tableId, list, filter, sort, spans, names, seen }),
   tablePositions: (tableId: number, list: Step[], filter: string, sort: SortKey[], rows: number[]) =>
     invoke<(number | null)[]>("table_positions", { tableId, list, filter, sort, rows }),
   tableFind: (tableId: number, list: Step[], filter: string, sort: SortKey[], columns: number[], from: [number, number] | null, back: boolean, names?: string) =>
     invoke<[number, number] | null>("table_find", { tableId, list, filter, sort, columns, from, back, names }),
-  tableClear: (tableId: number, list: Step[], filter: string, sort: SortKey[], block: Block, columns: number[], names?: string) =>
-    invoke<ClearResult>("table_clear", { tableId, list, filter, sort, block, columns, names }),
-  tableSet: (tableId: number, path: Step[], text: string) => invoke<TableState>("table_set", { tableId, path, text }),
-  tableBatch: (tableId: number, list: Step[], rows: number[], column: string, op: string) =>
-    invoke<EditResult>("table_batch", { tableId, list, rows, column, op }),
+  tableClear: (tableId: number, list: Step[], filter: string, sort: SortKey[], block: Block, columns: number[], seen: Seen, names?: string) =>
+    invoke<ClearResult>("table_clear", { tableId, list, filter, sort, block, columns, seen, names }),
+  /** `seen`: what the page saw when the value's editor opened; Rust refuses the write without it, and when the place may
+   *  hold another row or the value is another one by now (`features/table/seen.ts`). */
+  tableSet: (tableId: number, path: Step[], text: string, seen: Seen) => invoke<TableState>("table_set", { tableId, path, text, seen }),
+  tableBatch: (tableId: number, list: Step[], rows: number[], column: string, op: string, seen: Seen) =>
+    invoke<EditResult>("table_batch", { tableId, list, rows, column, op, seen }),
   /** `edits`: values the new row gets at once, in the same undo step. */
   /** `like`: a new row's kind, as the key of a row of that kind (an NPC's group: `group << 16`; an item's type: `type << 8`).
    *  `key`: the number chosen for it; without one it gets the next free one. */
-  tableInsertRow: (tableId: number, list: Step[], index: number | null, duplicate: number | null, edits: FieldEdit[] = [], like?: number, key?: string) =>
-    invoke<EditResult>("table_insert_row", { tableId, list, index, duplicate, edits, like, key }),
+  tableInsertRow: (tableId: number, list: Step[], index: number | null, duplicate: number | null, edits: FieldEdit[] = [], like?: number, key?: string, seen?: Seen) =>
+    invoke<EditResult>("table_insert_row", { tableId, list, index, duplicate, edits, like, key, seen }),
   /** The number a new row after row `after` gets (session/numbers.rs). */
   tableNextNumber: (tableId: number, list: Step[], index: number | null, like?: number) => invoke<NextNumber>("table_next_number", { tableId, list, index, like }),
   tableNewRowPlan: (tableId: number, list: Step[], like?: number) => invoke<NewRowPlan>("table_new_row_plan", { tableId, list, like }),
   /** "Create new Item / Skill / Monster": a copy of row `copy` (or an empty row) keyed `key`, named `name`; one undo step. */
-  tableCreateRow: (tableId: number, list: Step[], form: NewRowForm) =>
-    invoke<EditResult>("table_create_row", { tableId, list, like: form.like, key: form.key, copy: form.copy, template: form.template, name: form.name }),
+  tableCreateRow: (tableId: number, list: Step[], form: NewRowForm, seen: Seen) =>
+    invoke<EditResult>("table_create_row", { tableId, list, like: form.like, key: form.key, copy: form.copy, template: form.template, name: form.name, seen }),
   tableTemplate: (tableId: number, list: Step[], row: number) => invoke<RowTemplate>("table_template", { tableId, list, row }),
-  tableRemoveRows: (tableId: number, list: Step[], rows: number[]) => invoke<EditResult>("table_remove_rows", { tableId, list, rows }),
+  tableRemoveRows: (tableId: number, list: Step[], rows: number[], seen?: Seen) => invoke<EditResult>("table_remove_rows", { tableId, list, rows, seen }),
   /** `over`: the token of the question the user said yes to (`outsideQuestion`). */
   tableUndo: (tableId: number, over?: string) => invoke<TableState>("table_undo", { tableId, over }),
   tableRedo: (tableId: number, over?: string) => invoke<TableState>("table_redo", { tableId, over }),
@@ -1072,14 +1083,14 @@ export const api = {
   /** Applies the plan `token` came from (`ImportPlan.token`), with the same arguments; refused if the file or table changed. */
   tableImport: (tableId: number, list: Step[], file: string, format: TableFormat | null, header: boolean | null, mapping: (string | null)[] | null, add: boolean, token: string) =>
     invoke<EditResult>("table_import", { tableId, list, file, format, header, mapping, add, token }),
-  tableSetRef: (tableId: number, row: Step[], column: string, key: number) => invoke<TableState>("table_set_ref", { tableId, row, column, key }),
+  tableSetRef: (tableId: number, row: Step[], column: string, key: number, seen?: Seen) => invoke<TableState>("table_set_ref", { tableId, row, column, key, seen }),
   /** pages.rs `ProjectPage`: `changed` the tables that have it now, `kept` why others keep theirs. */
   tableSetCodePage: (label: string) => invoke<{ codePage: string; changed: number[]; kept: string | null }>("table_set_code_page", { label }),
   /** The icon values row `row` (document index) of `list` can take; a skill group refuses (its levels hold the icon). */
   tableIconChoices: (tableId: number, list: Step[], row: number, page: number | null) =>
     invoke<IconChoices>("table_icon_choices", { tableId, list, row, page }),
   /** Writes the record editor's values to the row at `row`: one undo step, or none of them. */
-  tableSetFields: (tableId: number, row: Step[], edits: FieldEdit[]) => invoke<TableState>("table_set_fields", { tableId, row, edits }),
+  tableSetFields: (tableId: number, row: Step[], edits: FieldEdit[], seen?: Seen) => invoke<TableState>("table_set_fields", { tableId, row, edits, seen }),
   /** The row as it would be with `edits` in it, and the edits that would be refused (their place in `edits`, and why). Writes nothing. */
   tableDraft: (tableId: number, row: Step[], edits: FieldEdit[]) => invoke<{ row: RowView; problems: [number, string][] }>("table_draft", { tableId, row, edits }),
   /** What `tableSetRef` would write: the fields and their text. */

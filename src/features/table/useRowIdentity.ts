@@ -13,7 +13,7 @@ export function useRowIdentity(a: { tableId: number; path: Step[]; filter: strin
       if (!sel || sel.mode === "all" || sel.mode === "cols") return null;
       const spans = spansOf(sel, bounds);
       try {
-        return { sel, bounds, spans, rows: await api.tableRows(tableId, path, filter, sort, spans, a.names()) };
+        return { sel, bounds, spans, rows: await api.tableRows(tableId, path, filter, sort, spans, undefined, a.names()) };
       } catch {
         return null;
       }

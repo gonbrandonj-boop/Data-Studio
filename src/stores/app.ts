@@ -25,6 +25,8 @@ import { closeAfter, holdClose, runningChange, upToDate } from "../features/tabl
 import { assetTitle } from "../features/legacy/clients";
 import { freeKey, keyNow } from "../features/legacy/tabKeys";
 import type { ClientPart, ClientRow, ClientTarget } from "../lib/legacy/stageApi";
+import { behindAfter, canGoBeside, fromKept, moved, pruned, resized, toKeep, type Layout } from "../components/panes";
+import { isServerMap } from "../lib/tableNames";
 
 /** A table save: done, or why not (with the validation issues, which an auto-save checks first). */
 export type SaveOutcome = { ok: true; result: StageResult & { already?: number; backups?: string[]; oldServer?: boolean } } | { ok: false; message: string; problems: Issue[]; held?: boolean };
@@ -105,7 +107,20 @@ export type Toast = { id: number; tone: "info" | "ok" | "warn" | "error"; text: 
 interface AppStore {
   project: ProjectView | null;
   tabs: Tab[];
+  /** The tab in front: the one keys and commands go to. With two areas, the one shown in the area that has the focus. */
   activeTab: string;
+  /** The window's areas for tabs (components/panes.ts): which tabs are in the second one, what the area without the
+   *  focus shows, and where the divider is. Kept in step with `tabs` and `activeTab` by the store itself. */
+  layout: Layout;
+  /** Puts a tab in the second area (1) or back in the first (0), in front there; why not, when it cannot go. */
+  moveTab: (key: string, to: 0 | 1) => string | null;
+  /** Moves the divider by `by` of the width, or to the middle with no number. */
+  moveSplit: (by: number | null) => void;
+  /** One area again, the divider in the middle: every tab stays open. */
+  resetLayout: () => void;
+  /** The workspace is too narrow for two areas (`panes.ts` `fitsTwo`): the tab in front is shown alone. Not kept. */
+  narrow: boolean;
+  setNarrow: (narrow: boolean) => void;
   archives: Record<number, ArchiveView>;
   inspector: { archiveId: number; detail: EntryDetail } | null;
   logs: LogRecord[];
@@ -245,6 +260,28 @@ export const FORMS = '[role="dialog"], [data-form]';
 
 const DASHBOARD: Tab = { key: "dashboard", kind: "dashboard", title: "Home" };
 
+/** Whether a tab is a map's: a server map's table, or a client's world file. Such a tab is never on screen with
+ *  another (components/panes.ts `shownIn`): the map editor is as it was with one area. */
+export const isMapTab = (tab: Pick<Tab, "tableId" | "asset">, tables: Record<number, { schemaId: string } | undefined>): boolean =>
+  tab.asset?.type === "world" || (tab.tableId !== undefined && isServerMap(tables[tab.tableId]?.schemaId ?? ""));
+
+/** The tabs shown alone, by key, for the tabs and tables as they are now (a hook's values, or the store's): the maps,
+ *  and every tab while the workspace is too `narrow` for two areas. */
+export const aloneTabs = (tabs: readonly Tab[], tables: Record<number, { schemaId: string } | undefined>, narrow: boolean) => {
+  const maps = new Set(tabs.filter((t) => isMapTab(t, tables)).map((t) => t.key));
+  return (key: string) => narrow || maps.has(key);
+};
+
+/** Where the layout is kept between runs (components/panes.ts `toKeep`). */
+const LAYOUT_KEY = "studio.layout";
+function keptLayout(): string | null {
+  try {
+    return localStorage.getItem(LAYOUT_KEY);
+  } catch {
+    return null; // storage switched off: the plain layout
+  }
+}
+
 let typed = 0;
 document.addEventListener("input", () => typed++, true);
 /** Taken when the user asks for a table, before any search for it. */
@@ -263,6 +300,22 @@ export const useApp = create<AppStore>((set, get) => ({
   project: null,
   tabs: [DASHBOARD],
   activeTab: "dashboard",
+  layout: fromKept(keptLayout()),
+  moveTab: (key, to) => {
+    const { tabs, tables, activeTab, layout } = get();
+    const tab = tabs.find((t) => t.key === key);
+    if (!tab) return "That tab is no longer open";
+    const map = isMapTab(tab, tables);
+    if (to === 1 && get().narrow) return "The window is too narrow for two tabs side by side: make it wider first";
+    if (to === 1 && !canGoBeside(tab, map)) return `${tab.title} stays where it is: ${map ? "a map is shown alone, with the whole window" : "there is one of this page"}`;
+    // A value being edited in it would be dropped with its editor only if the tab were drawn anew: it is not (App.tsx).
+    set(moved(tabs, activeTab, layout, key, to));
+    return null;
+  },
+  moveSplit: (by) => set((s) => ({ layout: { ...s.layout, split: by === null ? resized(Number.NaN, 0) : resized(s.layout.split, by) } })),
+  resetLayout: () => set({ layout: fromKept(null) }),
+  narrow: false,
+  setNarrow: (narrow) => get().narrow !== narrow && set({ narrow }),
   archives: {},
   inspector: null,
   logs: [],
@@ -645,6 +698,25 @@ export const useApp = create<AppStore>((set, get) => ({
     get().setPending(key, what);
   },
 }));
+
+// The layout follows the tabs, whoever changes them: a tab chosen in the other area leaves the one before it shown in
+// its own, a closed tab leaves the second area, and the divider's place is kept for the next run.
+useApp.subscribe((s, was) => {
+  let layout = s.layout;
+  if (s.activeTab !== was.activeTab) layout = { ...layout, behind: behindAfter(s.tabs, layout, was.activeTab, s.activeTab) };
+  if (s.tabs !== was.tabs) layout = pruned(s.tabs, layout);
+  if (layout.behind === s.layout.behind && layout.side === s.layout.side) {
+    if (s.layout.split !== was.layout.split) {
+      try {
+        localStorage.setItem(LAYOUT_KEY, toKeep(s.layout));
+      } catch {
+        // not kept: the divider starts in the middle next time
+      }
+    }
+    return;
+  }
+  useApp.setState({ layout });
+});
 
 const writing = new Set<Promise<unknown>>();
 /** Changes that are being written: closing waits for them, because it would cut them off. */

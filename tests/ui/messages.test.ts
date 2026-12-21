@@ -2,7 +2,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { drawn, MOST_DRAWN, staysFor } from "../../src/components/messageRules.ts";
+import { drawn, MOST_DRAWN, staysFor, typedIn } from "../../src/components/messageRules.ts";
+import { staleText } from "../../src/features/table/seen.ts";
+import { notApplied, rowsMoved } from "../../src/features/table/autoSave.ts";
 import { keepToasts } from "../../src/features/table/autoSave.ts";
 
 type Tone = "info" | "ok" | "warn" | "error";
@@ -41,4 +43,17 @@ test("the messages take their own place in the window, so they lie over nothing"
   const app = readFileSync("src/App.tsx", "utf8"), dock = readFileSync("src/components/Messages.tsx", "utf8");
   assert.match(app, /<Messages \/>\s*<StatusLine \/>\s*<\/main>/);
   assert.doesNotMatch(dock, /(^|["\s])(fixed|absolute)\b/);
+});
+
+test("a message that keeps typed text gives it back whole, and a refused write reads the list again", () => {
+  const typed = "line one\nline \u00abtwo\u00bb, with its own marks";
+  for (const why of ["rows", "value"] as const) assert.equal(typedIn(staleText(why, typed)), typed);
+  assert.equal(typedIn(rowsMoved(3, 4, typed)!), typed);
+  assert.equal(typedIn(notApplied(typed)), typed);
+  assert.equal(typedIn("Saved 3 files"), null);
+  assert.equal(typedIn("Your text: \u00abcut off"), null, "only a text that is whole");
+  const page = readFileSync("src/components/Messages.tsx", "utf8");
+  assert.match(page, /\{typed !== null && \(\s+<button[\s\S]{0,400}navigator\.clipboard\.writeText\(typed\)[\s\S]{0,200}\{copied \? "Copied" : "Copy your text"\}/);
+  const write = readFileSync("src/features/table/useCellEdit.ts", "utf8");
+  assert.match(write, /void api\.tableInfo\(tableId\)\.then\(\(now\) => useApp\.getState\(\)\.setTableState\(tableId, now\.state\), \(\) => undefined\);\s+throw Object\.assign\(new Error\(staleText\(why, text\)\), \{ sticky: true \}\);/);
 });

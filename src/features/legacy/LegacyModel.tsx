@@ -14,6 +14,7 @@ import { useApp } from "../../stores/app";
 import { Badge, Button, EmptyState, IconButton } from "../../components/ui/primitives";
 import { alphaCut } from "../../components/alphaCut.ts";
 import { ClipBar } from "../../components/ClipBar";
+import { useFront } from "../../components/paneFocus";
 import { FRAME, frameAt } from "../../components/clipTime.ts";
 import { MeshFile } from "./MeshFile";
 import MlxSets from "./MlxSets";
@@ -144,9 +145,10 @@ function MeshPane({ opened, archiveId, entry, readerChoice }: { opened: Opened; 
 
   // Only a key for this page, not one typed in a field or the side tree.
   const pane = useRef<HTMLDivElement | null>(null);
+  const front = useFront();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "i" && forView(e.target, pane.current)) {
+      if (front() && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "i" && forView(e.target, pane.current)) {
         e.preventDefault();
         setBox((b) => !b);
       }
@@ -279,6 +281,7 @@ function dispose(group: THREE.Group) {
 }
 
 function Scene({ info, alpha, buffers, textures, camera, turnLock, page }: { info: ModelInfo; alpha: number | null; buffers: MeshBuffers[]; textures: Texture[]; camera: Camera; turnLock: boolean; page: RefObject<HTMLDivElement | null> }) {
+  const front = useFront();
   const host = useRef<HTMLDivElement | null>(null);
   const world = useRef<{ scene: THREE.Scene; view: THREE.PerspectiveCamera; orbit: OrbitControls; marker: THREE.Mesh; group: THREE.Group | null } | null>(null);
   const walker = useRef<Walker>(startOf(info.bounds));
@@ -331,7 +334,7 @@ function Scene({ info, alpha, buffers, textures, camera, turnLock, page }: { inf
     const up = () => (dragging = null);
     const held = (on: boolean) => (e: KeyboardEvent) => {
       const k = keyOf(e.code);
-      if (!k || mode.current === "outside" || !forView(e.target, page.current) || (e.target as HTMLElement | null)?.closest("input, select, textarea")) return;
+      if (!k || !front() || mode.current === "outside" || !forView(e.target, page.current) || (e.target as HTMLElement | null)?.closest("input, select, textarea")) return;
       e.preventDefault();
       keys.current = { ...keys.current, [k]: on };
     };

@@ -44,6 +44,122 @@ pub(crate) fn shown_at(doc: &TableDoc, seen: Option<u64>) -> CommandResult<()> {
     }
 }
 
+/// What the page saw of a table when an edit of rows by their places was made, sent with the edit and checked under
+/// the lock the edit is written under ([`still`]).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum Seen {
+    /// The table's revision the view was read at: nothing may have changed since ([`shown_at`]). For places in a
+    /// filtered or sorted view, which a changed value moves too.
+    Revision(u64),
+    /// The view's `table_revision` and `shape` (`GridView`), for a row named by its place in its list: taken while the rows
+    /// did not move. `old`: the text the value showed when its editor opened; it must still be the value.
+    #[serde(rename_all = "camelCase")]
+    Rows {
+        revision: u64,
+        shape: u64,
+        #[serde(default)]
+        old: Option<String>,
+    },
+}
+
+/// The code of a refusal because other rows may sit at the places the page named.
+pub const ROWS_MOVED: &str = "rows_moved";
+/// The code of a refusal because the value typed over is not the one the page showed.
+pub const VALUE_CHANGED: &str = "value_changed";
+
+/// What a page that reads `doc` now sees ([`Seen::Rows`]); `old`: the text of the value an editor opens on.
+#[cfg(test)]
+pub(crate) fn seen_of(doc: &TableDoc, old: Option<&str>) -> Seen {
+    Seen::Rows {
+        revision: doc.session.revision(),
+        shape: doc.session.shape(),
+        old: old.map(str::to_owned),
+    }
+}
+
+/// How an edit of many rows names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Named {
+    /// By their places in a view. `plain`: the view shows the list as it is, neither sorted nor filtered, so its
+    /// places move only when rows do; in any other view a changed value moves them too.
+    Places { plain: bool },
+    /// By their places in the list itself: only a row added, removed or put back moves them.
+    Rows,
+}
+
+/// Whether a view with this filter and sort shows its list as it is ([`Named::Places`]).
+pub(crate) fn plain(filter: &str, sort: &[(&str, bool)]) -> bool {
+    filter.trim().is_empty() && sort.is_empty()
+}
+
+/// Refuses an edit of rows named as `named` on the table as the page saw it (`seen`), when other rows may be the ones
+/// named now. Called under the lock the edit is written under. Nothing to check without `seen`: the caller names rows
+/// that cannot have moved (a command of the studio's own, on a table it holds).
+pub(crate) fn rows_still(doc: &TableDoc, seen: Option<&Seen>, named: Named) -> CommandResult<()> {
+    let s = &doc.session;
+    let (revision, shape) = match seen {
+        None => return Ok(()),
+        Some(Seen::Revision(revision)) => return shown_at(doc, Some(*revision)),
+        Some(Seen::Rows {
+            revision, shape, ..
+        }) => (*revision, *shape),
+    };
+    if revision == s.revision() {
+        return Ok(());
+    }
+    if shape != s.shape() {
+        return Err(CommandError::new(
+            ROWS_MOVED,
+            "rows were added, removed or put back after these rows were shown, so other rows may be at their places now: \
+             nothing was changed",
+        ));
+    }
+    match named {
+        Named::Places { plain: false } => Err(CommandError::new(
+            ROWS_MOVED,
+            "a value changed after these rows were shown, and a sorted or filtered list can show other rows at their \
+             places then: nothing was changed",
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Refuses an edit of the value or row at `path` made on the table as the page saw it (`seen`), when the place may
+/// name another row now, or holds another value than the one typed over. Called under the lock the edit is written
+/// under, so nothing comes between the check and the write. A table that did not change since is taken as it is;
+/// one whose rows did not move is taken when the value is still the one shown.
+pub(crate) fn still(doc: &TableDoc, path: &[Step], seen: &Seen) -> CommandResult<()> {
+    let s = &doc.session;
+    let (revision, shape, old) = match seen {
+        Seen::Revision(revision) => return shown_at(doc, Some(*revision)),
+        Seen::Rows {
+            revision,
+            shape,
+            old,
+        } => (*revision, *shape, old),
+    };
+    if revision == s.revision() {
+        return Ok(());
+    }
+    if shape != s.shape() {
+        return Err(CommandError::new(
+            ROWS_MOVED,
+            "rows were added, removed or put back after this was shown, so its place may hold another row now: \
+             nothing was changed",
+        ));
+    }
+    match old {
+        Some(old) if !s.holds(path, old) => Err(CommandError::new(
+            VALUE_CHANGED,
+            format!(
+                "this value was changed after it was shown ({old} then): nothing was changed, look at it again"
+            ),
+        )),
+        _ => Ok(()),
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TableState {
@@ -57,6 +173,8 @@ pub struct TableState {
     /// Counts the table's edits. A save runs beside the window, so its answer can come after a later edit's: the UI
     /// keeps the state with the higher count.
     pub revision: u64,
+    /// The revision of the last change that may have moved rows (`Session::shape`).
+    pub shape: u64,
     /// The action over several tables or files that the next Undo or Redo takes whole ([`crate::undo_group`]).
     pub undo_group: Option<StepGroup>,
     pub redo_group: Option<StepGroup>,
@@ -178,6 +296,7 @@ pub(crate) fn state_of(s: &Session) -> TableState {
         undo_why: None,
         unsaved: s.unsaved(),
         revision: s.revision(),
+        shape: s.shape(),
         undo_group: s.undo_group().cloned(),
         redo_group: s.redo_group().cloned(),
         npc_moved: s.npc_moved().to_vec(),
@@ -658,13 +777,16 @@ pub(crate) fn paste_labelled(
     selection: Block,
     text: &str,
     columns: &[usize],
-    seen: Option<u64>,
+    seen: Option<&Seen>,
     names: Option<&str>,
 ) -> CommandResult<EditResult> {
     let labels = labels_read(state, table_id)?;
     same_names(names_of(&labels).as_deref(), names)?;
+    let named = Named::Places {
+        plain: plain(filter, sort),
+    };
     with_edit(state, table_id, |doc| {
-        shown_at(doc, seen)?;
+        rows_still(doc, seen, named)?;
         let value = doc.session.paste_block(
             list,
             filter,
@@ -692,13 +814,16 @@ pub(crate) fn clear_labelled(
     sort: &[(&str, bool)],
     block: Block,
     columns: &[usize],
-    seen: Option<u64>,
+    seen: Option<&Seen>,
     names: Option<&str>,
 ) -> CommandResult<ClearResult> {
     let labels = labels_for(state, table_id)?;
     same_names(names_of(&labels).as_deref(), names)?;
+    let named = Named::Places {
+        plain: plain(filter, sort),
+    };
     with_edit(state, table_id, |doc| {
-        shown_at(doc, seen)?;
+        rows_still(doc, seen, named)?;
         let done = doc
             .session
             .clear_block(list, filter, sort, Some(&*labels), block, columns)?;
@@ -748,7 +873,7 @@ pub async fn table_paste(
     selection: Block,
     text: String,
     columns: Vec<usize>,
-    seen: Option<u64>,
+    seen: Seen,
     names: Option<String>,
 ) -> CommandResult<EditResult> {
     crate::state::on_state(&app, move |state| {
@@ -761,7 +886,7 @@ pub async fn table_paste(
             selection,
             &text,
             &columns,
-            seen,
+            Some(&seen),
             names.as_deref(),
         )
     })
@@ -807,7 +932,7 @@ pub async fn table_paste_records(
     sort: Vec<SortKey>,
     text: String,
     target: RecordTarget,
-    seen: Option<u64>,
+    seen: Seen,
     names: Option<String>,
 ) -> CommandResult<EditResult> {
     crate::state::on_state(&app, move |state| {
@@ -819,7 +944,7 @@ pub async fn table_paste_records(
             &sort_refs(&sort),
             &text,
             &target,
-            seen,
+            Some(&seen),
             names.as_deref(),
         )
     })
@@ -836,13 +961,16 @@ pub(crate) fn paste_records_labelled(
     sort: &[(&str, bool)],
     text: &str,
     target: &RecordTarget,
-    seen: Option<u64>,
+    seen: Option<&Seen>,
     names: Option<&str>,
 ) -> CommandResult<EditResult> {
     let labels = labels_read(state, table_id)?;
     same_names(names_of(&labels).as_deref(), names)?;
+    let named = Named::Places {
+        plain: plain(filter, sort),
+    };
     with_edit(state, table_id, |doc| {
-        shown_at(doc, seen)?;
+        rows_still(doc, seen, named)?;
         let value = doc
             .session
             .paste_records(list, filter, sort, Some(&*labels), text, target)?;
@@ -864,13 +992,16 @@ pub(crate) fn rows_labelled(
     filter: &str,
     sort: &[(&str, bool)],
     spans: &[Span],
-    seen: Option<u64>,
+    seen: Option<&Seen>,
     names: Option<&str>,
 ) -> CommandResult<Vec<usize>> {
     let labels = labels_for(state, table_id)?;
     same_names(names_of(&labels).as_deref(), names)?;
+    let named = Named::Places {
+        plain: plain(filter, sort),
+    };
     with_doc(state, table_id, |doc| {
-        shown_at(doc, seen)?;
+        rows_still(doc, seen, named)?;
         Ok(doc
             .session
             .rows_at(list, filter, sort, Some(&*labels), spans)?)
@@ -903,7 +1034,7 @@ pub async fn table_rows(
     filter: String,
     sort: Vec<SortKey>,
     spans: Vec<Span>,
-    seen: Option<u64>,
+    seen: Option<Seen>,
     names: Option<String>,
 ) -> CommandResult<Vec<usize>> {
     crate::state::on_state(&app, move |state| {
@@ -914,7 +1045,7 @@ pub async fn table_rows(
             &filter,
             &sort_refs(&sort),
             &spans,
-            seen,
+            seen.as_ref(),
             names.as_deref(),
         )
     })
@@ -997,7 +1128,7 @@ pub async fn table_clear(
     sort: Vec<SortKey>,
     block: Block,
     columns: Vec<usize>,
-    seen: Option<u64>,
+    seen: Seen,
     names: Option<String>,
 ) -> CommandResult<ClearResult> {
     crate::state::on_state(&app, move |state| {
@@ -1009,27 +1140,39 @@ pub async fn table_clear(
             &sort_refs(&sort),
             block,
             &columns,
-            seen,
+            Some(&seen),
             names.as_deref(),
         )
     })
     .await
 }
 
+/// Writes typed text at `path`. `seen`: what the page saw when the value's editor opened ([`still`]); a call without
+/// it is refused before it runs.
 #[tauri::command]
 pub async fn table_set(
     app: AppHandle,
     table_id: u64,
     path: Path,
     text: String,
+    seen: Seen,
 ) -> CommandResult<TableState> {
-    crate::state::on_state(&app, move |state| {
-        with_edit(state, table_id, |doc| {
-            doc.session.set(&path, &text)?;
-            Ok(state_of(&doc.session))
-        })
+    crate::state::on_state(&app, move |state| set(state, table_id, &path, &text, &seen)).await
+}
+
+/// [`table_set`] on the app state.
+pub(crate) fn set(
+    state: &AppState,
+    table_id: u64,
+    path: &[Step],
+    text: &str,
+    seen: &Seen,
+) -> CommandResult<TableState> {
+    with_edit(state, table_id, |doc| {
+        still(doc, path, seen)?;
+        doc.session.set(path, text)?;
+        Ok(state_of(&doc.session))
     })
-    .await
 }
 
 /// Points a reference column of a row at the row with `key`: a pair's type and id written in one undo step.
@@ -1040,25 +1183,25 @@ pub async fn table_set_ref(
     row: Path,
     column: String,
     key: u64,
-    seen: Option<u64>,
+    seen: Option<Seen>,
 ) -> CommandResult<TableState> {
     crate::state::on_state(&app, move |state| {
-        set_ref(state, table_id, &row, &column, key, seen)
+        set_ref(state, table_id, &row, &column, key, seen.as_ref())
     })
     .await
 }
 
-/// [`table_set_ref`] on the app state. `seen`: [`shown_at`].
+/// [`table_set_ref`] on the app state. `seen`: [`still`], of the row.
 pub(crate) fn set_ref(
     state: &AppState,
     table_id: u64,
     row: &[Step],
     column: &str,
     key: u64,
-    seen: Option<u64>,
+    seen: Option<&Seen>,
 ) -> CommandResult<TableState> {
     with_edit(state, table_id, |doc| {
-        shown_at(doc, seen)?;
+        seen.map_or(Ok(()), |seen| still(doc, row, seen))?;
         doc.session.set_ref(row, column, key)?;
         Ok(state_of(&doc.session))
     })
@@ -1193,10 +1336,10 @@ pub async fn table_set_fields(
     table_id: u64,
     row: Path,
     edits: Vec<FieldEdit>,
-    seen: Option<u64>,
+    seen: Option<Seen>,
 ) -> CommandResult<TableState> {
     crate::state::on_state(&app, move |state| {
-        set_fields(state, table_id, &row, &edits, seen)
+        set_fields(state, table_id, &row, &edits, seen.as_ref())
     })
     .await
 }
@@ -1208,10 +1351,10 @@ pub(crate) fn set_fields(
     table_id: u64,
     row: &[Step],
     edits: &[FieldEdit],
-    seen: Option<u64>,
+    seen: Option<&Seen>,
 ) -> CommandResult<TableState> {
     with_edit(state, table_id, |doc| {
-        shown_at(doc, seen)?;
+        seen.map_or(Ok(()), |seen| still(doc, row, seen))?;
         doc.session.set_fields(row, edits)?;
         Ok(state_of(&doc.session))
     })
@@ -1270,10 +1413,10 @@ pub async fn table_batch(
     rows: Vec<usize>,
     column: String,
     op: String,
-    seen: Option<u64>,
+    seen: Seen,
 ) -> CommandResult<EditResult> {
     crate::state::on_state(&app, move |state| {
-        batch(state, table_id, &list, &rows, &column, &op, seen)
+        batch(state, table_id, &list, &rows, &column, &op, Some(&seen))
     })
     .await
 }
@@ -1287,10 +1430,10 @@ pub(crate) fn batch(
     rows: &[usize],
     column: &str,
     op: &str,
-    seen: Option<u64>,
+    seen: Option<&Seen>,
 ) -> CommandResult<EditResult> {
     with_edit(state, table_id, |doc| {
-        shown_at(doc, seen)?;
+        rows_still(doc, seen, Named::Rows)?;
         let value = doc.session.batch(list, rows, column, op)?;
         tracing::info!("table {}: {column} {op} on {value} rows", doc.title);
         Ok(EditResult {
@@ -1311,15 +1454,15 @@ pub async fn table_insert_row(
     index: Option<usize>,
     duplicate: Option<usize>,
     edits: Vec<FieldEdit>,
-    seen: Option<u64>,
+    seen: Option<Seen>,
     like: Option<u64>,
     key: Option<String>,
 ) -> CommandResult<EditResult> {
     crate::state::on_state(&app, move |state| {
         let at = (index, duplicate, like);
         match key {
-            Some(key) => insert_chosen(state, table_id, &list, at, &edits, &key),
-            None => insert_like_seen(state, table_id, &list, at, &edits, seen),
+            Some(key) => insert_chosen(state, table_id, &list, at, &edits, &key, seen.as_ref()),
+            None => insert_like_seen(state, table_id, &list, at, &edits, seen.as_ref()),
         }
     })
     .await
@@ -1334,6 +1477,7 @@ pub(crate) fn insert_chosen(
     (index, duplicate, like): (Option<usize>, Option<usize>, Option<u64>),
     edits: &[FieldEdit],
     key: &str,
+    seen: Option<&Seen>,
 ) -> CommandResult<EditResult> {
     if duplicate.is_some() || !edits.is_empty() {
         return Err(CommandError::new(
@@ -1342,6 +1486,7 @@ pub(crate) fn insert_chosen(
         ));
     }
     with_edit(state, table_id, |doc| {
+        rows_still(doc, seen, Named::Rows)?;
         let value = doc.session.insert_number(list, index, like, key)?;
         Ok(EditResult {
             state: state_of(&doc.session),
@@ -1360,10 +1505,10 @@ pub(crate) fn insert_like_seen(
     list: &[Step],
     (index, duplicate, like): (Option<usize>, Option<usize>, Option<u64>),
     edits: &[FieldEdit],
-    seen: Option<u64>,
+    seen: Option<&Seen>,
 ) -> CommandResult<EditResult> {
     with_edit(state, table_id, |doc| {
-        shown_at(doc, seen)?;
+        rows_still(doc, seen, Named::Rows)?;
         let value = match (edits.is_empty(), duplicate, like) {
             (_, None, Some(_)) => doc.session.insert_like(list, index, like, edits)?,
             (true, ..) => doc.session.insert_row(list, index, duplicate)?,
@@ -1450,9 +1595,12 @@ pub async fn table_create_row(
     copy: Option<usize>,
     template: Option<Template>,
     name: String,
+    seen: Seen,
 ) -> CommandResult<EditResult> {
     crate::state::on_state(&app, move |state| {
         with_edit(state, table_id, |doc| {
+            // `copy` names a row by its place in the list.
+            rows_still(doc, Some(&seen), Named::Rows)?;
             let older = older_items(doc);
             let value = match &template {
                 Some(t) => doc.session.create_kept(&list, like, key, t, older, &name)?,
@@ -1474,10 +1622,10 @@ pub async fn table_remove_rows(
     table_id: u64,
     list: Path,
     rows: Vec<usize>,
-    seen: Option<u64>,
+    seen: Option<Seen>,
 ) -> CommandResult<EditResult> {
     crate::state::on_state(&app, move |state| {
-        remove_rows_seen(state, table_id, &list, &rows, seen)
+        remove_rows_seen(state, table_id, &list, &rows, seen.as_ref())
     })
     .await
 }
@@ -1489,10 +1637,10 @@ pub(crate) fn remove_rows_seen(
     table_id: u64,
     list: &[Step],
     rows: &[usize],
-    seen: Option<u64>,
+    seen: Option<&Seen>,
 ) -> CommandResult<EditResult> {
     with_edit(state, table_id, |doc| {
-        shown_at(doc, seen)?;
+        rows_still(doc, seen, Named::Rows)?;
         // The window asks then what is to become of the numbers ([`crate::npc_numbers`]).
         if let Some(why) = doc.session.npc_gap(list, rows) {
             return Err(CommandError::new("npc_gap", why));
@@ -2021,3 +2169,7 @@ mod tests {
 #[cfg(test)]
 #[path = "tables_speed_tests.rs"]
 mod speed_tests;
+
+#[cfg(test)]
+#[path = "tables_seen_tests.rs"]
+mod seen_tests;

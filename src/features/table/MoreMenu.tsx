@@ -8,6 +8,7 @@ import { isEp8Monsters } from "../../lib/legacyTables";
 import { isServerMap } from "../../lib/tableNames";
 import { Popover } from "./Popover";
 import { CodePageSelect, DensitySelect, type ToolbarProps } from "./Toolbar";
+import { inFront } from "../../components/paneFocus";
 
 interface MoreProps extends Pick<ToolbarProps, "info" | "isList" | "busy" | "density" | "setDensity" | "setCodePage" | "openExport" | "openImport" | "showShortcuts"> {
   autoSave: boolean;
@@ -47,7 +48,7 @@ export default function MoreMenu(p: MoreProps) {
   // Closed first, its button focused: a dialog the action opens is not inside More, and gives the focus back there.
   const run = (action: () => void) => {
     flushSync(p.onClose);
-    document.querySelector<HTMLElement>(BUTTON)?.focus();
+    inFront(BUTTON)?.focus();
     action();
   };
   const item = (icon: LucideIcon, text: string, action: () => void, title?: string, disabled = false) => {

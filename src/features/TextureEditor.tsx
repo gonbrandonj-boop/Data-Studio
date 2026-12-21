@@ -24,6 +24,7 @@ import { formatBytes } from "../lib/format";
 import { useTheme } from "../lib/useTheme.ts";
 import { useApp } from "../stores/app";
 import { Badge, Button, EmptyState, IconButton, cx } from "../components/ui/primitives";
+import { useFront } from "../components/paneFocus";
 import { OwnPicture } from "./legacy/OwnFormat";
 import { fileOf, readOnly } from "./legacy/ownRules";
 import { TextureFormat } from "./TextureFormat";
@@ -194,8 +195,10 @@ function Editor({ tabKey, info, setInfo }: { tabKey: string; info: TextureInfo; 
   };
 
   // Keyboard: 0 fit, 1 actual size, +/- zoom, R/G/B/A channels.
+  const front = useFront();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (!front()) return; // another tab is in front: its keys are not this picture's
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
       if (document.querySelector("[role=dialog]") || e.ctrlKey || e.metaKey || e.altKey) return;

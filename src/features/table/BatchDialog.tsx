@@ -11,6 +11,7 @@ import { alike, applyMany, partOf, ready, replaceOp, sameRows, wordsOf, type Par
 import { BatchTables } from "./BatchTables";
 import { namesChanged } from "./ownNames";
 import type { Run } from "./useChange";
+import { mustSee, type Seen } from "./seen";
 
 const SELECT = "h-7 rounded-sm border border-line-strong bg-bg-2 px-2 text-sm text-text-0";
 const NameInText = lazy(() => import("./NameInText"));
@@ -29,6 +30,7 @@ export default function BatchDialog({
   filter,
   rowIndexes,
   names,
+  seen,
   run,
   toast,
   onClose,
@@ -43,7 +45,9 @@ export default function BatchDialog({
   path: Step[];
   /** The list's filter, which can also choose the rows of the other tables. */
   filter: string;
-  rowIndexes: (names?: string) => Promise<number[]>;
+  rowIndexes: (names?: string, at?: Seen) => Promise<number[]>;
+  /** The read of the table the rows shown are of (`useGrid`). */
+  seen: () => Seen | undefined;
   /** The names the selected rows were found by (`GridView.names`). */
   names: string | undefined;
   run: Run;
@@ -106,7 +110,9 @@ export default function BatchDialog({
           toast("ok", `${column}: changed ${formatCount(rows)} rows in ${done.length} ${done.length === 1 ? "table" : "tables"} (one undo step)`);
           return done.find((d) => d.tableId === tableId)?.state;
         }
-        const r = await api.tableBatch(tableId, path, sameRows(plan?.rows ?? [], await rowIndexes(by)), column, op);
+        // The rows are named and changed on one read of the table: Rust refuses both once other rows may be there.
+        const at = mustSee(seen());
+        const r = await api.tableBatch(tableId, path, sameRows(plan?.rows ?? [], await rowIndexes(by, at)), column, op, at);
         toast("ok", `${column}: changed ${formatCount(r.value)} rows (one undo step)`);
         return r.state;
       } catch (e) {
@@ -124,7 +130,7 @@ export default function BatchDialog({
   // An item's enchant material (record20, item.ts) has a name to put in its description.
   const [naming, setNaming] = useState(materials);
   const hasNames = ["record20", "description"].every((k) => columns.some((x) => x.key === k));
-  if (naming) return <Suspense fallback={null}><NameInText count={count} busy={busy} tableId={tableId} path={path} rowIndexes={() => rowIndexes(by)} run={run} toast={toast} onClose={onClose} /></Suspense>;
+  if (naming) return <Suspense fallback={null}><NameInText count={count} busy={busy} tableId={tableId} path={path} rowIndexes={(at) => rowIndexes(by, at)} seen={seen} run={run} toast={toast} onClose={onClose} /></Suspense>;
   const text = c && ["utf8", "codePage"].includes(c.kind);
   const numeric = c && ["integer", "float", "bool"].includes(c.kind);
   return (

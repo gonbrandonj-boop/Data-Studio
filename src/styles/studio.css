@@ -121,6 +121,54 @@
   .studio-tabs [role=tab] > button:focus-visible {
     opacity: 1;
   }
+  /* On screen in the other area: marked, but plainly not the tab keys go to. */
+  .studio-tabs [role=tab][data-shown] {
+    border-color: var(--color-line);
+    color: var(--color-text-1);
+  }
+  .studio-tabs [role=tab][data-shown]::after {
+    content: "";
+    position: absolute;
+    height: 2px;
+    inset: auto 12px -1px;
+    border-radius: 2px;
+    background: var(--color-line-strong);
+  }
+  /* The two areas: the one keys go to carries the gold line of its tab; the divider is wider to the hand than to the eye. */
+  .studio-area-of-two::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 2px;
+    z-index: 5;
+    pointer-events: none;
+    background: var(--color-line);
+  }
+  /* An area draws nothing over the other one or the Inspector. */
+  .studio-area-of-two {
+    overflow: hidden;
+  }
+  .studio-area-of-two[data-front]::before {
+    background: var(--background-color-gold);
+  }
+  .studio-area:focus-visible {
+    outline-offset: -2px;
+  }
+  .studio-divider {
+    position: relative;
+    cursor: col-resize;
+    background: var(--color-line);
+    touch-action: none;
+  }
+  .studio-divider::after {
+    content: "";
+    position: absolute;
+    inset: 0 -3px;
+  }
+  .studio-divider:hover,
+  .studio-divider:focus-visible {
+    background: var(--background-color-gold);
+  }
   .studio-workspace {
     box-shadow: 0 8px 18px var(--edge-shadow);
   }
@@ -279,4 +327,34 @@
   .studio-workspace :where(button[aria-haspopup=menu][aria-expanded=true]) {
     background: var(--tint); color: var(--text-color-gold);
   }
+}
+
+/* Outside the layers, since these must win over the utility classes on the same elements (h-14, px-2.5). */
+/* A table's tools go by the window's width (features/table/common.ts WORD, TIGHT). An area is half of it: there the
+   words beside the icons give way as they do in a narrow window; screen readers keep them. */
+.studio-area-of-two [data-tight] [class*="in-data-tight:max-[1439px]:sr-only"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border-width: 0;
+}
+.studio-area-of-two [data-tight] [class*="in-data-tight:max-[1439px]:px-1.5"] {
+  padding-inline: calc(var(--spacing) * 1.5);
+}
+/* What still does not fit goes to a second line: in half a window no tool is out of reach. */
+.studio-area-of-two [data-tight] {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: calc(var(--spacing) * 11);
+  padding-block: calc(var(--spacing) * 1.5);
+  row-gap: calc(var(--spacing) * 1.5);
+}
+/* The table's name keeps room to be read; the tools wrap around it. */
+.studio-area-of-two [data-tight] > .flex-1:first-child {
+  flex-basis: calc(var(--spacing) * 44);
 }

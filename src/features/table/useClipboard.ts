@@ -6,6 +6,7 @@ import { api, errorMessage, type ColumnView, type RecordTarget, type SortKey, ty
 import { namesChanged } from "./ownNames";
 import { pasteKind } from "./record";
 import { blockOf, oneBlockProblem, spansOf, type Bounds, type Range, type Selection } from "./selection";
+import { mustSee, type Seen } from "./seen";
 
 interface ClipboardArgs {
   info: TableInfo;
@@ -22,9 +23,11 @@ interface ClipboardArgs {
   display: number[];
   /** The names the rows shown were found by. */
   names: () => string | undefined;
+  /** The read of the table the rows shown are of (`useGrid`). */
+  seen: () => Seen | undefined;
   scrollRef: RefObject<HTMLDivElement | null>;
   /** `names`: those the rows were found by, when the act began before now (a cut). */
-  clear: (names?: string) => void;
+  clear: (names?: string, at?: Seen) => void;
   run: (fn: () => Promise<TableState | void>, ok?: string, follow?: boolean) => Promise<boolean>;
   toast: (kind: "ok" | "info" | "warn" | "error", text: string) => void;
 }
@@ -41,14 +44,14 @@ export function useClipboard(a: ClipboardArgs) {
   };
 
   const copyOf = async (block: Range, cut: boolean) => {
-    const names = a.names(); // a cut clears the rows it copied, or none
+    const names = a.names(), at = a.seen(); // a cut clears the rows it copied, or none: named on the read they were copied from
     try {
       await navigator.clipboard.writeText(await api.tableCopy(info.tableId, a.path, a.filter, a.sortKeys, block, a.display, names));
     } catch (e) {
       namesChanged(e);
       return toast("error", errorMessage(e));
     }
-    if (cut) a.clear(names);
+    if (cut) a.clear(names, at);
     else toast("ok", "Copied");
   };
   const copy = async (cut: boolean) => {
@@ -60,9 +63,9 @@ export function useClipboard(a: ClipboardArgs) {
     const block = oneBlock();
     if (!block) return;
     if (!info.editable) return toast("warn", info.readOnlyReason ?? "This file is read-only");
-    const names = a.names();
+    const names = a.names(), at = a.seen(); // the rows the block was chosen on
     void a.run(async () => {
-      const r = await api.tablePaste(info.tableId, a.path, a.filter, a.sortKeys, block, text, a.display, names);
+      const r = await api.tablePaste(info.tableId, a.path, a.filter, a.sortKeys, block, text, a.display, mustSee(at), names);
       if (r.value) toast("ok", `Pasted ${r.value} cell${r.value === 1 ? "" : "s"} (one undo step)`);
       else toast("info", "Nothing changed: the cells already hold the pasted values");
       return r.state;
@@ -80,9 +83,9 @@ export function useClipboard(a: ClipboardArgs) {
       if (at === null) return;
       target = { kind, at };
     } else return toast("warn", "Select whole rows (Shift+Space) to paste over them");
-    const names = target.kind === "over" ? a.names() : undefined;
+    const names = target.kind === "over" ? a.names() : undefined, at = a.seen();
     void a.run(async () => {
-      const r = await api.tablePasteRecords(info.tableId, a.path, a.filter, a.sortKeys, text, target, names);
+      const r = await api.tablePasteRecords(info.tableId, a.path, a.filter, a.sortKeys, text, target, mustSee(at), names);
       const n = `${r.value} row${r.value === 1 ? "" : "s"}`;
       toast(r.value ? "ok" : "info", r.value ? `${kind === "new" ? "Added" : "Pasted over"} ${n} (one undo step)${r.note ? `. ${r.note}` : ""}` : "Nothing changed: the rows already hold the pasted values");
       return r.state;

@@ -8,6 +8,8 @@ import { picksNames } from "../../lib/legacyTables";
 import { useApp } from "../../stores/app";
 import type { Selection } from "./selection";
 import type { Run } from "./useChange";
+import { seenOfRow } from "./seen";
+import { inFront } from "../../components/paneFocus";
 
 // Loaded on first use: the pickers stay out of the startup chunk.
 const IconPicker = lazy(() => import("./IconPicker"));
@@ -29,8 +31,8 @@ type Open = { row: RowView; field: string; count: number; list: Step[]; column?:
 
 /** Where the picker opens: under the record panel's focused value, else under the grid's active cell. */
 function anchorRect(): DOMRect {
-  const at = document.activeElement?.closest("[data-value]") ?? document.getElementById(document.querySelector('[role="grid"]')?.getAttribute("aria-activedescendant") ?? "");
-  return (at ?? document.querySelector('[role="grid"]') ?? document.body).getBoundingClientRect();
+  const at = document.activeElement?.closest("[data-value]") ?? document.getElementById(inFront('[role="grid"]')?.getAttribute("aria-activedescendant") ?? "");
+  return (at ?? inFront('[role="grid"]') ?? document.body).getBoundingClientRect();
 }
 
 export function usePick(a: {
@@ -96,7 +98,7 @@ export function usePick(a: {
   const picker = !open
     ? null
     : open.column && open.anchor
-      ? createElement(RefPicker, { tableId: info.tableId, column: open.column, rowPath: [...open.list, open.row.step], count: open.count, anchor: open.anchor, run: a.run, onClose: close, announce: a.announce })
+      ? createElement(RefPicker, { tableId: info.tableId, column: open.column, rowPath: [...open.list, open.row.step], count: open.count, seen: seenOfRow(open.row), anchor: open.anchor, run: a.run, onClose: close, announce: a.announce })
       : createElement(IconPicker, { tableId: info.tableId, row: open.row, field: open.field, count: open.count, list: open.list, run: a.run, onClose: close, announce: a.announce, toast: a.toast });
   const renamer = renaming !== null && createElement(RowFilesDialog, { tableId: info.tableId, archiveId: info.archiveId, row: renaming, run: a.run, onClose: () => setRenaming(null) });
   const model = head && glbOf && createElement(GlbDialog, { archiveId: info.archiveId, of: { tableId: info.tableId, list: head.path, row: glbOf.row }, replace: glbOf.replace, onClose: () => setGlbOf(null) });

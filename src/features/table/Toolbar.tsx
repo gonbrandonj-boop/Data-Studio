@@ -13,6 +13,7 @@ import { DENSITY, type Density } from "./layout";
 import type { TileMode } from "./useTileMode";
 import type { useViews } from "./useViews";
 import { ViewsMenu } from "./ViewsMenu";
+import type { Seen } from "./seen";
 
 const ColumnManager = lazy(() => import("./ColumnManager"));
 const NewNpc = lazy(() => import("./NewNpc"));
@@ -44,7 +45,9 @@ export interface ToolbarProps {
   /** Ins: a new row after the active one. */
   insertKey: () => void;
   /** The add button: a new row (of kind `like`: [`create.ts`] `kindKey`; or as the creation form asks, NewThing.tsx), then its editor. */
-  create: (like?: number, form?: NewRowForm) => void;
+  create: (like?: number, form?: NewRowForm, read?: Seen) => void;
+  /** The read of the table the rows shown are of (`useGrid`). */
+  seen: () => Seen | undefined;
   /** A new row with the number chosen, or the next free one; `open`: then its editor. */
   createNumbered: (open: boolean, at: number | null, key?: string) => void;
   removeRows: () => void;
@@ -110,7 +113,7 @@ export function RowCount({ head, total, filtered, selectedCount }: Pick<ToolbarP
 }
 
 /** "Create new Item" and the like: a new row, then its editor. A new NPC asks its kind first (NewNpc.tsx). */
-export function NewRow({ info, head, canGrow, busy, create, createNumbered, insertKey, positionLocked, isList, near }: Pick<ToolbarProps, "info" | "head" | "canGrow" | "busy" | "create" | "createNumbered" | "insertKey" | "positionLocked" | "isList" | "near">) {
+export function NewRow({ info, head, canGrow, busy, create, createNumbered, insertKey, positionLocked, isList, near, seen }: Pick<ToolbarProps, "info" | "head" | "canGrow" | "busy" | "create" | "createNumbered" | "insertKey" | "positionLocked" | "isList" | "near" | "seen">) {
   const [kinds, setKinds] = useState(false);
   const path = head?.path ?? [];
   const words = createWords(info.schemaId, path);
@@ -136,7 +139,7 @@ export function NewRow({ info, head, canGrow, busy, create, createNumbered, inse
       {kinds && (
         <Suspense fallback={null}>
           {form ? (
-            <NewThing tableId={info.tableId} path={path} thing={form} near={near ? { row: near.index, type: Number(near.cells[head?.columns.findIndex((c) => c.key === "key") ?? -1]?.text ?? 0) >> 8 } : null} onCreate={(f) => create(undefined, f)} onClose={() => setKinds(false)} />
+            <NewThing tableId={info.tableId} path={path} thing={form} near={near ? { row: near.index, type: Number(near.cells[head?.columns.findIndex((c) => c.key === "key") ?? -1]?.text ?? 0) >> 8 } : null} seen={seen} onCreate={(f, read) => create(undefined, f, read)} onClose={() => setKinds(false)} />
           ) : number ? (
             <NewNumber tableId={info.tableId} path={path} words={words} near={near?.index ?? null} at={at} onCreate={(key) => createNumbered(thing, at, key)} onClose={() => setKinds(false)} />
           ) : (

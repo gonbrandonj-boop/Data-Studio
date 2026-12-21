@@ -91,7 +91,7 @@ impl Session {
         let mut applied = Vec::new();
         let done = self.add_lines(list, edits, new, &mut plan, &mut applied);
         if let Some(e) = done.err().or_else(|| refusal(&plan)) {
-            self.revision += 1;
+            self.count(true);
             self.apply(&Edit::Group(applied).inverse())?;
             return Err(e);
         }

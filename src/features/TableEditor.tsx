@@ -107,7 +107,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
   const ownChips = quick ? chips.filter((c) => !c.quick) : chips; // the quick bar shows its own
   const rowHeight = DENSITY[density];
   const sortKeys = sort;
-  const { head, error, row, load, labelled, loaded, names } = useGrid(tableId, path, filter, sortKeys, revision, tablesRevision, info.schemaId === "ITEM" ? info.archiveId : undefined);
+  const { head, error, row, load, labelled, loaded, names, seen } = useGrid(tableId, path, filter, sortKeys, revision, tablesRevision, info.schemaId === "ITEM" ? info.archiveId : undefined);
   useEffect(() => {
     const here = head && stepsEqual(head.path, path) && LISTS.includes(head.kind);
     const id = here ? head.identity : null;
@@ -164,7 +164,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
     info,
     path,
     navigate,
-    rowIndexes,
+    rowIndexes, seen,
     selectRow: async (index, open) => {
       const [p] = await api.tablePositions(tableId, path, filter, sortKeys, [index]).catch(() => []);
       if (open) rec.openAt?.(index); // a created row's editor, also when the filter hides it
@@ -198,7 +198,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
     columns,
     protectedFields: known.protectedFields,
     display,
-    row, names,
+    row, names, seen,
     cellPath,
     navigate,
     setEditing,
@@ -227,7 +227,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
     sel?.mode !== "cols" &&
     (!positionLocked || (span.min >= (head?.count ?? 0) - span.count && !filter && !sort.length));
 
-  const { copy, cut, copyRecords, pasteText, pasteRecordsText, armPasteNew } = useClipboard({ info, columns, insertAt, path, filter, sortKeys, sel, bounds, display, names, scrollRef, clear, run, toast });
+  const { copy, cut, copyRecords, pasteText, pasteRecordsText, armPasteNew } = useClipboard({ info, columns, insertAt, path, filter, sortKeys, sel, bounds, display, names, seen, scrollRef, clear, run, toast });
   const menu = useContextMenu({
     info, typeName: head?.typeName ?? "", identity, canGrow, canRemove, sel, rowCount: span.count, sort, tiles: tm.tiles !== null, scrollRef, pick: pk.pick, pickKind: pk.kind, openModel: pk.openModel, models: pk.models, rowFiles: pk.rowFiles, glb: pk.glb, drops: pk.drops,
     columns, display, bounds, row, columnLayout: layout, setColumnLayout: setLayout, fit, setSel, setSort, setAdding,
@@ -274,7 +274,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
   const bar: ToolbarProps = {
     info, head, isList, busy, total, selectedCount: span.count, near: sel ? row(sel.active.row) : undefined, text, setText, filterRef, filtered: filter !== "", filterOpen: adding !== null,
     toggleFilter: () => setAdding((a) => (a === null ? "" : null)),
-    canGrow, canRemove, positionLocked, undo, redo, insertRow, insertKey: () => void insertKey(), create: (like, form) => void (form ? createRow(form) : insertKey(like, true)), createNumbered: (open, at, key) => insertRow(false, at, undefined, open, key), removeRows, openBatch: () => setBatchOpen(true),
+    canGrow, canRemove, positionLocked, undo, redo, insertRow, insertKey: () => void insertKey(), seen, create: (like, form, read) => void (form ? createRow(form, read) : insertKey(like, true)), createNumbered: (open, at, key) => insertRow(false, at, undefined, open, key), removeRows, openBatch: () => setBatchOpen(true),
     openExport: tr.openExport, openImport: tr.openImport, showShortcuts: sc.show, setCodePage, density, setDensity,
     cols: { columns, layout, setLayout, groups, fit }, views, tileMode: tm, record: rp,
   };
@@ -374,6 +374,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
           path={path} filter={filter}
           rowIndexes={rowIndexes}
           names={names()}
+          seen={seen}
           run={run}
           toast={toast}
           onClose={() => setBatchOpen(false)}

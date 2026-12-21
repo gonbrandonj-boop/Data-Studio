@@ -19,6 +19,7 @@ import { readNames } from "../table/ownNames";
 import { useOwnNames } from "../table/ownTypes";
 import { useNpcAsk } from "../table/npcAsk";
 import { typedSet } from "../table/useCellEdit";
+import { seenAt, type Seen } from "../table/seen";
 import { WAIT, type Run } from "../table/useChange";
 import { cellAt, checkField, fixedLength, columnAt, keyOf, normal, placeKeys, placesOf, put, readField, typeAt, writeField, type Field, type Get, type Write } from "./form.ts";
 import { subtitleOf } from "./forms.ts";
@@ -41,6 +42,7 @@ import { useDbRow } from "./useDbRow.ts";
 import { placed, SERVER_GROUPS } from "./monsterGroups.ts";
 import { useMonsterSource } from "./useMonsterSource.ts";
 import { knownPlace, type Around } from "./neighbour.ts";
+import { useFront } from "../../components/paneFocus";
 
 const RecordStage = lazy(() => import("./RecordStage"));
 const CompareChart = lazy(() => import("./CompareChart"));
@@ -192,6 +194,13 @@ export default function RecordEditor(p: RecordEditorProps) {
   const beside = useDbRow(tableId, info.archiveId !== 0 && Object.hasOwn(PAIRED, info.schemaId), list, rec?.row.index ?? null, rec?.head.typeName === "SkillGroup", info.state.revision);
   const source = useMonsterSource(tableId, info.archiveId, rec?.head.typeName === "Monster" ? rec.row.index : null, beside, info.state);
   const rowPath = useMemo(() => (rec ? [...list, rec.row.step] : list), [rec, list]);
+  // What the form's writes say they saw of the table: the row's read, and after a change the form itself made to a
+  // list inside the row, the table right after it. Rust took that change on the read before it and answers with the
+  // counts from under the same lock (commands/tables.rs `rows_still`), so no other change of the rows lies between:
+  // the form's own second row, or its Apply after one, is not taken for a change made elsewhere.
+  const sight = useRef<Seen | undefined>(undefined);
+  useLayoutEffect(() => void (sight.current = rec ? seenAt(rec.head) : undefined), [rec]);
+  const sawOwn = (done: { state: TableState }) => ((sight.current = seenAt(done.state)), done.state);
   const load = useCallback(
     (path: Step[]) => {
       const key = keyOf(path);
@@ -205,7 +214,7 @@ export default function RecordEditor(p: RecordEditorProps) {
 
   /** A merchant's new slot with its item, written to the table at once as one undo step (MerchantGoods.tsx). */
   const addSlot = (item: Item) =>
-    run(async () => (await api.tableInsertRow(tableId, [...rowPath, "shop_items"], null, null, newSlot(item))).state, `Added a slot selling item ${item.type}, ${item.id}`);
+    run(async () => sawOwn(await api.tableInsertRow(tableId, [...rowPath, "shop_items"], null, null, newSlot(item), undefined, undefined, sight.current)), `Added a slot selling item ${item.type}, ${item.id}`);
 
   // One add or remove of a list inside the record at a time, until the list is read again: a click on the rows shown
   // before would go to other rows.
@@ -230,13 +239,13 @@ export default function RecordEditor(p: RecordEditorProps) {
       .finally(() => setListDone((n) => n + 1));
   };
   /** A list inside the record grows here, a row at its end, written at once as one undo step (FormFields.tsx). */
-  const addRow = (at: Step[]) => changeList(at, async () => (await api.tableInsertRow(tableId, [...rowPath, ...at], null, null)).state, "Added a row");
+  const addRow = (at: Step[]) => changeList(at, async () => sawOwn(await api.tableInsertRow(tableId, [...rowPath, ...at], null, null, undefined, undefined, undefined, sight.current)), "Added a row");
   /** A row of a list inside the record goes, at once as one undo step. Never while the list has values in the draft:
    *  the rows after it move up, and a typed value would then go to the wrong row. */
   const removeRow = (at: Step[], step: Step) => {
     if (form?.changedUnder(at)) return toast("warn", "Apply or undo the changes in this list first: removing a row moves the rows after it.");
     if (typeof step !== "number") return;
-    changeList(at, async () => (await api.tableRemoveRows(tableId, [...rowPath, ...at], [step])).state, `Removed row ${step + 1}`);
+    changeList(at, async () => sawOwn(await api.tableRemoveRows(tableId, [...rowPath, ...at], [step], sight.current)), `Removed row ${step + 1}`);
   };
 
   // ---- the draft ---------------------------------------------------------------------------------------------------------
@@ -425,9 +434,10 @@ export default function RecordEditor(p: RecordEditorProps) {
     if (draft.size === 0) return then();
     inFlight.current = true;
     setBusy(true);
-    const at = { path: rowPath, rows: { list, count: rec.head.count } };
+    // The form's row as it was read (`rec.head`): a draft is never written into another row that sits at its place now.
+    const at = { path: rowPath, rows: { list, count: rec.head.count }, seen: sight.current ?? seenAt(rec.head) };
     let why = WAIT; // `run` refuses without a word to the write while another change runs
-    const set = typedSet(tableId, at, summary, undefined, () => api.tableSetFields(tableId, rowPath, edits));
+    const set = typedSet(tableId, at, summary, undefined, (seen) => api.tableSetFields(tableId, rowPath, edits, seen));
     const question = useNpcAsk.getState().ask;
     const done = await run(() => set().catch((e: unknown) => ((why = errorMessage(e)), Promise.reject(e))), undefined, true, true);
     inFlight.current = false;
@@ -465,8 +475,10 @@ export default function RecordEditor(p: RecordEditorProps) {
   };
   const keys = useRef(onKey);
   keys.current = onKey;
+  const front = useFront();
   useEffect(() => {
-    const listen = (e: KeyboardEvent) => keys.current(e);
+    // With two areas another tab can be in front: its keys are not this form's.
+    const listen = (e: KeyboardEvent) => front() && keys.current(e);
     window.addEventListener("keydown", listen);
     return () => window.removeEventListener("keydown", listen);
   }, []);

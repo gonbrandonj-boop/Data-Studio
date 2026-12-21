@@ -27,3 +27,19 @@ test("Close others asks nothing, not even later when an auto-save is refused: th
   assert.equal(close.match(/closeTab\(key, [^)]*, kept\)/g)?.length, 2, "handed on after a wait and after a save");
   assert.match(readFileSync("src/components/TabMenu.tsx", "utf8"), /closeTab\(key, false, false, \(title\) =>/);
 });
+
+test("a tab's menu puts it beside the others and back, and the strip says which tabs are on screen", () => {
+  const menu = readFileSync("src/components/TabMenu.tsx", "utf8");
+  // Offered only where it can be done: a tab already beside goes back; one that may not go beside is not asked.
+  assert.match(menu, /\.\.\.\(beside \? \[\{ action: "back" as const, label: "Move back to the first area"/);
+  assert.match(menu, /\.\.\.\(!beside && !narrow && tab && canGoBeside\(tab, isMapTab\(tab, tables\)\) \? \[\{ action: "beside" as const, label: "Show beside the others"/);
+  assert.match(menu, /\.\.\.\(layout\.side\.length \? \[\{ action: "one" as const, label: "One area again" \}\] : \[\]\)/);
+  assert.match(menu, /const why = moveTab\(key, to\);\s+if \(why\) toast\("warn", why\);/, "a refusal says why");
+  const strip = readFileSync("src/components/Shell.tsx", "utf8");
+  assert.match(strip, /aria-selected=\{active\}\s+data-shown=\{behind \? "" : undefined\}/, "one tab is selected: the one keys go to; the other on screen is marked, not selected");
+  assert.match(strip, /\{beside && <PanelRight size=\{12\} aria-label="In the second area"/);
+  assert.match(strip, /Keys go to <span className="text-text-0">\{target\}<\/span>/, "in words too, in the status line");
+  const css = readFileSync("src/styles/studio.css", "utf8");
+  assert.match(css, /\.studio-tabs \[role=tab\]\[data-shown\]::after \{[^}]*background: var\(--color-line-strong\);/, "not the gold of the tab in front");
+  assert.match(css, /\.studio-area-of-two\[data-front\]::before \{\s+background: var\(--background-color-gold\);/);
+});

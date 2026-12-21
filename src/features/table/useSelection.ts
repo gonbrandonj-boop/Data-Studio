@@ -6,6 +6,7 @@ import { gridKey } from "./keys";
 import { pageRows } from "./layout";
 import type { Editing } from "./common";
 import { addRange, extend, move, select, selectAll, selectCols, selectRows, type Bounds, type Cell, type Selection } from "./selection";
+import { useFront } from "../../components/paneFocus";
 import { TILE_GAP, TILE_HEIGHT, tileEdge, tileMove } from "./tiles";
 
 /** What is open over the grid and takes its keys. */
@@ -232,11 +233,13 @@ export function useSelection(a: SelectionArgs) {
       a.global.back();
     }
   };
+  const front = useFront();
   const handlers = useRef({ onKeyDown, onMouseBack });
   handlers.current = { onKeyDown, onMouseBack };
   useEffect(() => {
-    const key = (e: KeyboardEvent) => handlers.current.onKeyDown(e);
-    const mouse = (e: MouseEvent) => handlers.current.onMouseBack(e);
+    // With two areas another editor is on screen too: only the tab in front takes the window's keys.
+    const key = (e: KeyboardEvent) => front() && handlers.current.onKeyDown(e);
+    const mouse = (e: MouseEvent) => front() && handlers.current.onMouseBack(e);
     window.addEventListener("keydown", key);
     window.addEventListener("mousedown", mouse, true);
     window.addEventListener("mouseup", mouse);

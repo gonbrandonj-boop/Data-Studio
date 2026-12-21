@@ -1,9 +1,9 @@
 // The app's messages in a row of their own above the status line, where they lie over nothing. An open window takes the
 // page, so they go beside it then, over the sidebar it has put out of reach.
 import { useEffect, useRef, useState } from "react";
-import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide-react";
+import { CircleAlert, CircleCheck, ClipboardCopy, Info, TriangleAlert, X } from "lucide-react";
 import { useApp, type Toast } from "../stores/app";
-import { drawn, staysFor } from "./messageRules";
+import { drawn, staysFor, typedIn } from "./messageRules";
 import { cx } from "./ui/primitives";
 
 const ICON = { info: Info, ok: CircleCheck, warn: TriangleAlert, error: CircleAlert };
@@ -70,12 +70,25 @@ export function Messages() {
 function Message({ t }: { t: Toast }) {
   const dismiss = useApp((s) => s.dismissToast);
   const Icon = ICON[t.tone];
+  const typed = typedIn(t.text);
+  const [copied, setCopied] = useState(false);
   return (
     <div role="status" className="flex items-start gap-2.5 border-t border-line px-3 py-2 first:border-t-0">
       <Icon size={15} className={cx("mt-0.5 shrink-0", TONE[t.tone])} />
       <div className="max-h-28 min-w-0 flex-1 overflow-y-auto over-footer:max-h-60 break-words whitespace-pre-wrap text-text-0" data-selectable>
         {t.text}
       </div>
+      {typed !== null && (
+        <button
+          type="button"
+          className="flex h-5 shrink-0 items-center gap-1 rounded-xs px-1.5 text-2xs text-text-1 hover:bg-bg-4 hover:text-text-0"
+          title="Copy the text that was not applied, to put it where it belongs"
+          onClick={() => void navigator.clipboard.writeText(typed).then(() => setCopied(true), () => setCopied(false))}
+        >
+          <ClipboardCopy size={12} />
+          {copied ? "Copied" : "Copy your text"}
+        </button>
+      )}
       <button type="button" aria-label="Dismiss" className="flex h-5 w-5 shrink-0 items-center justify-center rounded-xs text-text-3 hover:bg-bg-4 hover:text-text-0" onClick={() => dismiss(t.id)}>
         <X size={13} />
       </button>

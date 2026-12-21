@@ -10,6 +10,7 @@ import { Modal } from "../../components/Modal";
 import { enterPicks, type PickTarget } from "./pickKeys";
 import { IconSprite, retryIconAtlases, useAtlasFailure } from "./IconSprite";
 import { typedSet } from "./useCellEdit";
+import { seenOfRow } from "./seen";
 import type { Run } from "./useChange";
 
 const COLUMNS = 16;
@@ -82,7 +83,8 @@ export default function IconPicker(p: {
     if (!c || busy) return;
     if (p.onPick) return p.onPick(c.value, c.cell), onClose();
     setBusy(true);
-    const e = { path: [...list, row.step, field], rows: { list, count: p.count } };
+    // The row as the picker's opener read it: its place may hold another row by now, which Rust refuses.
+    const e = { path: [...list, row.step, field], rows: { list, count: p.count }, seen: seenOfRow(row) };
     const ok = await run(typedSet(tableId, e, String(c.value)), undefined, undefined, false);
     setBusy(false);
     if (ok) p.announce(`${field} set to ${c.value}`);

@@ -1,5 +1,6 @@
 import type { CellKind, ColumnView, GridView, Identity, RowView, Step } from "../../lib/api";
 import { headerRoom } from "./layout.ts";
+import type { Seen } from "./seen.ts";
 
 export const PAGE = 300;
 export const NUMBER_COL = 56;
@@ -42,6 +43,9 @@ export interface Editing {
   path: Step[];
   /** The view's path and row count when the edit started: the commit is not applied if the count moved (rowsMoved). */
   rows?: { list: Step[]; count: number };
+  /** What the page saw of the row when the edit started (seen.ts): Rust refuses the commit once another row may sit at
+   *  its place, or the value is no longer the one typed over. */
+  seen?: Seen;
   /** A typed key started the edit: it replaces the text. */
   replaceWith?: string;
 }

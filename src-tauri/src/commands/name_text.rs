@@ -4,7 +4,7 @@ use studio_formats::tables::Step;
 use studio_formats::tables::session::NamePlan;
 use tauri::AppHandle;
 
-use crate::commands::tables::{EditResult, state_of, with_doc, with_edit};
+use crate::commands::tables::{EditResult, Named, Seen, rows_still, state_of, with_doc, with_edit};
 use crate::error::{CommandError, CommandResult};
 
 #[tauri::command]
@@ -50,9 +50,12 @@ pub async fn table_name_in_text(
     list: Vec<Step>,
     rows: Vec<usize>,
     pattern: String,
+    seen: Seen,
 ) -> CommandResult<EditResult> {
     crate::state::on_state(&app, move |state| {
         with_edit(state, table_id, |doc| {
+            // `rows` are places in the list, as the page read them (`tables::rows_still`).
+            rows_still(doc, Some(&seen), Named::Rows)?;
             let value = doc.session.name_in_text(&list, &rows, &pattern)?;
             Ok(EditResult {
                 state: state_of(&doc.session),

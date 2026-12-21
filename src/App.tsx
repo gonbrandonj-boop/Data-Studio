@@ -1,9 +1,12 @@
-import { Suspense, lazy, useEffect } from "react";
+import { Suspense, lazy, useEffect, useRef, type RefObject } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { cancelLogFlush, losses, runningWrites, stillWorking } from "./stores/app";
 import { api, errorMessage, events } from "./lib/api";
-import { useApp } from "./stores/app";
+import { aloneTabs, useApp, type Tab } from "./stores/app";
+import { MAX_SPLIT, MIN_SPLIT, SPLIT_STEP, areaOf, fitsTwo, shownIn } from "./components/panes";
+import { PaneTab } from "./components/paneFocus";
+import { cx } from "./components/ui/primitives";
 import { Announcer } from "./features/table/Announcer";
 import { closeWaits } from "./features/table/pending";
 import { autoSaveFromPrefs, typedToasts, valueBeingEdited } from "./features/table/autoSave";
@@ -52,11 +55,8 @@ function TableTab({ tabKey, tableId }: { tabKey: string; tableId: number }) {
   return <TableEditor key={`${tabKey}|${run}`} tableId={tableId} />;
 }
 
-function Workspace() {
-  const tabs = useApp((s) => s.tabs);
-  const activeTab = useApp((s) => s.activeTab);
-  const tab = tabs.find((t) => t.key === activeTab);
-  if (!tab) return null;
+/** What one tab shows. */
+function TabView({ tab }: { tab: Tab }) {
   switch (tab.kind) {
     case "dashboard":
       return <Dashboard />;
@@ -94,6 +94,137 @@ function Workspace() {
   }
 }
 
+/** The line between the two areas: dragged, or moved with the arrow keys; a double click or Enter puts it in the middle. */
+function Divider({ box }: { box: RefObject<HTMLDivElement | null> }) {
+  const split = useApp((s) => s.layout.split);
+  const moveSplit = useApp((s) => s.moveSplit);
+  const from = useRef<number | null>(null);
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="The line between the two areas: the arrow keys move it, Enter puts it in the middle"
+      aria-valuenow={Math.round(split * 100)}
+      aria-valuemin={Math.round(MIN_SPLIT * 100)}
+      aria-valuemax={Math.round(MAX_SPLIT * 100)}
+      tabIndex={0}
+      className="studio-divider"
+      style={{ gridColumn: 2, gridRow: 1 }}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault(); // no text is selected by the drag, and a cell being edited keeps its focus
+        e.currentTarget.setPointerCapture(e.pointerId);
+        from.current = e.clientX;
+      }}
+      onPointerMove={(e) => {
+        const width = box.current?.getBoundingClientRect().width ?? 0;
+        if (from.current === null || width <= 0) return;
+        moveSplit((e.clientX - from.current) / width);
+        from.current = e.clientX;
+      }}
+      onPointerUp={() => (from.current = null)}
+      onPointerCancel={() => (from.current = null)}
+      onDoubleClick={() => moveSplit(null)}
+      onKeyDown={(e) => {
+        const by = e.key === "ArrowLeft" ? -SPLIT_STEP : e.key === "ArrowRight" ? SPLIT_STEP : e.key === "Home" ? -1 : e.key === "End" ? 1 : null;
+        if (by === null && e.key !== "Enter") return;
+        e.preventDefault();
+        e.stopPropagation();
+        moveSplit(by);
+      }}
+    />
+  );
+}
+
+/** The open tabs' one or two areas. Each tab shown keeps its place in the page while it is shown, whichever area it is
+ *  in and whichever has the focus: its editor is never made anew for that, so nothing typed in it is dropped. */
+function Workspace() {
+  const tabs = useApp((s) => s.tabs);
+  const activeTab = useApp((s) => s.activeTab);
+  const layout = useApp((s) => s.layout);
+  const tables = useApp((s) => s.tables);
+  const activate = useApp((s) => s.activate);
+  const narrow = useApp((s) => s.narrow);
+  const box = useRef<HTMLDivElement>(null);
+  // By the width of the whole workspace, the Inspector's part included: it comes and goes with the tab in front, and
+  // the areas must not come and go with it.
+  useEffect(() => {
+    const whole = box.current?.closest("main");
+    if (!whole) return;
+    const seen = new ResizeObserver(() => useApp.getState().setNarrow(!fitsTwo(whole.getBoundingClientRect().width)));
+    seen.observe(whole);
+    return () => seen.disconnect();
+  }, []);
+  const alone = aloneTabs(tabs, tables, narrow);
+  const shown = shownIn(tabs, activeTab, layout, alone);
+  const two = shown[1] !== null;
+  // In the order of their keys, not of their areas: a tab that changes area is not moved in the page, only placed.
+  const parts = shown.flatMap((key, area) => {
+    const tab = tabs.find((t) => t.key === key);
+    return tab ? [{ tab, area }] : [];
+  });
+  parts.sort((a, b) => (a.tab.key < b.tab.key ? -1 : 1));
+  const columns = two ? `minmax(0, ${layout.split}fr) 5px minmax(0, ${1 - layout.split}fr)` : "minmax(0, 1fr)";
+  return (
+    <div ref={box} className="grid h-full min-h-0" style={{ gridTemplateColumns: columns, gridTemplateRows: "minmax(0, 1fr)" }}>
+      {parts.map(({ tab, area }) => {
+        const front = tab.key === activeTab;
+        const take = () => void (useApp.getState().activeTab !== tab.key && activate(tab.key));
+        return (
+          <section
+            key={tab.key}
+            aria-label={two ? `${tab.title}${front ? ", in front" : ""}` : undefined}
+            data-area={area}
+            data-front={two && front ? "" : undefined}
+            // No background of its own: the game view's picture shows through its parent's only (index.css, `game-view`).
+            className={cx("studio-area relative min-h-0 min-w-0", two && "studio-area-of-two")}
+            style={{ gridColumn: two && area === 1 ? 3 : 1, gridRow: 1 }}
+            // A press or a focus inside an area makes its tab the one keys and commands go to.
+            onPointerDownCapture={take}
+            onFocusCapture={take}
+          >
+            <PaneTab.Provider value={tab.key}>
+              <ErrorBoundary key={tab.key}>
+                <TabView tab={tab} />
+              </ErrorBoundary>
+            </PaneTab.Provider>
+          </section>
+        );
+      })}
+      {two && <Divider box={box} />}
+    </div>
+  );
+}
+
+/** The keys of the two areas: Ctrl+\ puts the tab in front beside (or back), Ctrl+1 and Ctrl+2 give an area the focus. */
+function useAreaKeys() {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.isComposing) return;
+      const area = e.code === "Digit1" ? 0 : e.code === "Digit2" ? 1 : null;
+      if (area === null && e.code !== "Backslash") return;
+      const s = useApp.getState();
+      // A dialog or a value being edited keeps its keys.
+      if (document.querySelector('[role="dialog"], [aria-modal]') || valueBeingEdited(s.pending)) return;
+      if (area === null) {
+        e.preventDefault();
+        const why = s.moveTab(s.activeTab, areaOf(s.layout, s.activeTab) === 0 ? 1 : 0);
+        if (why) s.toast("warn", why);
+        return;
+      }
+      const to = shownIn(s.tabs, s.activeTab, s.layout, aloneTabs(s.tabs, s.tables, s.narrow))[area];
+      if (to === null) return;
+      e.preventDefault();
+      s.activate(to);
+      // The focus leaves the other area's part: a key pressed next must not be typed there.
+      const at = document.activeElement;
+      if (at instanceof HTMLElement && at.closest("section[data-area]") && !at.closest(`section[data-area="${area}"]`)) at.blur();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+}
+
 export function App() {
   const setProject = useApp((s) => s.setProject);
   const pushLogs = useApp((s) => s.pushLogs);
@@ -106,7 +237,9 @@ export function App() {
   // Its effect workspace has an inspector of its own, of the effect chosen, and takes the room.
   const onEffects = useShownBeside((b) => front?.archiveId !== undefined && b[front.archiveId] === "effects");
   const showInspector = front?.kind === "archive" && onClientRoot && !onEffects;
-  const activeKey = useApp((s) => s.activeTab);
+  // With two tabs side by side the room is theirs: the inspector comes back with one area.
+  const two = useApp((s) => shownIn(s.tabs, s.activeTab, s.layout, aloneTabs(s.tabs, s.tables, s.narrow))[1] !== null);
+  useAreaKeys();
 
   useEffect(() => {
     void api
@@ -190,11 +323,9 @@ export function App() {
         <main className="studio-workspace mr-2 mb-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-line bg-bg-0">
           <div className="flex min-h-0 flex-1">
             <div className="min-w-0 flex-1 bg-bg-0">
-              <ErrorBoundary key={activeKey}>
-                <Workspace />
-              </ErrorBoundary>
+              <Workspace />
             </div>
-            {showInspector && <Inspector />}
+            {showInspector && !two && <Inspector />}
           </div>
           <Messages />
           <StatusLine />

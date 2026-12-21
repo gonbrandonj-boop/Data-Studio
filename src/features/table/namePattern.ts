@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { EditResult, ImportPlan, Step } from "../../lib/api";
 import type { BatchPreview } from "./batchPreview.ts";
+import type { Seen } from "./seen.ts";
 
 export type NamePlan = BatchPreview & Pick<ImportPlan, "skipped">;
 
@@ -14,7 +15,7 @@ export const nameApi = {
   plan: (tableId: number, list: Step[], rows: number[], pattern: string) => invoke<NamePlan>("table_name_in_text_plan", { tableId, list, rows, pattern }),
   /** A description being typed, for an item with this enchant material; writes nothing, and says why it cannot be. */
   draft: (tableId: number, list: Step[], material: number, text: string, pattern: string) => invoke<string>("table_name_in_draft", { tableId, list, material, text, pattern }),
-  write: (tableId: number, list: Step[], rows: number[], pattern: string) => invoke<EditResult>("table_name_in_text", { tableId, list, rows, pattern }),
+  write: (tableId: number, list: Step[], rows: number[], pattern: string, seen: Seen) => invoke<EditResult>("table_name_in_text", { tableId, list, rows, pattern, seen }),
 };
 
 /** What the pattern makes of a name, so its line and spaces are seen. */

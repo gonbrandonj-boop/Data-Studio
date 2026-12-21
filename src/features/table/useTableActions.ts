@@ -10,6 +10,7 @@ import { nextGroup } from "./undoGroup";
 import { stepLinks } from "./stepLinks";
 import { leftLists } from "./useCellEdit";
 import { forgetCells, lastPath } from "./usePlace";
+import { mustSee, type Seen } from "./seen";
 
 /** The editor's commands (undo, row and TSV operations); state stays in the editor, passed in. Saving: useSave. */
 export function useTableActions(a: {
@@ -17,7 +18,9 @@ export function useTableActions(a: {
   path: Step[];
   navigate: (path: Step[]) => void;
   /** The selected rows as the document's row indexes (loads pages as needed). */
-  rowIndexes: () => Promise<number[]>;
+  rowIndexes: (by?: string, at?: Seen) => Promise<number[]>;
+  /** The read of the table the rows shown are of (`useGrid`). */
+  seen: () => Seen | undefined;
   /** Selects and scrolls to a row by document index (false when the view does not show it); `open`: also opens its editor. */
   selectRow: (index: number, open?: boolean) => Promise<boolean>;
   /** What a new row needs to know: the list's rules, its row count and the active row's document index. */
@@ -91,9 +94,11 @@ export function useTableActions(a: {
    *  place the backend chooses; `open`: its editor opens; `key`: the number chosen for it. */
   const insertRow = (duplicate: boolean, at: number | null = null, like?: number, open = false, key?: string) => {
     let added: number | null = null, note: string | undefined;
+    const read = a.seen(); // the rows `at` and the copied row were chosen on
     void run(async () => {
-      const source = duplicate ? (await rowIndexes())[0] : undefined;
-      const r = await api.tableInsertRow(tableId, path, at, source ?? null, undefined, like, key);
+      const seen = mustSee(read);
+      const source = duplicate ? (await rowIndexes(undefined, seen))[0] : undefined;
+      const r = await api.tableInsertRow(tableId, path, at, source ?? null, undefined, like, key, seen);
       added = r.value;
       note = r.note;
       return r.state;
@@ -105,10 +110,11 @@ export function useTableActions(a: {
   };
 
   /** "Create new Item / Skill / Monster" (NewThing.tsx): the row the form asks for, then its editor. */
-  const createRow = (form: NewRowForm) => {
+  /** `read`: the read of the table as the form opened, which the row it copies is a row of. */
+  const createRow = (form: NewRowForm, read = a.seen()) => {
     let added: number | null = null;
     void run(async () => {
-      const r = await api.tableCreateRow(tableId, path, form);
+      const r = await api.tableCreateRow(tableId, path, form, mustSee(read));
       added = r.value;
       return r.state;
     }, undefined, false).then(async (ok) => {
@@ -145,9 +151,11 @@ export function useTableActions(a: {
   };
 
   const removeRows = () => {
+    const read = a.seen(); // the rows selected are rows of this read
     void run(async () => {
-      const rows = await rowIndexes();
-      const r = await api.tableRemoveRows(tableId, path, rows).catch((e: unknown) => askAboutGap(e, tableId, rows));
+      const seen = mustSee(read);
+      const rows = await rowIndexes(undefined, seen);
+      const r = await api.tableRemoveRows(tableId, path, rows, seen).catch((e: unknown) => askAboutGap(e, tableId, rows));
       if (!r) return; // asked
       toast("ok", `Removed ${rows.length} row${rows.length === 1 ? "" : "s"}`);
       return r.state;

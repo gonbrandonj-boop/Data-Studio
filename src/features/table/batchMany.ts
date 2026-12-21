@@ -24,7 +24,7 @@ export async function partOf(tableId: number, path: Step[], filter: string, colu
     // Read first: a change since then is refused by Apply, and the rows looked at again.
     revision = (await api.tableInfo(tableId)).state.revision;
     const { count, names } = await api.tableView(tableId, path, 0, 1, filter, []);
-    const rows = count ? await api.tableRows(tableId, path, filter, [], [{ top: 0, rows: count }], names) : [];
+    const rows = count ? await api.tableRows(tableId, path, filter, [], [{ top: 0, rows: count }], undefined, names) : [];
     return { tableId, rows, revision, said: rows.length ? await previewApi(tableId, path, rows, column, op) : { rows: 0, changes: 0, sample: [] } };
   } catch (e) {
     return { tableId, rows: [], revision, said: errorMessage(e) };

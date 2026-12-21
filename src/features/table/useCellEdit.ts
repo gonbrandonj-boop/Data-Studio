@@ -8,7 +8,9 @@ import { afterRun, reopening } from "./pending";
 import { DRILL, modalUp, stepsEqual, type Editing } from "./common";
 import { eraseColumns, eraseProblem } from "./record";
 import { blockOf, oneBlockProblem, move, select, type Bounds, type Selection } from "./selection";
+import { mustSee, seenAt, seenOfRow, staleText, staleWrite, type Seen } from "./seen";
 import type { Run } from "./useChange";
+import { useApp } from "../../stores/app";
 
 interface CellEditArgs {
   info: TableInfo;
@@ -28,6 +30,8 @@ interface CellEditArgs {
   row: (i: number) => RowView | undefined;
   /** The names the rows shown were found by. */
   names: () => string | undefined;
+  /** The read of the table the rows shown are of (`useGrid`). */
+  seen: () => Seen | undefined;
   cellPath: (r: RowView, c: ColumnView) => Step[];
   navigate: (path: Step[]) => void;
   setEditing: Dispatch<SetStateAction<Editing | null>>;
@@ -48,16 +52,33 @@ export const leftLists = new WeakSet<Step[]>();
  * The write of a typed commit (the grid's and the record panel's; `run` it with the queue flag). Rows added or removed
  * since the editor opened (it may have waited behind that change) put another row at its index: the commit is not
  * applied, and run toasts the typed text (rowsMoved) in a toast that stays. `seen`: the list's row count read just
- * before writing. `write`: what is written instead of `text` at `e.path` (the id-reference picker's pair).
+ * before writing, or -1 once Rust refused the write as out of date. `write`: what is written instead of `text` at
+ * `e.path` (the id-reference picker's pair, a form's draft), with what the page saw.
+ *
+ * The count is only the first look: as many rows can be there again with another one at that place. What decides is
+ * `e.seen`, what the page saw when the editor opened (seen.ts), which Rust checks under the lock it writes under: a place
+ * that may hold another row, or a value changed meanwhile, is refused with nothing changed, and the typed text stays
+ * in a toast. An editor that noted no read of its row (`e.seen` absent) goes by the table as it is just before the
+ * write: no better than the count, and said here so that such a caller is seen.
  */
-export const typedSet = (tableId: number, e: Pick<Editing, "path" | "rows">, text: string, seen?: (count: number) => void, write?: () => Promise<TableState>) => async () => {
+export const typedSet = (tableId: number, e: Pick<Editing, "path" | "rows" | "seen">, text: string, seen?: (count: number) => void, write?: (at: Seen) => Promise<TableState>) => async () => {
   if (e.rows) {
     const now = leftLists.has(e.rows.list) ? -1 : (await api.tableView(tableId, e.rows.list, 0, 1, "", [])).count;
     seen?.(now);
     const moved = rowsMoved(e.rows.count, now, text);
     if (moved !== null) throw Object.assign(new Error(moved), { sticky: true });
   }
-  return write ? write() : api.tableSet(tableId, e.path, text);
+  const at = e.seen ?? seenAt((await api.tableInfo(tableId)).state);
+  try {
+    return await (write ? write(at) : api.tableSet(tableId, e.path, text, at));
+  } catch (refused) {
+    const why = staleWrite(refused);
+    if (!why) throw refused;
+    seen?.(-1); // no editor comes back at that place
+    // The list is read again, so what is on screen is what is there now; the typed text stays in the message.
+    void api.tableInfo(tableId).then((now) => useApp.getState().setTableState(tableId, now.state), () => undefined);
+    throw Object.assign(new Error(staleText(why, text)), { sticky: true });
+  }
 };
 
 /** A text field has focus (another editor, the filter box, a dialog's input) or a modal dialog is up, whose Escape would drop
@@ -108,7 +129,9 @@ export function useCellEdit(a: CellEditArgs) {
     // Marked at once: a close before the editor is on screen would drop the text (useSave unmarks it).
     reopening.set(info.tableId, text);
     a.setSel(select({ row: e.row, col: e.col }));
-    a.setEditing({ ...e, text, replaceWith: undefined });
+    // On the row as it is read now (`shown`: the same cell); its value is still the one this editor opened on, or Rust
+    // would have refused as out of date, and no editor came back.
+    a.setEditing({ ...e, text, seen: seenOfRow(r!, e.base) ?? e.seen, replaceWith: undefined });
   };
 
   const startEdit = (position: number, col: number, replaceWith?: string) => {
@@ -124,12 +147,12 @@ export function useCellEdit(a: CellEditArgs) {
       if (replaceWith !== undefined) return;
       if (!cell.editable || !info.editable) return readOnly(c);
       const flip = cell.text.startsWith("true") ? "false" : "true";
-      void run(typedSet(info.tableId, { path: a.cellPath(r, c) }, flip)).then((ok) => ok && announce(`${c.key} changed`));
+      void run(typedSet(info.tableId, { path: a.cellPath(r, c), seen: seenOfRow(r, cell.text) }, flip)).then((ok) => ok && announce(`${c.key} changed`));
       return;
     }
     if (!cell.editable || !info.editable) return readOnly(c);
     const rows = a.rows === undefined ? undefined : { list: a.path, count: a.rows };
-    a.setEditing({ row: position, col, text: cell.text, base: cell.text, path: a.cellPath(r, c), rows, replaceWith });
+    a.setEditing({ row: position, col, text: cell.text, base: cell.text, path: a.cellPath(r, c), rows, seen: seenOfRow(r, cell.text), replaceWith });
   };
 
   /** Space: flips a bool cell; anywhere else it does nothing. */
@@ -138,13 +161,14 @@ export function useCellEdit(a: CellEditArgs) {
   };
 
   /** Delete / Backspace: clears the selected block to the defaults, one undo step; Rust keeps the key fields. */
-  const clear = (names = a.names()) => {
+  /** `names`, `at`: those of the rows as the act began, when that was before now (a cut copies first). */
+  const clear = (names = a.names(), at = a.seen()) => {
     const problem = oneBlockProblem(a.sel, "clear");
     if (!a.sel || problem) return toast("warn", problem ?? "Select a block first");
     if (!info.editable) return toast("warn", info.readOnlyReason ?? "This file is read-only");
     const block = blockOf(a.sel, a.bounds);
     void run(async () => {
-      const r = await api.tableClear(info.tableId, a.path, a.filter, a.sortKeys, block, display, names);
+      const r = await api.tableClear(info.tableId, a.path, a.filter, a.sortKeys, block, display, mustSee(at), names);
       toast(
         r.cleared ? "ok" : "warn",
         `Cleared ${r.cleared} cell${r.cleared === 1 ? "" : "s"}${r.skipped ? `; ${r.skipped} skipped: key, read-only, list or fixed-length` : ""}`,
@@ -164,9 +188,9 @@ export function useCellEdit(a: CellEditArgs) {
     const keep = eraseColumns(display, columns, a.protectedFields);
     if (keep.length === 0) return toast("warn", "Nothing to erase: only the key is shown");
     const { top, rows } = blockOf(a.sel, a.bounds);
-    const names = a.names();
+    const names = a.names(), at = a.seen();
     void run(async () => {
-      const r = await api.tableClear(info.tableId, a.path, a.filter, a.sortKeys, { top, left: 0, rows, cols: keep.length }, keep, names);
+      const r = await api.tableClear(info.tableId, a.path, a.filter, a.sortKeys, { top, left: 0, rows, cols: keep.length }, keep, mustSee(at), names);
       toast(r.cleared ? "ok" : "warn", `Erased ${r.cleared} cell${r.cleared === 1 ? "" : "s"} in ${rows} row${rows === 1 ? "" : "s"}${r.skipped ? `; ${r.skipped} skipped: read-only, list or fixed-length` : ""}`);
       return r.state;
     });

@@ -17,13 +17,14 @@ import { Hl } from "./Highlight";
 import { afterRefusal, notApplied } from "./autoSave";
 import { cellDisplay, isLongText, panelEdit, recordGroups, TONE_CLASS } from "./record";
 import { fieldInUse, typedSet } from "./useCellEdit";
+import { seenOfRow } from "./seen";
 import { afterRun, reopening } from "./pending";
 import type { Run } from "./useChange";
 
 const RecordStage = lazy(() => import("../record/RecordStage"));
 const NO_EDITS: FieldEdit[] = [];
 
-type PanelEdit = Pick<Editing, "text" | "base" | "path" | "rows"> & { si: number; multiline: boolean; row: RowView };
+type PanelEdit = Pick<Editing, "text" | "base" | "path" | "rows" | "seen"> & { si: number; multiline: boolean; row: RowView };
 
 interface RecordPanelProps {
   info: TableInfo;
@@ -114,9 +115,9 @@ export function RecordPanel(p: RecordPanelProps) {
     if (!cell.editable || !info.editable) return p.toast("warn", info.editable ? `${c.key} cannot be edited here` : (info.readOnlyReason ?? "This file is read-only"));
     if (cell.kind === "bool") {
       const flip = cell.text.startsWith("true") ? "false" : "true";
-      return void run(typedSet(info.tableId, { path: p.cellPath(row, c) }, flip)).then((ok) => ok && p.announce(`${c.key} changed`));
+      return void run(typedSet(info.tableId, { path: p.cellPath(row, c), seen: seenOfRow(row, cell.text) }, flip)).then((ok) => ok && p.announce(`${c.key} changed`));
     }
-    setEdit({ si, text: cell.text, base: cell.text, path: p.cellPath(row, c), rows: p.rows, multiline: isLongText(cell.text), row });
+    setEdit({ si, text: cell.text, base: cell.text, path: p.cellPath(row, c), rows: p.rows, seen: seenOfRow(row, cell.text), multiline: isLongText(cell.text), row });
   };
 
   const commit = async (e: PanelEdit, text: string, blur?: boolean) => {
@@ -134,7 +135,7 @@ export function RecordPanel(p: RecordPanelProps) {
     if (afterRefusal(shown, fieldInUse(), done.closing) === "reopen" && r) {
       // Marked at once: a close before the editor is on screen would drop the text (useSave unmarks it).
       reopening.set(info.tableId, text);
-      setEdit({ ...e, text, row: r });
+      setEdit({ ...e, text, row: r, seen: seenOfRow(r, e.base) ?? e.seen }); // on the row as it is read now
     }
     else if (now === e.rows?.count) p.toast("error", notApplied(text), true);
   };
