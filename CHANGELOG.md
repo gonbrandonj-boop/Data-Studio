@@ -44,13 +44,17 @@ lines, and may start with a `**short name**`.
   other record's number moves, and Undo takes the copy back. Where every id of an item's type has a row already (the
   official clients fill each type with 255), the copy is written over a row of that type that you choose from those
   that look unused; that row keeps its number.
-- **Replace a model from an FBX file:** "Replace from GLB or FBX…" on a model row, a mesh or a clip of an old client
-  takes an `.fbx` too, binary or text. It is read by the ufbx library (MIT, compiled into the exe), turned to the
+- **Replace a model from an FBX file:** "Replace from a model file…" (it was "Replace from GLB…") on a model row, a
+  mesh or a clip of an old client takes an `.fbx` too, binary or text. It is read by the ufbx library (MIT, compiled into the exe), turned to the
   game's axes and to metres, and then held to every check a `.glb` is: meshes of any polygons, the first UV set,
   skins (the four heaviest bones a vertex), every animation sampled at 30 frames a second, and a material's picture
   from inside the file or from the file of that name beside it. What the file is, and what was passed over, is said
   before anything changes. Proven on FBX files written by hand in the tests; no file from Blender or 3ds Max was at
   hand to try.
+- **Replace a model from a glTF or an OBJ file:** the same action takes a `.gltf` with its `.bin` buffers and
+  pictures beside it (or kept in it as `data:` URIs), and an `.obj` with its `.mtl` and pictures: several materials
+  become one mesh on one packed picture, as the old client's item files need. An `.obj` holds no bones and no
+  movement, which is said. Only files in the model file's own folder, or below it, are ever opened.
 - **Where an item is used:** Quick edit lists the places of the client's own tables that name the item shown: the
   merchants that sell it with their slots, quests, cash shop products, sets. From there a merchant's slot is emptied
   ("Take out"), the item is put into a merchant found by name (its first empty slot, or a new one), and an NPC or a

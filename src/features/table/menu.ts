@@ -52,7 +52,7 @@ const LABELS: Record<MenuAction, [string, string?]> = {
   sortAsc: ["Sort ascending"], sortDesc: ["Sort descending"], clearSort: ["Clear sort"], filter: ["Filter…"],
   hide: ["Hide column"], pin: ["Pin column"], unpin: ["Unpin column"], fit: ["Fit to content"],
   fitAll: ["Fit all columns"], batch: ["Batch edit…"], inspect: ["Inspect", "Alt+Enter"], model: ["Open model", "F6"], editor: ["Open editor", "Double-click"],
-  compare: ["Compare items…"], category: ["Add to category…"], materials: ["Enchant material names in descriptions…"], dbDroppers: ["Monsters that drop it…"], dbDrops: ["Drops…"], rowFiles: ["Rename the row's files…"], glbExport: ["Export as GLB…"], glbReplace: ["Replace from GLB or FBX…"],
+  compare: ["Compare items…"], category: ["Add to category…"], materials: ["Enchant material names in descriptions…"], dbDroppers: ["Monsters that drop it…"], dbDrops: ["Drops…"], rowFiles: ["Rename the row's files…"], glbExport: ["Export as GLB…"], glbReplace: ["Replace from a model file…"],
 };
 
 const ORDER: Record<MenuTarget, MenuAction[]> = {

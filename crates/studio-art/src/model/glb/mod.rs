@@ -2,6 +2,7 @@
 //! A name that ends in `.glb` is read raw from the `GLB` folder beside the original one, into the client's space.
 
 mod clip;
+pub mod from_gltf;
 mod material;
 mod mesh;
 pub(crate) mod pack;

@@ -9,10 +9,14 @@ use std::collections::HashMap;
 use std::io::{Cursor, ErrorKind};
 use std::sync::Arc;
 
+use serde_json::json;
+
 use super::PreviewMesh;
+use super::glb::pack::Pack;
 use super::glb::{MAX_TOTAL_TRIANGLES, MAX_TOTAL_VERTICES};
 use super::texture_ref::EmbeddedImage;
 use crate::error::{FormatError, Result};
+use crate::texture::codec::encode_png;
 
 /// The largest `.obj` read.
 pub const MAX_OBJ_BYTES: u64 = 128 * 1024 * 1024;
@@ -431,9 +435,8 @@ fn tinted(image: &EmbeddedImage, c: [f32; 3]) -> EmbeddedImage {
     }
 }
 
-/// The part in the client's space: Z turned over, triangles turned back, `vt`'s bottom row last; missing normals from
-/// the faces around each vertex.
-fn to_mesh(mut p: RawPart) -> PreviewMesh {
+/// The normals the part does not give, from the faces around each vertex.
+fn with_normals(p: &mut RawPart) {
     let point = |list: &[f32], i: u32| [0, 1, 2].map(|k| list[i as usize * 3 + k]);
     let mut made = vec![0.0f32; p.normals.len()];
     for t in p.indices.as_chunks::<3>().0 {
@@ -467,6 +470,12 @@ fn to_mesh(mut p: RawPart) -> PreviewMesh {
             };
         }
     }
+}
+
+/// The part in the client's space: Z turned over, triangles turned back, `vt`'s bottom row last; missing normals from
+/// the faces around each vertex.
+fn to_mesh(mut p: RawPart) -> PreviewMesh {
+    with_normals(&mut p);
     for list in [&mut p.positions, &mut p.normals] {
         list.iter_mut().skip(2).step_by(3).for_each(|z| *z = -*z);
     }
@@ -502,8 +511,13 @@ fn to_mesh(mut p: RawPart) -> PreviewMesh {
 /// Reads a side file: an error of kind `NotFound` when it is not there.
 pub type Open<'a> = dyn FnMut(&str) -> std::io::Result<Vec<u8>> + 'a;
 
-/// The `.obj` `bytes`, its `.mtl` files and pictures read through `open` by their paths beside it.
-pub fn decode(bytes: &[u8], open: &mut Open) -> Result<ObjModel> {
+/// The parts of the `.obj` `bytes` as the file has them, each with what it is drawn with (in words, and the picture),
+/// and what was passed over: its `.mtl` files and pictures are read through `open` by their paths beside it.
+#[allow(clippy::type_complexity)]
+fn drawn(
+    bytes: &[u8],
+    open: &mut Open,
+) -> Result<(Vec<(RawPart, String, Arc<EmbeddedImage>)>, Vec<String>)> {
     let parsed = parse(bytes)?;
     let mut notes = parsed.notes;
     let mut materials: HashMap<String, Mtl> = HashMap::new();
@@ -560,6 +574,16 @@ pub fn decode(bytes: &[u8], open: &mut Open) -> Result<ObjModel> {
             ),
             (None, None) => ("white".to_owned(), Arc::new(colour_image([1.0; 3]))),
         };
+        parts.push((raw, picture, image));
+    }
+    Ok((parts, notes))
+}
+
+/// The `.obj` `bytes`, its `.mtl` files and pictures read through `open` by their paths beside it.
+pub fn decode(bytes: &[u8], open: &mut Open) -> Result<ObjModel> {
+    let (drawn, notes) = drawn(bytes, open)?;
+    let mut parts = Vec::with_capacity(drawn.len());
+    for (raw, picture, image) in drawn {
         let mesh = to_mesh(raw);
         parts.push(ObjPart {
             name: mesh.name.clone(),
@@ -569,6 +593,58 @@ pub fn decode(bytes: &[u8], open: &mut Open) -> Result<ObjModel> {
         });
     }
     Ok(ObjModel { parts, notes })
+}
+
+/// The `.obj` `bytes` as a `.glb`, for the readers that take a `.glb` ([`super::glb::to_original`]): each part a
+/// primitive of one mesh, as the file has it (an `.obj` is taken as glTF's space is: right-handed, Y up, a unit a
+/// metre), `vt`'s bottom row turned to the top, and its picture, tinted by `Kd`, kept in the file. An `.obj` holds no
+/// skeleton and no movement, so what comes of it never has one.
+pub fn to_glb(bytes: &[u8], open: &mut Open) -> Result<(Vec<u8>, Vec<String>)> {
+    let (drawn, notes) = drawn(bytes, open)?;
+    let mut pack = Pack::default();
+    let mut pictures: Vec<(Arc<EmbeddedImage>, usize)> = Vec::new();
+    let mut primitives = Vec::with_capacity(drawn.len());
+    for (mut raw, _, image) in drawn {
+        if raw.indices.is_empty() {
+            continue;
+        }
+        with_normals(&mut raw);
+        raw.uvs
+            .iter_mut()
+            .skip(1)
+            .step_by(2)
+            .for_each(|v| *v = 1.0 - *v);
+        let known = pictures.iter().find(|(p, _)| Arc::ptr_eq(p, &image));
+        let material = match known {
+            Some((_, material)) => *material,
+            None => {
+                let png = encode_png(image.width, image.height, &image.rgba)?;
+                let picture = pack.picture(&png, "image/png");
+                pack.materials.push(json!({
+                    "pbrMetallicRoughness": {
+                        "baseColorTexture": { "index": picture }, "metallicFactor": 0, "roughnessFactor": 1
+                    },
+                    "doubleSided": true
+                }));
+                pictures.push((image, pack.materials.len() - 1));
+                pack.materials.len() - 1
+            }
+        };
+        primitives.push(json!({
+            "attributes": {
+                "POSITION": pack.bounded(&raw.positions, "VEC3", 3),
+                "NORMAL": pack.floats(&raw.normals, "VEC3", 3),
+                "TEXCOORD_0": pack.floats(&raw.uvs, "VEC2", 2),
+            },
+            "indices": pack.indices(&raw.indices), "mode": 4, "material": material
+        }));
+    }
+    if primitives.is_empty() {
+        return Err(FormatError::invalid("OBJ: the file has no face"));
+    }
+    pack.meshes.push(json!({ "primitives": primitives }));
+    pack.nodes.push(json!({ "mesh": 0 }));
+    Ok((pack.finish(&[0], "Data Studio, from an .obj")?, notes))
 }
 
 #[cfg(test)]

@@ -189,3 +189,35 @@ fn a_concave_face_is_cut_by_its_ears_not_fanned() {
     ];
     assert_eq!(ears(&square), [[0, 1, 2], [0, 2, 3]]);
 }
+
+#[test]
+fn an_obj_as_a_glb_is_the_model_the_obj_reader_gives() {
+    use crate::model::glb::{GlbKind, decode as decode_glb};
+    for name in ["quad.obj", "negative.obj"] {
+        let direct = decode_fixture(name).unwrap();
+        let mut open = |path: &str| std::fs::read(fixtures().join(path));
+        let (glb, notes) = to_glb(&fixture(name), &mut open).unwrap();
+        assert_eq!(notes, direct.notes);
+        let through = decode_glb(&glb, GlbKind::Static).unwrap();
+        assert_eq!(through.parts.len(), direct.parts.len(), "{name}");
+        for (is, wanted) in through.parts.iter().zip(&direct.parts) {
+            // The same vertices in the same order: positions, normals, UVs and triangles, in the client's space.
+            for (a, b) in [
+                (&is.mesh.positions, &wanted.mesh.positions),
+                (&is.mesh.normals, &wanted.mesh.normals),
+                (&is.mesh.uvs, &wanted.mesh.uvs),
+            ] {
+                assert_eq!(a.len(), b.len(), "{name}");
+                assert!(
+                    a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6),
+                    "{name}: {a:?} {b:?}"
+                );
+            }
+            assert_eq!(is.mesh.indices, wanted.mesh.indices, "{name}");
+            assert_eq!(*is.image, *wanted.image, "{name}");
+        }
+    }
+    // A file with no face has nothing to give.
+    let mut none = |_: &str| Err(std::io::Error::from(ErrorKind::NotFound));
+    assert!(to_glb(b"v 0 0 0\n", &mut none).is_err());
+}

@@ -1,5 +1,5 @@
 //! "Replace from GLB" in an old client (plan 2026-12-15, T15): the files of a row, a mesh or a clip ([`Shape`]) made from
-//! a `.glb`, or from an `.fbx` read as one ([`super::model_source`]), as one change of the client's change list, which one Undo takes back. The `.glb` may come from anyone: it is
+//! a `.glb`, or from a `.gltf`, an `.fbx` or an `.obj` read as one ([`super::model_source`]), as one change of the client's change list, which one Undo takes back. The `.glb` may come from anyone: it is
 //! read only below [`MAX_GLB`], by the studio's own reader, which opens no other file.
 
 use std::path::{Path, PathBuf};

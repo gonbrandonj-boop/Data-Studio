@@ -10,8 +10,8 @@ test("one row of an old client's model lists goes to a .glb and back; a read-onl
     editable, readOnlyReason: "read-only", growable: true, identity: null, identityReason: null, cellEditable: true, drill: false, pinned: false,
     sorted: false, canRemove: true, removeReason: "", oneRow, record: true, pick: null, model: true, glb,
   });
-  const offered = (c: MenuContext) => menuFor("row", c).items.map((i) => i.label).filter((l) => l.includes("GLB"));
-  assert.deepEqual(offered(ctx(true, true)), ["Export as GLB…", "Replace from GLB or FBX…"]);
+  const offered = (c: MenuContext) => menuFor("row", c).items.map((i) => i.label).filter((l) => l.includes("GLB") || l.includes("model file"));
+  assert.deepEqual(offered(ctx(true, true)), ["Export as GLB…", "Replace from a model file…"]);
   assert.deepEqual(offered(ctx(true, true, false)), ["Export as GLB…"]);
   assert.deepEqual(offered(ctx(true, false)), []);
   assert.deepEqual(offered(ctx(false, true)), []);

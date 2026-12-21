@@ -23,11 +23,11 @@ use ufbx::{
 };
 
 use super::anim::FRAMES_PER_SECOND;
+use super::glb::from_gltf::as_glb_picture;
 use super::glb::pack::Pack;
 use super::glb::{MAX_TOTAL_TRIANGLES, MAX_TOTAL_VERTICES};
-use super::obj::{Open, read_image};
+use super::obj::Open;
 use crate::error::{FormatError, Result};
-use crate::texture::codec::encode_png;
 
 /// The largest `.fbx` read.
 pub const MAX_FBX_BYTES: u64 = 128 * 1024 * 1024;
@@ -237,21 +237,6 @@ fn primitive(
         }
     }
     Ok(out)
-}
-
-/// What a picture is in a `.glb`: PNG and JPEG as they are, any other the studio reads as a PNG.
-fn as_glb_picture(bytes: &[u8], name: &str) -> Result<(Vec<u8>, &'static str)> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Ok((bytes.to_vec(), "image/png"));
-    }
-    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return Ok((bytes.to_vec(), "image/jpeg"));
-    }
-    let image = read_image(bytes, name)?;
-    Ok((
-        encode_png(image.width, image.height, &image.rgba)?,
-        "image/png",
-    ))
 }
 
 /// The last part of a path the file names, whichever way its slashes lean.
