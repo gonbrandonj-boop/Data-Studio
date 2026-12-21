@@ -111,14 +111,13 @@
 - Goal: Shaiya Data Studio public edition, the owner's six-milestone brief; work the "still missing" list in the agreed order.
 - Checkout: shaiya-data-studio-phase-1-c19e85@65c37151
 - Branch: claude/shaiya-data-studio-phase-1-c19e85
-- Revision: 59b35e96923b
+- Revision: 8bf91d38c28e
 - Dirty inputs: none
-- Verified: local main = 59b35e9; each piece through it (clone/scale, where used, model files, quests and cash shop, find and replace, problems list, episode evidence, database row adds, sound trim and level) passed fmt, clippy, cargo test --workspace, test:ui, npm build and a real-exe run on the EP4 copy; details in git log and TASKS.local.md.
-- Verified: sound trim and level at 59b35e9: real data 4,526 PCM sounds of the four samples; real exe: bgm_quest01.wav 0.5-2.5 s at -1 dB saved to the change list, read back by Python wave (88,200 frames, peak -1.00 dB), then undone.
-- Verified: public folder: data-studio.exe is the 4e5dd86 build (the owner's studio runs from it); "data-studio (newest, 2026-12-21).exe" beside it is the 36bc20f build, SHA-256 20223714...B2520158.
+- Verified: local main = 8bf91d3; each piece through it (clone/scale, where used, model files, quests and cash shop, find and replace, problems list, episode evidence, database row adds, sound trim and level, text files) passed fmt, clippy, cargo test --workspace, test:ui (1,777), npm build and a real-exe run on the EP4 copy; details in git log and TASKS.local.md.
+- Verified: public folder: data-studio.exe is the 4e5dd86 build (the owner's studio, pid 220800, runs from it); "data-studio (newest, 2026-12-21).exe" beside it is the 8bf91d3 build, SHA-256 637D2F1D...BB6DFD06.
 - Unverified: real SQL Server / PostgreSQL never used; server-file writes only by tests (this PC's live guard refuses them in the app).
 - Unverified: any .fbx made by Blender/3ds Max/Maya; the EP8 item mall in "Put it into a cash shop product"; Check tables on a client with real errors.
-- Unverified: a sound trimmed here played by a game client (none is run here); an ADPCM sound shaped in the real app.
+- Unverified: a sound trimmed here played by a game client (none is run here); an ADPCM sound shaped in the real app; a real client's own .fx/.lua/.json (the EP4 archive holds none: probes were my own files).
 - Decision: owner 2026-12-21: go in the order given; dependencies are authorized (say which and why). Nothing is pushed.
 - Decision: database rows are never removed by the studio (server_link.rs compare: players may hold them); an add is off until ticked.
 - Decision: data.spk stays read only (2026-12-21): four fields of v3 are unknown and no real file or consumer is here; docs/FORMAT_MATRIX.md says what evidence is needed.
@@ -126,9 +125,9 @@
 - Gotcha: the app's preferences.json and recent-projects.json are always the real ones: in test runs never switch a preference, never open or create a project, never print preferences.
 - Gotcha: cargo test relinks the debug exe, and a release build's page is the one Vite built at its start: run the app from a copy, and rebuild after page edits.
 - Gotcha: a scripted click under an open dialog makes states a user cannot reach; do not read them as app faults.
-- Gotcha: the secret-path hook also blocks a grep pattern that names the keys folder; leave that word out of private-text greps.
+- Gotcha: the secret-path hook also blocks a grep pattern that names the keys folder, and a command that names the npm settings file.
 - Gotcha: never start the exe in the public folder (it runs on the owner's real profile); never replace it while the owner's studio runs: put the new build beside it.
-- Gotcha: a file open in a tab cannot be undone from the change list: close its tab first.
+- Gotcha: a file open in a tab cannot be undone from the change list: close its tab first. The EP4 archive holds no text files; they are beside data.sah (Client folder page).
 - Question: [open] SPK write: do you have a real data.spk (version 3) I may read on this PC, and may a copy saved by the studio be tried in its game client? | options: yes, here is its path / no, leave data.spk read only | recommendation: leave it read only until a real file is here; four fields of the format are not known and a guess would make a client that does not start | blocks: data.spk write and repack only
-- Next: text files (json and sql open as text; highlighting for lua, sql, fx, json; a structure check for JSON and XML), then one release build with a real-app run and the exe placed beside the running one; then pictures (icon sheets), performance measurements, accessibility.
+- Next: performance: an ignored test that writes a 100,000-row client to a scratch folder, then timings in the release exe over CDP (scroll frames, filter, sort, paste, global search p95), written to docs with hardware and sample counts; then accessibility, pictures.
 <!-- /task:public-six-milestones -->

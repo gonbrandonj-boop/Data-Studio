@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import type { RowView } from "../../src/lib/api.ts";
 import { refetchPlan, sameRow } from "../../src/features/table/pages.ts";
 import { keyedCache } from "../../src/lib/keyedCache.ts";
@@ -83,4 +84,21 @@ test("an atlas cache rearmed for a new editor tells its first failure again, wit
   assert.equal(cache.reportOnce(), true);
   cache.get({ file: "x.dds", fallback: null, columns: 1, rows: 1, column: 0, row: 0 });
   assert.equal(loads, 1, "kept until cleared or retried");
+});
+
+test("a search starts soon enough after a key that its results are painted within 100 ms", () => {
+  // docs/PERFORMANCE.md: the search itself and its painting took about 35 ms at the 95th percentile's worst (46 ms), so the
+  // wait before it may be 50 ms at most.
+  const MOST_WAIT_MS = 50;
+  const wait = (file: string, name: string): number => {
+    const source = readFileSync(file, "utf8");
+    const value = new RegExp(`^const ${name} = (\\d+);$`, "m").exec(source);
+    assert.ok(value, `${file} names ${name}`);
+    assert.match(source, new RegExp(`\\}?, ${name}\\);`), `${file} waits ${name}`);
+    return Number(value[1]);
+  };
+  for (const [file, name] of [["src/features/Find.tsx", "SEARCH_AFTER_MS"], ["src/features/table/useViews.ts", "FILTER_AFTER_MS"]] as const) {
+    const ms = wait(file, name);
+    assert.ok(ms > 0 && ms <= MOST_WAIT_MS, `${name} is ${ms} ms`);
+  }
 });

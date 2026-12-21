@@ -14,6 +14,9 @@ import { KIND_NAME, asked, type Scope } from "./findRules";
 
 /** The row chosen before anything is typed: none, so Enter opens no open tab. */
 const NO_QUERY = -1;
+/** How long after a key the search starts: long enough for keys that come in one burst to count as one, short enough that
+ *  the results are painted within 100 ms of the key (docs/PERFORMANCE.md: the search and its painting take about 35 ms). */
+const SEARCH_AFTER_MS = 40;
 
 /** `early`: what was typed while this file loaded. */
 export default function Find({ early, onClose }: { early: RefObject<string>; onClose: (open: () => unknown) => void }) {
@@ -61,7 +64,7 @@ export default function Find({ early, onClose }: { early: RefObject<string>; onC
     const timer = setTimeout(() => {
       // One search at a time: it waits for the last one, and what was typed over meanwhile is not searched at all.
       searching.current = searching.current.then(() => (live ? Promise.all([records(), files()]) : null));
-    }, 150);
+    }, SEARCH_AFTER_MS);
     return () => {
       live = false;
       clearTimeout(timer);

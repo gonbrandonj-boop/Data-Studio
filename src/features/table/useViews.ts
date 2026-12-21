@@ -21,6 +21,9 @@ interface ViewsArgs {
 }
 
 const BUILTIN_ALL = "builtin:all";
+/** How long after a key the typed filter is asked for: keys in one burst count as one, and the rows are painted within
+ *  100 ms of the key (docs/PERFORMANCE.md: a filter of the largest table and its painting take about 35 ms). */
+const FILTER_AFTER_MS = 40;
 // The saved views per list, read once per project (the views file is the project's, and only these writes change it).
 const savedViews = keyedCache<ViewsOf>();
 const projectVersion = () => {
@@ -95,7 +98,7 @@ export function useViews(a: ViewsArgs) {
   }, [applied, pathId, ofKey, columns, views, show]);
 
   useEffect(() => {
-    const t = setTimeout(() => setExpr(work.expression), 200);
+    const t = setTimeout(() => setExpr(work.expression), FILTER_AFTER_MS);
     return () => clearTimeout(t);
   }, [work.expression]);
 

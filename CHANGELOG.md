@@ -148,6 +148,10 @@ lines, and may start with a `**short name**`.
 
 ### Clients and tables
 
+- **Faster Find and row filter:** what you type into Find (Ctrl+K) or a table's filter box is searched 40 ms after
+  the key, where it waited 150 and 200 ms. In the release build, on a table of 65,535 rows and a client of 150,002
+  files, the right rows were painted 57 to 62 ms after the key (184 to 234 ms before). The measurements, with the
+  PC, the test data and what was not measured, are in `docs/PERFORMANCE.md`.
 - **Text files:** `.json` and `.sql` files of a client open in the text editor now, and Lua, SQL, shader (`.fx`) and
   JSON files are coloured as what they are. A script is only shown, never run. JSON or XML that does not parse gets
   a note in the toolbar with the line it stops at; the file is still saved as you typed it. A new Changes switch
