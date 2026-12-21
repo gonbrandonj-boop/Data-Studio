@@ -169,7 +169,7 @@ export function RowActions({ canGrow, canRemove, busy, selectedCount, insertRow,
       <Button tone="ghost" icon={Trash2} className={ROW_ACTION} disabled={!canRemove || busy} onClick={removeRows} title={positionLocked ? "Only rows at the end can be removed here" : "Remove the selected rows"}>
         <span className={DELETE_WORD}>Delete</span>
       </Button>
-      <Button tone="ghost" icon={Sigma} className={TIGHT} disabled={selectedCount === 0 || busy} onClick={() => openBatch()} title="Set, add to or scale one column on every selected row">
+      <Button tone="ghost" icon={Sigma} className={TIGHT} disabled={selectedCount === 0 || busy} onClick={() => openBatch()} title="Set, add to or scale one column on every selected row, or scale several columns by a percent">
         <span className={WORLD_WORD}>Batch edit…</span>
       </Button>
     </>

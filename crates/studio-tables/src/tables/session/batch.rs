@@ -127,33 +127,7 @@ impl Session {
             if column != "value" {
                 path.push(Step::Field(column.to_owned()));
             }
-            // The decimals a server column takes: a number typed with more is refused, not rounded.
-            let mut decimals = None;
-            let current = match resolve(self.schema(), &self.doc.root, &path)? {
-                At::Slot(t, i) => {
-                    let object = self.schema().object(t.object)?;
-                    let field = &object.fields[i];
-                    let rule = self.field_kind(object, field);
-                    decimals = match rule {
-                        Some(FieldKind::UpTo(_)) => Some(0),
-                        Some(FieldKind::Percent) => Some(4),
-                        _ => None,
-                    };
-                    match &t.fields[i] {
-                        Some(Value::Scalar(s)) => Some(as_shown(rule, *s)),
-                        None if field.ty.base.is_scalar() => {
-                            let default = Scalar::new(field.ty.base, default_bits(field));
-                            Some(as_shown(rule, default))
-                        }
-                        _ => None,
-                    }
-                }
-                At::Bytes(b, Inline::Scalar(base)) => Some(Scalar::from_le(base, b)),
-                At::Element(Vector::Scalars { base, bytes }, i) => {
-                    Some(Scalar::from_le(*base, &bytes[i * base.size()..]))
-                }
-                _ => None,
-            };
+            let (current, decimals) = self.number_at(&path)?;
             let text = match current {
                 Some(_) if decimals.is_some() && op.trim().starts_with('=') => {
                     op.trim()[1..].to_owned()
@@ -198,8 +172,40 @@ impl Session {
         Ok(edits)
     }
 
+    /// The number at `path` as it is shown, when it is one, and the decimals its server column takes (a number typed
+    /// with more is refused, not rounded).
+    pub(super) fn number_at(&self, path: &[Step]) -> Result<(Option<Scalar>, Option<usize>)> {
+        let mut decimals = None;
+        let current = match resolve(self.schema(), &self.doc.root, path)? {
+            At::Slot(t, i) => {
+                let object = self.schema().object(t.object)?;
+                let field = &object.fields[i];
+                let rule = self.field_kind(object, field);
+                decimals = match rule {
+                    Some(FieldKind::UpTo(_)) => Some(0),
+                    Some(FieldKind::Percent) => Some(4),
+                    _ => None,
+                };
+                match &t.fields[i] {
+                    Some(Value::Scalar(s)) => Some(as_shown(rule, *s)),
+                    None if field.ty.base.is_scalar() => {
+                        let default = Scalar::new(field.ty.base, default_bits(field));
+                        Some(as_shown(rule, default))
+                    }
+                    _ => None,
+                }
+            }
+            At::Bytes(b, Inline::Scalar(base)) => Some(Scalar::from_le(base, b)),
+            At::Element(Vector::Scalars { base, bytes }, i) => {
+                Some(Scalar::from_le(*base, &bytes[i * base.size()..]))
+            }
+            _ => None,
+        };
+        Ok((current, decimals))
+    }
+
     /// Whether `edit` stores another value than the one there (a default written out is the same as none).
-    fn stores_another(&self, edit: &Edit) -> bool {
+    pub(super) fn stores_another(&self, edit: &Edit) -> bool {
         match edit {
             Edit::Group(edits) => edits.iter().any(|e| self.stores_another(e)),
             Edit::Bytes { old, new, .. } | Edit::Str { old, new, .. } => old != new,

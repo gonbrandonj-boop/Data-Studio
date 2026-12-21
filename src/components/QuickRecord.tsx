@@ -3,7 +3,7 @@
 // again when nothing was changed. A typed value is checked as it is typed and written on Enter or when its box is left;
 // a value the table refuses stays in its box with the reason.
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, Undo2 } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, CopyPlus, ExternalLink, Undo2 } from "lucide-react";
 import { api, errorMessage, type GridView, type RowView } from "../lib/api";
 import { openRecord, openRecordBehind, type Named } from "../lib/openRecord";
 import { focusOn } from "../lib/recordRules";
@@ -14,7 +14,9 @@ import { nameView } from "../features/record/names";
 import { track } from "../features/table/pending";
 import { seenAt } from "../features/table/seen";
 import { findFields, FIRST_SHOWN, kindFilter, quickFields, rowKey, type QuickField } from "./quickFields";
+import QuickClone from "./QuickClone";
 import QuickServer from "./QuickServer";
+import { formOf } from "../features/table/create";
 import { useServerDrafts, waitingWords } from "../features/review/serverDrafts";
 import { Button, cx, IconButton } from "./ui/primitives";
 
@@ -53,6 +55,7 @@ export default function QuickRecord({ at, onBack, run, review }: { at: QuickAt; 
   const [refused, setRefused] = useState<Record<string, string>>({});
   const [query, setQuery] = useState("");
   const [all, setAll] = useState(false);
+  const [cloning, setCloning] = useState(false);
   const info = useApp((s) => (place ? s.tables[place.tableId] : undefined));
   const client = useApp((s) => s.archives[at.archiveId]?.client);
   // A monster's values only the server has, typed below and waiting for a review.
@@ -156,7 +159,19 @@ export default function QuickRecord({ at, onBack, run, review }: { at: QuickAt; 
     if (!place || !ready || place.row + by < 0 || place.row + by >= ready.view.count || !(await settle())) return;
     setTyped({});
     setRefused({});
+    setCloning(false);
     setPlace({ ...place, row: place.row + by });
+  };
+  /** The list's kind when "Create new" can copy a row of it into a new one (an item, a skill, a monster). */
+  const thing = info && place ? formOf(info.schemaId, [place.list]) : null;
+  const clone = () => void settle().then((kept) => kept && setCloning(true));
+  /** The copy is the record shown now, to be changed. */
+  const cloned = (row: number) => {
+    if (!place) return;
+    setCloning(false);
+    setTyped({});
+    setRefused({});
+    setPlace({ ...place, row });
   };
   const undo = async () => {
     if (!place) return;
@@ -246,8 +261,10 @@ export default function QuickRecord({ at, onBack, run, review }: { at: QuickAt; 
           {!query.trim() && fields.length > FIRST_SHOWN && (
             <button type="button" className="px-2.5 py-1 text-xs text-text-2 hover:text-text-0" onClick={() => setAll(!all)}>{all ? "Show the first fields" : `Show all ${fields.length} fields`}</button>
           )}
+          {cloning && thing && place && <QuickClone tableId={place.tableId} list={place.list} thing={thing} view={ready.view} row={ready.row} name={name} onDone={cloned} onClose={() => setCloning(false)} />}
           <div className="mt-2 flex items-center gap-1.5 border-t border-line pt-2">
             <IconButton icon={Undo2} label={info?.state.undoWhy ?? "Undo the last change of this table"} disabled={!info?.state.canUndo} onClick={() => void undo()} />
+            {thing && <IconButton icon={CopyPlus} label={`Clone this ${thing}: a copy with the next free number`} disabled={!info?.editable || cloning} onClick={clone} />}
             <span className="min-w-0 flex-1 truncate text-2xs text-text-2">{[info?.state.dirty ? `${info.state.unsaved} unsaved in this table` : waiting ? "" : "Nothing unsaved in this table", waiting].filter(Boolean).join(" · ")}</span>
             <Button tone="ghost" icon={ExternalLink} onClick={full}>Full editor</Button>
             <Button tone="primary" disabled={!info?.state.dirty && !waiting && !fields.some((f) => typed[f.key] !== undefined && typed[f.key] !== f.text)} onClick={toReview} title="Ctrl+Enter">Review changes</Button>

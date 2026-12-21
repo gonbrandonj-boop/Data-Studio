@@ -1,6 +1,7 @@
 pub mod archive;
 pub mod batch_preview;
 pub mod compare;
+pub mod copy_over;
 pub mod effect_edit;
 pub mod extract_job;
 pub mod extract_words;
@@ -35,6 +36,7 @@ pub mod name_text;
 pub mod prefs;
 pub mod project;
 pub mod sah_owner;
+pub mod scale;
 pub mod server_maps;
 pub mod sounds;
 pub mod system;

@@ -14,6 +14,9 @@ mod block;
 mod changes;
 #[cfg(test)]
 mod changes_tests;
+mod copy_over;
+#[cfg(test)]
+mod copy_over_tests;
 mod create;
 #[cfg(test)]
 mod create_tests;
@@ -37,6 +40,9 @@ mod numbers;
 mod numbers_tests;
 mod records;
 mod rows_edit;
+mod scale;
+#[cfg(test)]
+mod scale_tests;
 mod step_words;
 mod template;
 #[cfg(test)]
@@ -64,6 +70,7 @@ pub(in crate::tables) use numbers::free;
 use numbers::{Chosen, Numbers};
 pub use records::RecordTarget;
 pub use rows_edit::RowsEdit;
+pub use scale::{ColumnScale, Rounding, Scale, ScalePreview, Within};
 pub use step_words::StepsHeld;
 pub use template::Template;
 pub use transfer::{ImportColumn, ImportPlan, ImportProblem, ImportSkipped, TableFormat};

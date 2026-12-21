@@ -40,6 +40,13 @@ lines, and may start with a `**short name**`.
   What is typed waits for Review changes and goes in the same save as the monster's other values.
 - **No database:** the client is saved without one. The database's values are then said to be not verified.
 - **Changed meanwhile:** a save over a value that changed in the database is refused, and nothing is written.
+- **Clone in Quick edit:** a copy of the item, skill or monster shown, with the next free number and its own name. No
+  other record's number moves, and Undo takes the copy back. Where every id of an item's type has a row already (the
+  official clients fill each type with 255), the copy is written over a row of that type that you choose from those
+  that look unused; that row keeps its number.
+- **Scale several columns:** in Batch edit, tick number columns and type a percent. A level range narrows the rows, the
+  values that would change are shown by column first, and a scale can be kept by name as a recipe. One undo step, or
+  nothing when one value does not fit its column.
 
 ### The 3D map view
 

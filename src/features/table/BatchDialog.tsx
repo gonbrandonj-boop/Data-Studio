@@ -10,11 +10,13 @@ import { previewApi, previewKey, previewLine, type BatchPreview } from "./batchP
 import { alike, applyMany, partOf, ready, replaceOp, sameRows, wordsOf, type Part } from "./batchMany";
 import { BatchTables } from "./BatchTables";
 import { namesChanged } from "./ownNames";
+import { scalable } from "./scale";
 import type { Run } from "./useChange";
 import { mustSee, type Seen } from "./seen";
 
 const SELECT = "h-7 rounded-sm border border-line-strong bg-bg-2 px-2 text-sm text-text-0";
 const NameInText = lazy(() => import("./NameInText"));
+const ScaleDialog = lazy(() => import("./ScaleDialog"));
 
 /** An operation refused because its rows are found by other names now stays typed for the list's next Batch edit (never
  *  another list's, whose columns may share a key). */
@@ -130,6 +132,10 @@ export default function BatchDialog({
   // An item's enchant material (record20, item.ts) has a name to put in its description.
   const [naming, setNaming] = useState(materials);
   const hasNames = ["record20", "description"].every((k) => columns.some((x) => x.key === k));
+  // Several number columns times one percent, with a level range and recipes (ScaleDialog.tsx).
+  const [scaling, setScaling] = useState(false);
+  const hasNumbers = scalable(columns).length > 0;
+  if (scaling) return <Suspense fallback={null}><ScaleDialog columns={columns} count={count} busy={busy} tableId={tableId} path={path} rowIndexes={rowIndexes} names={by} seen={seen} run={run} toast={toast} onClose={onClose} onBack={() => setScaling(false)} /></Suspense>;
   if (naming) return <Suspense fallback={null}><NameInText count={count} busy={busy} tableId={tableId} path={path} rowIndexes={(at) => rowIndexes(by, at)} seen={seen} run={run} toast={toast} onClose={onClose} /></Suspense>;
   const text = c && ["utf8", "codePage"].includes(c.kind);
   const numeric = c && ["integer", "float", "bool"].includes(c.kind);
@@ -149,7 +155,12 @@ export default function BatchDialog({
       }
     >
       <div className="flex flex-col gap-3 text-xs">
-        {hasNames && <Button className="self-start" onClick={() => setNaming(true)}>Enchant material names in descriptions…</Button>}
+        {(hasNames || hasNumbers) && (
+          <div className="flex flex-wrap gap-2">
+            {hasNumbers && <Button onClick={() => setScaling(true)} title="Several number columns times one percent, with a level range and recipes">Scale several columns…</Button>}
+            {hasNames && <Button onClick={() => setNaming(true)}>Enchant material names in descriptions…</Button>}
+          </div>
+        )}
         <label className="flex flex-col gap-1">
           <span className="font-medium text-text-1">Column</span>
           <select
