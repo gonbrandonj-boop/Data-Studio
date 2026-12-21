@@ -32,7 +32,7 @@ export const cloneWhere = (thing: Thing): string =>
 export const OVER_WORDS = "Every id of this item type has a row already. A copy can be written over a row that looks unused (no name, or named ???): that row keeps its number, and its other values are replaced.";
 
 /** What the server knows of the copy. */
-export const SERVER_WORDS = "The copy is in the client's table only: the server's database gets no row for it from here.";
+export const SERVER_WORDS = "The copy is in the client's table only. Review changes can add its row to the server's database.";
 
 /** The name a copy starts with. */
 export const cloneName = (name: string): string => name.trim();

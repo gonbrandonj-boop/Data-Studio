@@ -37,7 +37,7 @@ test("a comparison, the rows only the client has and a page are said in numbers"
   };
   assert.equal(comparedText(compared), "16,949 rows in the client, 23,787 rows in Items: 55,506 values differ (1 shown).");
   assert.equal(comparedText({ ...compared, total: 0, differences: [] }), "16,949 rows in the client, 23,787 rows in Items: every value compared is the same.");
-  assert.match(onlyClientText(compared) ?? "", /^3 rows only in the client \(1, 2, and 1 more\): a save only updates/);
+  assert.match(onlyClientText(compared) ?? "", /^3 rows only in the client \(1, 2, and 1 more\): a save from this window only updates rows the database has\. Review changes can add/);
   assert.equal(onlyClientText({ ...compared, onlyClientCount: 0 }), null);
   const page: DbPage = { table: "Mobs", columns: [], rows: [[], []], total: 3088, offset: 100 };
   assert.equal(pageText(page), "Rows 101 to 102 of 3,088 in Mobs");

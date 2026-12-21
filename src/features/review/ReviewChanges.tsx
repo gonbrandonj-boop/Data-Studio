@@ -28,7 +28,8 @@ import { PAIRED } from "../legacy/pairedTables";
 import { DbConnect } from "../legacy/route";
 import { refreshSetup, WritingSwitch } from "../legacy/useDbWindow";
 import { closeReview, useReviewAsk } from "./ask";
-import { always, applyOf, applyWhy, applyWords, changeId, clientSide, dbSide, fileSide, issuesOf, MOST, pairOf, restWords, rowsOf, serverWords, tick, type DbSide, type FileSide } from "./rules";
+import { AddRows } from "./AddRows";
+import { addsOf, always, applyOf, applyWhy, applyWords, changeId, clientSide, dbSide, fileSide, issuesOf, missingRows, MOST, pairOf, restWords, rowsOf, serverWords, tick, type DbSide, type FileSide } from "./rules";
 
 const SELECT = "h-7 rounded-sm border border-line-strong bg-bg-2 px-2 text-sm text-text-0";
 /** The checks listed; the table's Problems has the rest. */
@@ -40,6 +41,8 @@ interface Done {
   file?: string;
   staged: number;
   saved: Saved | null;
+  /** The rows the save added to the database. */
+  added?: number;
   database: string;
   warnings: string[];
 }
@@ -84,7 +87,7 @@ function DoneNote({ done }: { done: Done }) {
       )}
       {done.saved && (
         <p>
-          {done.saved.rows} row{done.saved.rows === 1 ? "" : "s"} of {done.database} changed and read back. {keptWords(done.saved)}.
+          {done.saved.rows} row{done.saved.rows === 1 ? "" : "s"} of {done.database} {done.added ? `written (${done.added} new)` : "changed"} and read back. {keptWords(done.saved)}.
         </p>
       )}
       {done.warnings.map((w) => <p key={w} className="text-warn">{w}</p>)}
@@ -107,6 +110,9 @@ function ReviewChanges({ info }: { info: TableInfo }) {
   const drafts = useServerDrafts((s) => (schemaId === "MONS" ? s.drafts[archiveId] : undefined));
   const waiting = useMemo(() => Object.values(drafts ?? {}).flatMap((d) => draftEdits(d).map((e) => ({ d, e, id: editId(d.mob, e) }))), [drafts]);
   const [off, setOff] = useState<ReadonlySet<string>>(new Set());
+  // The records a save gives the database a row for, each asked for by its own tick, and the model rows typed for them.
+  const [addOn, setAddOn] = useState<ReadonlySet<number>>(new Set());
+  const [models, setModels] = useState<Readonly<Record<number, string>>>({});
   const [to, setTo] = useState(() => ({ client: true, database: schemaId === "MONS" && !!useServerDrafts.getState().drafts[archiveId], file: false }));
   const [file, setFile] = useState<{ of: TableChanges; read: FileBeside } | { of: TableChanges; why: string } | null>(null);
   const live = useLiveGuard((s) => s.live);
@@ -175,8 +181,11 @@ function ReviewChanges({ info }: { info: TableInfo }) {
   const target = useMemo(() => ({ client: to.client, database: to.database && online && paired, file: to.file && linked && !fileWhy }), [to, online, paired, linked, fileWhy]);
   const extra = useMemo(() => (target.database ? extraOf(drafts, off) : []), [target.database, drafts, off]);
   const more = extra.reduce((n, e) => n + e.edits.length, 0);
-  const apply = useMemo(() => ({ ...applyOf(changes, chosen, sides, target, files), more }), [changes, chosen, sides, target, files, more]);
+  const missing = useMemo(() => missingRows(changes, read), [changes, read]);
+  const adds = useMemo(() => (target.database ? addsOf(missing, addOn, models, schemaId) : []), [target.database, missing, addOn, models, schemaId]);
+  const apply = useMemo(() => ({ ...applyOf(changes, chosen, sides, target, files), more, adds }), [changes, chosen, sides, target, files, more, adds]);
   const { picks } = apply;
+  const sends = picks.length > 0 || extra.length > 0 || adds.length > 0;
   // The monsters as the database holds them now, under what was typed: a draft can be older than its database.
   useEffect(() => {
     if (schemaId !== "MONS" || !online) return;
@@ -194,13 +203,13 @@ function ReviewChanges({ info }: { info: TableInfo }) {
     return () => void (alive = false);
   }, [schemaId, online, index, archiveId, again]);
   // The statements are of one selection of one state of the table: another selection has none until they are made again.
-  const of = JSON.stringify([list?.revision, index, again, picks, extra]);
+  const of = JSON.stringify([list?.revision, index, again, picks, extra, adds]);
   const now = plan?.of === of ? plan.plan : null;
   const asked = useRef("");
   useEffect(() => {
     asked.current = of;
-    if ((!picks.length && !extra.length) || stale) return;
-    dbApi.plan(tableId, index, picks, null, null, extra).then(
+    if (!sends || stale) return;
+    dbApi.plan(tableId, index, picks, null, null, extra, adds).then(
       (p) => asked.current === of && setPlan({ of, plan: p }),
       (e: unknown) => asked.current === of && setProblem(errorMessage(e)),
     );
@@ -215,7 +224,7 @@ function ReviewChanges({ info }: { info: TableInfo }) {
 
   const run = async () => {
     if (why || !list) return;
-    setBusy(apply.file.length ? "Saving: the server's file, then the client's change list…" : picks.length || extra.length ? "Saving: the client's file first, then one transaction, read back…" : "Staging in the client's change list…");
+    setBusy(apply.file.length ? "Saving: the server's file, then the client's change list…" : sends ? "Saving: the client's file first, then one transaction, read back…" : "Staging in the client's change list…");
     setProblem(null);
     setDone(null);
     try {
@@ -223,8 +232,8 @@ function ReviewChanges({ info }: { info: TableInfo }) {
         const saved = await pairsApi.reviewSave(tableId, { seen: list.revision, keep: apply.file }, apply.keep.length > 0, fileRead.seen);
         useApp.getState().setTableState(tableId, saved.state);
         setDone({ file: saved.message, staged: apply.keep.length, saved: null, database, warnings: [] });
-      } else if (picks.length || extra.length) {
-        const saved = await dbApi.save(tableId, index, picks, now!.token, null, clientSide(list.revision, apply), extra);
+      } else if (sends) {
+        const saved = await dbApi.save(tableId, index, picks, now!.token, null, clientSide(list.revision, apply), extra, adds);
         // What was sent is in the database now, and typed no more; what was left out still waits.
         useServerDrafts.setState((s) => ({
           drafts: extra.reduce((all, x) => {
@@ -233,7 +242,8 @@ function ReviewChanges({ info }: { info: TableInfo }) {
           }, s.drafts),
         }));
         markWaiting(archiveId);
-        setDone({ staged: saved.staged ? apply.keep.length : 0, saved, database, warnings: [] });
+        setDone({ staged: saved.staged ? apply.keep.length : 0, saved, added: adds.length, database, warnings: [] });
+        setAddOn(new Set());
       } else {
         const result = await api.tableStageOnly(tableId, { seen: list.revision, keep: apply.keep });
         afterStage(tableId, result);
@@ -248,7 +258,7 @@ function ReviewChanges({ info }: { info: TableInfo }) {
     setFile(null);
     await api.tableInfo(tableId).then(useApp.getState().setTableInfo).catch(() => undefined);
     useApp.getState().archiveChanged(archiveId);
-    if (picks.length || extra.length) await refreshSetup(archiveId);
+    if (sends) await refreshSetup(archiveId);
     setBusy(null);
     setAgain((a) => a + 1);
   };
@@ -257,7 +267,7 @@ function ReviewChanges({ info }: { info: TableInfo }) {
     try {
       const path = await api.saveFile("Export the SQL", scriptName(read?.table ?? name, own.engine), ["sql"], "SQL script");
       if (!path) return;
-      await dbApi.planScript(tableId, index, picks, own.engine, path, extra);
+      await dbApi.planScript(tableId, index, picks, own.engine, path, extra, adds);
       useApp.getState().toast("ok", `The SQL is in ${path}: nothing was sent to the database`);
     } catch (e) {
       setProblem(errorMessage(e));
@@ -397,6 +407,20 @@ function ReviewChanges({ info }: { info: TableInfo }) {
                 </table>
               </div>
             )}
+            {read && (
+              <AddRows
+                rows={missing}
+                table={read.table}
+                unpaired={read.unpaired}
+                target={target.database}
+                on={addOn}
+                models={models}
+                schemaId={schemaId}
+                disabled={!!busy}
+                onToggle={(row, to) => (setProblem(null), setAddOn((s) => new Set(to ? [...s, row] : [...s].filter((x) => x !== row))))}
+                onModel={(row, typed) => (setProblem(null), setModels((m) => ({ ...m, [row]: typed })))}
+              />
+            )}
             {waiting.length > 0 && (
               <section>
                 <h3 className="mb-1 text-sm font-medium text-text-0">Only on the server{online ? `: ${database}` : ""}</h3>
@@ -426,7 +450,7 @@ function ReviewChanges({ info }: { info: TableInfo }) {
                 {about.length > MOST_ISSUES && <p className="text-text-2">{about.length - MOST_ISSUES} more, in the table's Problems.</p>}
               </section>
             )}
-            {(picks.length > 0 || extra.length > 0) && (
+            {sends && (
               <section>
                 <h3 className="mb-1 text-sm font-medium text-text-0">What {database} would be sent{now ? `: ${now.rows} row${now.rows === 1 ? "" : "s"}` : ""}</h3>
                 <pre className="max-h-[24vh] overflow-auto rounded-sm border border-line bg-bg-1 p-3 font-mono leading-relaxed whitespace-pre-wrap text-text-0" data-selectable>{now ? now.statements.join("\n") : "Making the statements…"}</pre>

@@ -37,6 +37,9 @@ pub(crate) mod postgres;
 mod real_tests;
 #[cfg(test)]
 mod remote_tests;
+pub(crate) mod rows;
+#[cfg(test)]
+mod rows_tests;
 pub(crate) mod save;
 #[cfg(test)]
 mod save_tests;

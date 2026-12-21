@@ -210,7 +210,7 @@ fn matching(
 }
 
 /// The read that checks a row after the writes: the row `key` finds, holding `wanted` as written.
-fn check(
+pub(super) fn check(
     target: &Target,
     table: &str,
     key: &[(&DbColumn, Value)],
@@ -464,6 +464,7 @@ pub(super) fn plan_of<F>(
         token: token_of(0, &ran),
         rows: ran.writes.len(),
         values: changes,
+        added: 0,
         database: connection.database,
         writing: s.writing(),
     })

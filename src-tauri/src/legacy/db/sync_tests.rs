@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::fake_db::{Fixture, fixture, one, pick, pick_of};
+use super::rows::More;
 use studio_formats::tables::Step;
 
 use super::sync::{self, Pick};
@@ -614,7 +615,8 @@ fn a_review_sends_a_monsters_server_only_values_in_the_same_transaction() {
             },
         ],
     }];
-    let plan = sync::plan_review(&f.state, f.table, 0, &picks, None, None, &extra).unwrap();
+    let plan =
+        sync::plan_review(&f.state, f.table, 0, &picks, None, None, More::mobs(&extra)).unwrap();
     assert_eq!((plan.rows, plan.values), (3, 3), "{:?}", plan.statements);
     assert!(plan.statements[0].contains("[Items]") && plan.statements[1].contains("[Mobs]"));
     assert!(plan.statements[2].contains("[MobItems]"));
@@ -632,7 +634,7 @@ fn a_review_sends_a_monsters_server_only_values_in_the_same_transaction() {
         &alone.token,
         None,
         &whole,
-        &extra,
+        More::mobs(&extra),
     )
     .unwrap_err();
     assert_eq!(f.writes().1, []);
@@ -647,7 +649,7 @@ fn a_review_sends_a_monsters_server_only_values_in_the_same_transaction() {
         &plan.token,
         None,
         &whole,
-        &extra,
+        More::mobs(&extra),
     );
     assert!(refused.unwrap_err().message.contains("DropRate holds 24"));
     assert_eq!(f.db_value("1001", "Reqlevel").as_deref(), Some("11"));
@@ -664,7 +666,7 @@ fn a_review_sends_a_monsters_server_only_values_in_the_same_transaction() {
         &plan.token,
         None,
         &whole,
-        &extra,
+        More::mobs(&extra),
     )
     .unwrap();
     assert_eq!((saved.rows, saved.staged), (3, true));
@@ -683,13 +685,25 @@ fn a_review_sends_a_monsters_server_only_values_in_the_same_transaction() {
         mob: 2,
         edits: vec![value("Exp", "12")],
     }];
-    let plan = sync::plan_review(&f.state, f.table, 0, &[], None, None, &extra).unwrap();
+    let plan =
+        sync::plan_review(&f.state, f.table, 0, &[], None, None, More::mobs(&extra)).unwrap();
     let left = ClientSide::Left;
-    let saved = save_review(&f.state, f.table, 0, &[], &plan.token, None, &left, &extra).unwrap();
+    let saved = save_review(
+        &f.state,
+        f.table,
+        0,
+        &[],
+        &plan.token,
+        None,
+        &left,
+        More::mobs(&extra),
+    )
+    .unwrap();
     assert_eq!((saved.rows, saved.staged), (1, false));
     assert_eq!(f.db_rows("Mobs", "MobID", "2")[0][6].as_deref(), Some("12"));
     let twice = [extra[0].clone(), extra[0].clone()];
-    let e = sync::plan_review(&f.state, f.table, 0, &[], None, None, &twice).unwrap_err();
+    let e =
+        sync::plan_review(&f.state, f.table, 0, &[], None, None, More::mobs(&twice)).unwrap_err();
     assert!(e.message.contains("named twice"), "{}", e.message);
 }
 

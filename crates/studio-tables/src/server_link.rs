@@ -126,6 +126,12 @@ impl Rows {
         self.by_key.get(key).map(|&i| &*self.rows[i].1)
     }
 
+    /// The server's key of the row the client's row `key` was copied from, when it is a copy made since the table was
+    /// opened; of a skill's level, the skill's id.
+    pub fn source_of(&self, key: &str) -> Option<&str> {
+        self.sources.get(key).map(|s| &**s)
+    }
+
     /// The row of `key`: its place in the table's main list, and its values in [`Link::columns`]' order.
     pub fn get(&self, key: &str) -> Option<(Option<usize>, Vec<&str>)> {
         let &at = self.by_key.get(key)?;

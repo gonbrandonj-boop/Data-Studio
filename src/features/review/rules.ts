@@ -2,7 +2,7 @@
 // file and in the old server's database, which of them a save takes, and the words of its buttons. Pure: no React, no
 // Tauri.
 import type { Issue, Step, TableChange } from "../../lib/api";
-import type { Beside, ClientSide, Pick } from "../../lib/legacy/dbApi.ts";
+import type { Beside, ClientSide, Pick, RowAdd } from "../../lib/legacy/dbApi.ts";
 import { PAIRED } from "../legacy/pairedTables.ts";
 import type { FileBeside, PairKind } from "../legacy/pairs.ts";
 
@@ -41,16 +41,63 @@ export const always = (c: TableChange): boolean => c.kind !== "cell";
 /** Whether the change is of a value of a row of the table's own list, which is what a database row holds. */
 const ownValue = (c: TableChange): boolean => c.kind === "cell" && c.row !== null && c.list.length === 1 && c.path.length === 3;
 
+/** Whether the change is a row added to the table's own list: the row the database may have none for. */
+const ownRow = (c: TableChange): boolean => c.kind === "added" && c.row !== null && c.list.length === 1;
+
 /** The rows whose database rows a review reads. */
-export const rowsOf = (changes: readonly TableChange[]): number[] => [...new Set(changes.filter(ownValue).map((c) => c.row!))];
+export const rowsOf = (changes: readonly TableChange[]): number[] => [...new Set(changes.filter((c) => ownValue(c) || ownRow(c)).map((c) => c.row!))];
+
+/** A changed record the database has no row for, as a review offers to add it: the client table's row, what it is
+ *  called, and the rows it is in the database (one; a skill: one a level) with the model offered for each. */
+export interface MissingRow {
+  row: number;
+  name: string;
+  adds: RowAdd[];
+}
+
+/** The changed records `beside` has no row for, in the changes' order. */
+export function missingRows(changes: readonly TableChange[], beside: Beside | null): MissingRow[] {
+  if (!beside) return [];
+  const out = new Map<number, MissingRow>();
+  for (const c of changes) {
+    if (c.kind === "removed" || c.row === null || c.list.length !== 1 || out.has(c.row)) continue;
+    const adds = beside.adds.filter((a) => a.row === c.row).map(({ key, like }) => ({ key, like }));
+    if (adds.length) out.set(c.row, { row: c.row, name: (c.name ?? "").trim() || `row ${c.id ?? c.row}`, adds });
+  }
+  return [...out.values()];
+}
+
+/** `adds` with the model row the operator typed in place of the one offered; empty: no model. A skill's id stands for
+ *  each of its levels (a level's key is `id/level`). */
+export function withModel(adds: readonly RowAdd[], typed: string | undefined, schemaId: string): RowAdd[] {
+  if (typed === undefined) return adds.map((a) => ({ ...a }));
+  const model = typed.trim();
+  const level = (key: string) => (schemaId === "SKIL" && key.includes("/") ? `/${key.split("/")[1]}` : "");
+  return adds.map((a) => ({ key: a.key, like: model ? model + level(a.key) : null }));
+}
+
+/** The model row as the window shows it: of a skill, its id alone. */
+export const modelShown = (adds: readonly RowAdd[], typed: string | undefined, schemaId: string): string =>
+  typed ?? (schemaId === "SKIL" ? (adds[0]?.like?.split("/")[0] ?? "") : (adds[0]?.like ?? ""));
+
+/** The rows a save adds to the database: of the records asked for (`on`, by row), each with its model (`models`: typed). */
+export function addsOf(missing: readonly MissingRow[], on: ReadonlySet<number>, models: Readonly<Record<number, string>>, schemaId: string): RowAdd[] {
+  return missing.flatMap((m) => (on.has(m.row) ? withModel(m.adds, models[m.row], schemaId) : []));
+}
 
 /** What the database `beside` was read from holds for `c`; `unread`: why nothing was read. */
 export function dbSide(c: TableChange, schemaId: string, beside: Beside | null, unread: string): DbSide {
   if (!(schemaId in PAIRED)) return { kind: "none", why: "No table of the server's database pairs with this client table" };
-  if (c.kind !== "cell") return { kind: "none", why: "A save only updates rows: it never adds or removes one in the database" };
+  if (c.kind === "removed") return { kind: "none", why: "A save never removes a row from the database: players may hold what it names" };
+  if (c.kind === "added") {
+    if (!ownRow(c)) return { kind: "none", why: "This row is inside another row, and is compared only in the Database window" };
+    if (!beside) return { kind: "unknown", why: unread };
+    const lacks = beside.adds.some((a) => a.row === c.row);
+    return { kind: "none", why: lacks ? `${beside.table} has no row for it: it can be added, below` : `${beside.table} has a row with this key already: its values are compared in the Database window` };
+  }
   if (!ownValue(c)) return { kind: "none", why: "This value is inside the row, and is compared only in the Database window" };
   if (!beside) return { kind: "unknown", why: unread };
-  if (beside.missing.includes(c.row!)) return { kind: "none", why: `${beside.table} has no row for this record, and a save never adds one` };
+  if (beside.missing.includes(c.row!)) return { kind: "none", why: `${beside.table} has no row for this record: it can be added, below` };
   const found = beside.differences.filter((d) => d.row === c.row && d.grid === c.field);
   const [one] = found;
   if (!one) return beside.paired.includes(c.field) ? { kind: "same" } : { kind: "none", why: `${beside.table} has no column for this field` };
@@ -93,16 +140,18 @@ export interface Targets {
 
 /** `keep`: the changes the client's file takes (none: it is not staged); `picks`: the values the database takes;
  *  `file`: the changes the server's own file takes, saved with the client's in one step; `more`: how many values only
- *  the server has (a monster's EXP, its drops) go to the database with them. */
+ *  the server has (a monster's EXP, its drops) go to the database with them; `adds`: the rows it is given. */
 export interface Apply {
   keep: [TableChange["kind"], Step[]][];
   picks: Pick[];
   file: [TableChange["kind"], Step[]][];
   more?: number;
+  adds?: RowAdd[];
 }
 
-/** The values a save sends to the database. */
-const sent = (a: Apply): number => a.picks.length + (a.more ?? 0);
+/** The values a save sends to the database, and the rows it adds there. */
+const values = (a: Apply): number => a.picks.length + (a.more ?? 0);
+const sent = (a: Apply): number => values(a) + (a.adds?.length ?? 0);
 
 /** The ticked changes as each chosen target takes them. A row added or removed goes with any client save. */
 export function applyOf(changes: readonly TableChange[], picked: ReadonlySet<string>, sides: ReadonlyMap<string, DbSide>, to: Targets, files?: ReadonlyMap<string, FileSide>): Apply {
@@ -123,7 +172,8 @@ const count = (x: number, one: string): string => `${x.toLocaleString("en-US")} 
 export function applyWords(a: Apply): string {
   if (a.file.length) return a.keep.length ? `Save ${count(a.file.length, "change")} to the client and the server's file` : `Save ${count(a.file.length, "value")} to the server's file`;
   if (!sent(a)) return a.keep.length ? `Stage ${count(a.keep.length, "client edit")}` : "Apply";
-  if (!a.keep.length) return `Save ${count(sent(a), "value")} to the database`;
+  const rows = a.adds?.length ?? 0;
+  if (!a.keep.length) return `Save ${[values(a) && count(values(a), "value"), rows && count(rows, "new row")].filter(Boolean).join(" and ")} to the database`;
   return `Apply ${count(a.keep.length + (a.more ?? 0), "selected change")}`;
 }
 

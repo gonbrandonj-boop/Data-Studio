@@ -8,6 +8,7 @@ use studio_formats::sdata::cash::{CashFile, CashRecord, HEAD};
 use studio_formats::sdata::envelope;
 
 use super::fake_db::{Fixture, Table, fixture, fixture_of, items, one, pick};
+use super::rows::More;
 use super::save::save;
 use super::sync;
 use super::{Txn, Value};
@@ -29,8 +30,16 @@ fn a_script_into_an_open_clients_folder_is_refused_and_writes_nothing() {
     );
     let plan = f.client.join("plan.sql");
     let picks = [pick(&f, "1001", "Reqlevel")];
-    let refused =
-        sync::write_plan(&f.state, f.table, 0, &picks, Engine::Postgres, &plan, &[]).unwrap_err();
+    let refused = sync::write_plan(
+        &f.state,
+        f.table,
+        0,
+        &picks,
+        Engine::Postgres,
+        &plan,
+        More::default(),
+    )
+    .unwrap_err();
     assert!(
         refused.message.contains("old client's folder"),
         "{}",
@@ -56,7 +65,7 @@ fn a_script_into_an_open_clients_folder_is_refused_and_writes_nothing() {
         &picks,
         Engine::Postgres,
         &out.join("plan.sql"),
-        &[],
+        More::default(),
     )
     .unwrap();
 }

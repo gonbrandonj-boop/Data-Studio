@@ -75,6 +75,12 @@ lines, and may start with a `**short name**`.
   product by name and writes the item with a count (1 to 255) into the first empty place: of the reward chosen, or
   of the product. An item is never put twice, a full reward or product is refused, and only that one place is
   written. An item a quest asks for, or is started with, is changed in the quest itself, and the list says why.
+- **Review changes adds a record's row to the database:** a record changed in a client table that the server's
+  database has no row for (a new item, monster, skill or item mall product, or an item copied over an unused row) is
+  listed under "Not in ... yet". Ticked, its row is added in the same save, as one more statement shown first and
+  read back after; the undo script kept beside the save removes it again. The columns the client's file has no value
+  for are taken from the row named as its model (offered: the row it was copied from), or left to the database. Off
+  until ticked. Rows are never removed from the database.
 - **What a client's tables say of its episode:** a client's index tells Episode 8 from Episodes 4, 5 and 6 and no
   more. Its Properties now reads each table's own form (the bytes a row, the levels a skill, whether the file is
   sealed) and says which episodes every table fits, with each table's evidence under it. An episode is named only

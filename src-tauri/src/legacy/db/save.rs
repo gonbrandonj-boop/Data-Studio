@@ -91,7 +91,16 @@ pub(crate) fn save_bag(
     bag: Option<i64>,
     client: &ClientSide,
 ) -> CommandResult<Saved> {
-    save_review(state, table_id, index, picks, token, bag, client, &[])
+    save_review(
+        state,
+        table_id,
+        index,
+        picks,
+        token,
+        bag,
+        client,
+        super::rows::More::default(),
+    )
 }
 
 /// [`save_bag`] with `extra`, as [`super::sync::plan_review`] planned it: the same one transaction.
@@ -104,7 +113,7 @@ pub(crate) fn save_review(
     token: &str,
     bag: Option<i64>,
     client: &ClientSide,
-    extra: &[super::edit::MobEdits],
+    extra: super::rows::More<'_>,
 ) -> CommandResult<Saved> {
     let _one = one_save()?;
     let (id, _) = client_of(state, table_id)?;

@@ -84,7 +84,7 @@ export function comparedText(c: Compared): string {
 export function onlyClientText(c: Compared): string | null {
   if (!c.onlyClientCount) return null;
   const more = c.onlyClientCount > c.onlyClient.length ? `, and ${n(c.onlyClientCount - c.onlyClient.length)} more` : "";
-  return `${plural(c.onlyClientCount, "row")} only in the client (${c.onlyClient.join(", ")}${more}): a save only updates rows the database has, so they are not written.`;
+  return `${plural(c.onlyClientCount, "row")} only in the client (${c.onlyClient.join(", ")}${more}): a save from this window only updates rows the database has. Review changes can add the row of a record changed in the table.`;
 }
 
 /** What a window on a database does when it is closed. `away`: a question or the connect dialog is over it. */

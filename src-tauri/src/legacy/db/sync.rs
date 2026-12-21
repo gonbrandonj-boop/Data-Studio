@@ -5,7 +5,8 @@
 //!
 //! "Use this value" brings the database's values into the client's table as ordinary edits, one Undo step, and saves
 //! nothing. A save goes the other way: its plan shows every statement first, nothing sent ([`plan`]); the save itself
-//! is [`super::save`]. Rows are only updated, never added or removed: a row only one side has is listed.
+//! is [`super::save`]. A row the database lacks is added only when a review asks for it ([`super::rows`]); none is ever
+//! removed.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hasher};
@@ -18,7 +19,7 @@ use studio_formats::tables::session::FieldEdit;
 use studio_formats::tables::{Session as Table, Step};
 
 use super::browse::{self, DbColumn};
-use super::edit::MobEdits;
+use super::rows::{Addable, More};
 use super::script::{self, Statement, Target, text_of, text_param};
 use super::{Session, Value, lock};
 use crate::commands::tables::{TableState, state_of, with_doc, with_edit};
@@ -114,15 +115,15 @@ impl Pair {
 /// Both sides of a pair as they are now, and their differences in the columns the database has.
 pub(super) struct Sides {
     pub(super) pair: Pair,
-    client: Rows,
+    pub(super) client: Rows,
     /// The client table's revision `client` was read at.
     revision: u64,
     /// Rows of the database by key; more than one: no row is written by that key.
-    counts: HashMap<String, usize>,
+    pub(super) counts: HashMap<String, usize>,
     /// The database's row of each key, as read: the values a save replaces are matched against them.
-    rows: HashMap<String, Vec<Option<String>>>,
+    pub(super) rows: HashMap<String, Vec<Option<String>>>,
     database_rows: usize,
-    differences: Vec<Difference>,
+    pub(super) differences: Vec<Difference>,
     problems: Vec<String>,
 }
 
@@ -257,8 +258,12 @@ pub(crate) struct Beside {
     pub paired: Vec<&'static str>,
     /// The database's columns the client's table has a column for: a value of theirs is changed in the client's table.
     pub columns: Vec<String>,
-    /// Those of the rows the database lacks: a save never adds them.
+    /// Those of the rows the database lacks: a save adds one only when asked to ([`super::rows`]).
     pub missing: Vec<usize>,
+    /// Each of them as a review offers to add it.
+    pub adds: Vec<Addable>,
+    /// The database's columns the client's file has no value for: what a new row takes from its model.
+    pub unpaired: Vec<String>,
 }
 
 /// A value that differs, as the window shows it.
@@ -499,6 +504,8 @@ pub(crate) fn beside(
         paired,
         columns,
         missing,
+        adds: super::rows::addable(&sides, &rows),
+        unpaired: super::rows::unpaired(&sides),
     })
 }
 
@@ -762,7 +769,10 @@ pub(super) fn statements(
 
 /// The key columns of `pair` and their values in `key`: a one-column key is taken whole ("A/B" is one product's code);
 /// a key of more columns is split on `/` and refused unless it splits into one value each.
-fn key_of<'a>(pair: &'a Pair, key: &'a str) -> CommandResult<Vec<(&'a DbColumn, &'a str)>> {
+pub(super) fn key_of<'a>(
+    pair: &'a Pair,
+    key: &'a str,
+) -> CommandResult<Vec<(&'a DbColumn, &'a str)>> {
     let parts: Vec<&str> = match pair.keys.len() {
         1 => vec![key],
         _ => key.split('/').collect(),
@@ -789,7 +799,10 @@ pub(crate) struct Plan {
     pub script: String,
     pub token: String,
     pub rows: usize,
+    /// The values and new rows it sends.
     pub values: usize,
+    /// How many of its statements add a row.
+    pub added: usize,
     pub database: String,
     pub writing: bool,
 }
@@ -816,19 +829,25 @@ pub(crate) fn plan(
     plan_bag(state, table_id, index, picks, dialect, None)
 }
 
-/// The statements of `picked` and of `extra` (monsters' values the client has no place for) for `target`: one save.
+/// The statements of `picked` and of `extra` (monsters' values the client has no place for, and rows the database
+/// lacks) for `target`: one save. The new rows go first, as a value of another table may name one.
 pub(super) fn with_extra(
     s: &mut Session,
     sides: &Sides,
     picked: &[&Difference],
-    extra: &[MobEdits],
+    extra: More<'_>,
     target: &Target,
 ) -> CommandResult<Planned> {
-    let mut planned = match picked.is_empty() {
-        true => super::edit::nothing(),
-        false => statements(sides, picked, target)?,
-    };
-    super::edit::append(s, extra, target, &mut planned)?;
+    let mut planned = super::edit::nothing();
+    super::rows::append(sides, extra.adds, target, &mut planned)?;
+    if !picked.is_empty() {
+        let values = statements(sides, picked, target)?;
+        planned.writes.extend(values.writes);
+        planned.checks.extend(values.checks);
+        planned.undo.extend(values.undo);
+        planned.from.push_str(&values.from);
+    }
+    super::edit::append(s, extra.mobs, target, &mut planned)?;
     Ok(planned)
 }
 
@@ -836,7 +855,7 @@ pub(super) fn with_extra(
 pub(super) fn picked_or_extra<'a>(
     sides: &'a Sides,
     picks: &[Pick],
-    extra: &[MobEdits],
+    extra: More<'_>,
 ) -> CommandResult<Vec<&'a Difference>> {
     match picks.is_empty() && !extra.is_empty() {
         true => Ok(Vec::new()),
@@ -855,11 +874,11 @@ pub(crate) fn plan_bag(
     dialect: Option<Engine>,
     bag: Option<i64>,
 ) -> CommandResult<Plan> {
-    plan_review(state, table_id, index, picks, dialect, bag, &[])
+    plan_review(state, table_id, index, picks, dialect, bag, More::default())
 }
 
-/// [`plan_bag`] with `extra`: monsters' values the client's file has no place for (a review's server-only edits), in
-/// the same plan, so in the same transaction.
+/// [`plan_bag`] with `extra`: monsters' values the client's file has no place for (a review's server-only edits) and
+/// rows the database lacks, in the same plan, so in the same transaction.
 pub(crate) fn plan_review(
     state: &AppState,
     table_id: u64,
@@ -867,7 +886,7 @@ pub(crate) fn plan_review(
     picks: &[Pick],
     dialect: Option<Engine>,
     bag: Option<i64>,
-    extra: &[MobEdits],
+    extra: More<'_>,
 ) -> CommandResult<Plan> {
     let (id, _) = client_of(state, table_id)?;
     let (connection, session) = super::opened(state, id, index)?;
@@ -897,7 +916,8 @@ pub(crate) fn plan_review(
         script: script::render(target.engine, &header, &shown.writes)?,
         token: token_of(revision, &planned),
         rows: planned.writes.len(),
-        values: picked.len() + extra.iter().map(|e| e.edits.len()).sum::<usize>(),
+        values: picked.len() + extra.len(),
+        added: extra.adds.len(),
         database: connection.database,
         writing: s.writing(),
     })
@@ -911,7 +931,7 @@ pub(crate) fn write_plan(
     picks: &[Pick],
     dialect: Engine,
     path: &std::path::Path,
-    extra: &[MobEdits],
+    extra: More<'_>,
 ) -> CommandResult<()> {
     crate::project::refuse_export_into(state, path, "The script")?;
     let plan = plan_review(state, table_id, index, picks, Some(dialect), None, extra)?;

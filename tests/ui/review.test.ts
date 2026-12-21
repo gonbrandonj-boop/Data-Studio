@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { afterSent, draftEdits, editId, editWords, extraOf, serverColumns, waitingWords, withDraft } from "../../src/features/review/serverDrafts.ts";
 import type { GridView, RowView, TableChange } from "../../src/lib/api.ts";
 import type { Beside } from "../../src/lib/legacy/dbApi.ts";
-import { applyOf, applyWhy, applyWords, changeId, clientSide, dbSide, fileSide, issuesOf, pairOf, restWords, rowsOf, serverWords, tick } from "../../src/features/review/rules.ts";
+import { addsOf, applyOf, applyWhy, applyWords, changeId, clientSide, dbSide, fileSide, issuesOf, missingRows, modelShown, pairOf, restWords, rowsOf, serverWords, tick, withModel } from "../../src/features/review/rules.ts";
 import { findFields, kindFilter, quickFields, rowKey } from "../../src/components/quickFields.ts";
 
 const change = (row: number, field: string, was: string, now: string, kind: TableChange["kind"] = "cell"): TableChange => ({
@@ -21,6 +21,8 @@ const beside: Beside = {
   paired: ["required_level", "name"],
   columns: ["Reqlevel", "ItemName"],
   missing: [4],
+  adds: [],
+  unpaired: ["Bonus", "Note"],
 };
 const sidesOf = (changes: TableChange[], read: Beside | null = beside) => new Map(changes.map((c) => [changeId(c), dbSide(c, "ITEM", read, "no database is connected")]));
 
@@ -30,7 +32,8 @@ test("a change is held against the database's own column, with the value there",
   assert.equal(dbSide(change(0, "name", "a", "b"), "ITEM", beside, "").kind, "same", "compared, and it does not differ");
   assert.match((dbSide(change(0, "model", "1", "2"), "ITEM", beside, "") as { why: string }).why, /no column for this field/);
   assert.match((dbSide(change(4, "required_level", "1", "2"), "ITEM", beside, "") as { why: string }).why, /no row for this record/);
-  assert.match((dbSide(change(0, "", "", "", "added"), "ITEM", beside, "") as { why: string }).why, /never adds or removes/);
+  assert.match((dbSide(change(0, "", "", "", "added"), "ITEM", beside, "") as { why: string }).why, /has a row with this key already/);
+  assert.match((dbSide(change(0, "", "", "", "removed"), "ITEM", beside, "") as { why: string }).why, /never removes a row/);
   const inside = { ...level, list: ["items", 0, "levels"], path: ["items", 0, "levels", 1, "damage"], field: "damage" };
   assert.equal(dbSide(inside, "SKIL", beside, "").kind, "none", "a value inside the row is never sent as the row's");
   assert.deepEqual(rowsOf([level, other, other, inside]), [0, 1]);
@@ -162,4 +165,42 @@ test("Quick edit shows the values one line can hold, the ones people change most
   assert.equal(findFields(fields, " ").length, 4);
   assert.equal(kindFilter(view, row), "key@256..511");
   assert.equal(rowKey(view, row), 259);
+});
+
+test("a record the database lacks is added only when asked, like the row it was copied from or the one typed", () => {
+  const added = change(2, "", "", "", "added"), edited = change(4, "required_level", "1", "2");
+  const read: Beside = { ...beside, missing: [2, 4], adds: [{ row: 2, key: "1003", like: "1001" }, { row: 4, key: "1005", like: null }] };
+  assert.match((dbSide(added, "ITEM", read, "") as { why: string }).why, /has no row for it: it can be added, below/);
+  assert.match((dbSide(edited, "ITEM", read, "") as { why: string }).why, /has no row for this record: it can be added, below/);
+  assert.deepEqual(rowsOf([added, level]), [2, 0], "an added row's database row is read too");
+  assert.deepEqual(dbSide(added, "ITEM", null, "reading it"), { kind: "unknown", why: "reading it" });
+  const inside = { ...added, list: ["skills", 0, "levels"], path: ["skills", 0, "levels", 3] };
+  assert.equal(dbSide(inside, "SKIL", read, "").kind, "none", "a level added inside a skill is not a row of its own here");
+
+  // A new row and a row written over (its values changed) are both records the database has no row for; once each.
+  const removed = change(2, "", "", "", "removed");
+  const missing = missingRows([added, edited, { ...edited, field: "name" }, level, removed], read);
+  assert.deepEqual(missing, [{ row: 2, name: "Sword", adds: [{ key: "1003", like: "1001" }] }, { row: 4, name: "Sword", adds: [{ key: "1005", like: null }] }]);
+  assert.deepEqual(missingRows([added], null), [], "not read: nothing is offered");
+  assert.deepEqual(missingRows([{ ...added, name: " " }], read)[0]!.name, "row 1003");
+
+  assert.deepEqual(addsOf(missing, new Set(), {}, "ITEM"), [], "not ticked: no row is added");
+  assert.deepEqual(addsOf(missing, new Set([2]), {}, "ITEM"), [{ key: "1003", like: "1001" }]);
+  assert.deepEqual(addsOf(missing, new Set([2, 4]), { 2: " 1002 " }, "ITEM"), [{ key: "1003", like: "1002" }, { key: "1005", like: null }]);
+  assert.deepEqual(addsOf(missing, new Set([2]), { 2: "" }, "ITEM"), [{ key: "1003", like: null }], "emptied: no model");
+  assert.equal(modelShown([{ key: "1003", like: "1001" }], undefined, "ITEM"), "1001");
+  assert.equal(modelShown([{ key: "1003", like: "1001" }], "", "ITEM"), "", "what was typed is shown, emptied too");
+
+  // A skill is one row here and one row a level there: a typed skill id stands for each of its levels.
+  const levels = [{ key: "300/1", like: "12/1" }, { key: "300/2", like: "12/2" }];
+  assert.equal(modelShown(levels, undefined, "SKIL"), "12");
+  assert.deepEqual(withModel(levels, "40", "SKIL"), [{ key: "300/1", like: "40/1" }, { key: "300/2", like: "40/2" }]);
+  assert.deepEqual(withModel(levels, undefined, "SKIL"), levels);
+
+  // The button says what is sent: the new rows by name, beside the values.
+  const base = { keep: [], picks: [], file: [] };
+  assert.equal(applyWords({ ...base, adds: [{ key: "1003", like: null }] }), "Save 1 new row to the database");
+  const both = { ...base, picks: [{ key: "1001", column: "Reqlevel", client: "70", database: "11" }], adds: levels };
+  assert.equal(applyWords(both), "Save 1 value and 2 new rows to the database");
+  assert.equal(applyWhy({ ...base, adds: levels }, { client: false, database: true }, { ticked: 1, stale: false, reading: false, plan: true, writing: false, database: "PS_GameDefs" }), "PS_GameDefs is read only: switch Writing on, export the SQL, or untick the database");
 });

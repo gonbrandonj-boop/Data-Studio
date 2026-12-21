@@ -22,6 +22,7 @@ use crate::legacy::db::dump::{self, Against, Changes, Dumped, Info, Request};
 use crate::legacy::db::edit::{self, Edit, Monster};
 use crate::legacy::db::grades::{self, Droppers, Grades};
 use crate::legacy::db::marks::{self, Marks};
+use crate::legacy::db::rows::{More, RowAdd};
 use crate::legacy::db::save::{self, Saved};
 use crate::legacy::db::skill::{self, Change, Skill};
 use crate::legacy::db::sync::{self, Beside, Compared, Pick, Plan};
@@ -218,6 +219,7 @@ pub async fn legacy_db_import(
 
 /// What a save of `picks` would send, every statement, and its script in `dialect`; nothing is sent.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn legacy_db_plan(
     app: AppHandle,
     table_id: u64,
@@ -226,10 +228,15 @@ pub async fn legacy_db_plan(
     dialect: Option<Engine>,
     new_bag: Option<i64>,
     extra: Option<Vec<edit::MobEdits>>,
+    adds: Option<Vec<RowAdd>>,
 ) -> CommandResult<Plan> {
     on_state(&app, move |state| {
-        let extra = extra.unwrap_or_default();
-        sync::plan_review(state, table_id, index, &picks, dialect, new_bag, &extra)
+        let (mobs, adds) = (extra.unwrap_or_default(), adds.unwrap_or_default());
+        let more = More {
+            mobs: &mobs,
+            adds: &adds,
+        };
+        sync::plan_review(state, table_id, index, &picks, dialect, new_bag, more)
     })
     .await
 }
@@ -246,11 +253,17 @@ pub async fn legacy_db_save(
     new_bag: Option<i64>,
     client: Option<save::ClientSide>,
     extra: Option<Vec<edit::MobEdits>>,
+    adds: Option<Vec<RowAdd>>,
 ) -> CommandResult<Saved> {
     on_state(&app, move |state| {
-        let (client, extra) = (client.unwrap_or_default(), extra.unwrap_or_default());
+        let (client, mobs) = (client.unwrap_or_default(), extra.unwrap_or_default());
+        let adds = adds.unwrap_or_default();
+        let more = More {
+            mobs: &mobs,
+            adds: &adds,
+        };
         save::save_review(
-            state, table_id, index, &picks, &token, new_bag, &client, &extra,
+            state, table_id, index, &picks, &token, new_bag, &client, more,
         )
     })
     .await
@@ -258,6 +271,7 @@ pub async fn legacy_db_save(
 
 /// A save's script, as [`legacy_db_plan`] makes it in `dialect`, written to `path`.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn legacy_db_plan_script(
     app: AppHandle,
     table_id: u64,
@@ -266,10 +280,15 @@ pub async fn legacy_db_plan_script(
     dialect: Engine,
     path: PathBuf,
     extra: Option<Vec<edit::MobEdits>>,
+    adds: Option<Vec<RowAdd>>,
 ) -> CommandResult<()> {
     on_state(&app, move |state| {
-        let extra = extra.unwrap_or_default();
-        sync::write_plan(state, table_id, index, &picks, dialect, &path, &extra)
+        let (mobs, adds) = (extra.unwrap_or_default(), adds.unwrap_or_default());
+        let more = More {
+            mobs: &mobs,
+            adds: &adds,
+        };
+        sync::write_plan(state, table_id, index, &picks, dialect, &path, more)
     })
     .await
 }
