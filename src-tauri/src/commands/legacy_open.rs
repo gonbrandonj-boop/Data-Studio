@@ -120,8 +120,8 @@ pub(crate) fn open(state: &AppState, picked: &Path) -> CommandResult<ArchiveView
         Some((id, opened)) => (id, opened, false),
         None => {
             let pack = if places::is_spk(&sah) {
-                let keys = studio_formats::archive::spk::SpkKeys::built_in();
-                ClientArchive::from_spk(&sah, &keys, &known_names(profile))?
+                let sets = crate::commands::prefs::spk_key_sets()?;
+                ClientArchive::from_spk_first(&sah, &sets, &known_names(profile))?
             } else {
                 let keys = crate::commands::prefs::sah_keys();
                 ClientArchive::from_sah_with_keys(&sah, crate::legacy::build_pin::is_at, &keys)?

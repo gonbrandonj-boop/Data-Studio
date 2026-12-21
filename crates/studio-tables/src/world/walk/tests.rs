@@ -114,20 +114,20 @@ fn paint_sets_and_clears_and_refuses_cells_off_the_map() {
     assert!(Grid::new(MAX_SIDE + 1, &bits).is_err());
 }
 
-/// The client capture the owner keeps (`D:\NotoriousCaptureData`, or `STUDIO_NOTORIOUS_DATA`): every `.svmap` in its
+/// The local client `SHAIYA_CORPUS_DIR` names (holding `data.sah`): every `.svmap` in its
 /// data.sah reads, writes back byte for byte, and a painted cell comes back as it was. Skipped without it, unless
 /// `STUDIO_REQUIRE_REAL_DATA=1`.
 #[test]
 fn every_real_server_map_round_trips_through_a_paint() {
-    let dir = std::env::var_os("STUDIO_NOTORIOUS_DATA").map_or_else(
-        || std::path::PathBuf::from(r"D:\NotoriousCaptureData"),
-        Into::into,
-    );
-    if !dir.join("data.sah").is_file() {
+    let corpus = std::env::var_os("SHAIYA_CORPUS_DIR").map(std::path::PathBuf::from);
+    let Some(dir) = corpus.filter(|d| d.join("data.sah").is_file()) else {
         let required = std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1");
-        assert!(!required, "{} has no data.sah", dir.display());
+        assert!(
+            !required,
+            "SHAIYA_CORPUS_DIR names no folder holding data.sah"
+        );
         return;
-    }
+    };
     let index = crate::sah::Sah::read(&dir.join("data.sah")).unwrap();
     let saf = crate::sah::Saf::open(&dir.join("data.saf")).unwrap();
     let mut seen = 0;

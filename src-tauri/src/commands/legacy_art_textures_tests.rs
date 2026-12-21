@@ -1,5 +1,5 @@
-//! Real: the maps of the real clients at hand (`D:\NotoriousCaptureData` or `STUDIO_NOTORIOUS_DATA`, the EP6-era client
-//! `STUDIO_EP6_DATA`, passed over when it is not set): every model a map names and every effect sequence of
+//! Real: the maps of the real clients at hand (`SHAIYA_CORPUS_DIR` and the EP6-era client `STUDIO_EP6_DATA`, each
+//! passed over when it is not set): every model a map names and every effect sequence of
 //! its effect file is told of, a texture it lacks is a path the client does not have, and a model that is not there is
 //! not told of. A client not there is passed over.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -19,11 +19,8 @@ use crate::legacy::row_files::entry_now;
 use crate::state::AppState;
 
 fn clients() -> Vec<PathBuf> {
-    let env = |key: &str, or: &str| {
-        std::env::var_os(key).map_or_else(|| PathBuf::from(or), PathBuf::from)
-    };
     [
-        env("STUDIO_NOTORIOUS_DATA", r"D:\NotoriousCaptureData"),
+        std::env::var_os("SHAIYA_CORPUS_DIR").map_or_else(PathBuf::new, PathBuf::from),
         std::env::var_os("STUDIO_EP6_DATA").map_or_else(PathBuf::new, PathBuf::from),
     ]
     .into_iter()

@@ -20,8 +20,7 @@ pub(crate) fn write_atomic(file: &Path, bytes: &[u8]) -> CommandResult<()> {
             format!("{}: its folder is missing", file.display()),
         ));
     }
-    studio_formats::archive::extract::write_atomically(file, bytes)
-        .map_err(|e| CommandError::new("io", e.to_string()))
+    studio_formats::archive::extract::write_atomically(file, bytes).map_err(CommandError::from)
 }
 
 #[cfg(test)]

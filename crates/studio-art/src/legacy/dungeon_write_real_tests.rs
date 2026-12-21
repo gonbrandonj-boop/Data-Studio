@@ -10,7 +10,8 @@ use super::*;
 use crate::file_name::decode_ansi;
 use crate::sah::{Saf, Sah};
 
-/// A folder client (`STUDIO_FOLDER_CLIENT`, the folder holding `data\`) and two packed ones.
+/// A folder client (`STUDIO_FOLDER_CLIENT`, the folder holding `data\`) and two packed ones (`STUDIO_EP6_DATA` and
+/// `SHAIYA_CORPUS_DIR`, each holding `data.sah`; a variable not set is passed over).
 fn folder() -> Option<std::path::PathBuf> {
     std::env::var_os("STUDIO_FOLDER_CLIENT").map(|d| Path::new(&d).join(r"data\world\dungeon"))
 }
@@ -19,10 +20,7 @@ fn packed() -> Vec<std::path::PathBuf> {
         .map(Into::into)
         .into_iter()
         .collect();
-    out.push(
-        std::env::var_os("STUDIO_NOTORIOUS_DATA")
-            .map_or_else(|| r"D:\NotoriousCaptureData".into(), Into::into),
-    );
+    out.extend(std::env::var_os("SHAIYA_CORPUS_DIR").map(Into::into));
     out
 }
 

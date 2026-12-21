@@ -1,5 +1,6 @@
 //! A client's `data.spk` (version 3), read only as the client it packs, so it opens in the same view as a `data.sah`
-//! does ([`super::client`]), with the keys the client holds ([`SpkKeys::built_in`]).
+//! does ([`super::client`]), with the keys the official client holds ([`SpkKeys::built_in`]), or with the four keys of
+//! a key file the user gives for a private server's `data.spk` ([`SpkKeys::read_file`]), which the studio never holds.
 //!
 //! Header, 128 bytes, little endian: 0 magic; 4 version << 16; 8 index offset; 16 index packed size; 24 index plain
 //! size; 32 records; 36 piece size; 40 the index's nonce and 52 its tag; 68 the first 16 bytes of HMAC-SHA256(header
@@ -51,16 +52,69 @@ pub struct SpkKeys {
     path: Zeroizing<[u8; 32]>,
 }
 
+/// The bytes a `data.spk` key file holds: the header, index, content and path keys, in that order.
+pub const KEY_FILE_BYTES: usize = 16 + 16 + 16 + 32;
+/// The most bytes a `data.spk` key file is read to (hex text with spaces and line breaks fits).
+const MAX_KEY_FILE: u64 = 4096;
+
 impl SpkKeys {
-    /// The keys every `data.spk` of version 3 is made with ([`super::spk_keys`]).
+    /// The keys the official client's `data.spk` of version 3 is made with ([`super::spk_keys`]).
     pub fn built_in() -> Self {
         use super::spk_keys as k;
+        Self::new(k::HEADER, k::INDEX, k::CONTENT, k::PATH)
+    }
+
+    /// The four keys as they are.
+    pub fn new(header: [u8; 16], index: [u8; 16], content: [u8; 16], path: [u8; 32]) -> Self {
         Self {
-            header: Zeroizing::new(k::HEADER),
-            index: Zeroizing::new(k::INDEX),
-            content: Zeroizing::new(k::CONTENT),
-            path: Zeroizing::new(k::PATH),
+            header: Zeroizing::new(header),
+            index: Zeroizing::new(index),
+            content: Zeroizing::new(content),
+            path: Zeroizing::new(path),
         }
+    }
+
+    /// The keys of the user's key file at `path`: [`KEY_FILE_BYTES`] bytes (header, index, content, path), written
+    /// as hex digits (spaces, line breaks and `0x` items allowed) or as the raw bytes. Anything else is refused with
+    /// nothing kept.
+    pub fn read_file(path: &Path) -> Result<Self> {
+        use std::io::Read as _;
+        let refused = || {
+            FormatError::Key(format!(
+                "{}: a data.spk key file holds its four keys, {KEY_FILE_BYTES} bytes (header 16, index 16, content \
+                 16, path 32), as hex digits or as raw bytes",
+                crate::error::shown(path)
+            ))
+        };
+        // Room for the most it reads, made first: a growing buffer would leave copies of the key in freed memory.
+        let mut raw = Zeroizing::new(Vec::with_capacity(MAX_KEY_FILE as usize + 1));
+        // Read through a cap, so a file that grows after it is opened cannot make it read more.
+        File::open(path)
+            .and_then(|f| f.take(MAX_KEY_FILE + 1).read_to_end(&mut raw))
+            .map_err(|e| FormatError::io(path, e))?;
+        if raw.len() as u64 > MAX_KEY_FILE {
+            return Err(refused());
+        }
+        // Text of hex digits is read as hex even at 80 bytes (a raw key of only such bytes does not happen), so
+        // a 40-byte key written as hex is refused for its length, not taken as 80 raw bytes.
+        let text = raw
+            .iter()
+            .all(|b| b.is_ascii_hexdigit() || b.is_ascii_whitespace() || b"x,{};".contains(b));
+        let bytes = if raw.len() == KEY_FILE_BYTES && !text {
+            raw
+        } else {
+            crate::sah::envelope::hex_bytes(raw.trim_ascii()).ok_or_else(refused)?
+        };
+        if bytes.len() != KEY_FILE_BYTES {
+            return Err(refused());
+        }
+        // Each key copied straight into its wiped place, never through a plain array on the stack.
+        let mut keys = Self::new([0; 16], [0; 16], [0; 16], [0; 32]);
+        keys.header.copy_from_slice(&bytes[0..16]);
+        keys.index.copy_from_slice(&bytes[16..32]);
+        keys.content.copy_from_slice(&bytes[32..48]);
+        keys.path.copy_from_slice(&bytes[48..KEY_FILE_BYTES]);
+        Ok(keys)
     }
 
     /// The hash a `data.spk` files a name under (`name` as an index names it, `\` between its parts).
@@ -202,7 +256,9 @@ impl Spk {
         }
         if mac16(&keys.header[..], &head[..68])[..] != head[68..84] {
             return Err(FormatError::Key(
-                "This data.spk is made with other keys than the client's: nothing was read".into(),
+                "This data.spk is made with other keys than the official client's or the data.spk key file set under \
+                 Keys: nothing was read"
+                    .into(),
             ));
         }
         let (index_at, packed, plain) = (u64_at(&head, 8), u64_at(&head, 16), u64_at(&head, 24));
@@ -223,7 +279,7 @@ impl Spk {
         let (nonce, tag) = (arr(&head, 40), arr(&head, 52));
         if !gcm_open(&keys.index, &nonce, &mut index, &tag) {
             return Err(FormatError::Key(
-                "This data.spk's index does not open with the client's keys".into(),
+                "This data.spk's index does not open with the keys its header opens with".into(),
             ));
         }
         let index = unzstd(&index, plain)
@@ -398,6 +454,23 @@ impl ClientArchive {
     /// The client packed in `path`, a `data.spk`, read only with the user's `keys`. Its files are named from `known`,
     /// the names (and index version) of other clients' indexes: a file whose name hash none of them gives is listed in
     /// `unnamed` by its hash. The index version is the one most named files came from (Episode 8's when none).
+    /// The `data.spk` at `path` opened with the first of `sets` it was made with ([`Self::from_spk`]), tried in
+    /// order; when none opens it, the last set's refusal. A refusal that is not of the keys ends it at once.
+    pub fn from_spk_first(path: &Path, sets: &[SpkKeys], known: &[(Vec<u8>, u32)]) -> Result<Self> {
+        let Some((last, before)) = sets.split_last() else {
+            return Err(FormatError::Key(
+                "No keys to open this data.spk with".into(),
+            ));
+        };
+        for keys in before {
+            match Self::from_spk(path, keys, known) {
+                Err(FormatError::Key(_)) => {}
+                other => return other,
+            }
+        }
+        Self::from_spk(path, last, known)
+    }
+
     pub fn from_spk(path: &Path, keys: &SpkKeys, known: &[(Vec<u8>, u32)]) -> Result<Self> {
         let held = super::client::hold(path).map_err(|e| FormatError::io(path, e))?;
         let mut spk = Spk::open(path, keys, held)?;
@@ -553,6 +626,14 @@ mod tests {
         assert_eq!(in_case_of(&cased, b"top.dds"), b"top.dds");
     }
 
+    /// Keys made up for a test: no client's.
+    fn made_up(seed: u8) -> SpkKeys {
+        fn k<const N: usize>(seed: u8, n: u8) -> [u8; N] {
+            std::array::from_fn(|i| seed.wrapping_mul(31).wrapping_add(n).wrapping_add(i as u8))
+        }
+        SpkKeys::new(k(seed, 1), k(seed, 2), k(seed, 3), k(seed, 4))
+    }
+
     #[test]
     fn a_name_hashes_in_lower_case_with_slashes_and_no_data_folder() {
         let keys = SpkKeys::built_in();
@@ -589,13 +670,16 @@ mod tests {
         assert_eq!(spk.piece(0).unwrap(), b"a piece of a split file");
     }
 
-    /// A real `data.spk` (`STUDIO_SPK`), named from the `data.sah` files listed
-    /// in `STUDIO_SPK_NAMES` (`;` between them, or none): every file with bytes reads, at its recorded size.
+    /// A real `data.spk` (`STUDIO_SPK`; with the built-in keys, or a private server's key file `STUDIO_SPK_KEY`),
+    /// named from the `data.sah` files listed in `STUDIO_SPK_NAMES` (`;` between them, or none): every file with
+    /// bytes reads, at its recorded size.
     #[test]
     #[ignore = "needs a real data.spk"]
     fn every_file_of_a_real_spk_reads() {
         let var = |n: &str| std::env::var_os(n).unwrap_or_else(|| panic!("{n} is not set"));
-        let keys = SpkKeys::built_in();
+        let keys = std::env::var_os("STUDIO_SPK_KEY").map_or_else(SpkKeys::built_in, |k| {
+            SpkKeys::read_file(Path::new(&k)).unwrap()
+        });
         let mut known = Vec::new();
         let names = std::env::var("STUDIO_SPK_NAMES").unwrap_or_default();
         for sah in names.split(';').filter(|s| !s.is_empty()) {
@@ -636,5 +720,145 @@ mod tests {
         }
         assert_eq!(bytes, pack.client().saf_len());
         println!("{bytes} bytes read");
+    }
+
+    /// A key file of hex text (spaces, line breaks) and one of raw bytes give the same keys; any other length is
+    /// refused and says what a key file holds.
+    #[test]
+    fn a_key_file_reads_as_hex_or_raw_bytes_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes: Vec<u8> = (0..KEY_FILE_BYTES as u8).collect();
+        let raw = dir.path().join("raw.key");
+        std::fs::write(&raw, &bytes).unwrap();
+        let text = dir.path().join("hex.txt");
+        let hex: Vec<String> = bytes.chunks(16).map(hex::encode).collect();
+        std::fs::write(&text, hex.join("\n")).unwrap();
+        let (a, b) = (
+            SpkKeys::read_file(&raw).unwrap(),
+            SpkKeys::read_file(&text).unwrap(),
+        );
+        assert_eq!(a.hash(b"a.txt"), b.hash(b"a.txt"));
+        assert_eq!(*a.content, *b.content);
+
+        let short = dir.path().join("short.txt");
+        std::fs::write(&short, hex::encode(&bytes[..79])).unwrap();
+        let why = SpkKeys::read_file(&short).err().unwrap().to_string();
+        assert!(
+            why.contains("80 bytes (header 16, index 16, content 16, path 32)"),
+            "{why}"
+        );
+        let words = dir.path().join("words.txt");
+        std::fs::write(&words, "not a key at all").unwrap();
+        assert!(matches!(
+            SpkKeys::read_file(&words),
+            Err(FormatError::Key(_))
+        ));
+
+        // A trailing line break is fine; a 40-byte key as hex (80 characters) is refused for its length, not read
+        // as 80 raw bytes; a file past the cap is refused unread.
+        let newline = dir.path().join("newline.key");
+        std::fs::write(&newline, format!("{}\r\n", hex::encode(&bytes))).unwrap();
+        assert_eq!(*SpkKeys::read_file(&newline).unwrap().content, *a.content);
+        let half = dir.path().join("half.key");
+        std::fs::write(&half, hex::encode(&bytes[..40])).unwrap();
+        let why = SpkKeys::read_file(&half).err().unwrap().to_string();
+        assert!(why.contains("80 bytes"), "{why}");
+        let big = dir.path().join("big.key");
+        std::fs::write(&big, vec![b'0'; MAX_KEY_FILE as usize + 2]).unwrap();
+        assert!(matches!(SpkKeys::read_file(&big), Err(FormatError::Key(_))));
+    }
+
+    /// A `data.spk` of version 3 made here, with made-up keys, holding one whole file at `name`: its bytes.
+    fn made_spk(keys: &SpkKeys, name: &[u8], plain: &[u8]) -> Vec<u8> {
+        use aes_gcm::aead::KeyInit as _;
+        let seal = |key: &[u8; 16], nonce: [u8; 12], data: &mut Vec<u8>| -> [u8; 16] {
+            let gcm = aes_gcm::Aes128Gcm::new_from_slice(key).unwrap();
+            gcm.encrypt_inout_detached(&nonce.into(), &[], data.as_mut_slice().into())
+                .unwrap()
+                .into()
+        };
+        let mut data = plain.to_vec();
+        let (file_nonce, index_nonce) = ([5u8; 12], [9u8; 12]);
+        let file_tag = seal(&keys.content, file_nonce, &mut data);
+        let mut record = vec![0u8; RECORD];
+        record[0..8].copy_from_slice(&keys.hash(name).to_le_bytes());
+        record[8..16].copy_from_slice(&(HEADER as u64).to_le_bytes());
+        record[16..24].copy_from_slice(&(data.len() as u64).to_le_bytes());
+        record[32..40].copy_from_slice(&(plain.len() as u64).to_le_bytes());
+        record[40..44].copy_from_slice(&WHOLE.to_le_bytes());
+        record[48..60].copy_from_slice(&file_nonce);
+        record[60..76].copy_from_slice(&file_tag);
+        let mut index = zstd::bulk::compress(&record, 3).unwrap();
+        let index_tag = seal(&keys.index, index_nonce, &mut index);
+        let index_at = (HEADER + data.len()) as u64;
+        let mut head = vec![0u8; HEADER];
+        head[0..4].copy_from_slice(&MAGIC);
+        head[4..8].copy_from_slice(&(VERSION << 16).to_le_bytes());
+        head[8..16].copy_from_slice(&index_at.to_le_bytes());
+        head[16..24].copy_from_slice(&(index.len() as u64).to_le_bytes());
+        head[24..32].copy_from_slice(&(RECORD as u64).to_le_bytes());
+        head[32..36].copy_from_slice(&1u32.to_le_bytes());
+        head[40..52].copy_from_slice(&index_nonce);
+        head[52..68].copy_from_slice(&index_tag);
+        let mac = mac16(&keys.header[..], &head[..68]);
+        head[68..84].copy_from_slice(&mac);
+        [head, data, index].concat()
+    }
+
+    /// A `data.spk` opens with the user's keys and reads its file by name; with any other keys nothing is read.
+    #[test]
+    fn a_spk_opens_with_its_own_keys_and_with_no_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.spk");
+        let keys = made_up(1);
+        let name = br"data\Item\Item.SData";
+        std::fs::write(&path, made_spk(&keys, name, b"the bytes of a file")).unwrap();
+
+        let known = vec![(name.to_vec(), 0x0103)];
+        let pack = ClientArchive::from_spk(&path, &keys, &known).unwrap();
+        let at = pack.entries().iter().position(|e| e.name == name).unwrap();
+        assert_eq!(pack.read_entry(at).unwrap(), b"the bytes of a file");
+        drop(pack);
+
+        let other = ClientArchive::from_spk(&path, &made_up(2), &known)
+            .err()
+            .unwrap();
+        assert!(matches!(other, FormatError::Key(_)), "{other}");
+        assert!(other.to_string().contains("set under Keys"), "{other}");
+    }
+
+    /// Several key sets are tried in order: a private server's `data.spk` opens with its key file before the built-in
+    /// keys, an official one with the built-in keys after a key file that is not its own, and one made with neither is
+    /// refused in the last set's words.
+    #[test]
+    fn a_spk_opens_with_the_first_key_set_it_was_made_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = br"data\Item\Item.SData";
+        let known = vec![(name.to_vec(), 0x0103)];
+        let read = |path: &Path, sets: &[SpkKeys]| {
+            let pack = ClientArchive::from_spk_first(path, sets, &known)?;
+            let at = pack.entries().iter().position(|e| e.name == name).unwrap();
+            pack.read_entry(at)
+        };
+        let private = dir.path().join("private.spk");
+        std::fs::write(&private, made_spk(&made_up(3), name, b"private")).unwrap();
+        let official = dir.path().join("official.spk");
+        std::fs::write(&official, made_spk(&SpkKeys::built_in(), name, b"official")).unwrap();
+
+        let sets = [made_up(3), SpkKeys::built_in()];
+        assert_eq!(read(&private, &sets).unwrap(), b"private");
+        assert_eq!(read(&official, &sets).unwrap(), b"official");
+        assert_eq!(
+            read(&official, &[SpkKeys::built_in()]).unwrap(),
+            b"official"
+        );
+        let neither = read(&private, &[made_up(4), SpkKeys::built_in()])
+            .err()
+            .unwrap();
+        assert!(matches!(neither, FormatError::Key(_)), "{neither}");
+        assert!(matches!(
+            ClientArchive::from_spk_first(&private, &[], &known),
+            Err(FormatError::Key(_))
+        ));
     }
 }

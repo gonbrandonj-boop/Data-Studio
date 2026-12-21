@@ -504,8 +504,8 @@ fn the_last_object_shown_goes_when_only_passed_over_rows_follow_it_and_they_stay
 }
 
 /// The top `world` folder's `.wld` files of the real clients at hand: the folder client `STUDIO_FOLDER_CLIENT` (the
-/// folder holding `data\`), the EP6-era `STUDIO_EP6_DATA` and `STUDIO_NOTORIOUS_DATA` (default
-/// `D:\NotoriousCaptureData`), each of the last two holding `data.sah`. A client not there is passed over.
+/// folder holding `data\`), the EP6-era `STUDIO_EP6_DATA` and `SHAIYA_CORPUS_DIR`, each of the last two holding
+/// `data.sah`; a variable not set is passed over. A client not there is passed over.
 fn real_maps() -> Vec<(String, Vec<u8>)> {
     use std::path::PathBuf;
     use studio_formats::file_name::decode_ansi;
@@ -524,14 +524,13 @@ fn real_maps() -> Vec<(String, Vec<u8>)> {
             }
         }
     }
-    let notorious = std::env::var_os("STUDIO_NOTORIOUS_DATA")
-        .map_or_else(|| PathBuf::from(r"D:\NotoriousCaptureData"), PathBuf::from);
+    let corpus = std::env::var_os("SHAIYA_CORPUS_DIR").map(PathBuf::from);
     let indexed = [
         (
             "ep6",
             std::env::var_os("STUDIO_EP6_DATA").map(PathBuf::from),
         ),
-        ("notorious", Some(notorious)),
+        ("corpus", corpus),
     ];
     for (client, dir) in indexed {
         let Some(dir) =

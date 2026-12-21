@@ -1,5 +1,5 @@
-//! Real: every `.wld` of the real clients at hand (`D:\NotoriousCaptureData` or `STUDIO_NOTORIOUS_DATA`, the EP6-era
-//! client `STUDIO_EP6_DATA`, and the four of `STUDIO_LEGACY_SAMPLES`), read from its `data.saf` into memory, edited in
+//! Real: every `.wld` of the real clients at hand (`SHAIYA_CORPUS_DIR`, the EP6-era client `STUDIO_EP6_DATA`, and the
+//! four of `STUDIO_LEGACY_SAMPLES`; a variable not set is passed over), read from its `data.saf` into memory, edited in
 //! memory only. On each map the client reads, a sound zone and a named box added after the last read back as written,
 //! every other row reads as before, and both taken out again give back the file byte for byte. A client folder that is
 //! not there is passed over; the test only fails on a client it read.
@@ -17,10 +17,10 @@ use crate::world::scene::WorldKind;
 
 /// The client folders there are: each holds `data.sah` and `data.saf` (any case).
 fn clients() -> Vec<PathBuf> {
-    let env = |key: &str, or: &str| {
-        std::env::var_os(key).map_or_else(|| PathBuf::from(or), PathBuf::from)
-    };
-    let mut out = vec![env("STUDIO_NOTORIOUS_DATA", r"D:\NotoriousCaptureData")];
+    let mut out: Vec<PathBuf> = std::env::var_os("SHAIYA_CORPUS_DIR")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
     out.extend(std::env::var_os("STUDIO_EP6_DATA").map(PathBuf::from));
     if let Some(s) = samples() {
         out.extend(CLIENTS.map(|c| s.join(c)));

@@ -4,6 +4,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
+use studio_formats::error::{in_use, io_words};
+
 use crate::error::{CommandError, CommandResult};
 
 /// The largest file a command reads whole.
@@ -16,7 +18,7 @@ pub(crate) fn name_of(path: &Path) -> String {
 }
 
 pub(crate) fn read(path: &Path) -> CommandResult<Vec<u8>> {
-    let io = |e: std::io::Error| CommandError::new("io", format!("{}: {e}", shown(path)));
+    let io = |e: std::io::Error| io_error(&shown(path), &e);
     if std::fs::metadata(path).map_err(io)?.len() > MAX_INPUT {
         return Err(CommandError::new(
             "invalid_input",
@@ -25,6 +27,16 @@ pub(crate) fn read(path: &Path) -> CommandResult<Vec<u8>> {
     }
     std::fs::read(path).map_err(io)
 }
+
+/// A filesystem error on `shown` (a file as the user knows it), for the window: another program's hold is code
+/// [`IN_USE`] in words that say what to do; any other is `io` in the system's words.
+pub(crate) fn io_error(shown: &str, e: &std::io::Error) -> CommandError {
+    let code = if in_use(e) { IN_USE } else { "io" };
+    CommandError::new(code, io_words(shown, e))
+}
+
+/// The code of a refusal because another program holds the file (the game, the server, a spreadsheet).
+pub(crate) const IN_USE: &str = "in_use";
 
 /// A path without Windows' `\\?\`.
 pub(crate) fn shown(path: &Path) -> String {
@@ -41,7 +53,7 @@ pub(crate) fn shown(path: &Path) -> String {
 /// Creates `path` (refused when it exists), its folder if needed, and writes `bytes`; a failed write removes the new file.
 pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> CommandResult<()> {
     use std::io::Write;
-    let io = |e: std::io::Error| CommandError::new("io", format!("{}: {e}", shown(path)));
+    let io = |e: std::io::Error| io_error(&shown(path), &e);
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder).map_err(io)?;
     }

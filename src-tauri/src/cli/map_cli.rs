@@ -84,12 +84,12 @@ fn lists_json(lists: Vec<List>) -> Value {
 pub(super) fn open(sah: &Path) -> Result<ClientArchive, String> {
     let profile = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     if crate::legacy::places::is_spk(sah) {
-        let keys = studio_formats::archive::spk::SpkKeys::built_in();
+        let sets = crate::commands::prefs::spk_key_sets().map_err(|e| e.message)?;
         let known = profile
             .as_deref()
             .map(crate::commands::legacy_open::known_names)
             .unwrap_or_default();
-        ClientArchive::from_spk(sah, &keys, &known)
+        ClientArchive::from_spk_first(sah, &sets, &known)
     } else {
         ClientArchive::from_sah_with_keys(
             sah,

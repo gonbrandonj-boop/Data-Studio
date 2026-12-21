@@ -9,6 +9,7 @@ use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
+use studio_base::error::IN_USE;
 
 use tempfile::NamedTempFile;
 
@@ -26,8 +27,6 @@ pub(super) const TEMPORARY: &str = ".studio-save-";
 pub const LOCK: &str = ".studio-save-lock";
 /// Windows: others may read the file and move it, and not write into it.
 const READ_AND_MOVE: u32 = 1 | 4;
-/// Windows: the file is open in another program (a sharing or lock violation).
-const IN_USE: [i32; 2] = [32, 33];
 /// How long a write tries to remove the files it moved away: a sync or virus program may have one open for a moment.
 const REMOVING: Duration = Duration::from_secs(1);
 /// Windows: the file goes away with its last handle, also when the studio is killed.

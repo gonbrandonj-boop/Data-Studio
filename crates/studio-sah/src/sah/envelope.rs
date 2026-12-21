@@ -74,7 +74,7 @@ pub fn read_key_file(path: &std::path::Path) -> Result<SahKey> {
     let mut forms: Vec<Vec<u8>> = Vec::new();
     let mut primary: Vec<Vec<u8>> = Vec::new();
     match hex_bytes(text) {
-        Some(bytes) => primary.push(bytes),
+        Some(bytes) => primary.push(bytes.to_vec()),
         None if mixed_case(&squeezed) => primary.extend(decoded(&squeezed)),
         None => {}
     }
@@ -90,8 +90,8 @@ pub fn read_key_file(path: &std::path::Path) -> Result<SahKey> {
             // A key inside other text: its hex, else its base64, is as likely as the file's.
             let first = primary.is_empty();
             match hex_bytes(token) {
-                Some(bytes) if first => primary.push(bytes),
-                Some(bytes) => forms.push(bytes),
+                Some(bytes) if first => primary.push(bytes.to_vec()),
+                Some(bytes) => forms.push(bytes.to_vec()),
                 None if first && mixed_case(token) => primary.extend(decoded(token)),
                 None => {}
             }
@@ -151,14 +151,15 @@ fn decoded(text: &[u8]) -> Vec<Vec<u8>> {
 }
 
 /// The bytes of `text` as hex: `0x..` items (a C array, any separators), else its hex digits with spaces, commas and
-/// line breaks left out. `None` when anything else is in it.
-fn hex_bytes(text: &[u8]) -> Option<Vec<u8>> {
+/// line breaks left out. `None` when anything else is in it. The bytes are wiped when dropped, also a part read before
+/// a refusal, and they are written into room made first, so no moved copy is left behind.
+pub(crate) fn hex_bytes(text: &[u8]) -> Option<zeroize::Zeroizing<Vec<u8>>> {
     let digit = |b: u8| (b as char).to_digit(16).and_then(|d| u8::try_from(d).ok());
     let lower = zeroize::Zeroizing::new(text.to_ascii_lowercase());
     if lower.windows(2).any(|w| w == b"0x") {
         let separator = |b: &u8| matches!(b, b',' | b'{' | b'}' | b';') || b.is_ascii_whitespace();
         // Each item one byte (`0x7`, `0x7f`) or a run of them (`0x7f00ab..`).
-        let mut out = Vec::new();
+        let mut out = zeroize::Zeroizing::new(Vec::with_capacity(text.len() / 2));
         for item in lower.split(separator).filter(|item| !item.is_empty()) {
             match item.strip_prefix(b"0x")? {
                 [h] => out.push(digit(*h)?),
@@ -181,10 +182,11 @@ fn hex_bytes(text: &[u8]) -> Option<Vec<u8>> {
     if !digits.len().is_multiple_of(2) {
         return None;
     }
-    digits
-        .chunks(2)
-        .map(|pair| Some((digit(pair[0])? << 4) | digit(pair[1])?))
-        .collect()
+    let mut out = zeroize::Zeroizing::new(Vec::with_capacity(digits.len() / 2));
+    for pair in digits.chunks(2) {
+        out.push((digit(pair[0])? << 4) | digit(pair[1])?);
+    }
+    Some(out)
 }
 
 #[cfg(test)]

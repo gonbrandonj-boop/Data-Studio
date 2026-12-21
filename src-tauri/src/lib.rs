@@ -346,6 +346,7 @@ pub fn run() {
             prefs_cmd::prefs_set_live_game_pc,
             prefs_cmd::prefs_set_history_mb,
             prefs_cmd::prefs_set_sah_keys,
+            prefs_cmd::prefs_set_spk_key,
             prefs_cmd::prefs_set_sah_recipes,
             prefs_cmd::sah_recipe_read,
             prefs_cmd::sah_recipe_write,

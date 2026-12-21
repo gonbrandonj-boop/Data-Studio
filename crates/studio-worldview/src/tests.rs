@@ -1216,19 +1216,22 @@ fn real_folder_client_map_one() {
     }
 }
 
-/// Real (`STUDIO_NOTORIOUS_DATA`, else `D:\NotoriousCaptureData`): map 0 in the Original light at morning, noon, evening
-/// and night, into `%TEMP%\worldview-time-<name>.png`. Each time is a different picture, and noon the brightest.
+/// Real (`SHAIYA_CORPUS_DIR`, a client holding `data.sah`; skipped when it is not set, unless
+/// `STUDIO_REQUIRE_REAL_DATA=1`): map 0 in the Original light at morning, noon, evening and night, into
+/// `%TEMP%\worldview-time-<name>.png`. Each time is a different picture, and noon the brightest.
 #[test]
 fn real_time_of_day_changes_the_original_light() {
     use crate::protocol::Look;
-    let dir = std::env::var_os("STUDIO_NOTORIOUS_DATA").map_or_else(
-        || std::path::PathBuf::from(r"D:\NotoriousCaptureData"),
-        Into::into,
-    );
-    let sah = dir.join("data.sah");
-    if !sah.is_file() {
+    let corpus = std::env::var_os("SHAIYA_CORPUS_DIR").map(std::path::PathBuf::from);
+    let Some(sah) = corpus.map(|d| d.join("data.sah")).filter(|s| s.is_file()) else {
+        let required = std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1");
+        assert!(
+            !required,
+            "SHAIYA_CORPUS_DIR names no folder holding data.sah"
+        );
+        eprintln!("skipped: SHAIYA_CORPUS_DIR names no folder holding data.sah");
         return;
-    }
+    };
     let open = Open {
         source: sah,
         map: 0,
@@ -1280,20 +1283,23 @@ fn real_time_of_day_changes_the_original_light() {
     assert!(means[3].1 < noon / 2, "night is not dark: {means:?}");
 }
 
-/// Real (`STUDIO_NOTORIOUS_DATA`, else `D:\NotoriousCaptureData`): on map 0, a pick tests the triangles of only the few
-/// placements nearest the eye, and names the same placement at the same distance as testing every one the ray's sphere
-/// cull lets through. Prints the time per pick.
+/// Real (`SHAIYA_CORPUS_DIR`, a client holding `data.sah`; skipped when it is not set, unless
+/// `STUDIO_REQUIRE_REAL_DATA=1`): on map 0, a pick tests the triangles of only the few placements nearest the eye,
+/// and names the same placement at the same distance as testing every one the ray's sphere cull lets through. Prints
+/// the time per pick.
 #[test]
 fn real_pick_tests_few_models_and_agrees_with_every_model() {
     use crate::pick::{hit_shape, nearest};
-    let dir = std::env::var_os("STUDIO_NOTORIOUS_DATA").map_or_else(
-        || std::path::PathBuf::from(r"D:\NotoriousCaptureData"),
-        Into::into,
-    );
-    let sah = dir.join("data.sah");
-    if !sah.is_file() {
+    let corpus = std::env::var_os("SHAIYA_CORPUS_DIR").map(std::path::PathBuf::from);
+    let Some(sah) = corpus.map(|d| d.join("data.sah")).filter(|s| s.is_file()) else {
+        let required = std::env::var("STUDIO_REQUIRE_REAL_DATA").is_ok_and(|v| v == "1");
+        assert!(
+            !required,
+            "SHAIYA_CORPUS_DIR names no folder holding data.sah"
+        );
+        eprintln!("skipped: SHAIYA_CORPUS_DIR names no folder holding data.sah");
         return;
-    }
+    };
     let open = Open {
         source: sah,
         map: 0,

@@ -10,7 +10,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::error::{FormatError, Result};
+use crate::error::{FormatError, Result, TriedAgain};
 use crate::file_name::{decode_ansi, name_problem};
 use crate::sdata::envelope;
 
@@ -635,11 +635,12 @@ fn written(
         _ => tempfile::NamedTempFile::new_in(folder),
     };
     let mut temp = made.map_err(|e| FormatError::io(folder, e))?;
-    temp.write_all(bytes)
-        .map_err(|e| FormatError::io(target, e))?;
+    // The temporary file's own path: an error here is not about `target`, which is only replaced by the rename.
+    let at = temp.path().to_path_buf();
+    temp.write_all(bytes).map_err(|e| FormatError::io(&at, e))?;
     temp.as_file()
         .sync_all()
-        .map_err(|e| FormatError::io(target, e))?;
+        .map_err(|e| FormatError::io(&at, e))?;
     Ok(temp)
 }
 
@@ -667,9 +668,10 @@ fn retried<T>(
             Err((e, _)) if tries >= REPLACE_TRIES => {
                 return Err(std::io::Error::new(
                     e.kind(),
-                    format!(
-                        "{e} ({REPLACE_TRIES} tries were made: another program holds the file, or it may not be written here)"
-                    ),
+                    TriedAgain {
+                        last: e,
+                        tries: REPLACE_TRIES,
+                    },
                 ));
             }
             Err((_, back)) => {
@@ -873,8 +875,21 @@ mod checked_tests {
                 let _held = hold(t);
                 write_kept(t, b"new", yes).unwrap_err()
             });
+            // Held whole, the words say what to close; the tries and Windows' own code stay in the error inside.
             let words = why.why.to_string();
-            assert!(words.contains("5 tries were made"), "{sharing}: {words}");
+            let FormatError::Io { source, .. } = &why.why else {
+                panic!("{sharing}: {words}");
+            };
+            assert!(
+                source.to_string().contains("5 tries were made"),
+                "{sharing}: {source}"
+            );
+            assert!(
+                crate::error::in_use(source) || crate::error::denied(source),
+                "{sharing}: {source}"
+            );
+            let plain = words.contains("is open in another program");
+            assert_eq!(plain, crate::error::in_use(source), "{sharing}: {words}");
             // Let go after the first try: a later one saves it.
             let target = dir.path().join("map.wld");
             let held = hold(&target);

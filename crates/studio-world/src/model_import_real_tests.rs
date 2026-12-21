@@ -1,5 +1,5 @@
 //! Real: models of the test clients (a folder client, `STUDIO_FOLDER_CLIENT`; packed ones, `STUDIO_EP6_DATA` and
-//! `STUDIO_NOTORIOUS_DATA`) of three kinds (static models, items and character meshes), exported with their real
+//! `SHAIYA_CORPUS_DIR`) of three kinds (static models, items and character meshes), exported with their real
 //! pictures as a `.glb` (the studio's own exporter) and as an `.obj` with its `.mtl` and pictures (the small writer
 //! below), then imported again: as a static model, and an item's `.glb` as a `.3DO`. Their vertices, triangles,
 //! shape and picture must come back. Nothing is written to disk. A client that is not on this machine is skipped.
@@ -70,10 +70,7 @@ fn clients() -> Vec<(String, Files)> {
     }
     let packed = [
         std::env::var_os("STUDIO_EP6_DATA").map(PathBuf::from),
-        Some(
-            std::env::var_os("STUDIO_NOTORIOUS_DATA")
-                .map_or_else(|| PathBuf::from(r"D:\NotoriousCaptureData"), PathBuf::from),
-        ),
+        std::env::var_os("SHAIYA_CORPUS_DIR").map(PathBuf::from),
     ];
     for dir in packed.into_iter().flatten() {
         let (Ok(index), Ok(saf)) = (
