@@ -148,6 +148,14 @@ lines, and may start with a `**short name**`.
 
 ### Clients and tables
 
+- **Trim and level a sound:** a sound opened from a client has a Trim and level panel under its waveform. Type the
+  seconds to keep from and to, and tick "Bring the loudest sample to" a level in dB; Build makes a replacement to
+  listen to, in the sound's own encoding, channels and rate, every other chunk of its file kept. It works on a sound
+  you replaced from a WAV file too, and always on that sound before any trim, so the same numbers give the same sound.
+  The panel says how long the sound is, how loud its loudest sample is, whether it was cut off at full scale when it
+  was made, how large the jump from its end back to its start is (a click when the game repeats it), and whether it
+  holds a sound editor's cue points or loops (the game reads neither; they are kept). The sound in the client is not
+  changed until you save, and Take away or Discard drops the result.
 - **data.spk** opens from Open archive, to read only. Its keys are built in, and it names all but 59 of its files by
   itself; names from clients you opened before come first.
 - **Episode 8's newer tables:** DBSigilData, DBSigilEffectData and DBWeaponSkinData open and save back byte for byte,

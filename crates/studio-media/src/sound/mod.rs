@@ -2,6 +2,7 @@
 
 pub mod import;
 pub mod legacy_wave;
+pub mod shape;
 pub mod wave;
 
 pub use import::ImportReport;

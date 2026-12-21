@@ -10,10 +10,11 @@ import { useTheme } from "../lib/useTheme.ts";
 import { useApp } from "../stores/app";
 import { Badge, Button, EmptyState, IconButton, cx } from "../components/ui/primitives";
 import { OwnSound } from "./legacy/OwnFormat";
+import { SoundShape } from "./legacy/SoundShape";
 import { fileOf, readOnly } from "./legacy/ownRules";
 
 function pendingText(i: SoundInfo): string | null {
-  const made = i.replacement?.file ? `a replacement imported from ${i.replacement.file}` : "this sound turned into PCM";
+  const made = i.replacement?.file ? `a replacement imported from ${i.replacement.file}` : i.adpcm ? "this sound turned into PCM" : "this sound, trimmed or levelled,";
   return i.replacement ? `${made} is not saved` : null;
 }
 
@@ -177,6 +178,7 @@ function Editor({ tabKey, info, setInfo }: { tabKey: string; info: SoundInfo; se
           {cur.playable && <Track label="Current" soundId={info.soundId} replacement={false} revision={info.revision} view={cur} />}
           {rep && <Track label="Replacement" soundId={info.soundId} replacement revision={info.revision} view={rep.view} accent />}
           {!cur.playable && !rep && !cur.error && <p className="text-sm text-text-2">Nothing to play.</p>}
+          {!readOnly(info) && <SoundShape info={info} after={after} />}
         </div>
         {inspect && <SidePanel info={info} onExport={exportAs} />}
       </div>

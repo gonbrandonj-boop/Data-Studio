@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use studio_formats::sah::Sah;
 use studio_formats::sound::legacy_wave;
+use studio_formats::sound::shape::Shape;
 use studio_formats::sound::wave::pcm16_wav;
 use studio_formats::texture::import::{Image, Stored, read_image};
 use studio_formats::texture::legacy_write::{Form, Own, write_new};
@@ -13,7 +14,7 @@ use tauri::async_runtime::block_on;
 use super::changes_tests::{copies, kept, seen};
 use super::own_format::{
     Build, build_picture, listen_sound, replace_sound, replace_texture, save_sound, save_texture,
-    save_texture_as,
+    save_texture_as, shape_sound, sound_levels,
 };
 use super::tests::{Saf, folder, refusal, state};
 use crate::commands::legacy_open::open;
@@ -418,4 +419,105 @@ fn a_client_adpcm_sound_becomes_pcm() {
     assert!(twice.message.contains("not ADPCM"), "{twice:?}");
     let pcm = c.file("new.wav", &pcm16_wav(1, 22050, &[1, 2]).unwrap());
     block_on(replace_sound(&c.state, sound, pcm)).unwrap();
+}
+
+/// A sound is trimmed and levelled by a recipe: it acts on the file chosen (never on an earlier trim), taking it away
+/// gives the file's sound back, and Save writes what the recipe built, in the sound's own form. The sound itself with
+/// nothing done to it is no replacement.
+#[test]
+fn a_client_sound_is_trimmed_and_levelled_by_a_recipe() {
+    let c = Opened::new();
+    let sound = block_on(open_sound(&c.state, c.id, c.entry("hit.wav")))
+        .unwrap()
+        .sound_id;
+    let frames = |c: &Opened| {
+        let levels = block_on(sound_levels(&c.state, sound)).unwrap();
+        (
+            levels.base.frames,
+            levels.built.map(|b| b.frames),
+            levels.shape,
+        )
+    };
+    assert_eq!(frames(&c), (5, None, None));
+
+    // The sound itself, levelled: a replacement with no file; with the recipe taken away, none.
+    let level = Shape {
+        from_ms: 0,
+        to_ms: None,
+        peak_db: Some(0.0),
+    };
+    let built = block_on(shape_sound(&c.state, sound, Some(level))).unwrap();
+    assert!(
+        built.notes.join(" ").contains("louder"),
+        "{:?}",
+        built.notes
+    );
+    {
+        let docs = c.state.sounds();
+        let (_, report, file) = docs.get(&sound).unwrap().replacement.as_ref().unwrap();
+        assert_eq!(
+            (report.source.as_str(), file.as_str()),
+            ("This sound, levelled", "")
+        );
+    }
+    block_on(shape_sound(&c.state, sound, None)).unwrap();
+    assert!(c.state.sounds().get(&sound).unwrap().replacement.is_none());
+
+    // 8000 Hz: 8 frames a millisecond.
+    let samples: Vec<i16> = (0..80).map(|n| (n % 8) * 1000).collect();
+    let file = c.file("long.wav", &pcm16_wav(1, 8000, &samples).unwrap());
+    block_on(replace_sound(&c.state, sound, file)).unwrap();
+    assert_eq!(frames(&c), (80, Some(80), None));
+    let cut = Shape {
+        from_ms: 2,
+        to_ms: Some(6),
+        peak_db: Some(0.0),
+    };
+    let built = block_on(shape_sound(&c.state, sound, Some(cut))).unwrap();
+    assert!(
+        built.notes.join(" ").contains("Kept 32 of 80 samples"),
+        "{:?}",
+        built.notes
+    );
+    assert_eq!(frames(&c), (80, Some(32), Some(cut)));
+    let wider = Shape {
+        from_ms: 0,
+        to_ms: Some(9),
+        peak_db: None,
+    };
+    block_on(shape_sound(&c.state, sound, Some(wider))).unwrap();
+    assert_eq!(frames(&c), (80, Some(72), Some(wider)));
+    let nothing = Shape {
+        from_ms: 50,
+        to_ms: None,
+        peak_db: None,
+    };
+    let refused = refusal(block_on(shape_sound(&c.state, sound, Some(nothing))));
+    assert!(refused.contains("nothing would be left"), "{refused}");
+    assert_eq!(
+        frames(&c),
+        (80, Some(72), Some(wider)),
+        "a refusal changes nothing"
+    );
+    block_on(shape_sound(&c.state, sound, None)).unwrap();
+    assert_eq!(frames(&c), (80, Some(80), None));
+
+    block_on(shape_sound(&c.state, sound, Some(cut))).unwrap();
+    let seen = seen(&c.state, c.id);
+    block_on(save_sound(&c.state, sound, Some(&seen))).unwrap();
+    let copy = c.copy();
+    let wav = legacy_wave::read(&copy).unwrap();
+    assert_eq!(
+        (wav.channels, wav.bits, wav.sample_rate, wav.data_len),
+        (1, 8, 8000, 32)
+    );
+    // The loudest sample is the top an 8-bit sound stores.
+    assert_eq!(
+        copy[wav.data_at..wav.data_at + wav.data_len].iter().max(),
+        Some(&255)
+    );
+    assert!(copy.ends_with(b"LIST\x06\0\0\0INFOab"));
+    let docs = c.state.sounds();
+    let doc = docs.get(&sound).unwrap();
+    assert!(doc.replacement.is_none() && doc.shape.is_none());
 }

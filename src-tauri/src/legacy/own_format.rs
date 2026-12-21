@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use studio_formats::archive::extract::write_atomically;
 use studio_formats::crypto::sha256;
+use studio_formats::sound::shape::{self as sound_shape, Levels, Shape};
 use studio_formats::sound::{ImportReport, WaveInfo, legacy_wave, read_sound};
 use studio_formats::texture::import::{self, BuildReport, Image, Stored};
 use studio_formats::texture::ktx2::{TexFormat, Texture};
@@ -540,14 +541,40 @@ fn sound_doc(
         .ok_or_else(|| CommandError::not_found(format!("sound {sound_id} is not open")))
 }
 
-/// `file` (a WAV) built in the form of the sound `stored`, or (no file) `stored` itself turned from ADPCM into PCM, with
-/// what the sound tab shows of it.
-fn own_sound(stored: &[u8], file: &Path) -> CommandResult<(Written, WaveInfo)> {
-    let written = if file.as_os_str().is_empty() {
-        legacy_wave::to_pcm(stored)?
-    } else {
+/// What a sound's replacement starts from: `file` (a WAV) built in the form of the sound `stored`, or (no file)
+/// `stored` itself, turned into PCM when it is ADPCM.
+fn base_sound(stored: &[u8], file: &Path) -> CommandResult<Written> {
+    if !file.as_os_str().is_empty() {
         super::import::refuse_key(file)?;
-        legacy_wave::replace(stored, &read_file(file)?)?
+        return Ok(legacy_wave::replace(stored, &read_file(file)?)?);
+    }
+    if legacy_wave::is_adpcm(stored) {
+        return Ok(legacy_wave::to_pcm(stored)?);
+    }
+    Ok(Written {
+        bytes: stored.to_vec(),
+        notes: Vec::new(),
+    })
+}
+
+/// A sound's replacement: its base ([`base_sound`]) with `shape` applied when there is one, and what the sound tab
+/// shows of it. With no file and no shape the sound itself is turned from ADPCM into PCM.
+fn own_sound(
+    stored: &[u8],
+    file: &Path,
+    shape: Option<&Shape>,
+) -> CommandResult<(Written, WaveInfo)> {
+    let written = match shape {
+        None if file.as_os_str().is_empty() => legacy_wave::to_pcm(stored)?,
+        None => base_sound(stored, file)?,
+        Some(shape) => {
+            let base = base_sound(stored, file)?;
+            let cut = sound_shape::apply(&base.bytes, shape)?;
+            Written {
+                bytes: cut.bytes,
+                notes: [base.notes, cut.notes].concat(),
+            }
+        }
     };
     // The game's own reader shows it; one it refuses (a chunk it cannot read, kept from the file it replaces) is shown
     // as the 16-bit copy it is heard from.
@@ -556,6 +583,19 @@ fn own_sound(stored: &[u8], file: &Path) -> CommandResult<(Written, WaveInfo)> {
         Err(_) => read_sound(&legacy_wave::listen(&written.bytes)?)?,
     };
     Ok((written, shown))
+}
+
+/// What a replacement was made from, in words.
+fn source_words(stored: &[u8], file: &Path, shape: Option<&Shape>) -> String {
+    let base = match (file.as_os_str().is_empty(), legacy_wave::is_adpcm(stored)) {
+        (true, true) => "This sound, turned from ADPCM into PCM",
+        (true, false) => "This sound",
+        (false, _) => "WAV, kept in the sound's own encoding and channels",
+    };
+    match shape {
+        Some(shape) => format!("{base}, {}", shape.words()),
+        None => base.to_owned(),
+    }
 }
 
 /// Builds a replacement of the WAV `sound_id` from the WAV file `file`, in the sound's own encoding and channels, and
@@ -569,10 +609,59 @@ pub async fn legacy_sound_replace(
     replace_sound(&state, sound_id, file).await
 }
 
+/// A replacement from `file` (none: the sound itself as PCM), neither trimmed nor levelled.
 pub(crate) async fn replace_sound(
     state: &AppState,
     sound_id: u64,
     file: PathBuf,
+) -> CommandResult<OwnReplaced> {
+    build_sound(state, sound_id, file, None).await
+}
+
+/// Trims and levels the sound `sound_id` as `shape` says, or (none) takes the trim and level away. It acts on what the
+/// replacement was made from (the file chosen, else the sound itself), never on an earlier trim: the same recipe
+/// gives the same sound. The sound stored is not changed; the result waits as the replacement.
+#[tauri::command]
+pub async fn legacy_sound_shape(
+    state: State<'_, AppState>,
+    sound_id: u64,
+    shape: Option<Shape>,
+) -> CommandResult<OwnReplaced> {
+    shape_sound(&state, sound_id, shape).await
+}
+
+pub(crate) async fn shape_sound(
+    state: &AppState,
+    sound_id: u64,
+    shape: Option<Shape>,
+) -> CommandResult<OwnReplaced> {
+    let file = {
+        let mut docs = state.sounds();
+        let doc = sound_doc(&mut docs, sound_id)?;
+        let file = (doc.replacement.as_ref()).map_or_else(PathBuf::new, |r| PathBuf::from(&r.2));
+        let plain = file.as_os_str().is_empty() && !legacy_wave::is_adpcm(&doc.stored);
+        if shape.is_none() && plain {
+            // The sound itself with nothing done to it is no replacement.
+            let was = doc.replacement.take().is_some();
+            doc.shape = None;
+            doc.revision += u64::from(was);
+            return Ok(OwnReplaced {
+                kind: "wav".into(),
+                chosen: None,
+                notes: Vec::new(),
+                token: String::new(),
+            });
+        }
+        file
+    };
+    build_sound(state, sound_id, file, shape).await
+}
+
+async fn build_sound(
+    state: &AppState,
+    sound_id: u64,
+    file: PathBuf,
+    shape: Option<Shape>,
 ) -> CommandResult<OwnReplaced> {
     let (stored, revision) = {
         let mut docs = state.sounds();
@@ -580,7 +669,11 @@ pub(crate) async fn replace_sound(
         (doc.stored.clone(), doc.revision)
     };
     let path = file.clone();
-    let (written, sound) = blocking(move || own_sound(&stored, &path)).await?;
+    let (written, sound, source) = blocking(move || {
+        let (written, sound) = own_sound(&stored, &path, shape.as_ref())?;
+        Ok((written, sound, source_words(&stored, &path, shape.as_ref())))
+    })
+    .await?;
     let mut docs = state.sounds();
     let doc = sound_doc(&mut docs, sound_id)?;
     if doc.revision != revision {
@@ -591,16 +684,12 @@ pub(crate) async fn replace_sound(
     }
     let token = hex::encode(sha256(&written.bytes));
     let report = ImportReport {
-        source: if file.as_os_str().is_empty() {
-            "This sound, turned from ADPCM into PCM"
-        } else {
-            "WAV, kept in the sound's own encoding and channels"
-        }
-        .into(),
+        source,
         sound,
         notes: written.notes.clone(),
     };
     doc.replacement = Some((written.bytes, report, file.display().to_string()));
+    doc.shape = shape;
     doc.revision += 1;
     tracing::info!(
         "sound replacement built in its own form: {} from {}",
@@ -613,6 +702,50 @@ pub(crate) async fn replace_sound(
         notes: written.notes,
         token,
     })
+}
+
+/// What the sound editor's Trim and level panel shows: the sound a trim acts on, the sound built, and the recipe.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundLevels {
+    /// What the replacement is made from before any trim or level: the file chosen, else the sound itself.
+    pub base: Levels,
+    /// The replacement waiting, when there is one.
+    pub built: Option<Levels>,
+    pub shape: Option<Shape>,
+}
+
+/// The levels of the sound `sound_id` and of its replacement ([`SoundLevels`]).
+#[tauri::command]
+pub async fn legacy_sound_levels(
+    state: State<'_, AppState>,
+    sound_id: u64,
+) -> CommandResult<SoundLevels> {
+    sound_levels(&state, sound_id).await
+}
+
+pub(crate) async fn sound_levels(state: &AppState, sound_id: u64) -> CommandResult<SoundLevels> {
+    let (stored, replacement, shape) = {
+        let mut docs = state.sounds();
+        let doc = sound_doc(&mut docs, sound_id)?;
+        let replacement = (doc.replacement.as_ref()).map(|r| (r.0.clone(), PathBuf::from(&r.2)));
+        (doc.stored.clone(), replacement, doc.shape)
+    };
+    blocking(move || {
+        let (base, built) = match (&replacement, shape) {
+            (None, _) => (sound_shape::levels(&stored)?, None),
+            (Some((bytes, _)), None) => {
+                let levels = sound_shape::levels(bytes)?;
+                (levels.clone(), Some(levels))
+            }
+            (Some((bytes, file)), Some(_)) => (
+                sound_shape::levels(&base_sound(&stored, file)?.bytes)?,
+                Some(sound_shape::levels(bytes)?),
+            ),
+        };
+        Ok(SoundLevels { base, built, shape })
+    })
+    .await
 }
 
 /// A 16-bit PCM WAV to listen to: the sound as stored (IMA ADPCM decoded too), or its replacement.
@@ -660,7 +793,7 @@ pub(crate) async fn save_sound(
     sound_id: u64,
     seen: Option<&str>,
 ) -> CommandResult<OwnSaved> {
-    let (id, entry, title, stored, revision, file, wanted) = {
+    let (id, entry, title, stored, revision, file, wanted, shape) = {
         let mut docs = state.sounds();
         let doc = sound_doc(&mut docs, sound_id)?;
         let (wanted, _, file) = (doc.replacement.clone())
@@ -672,11 +805,12 @@ pub(crate) async fn save_sound(
             doc.stored.clone(),
             doc.revision,
         );
-        (at.0, at.1, at.2, at.3, at.4, PathBuf::from(file), wanted)
+        let file = PathBuf::from(file);
+        (at.0, at.1, at.2, at.3, at.4, file, wanted, doc.shape)
     };
     let base_sha = sha256(&stored);
     let bytes = blocking(move || {
-        let (written, _) = own_sound(&stored, &file)?;
+        let (written, _) = own_sound(&stored, &file, shape.as_ref())?;
         if written.bytes != wanted {
             return Err(refuse(format!(
                 "{} is not the sound it was when it was chosen: nothing was saved. Replace again from it.",
@@ -700,6 +834,7 @@ pub(crate) async fn save_sound(
         doc.stored = bytes.clone();
         doc.current_bytes = bytes.len();
         doc.replacement = None;
+        doc.shape = None;
         doc.revision += 1;
     };
     let saved = save_bytes(state, id, entry, &base_sha, &bytes, seen, |save| {

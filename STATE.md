@@ -144,5 +144,6 @@
 - Gotcha: the secret-path hook also blocks a grep pattern that names the keys folder; leave that word out of private-text greps
 - Gotcha: never start the exe in the public folder (it runs on the owner's real profile); one start with an unknown argument exited at once and wrote no profile file (checked by file times)
 - Gotcha: 2026-12-21 11:29 the owner's studio runs from the public folder (the 4e5dd86 build): data-studio.exe there was NOT replaced; the 74e6bb6 build is beside it as "data-studio (newest, 2026-12-21).exe" (SHA-256 57BDD6E5...52F8AA14). Swap it in only once that studio is closed
+- Question: [open] SPK write: do you have a real data.spk (version 3) I may read on this PC, and may a copy saved by the studio be tried in its game client? | options: yes, here is its path / no, leave data.spk read only | recommendation: leave it read only until a real file is here; four fields of the format are not known and a guess would make a client that does not start | blocks: data.spk write and repack only
 - Next: SPK write, then media, performance measurements, accessibility
 <!-- /task:public-six-milestones -->

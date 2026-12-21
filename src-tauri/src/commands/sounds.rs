@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use serde::Serialize;
+use studio_formats::sound::shape::Shape;
 use studio_formats::sound::{self, ImportReport, WaveInfo, wave_to_pcm16_wav};
 use tauri::State;
 use tauri::ipc::Response;
@@ -35,6 +36,8 @@ pub struct SoundDoc {
     pub current_bytes: usize,
     /// The file built, its report and the file it came from: empty for this sound as PCM.
     pub replacement: Option<(Vec<u8>, ImportReport, String)>,
+    /// The part kept and the level the replacement was built with, when it was trimmed or levelled.
+    pub shape: Option<Shape>,
     pub from_staged: bool,
     pub revision: u64,
     /// `Ok` when the entry is a WAV written back in its own form, else why not.
@@ -180,6 +183,7 @@ fn read_doc(
         current: load(&bytes),
         current_bytes: bytes.len(),
         replacement: None,
+        shape: None,
         from_staged,
         own_form: sound::legacy_wave::writable(&bytes).map_err(|e| e.to_string()),
         stored: bytes,
@@ -308,6 +312,7 @@ pub fn sound_clear_replacement(
 ) -> CommandResult<SoundInfo> {
     with_doc(&state, sound_id, |doc| {
         doc.replacement = None;
+        doc.shape = None;
         doc.revision += 1;
         Ok(info(sound_id, doc))
     })

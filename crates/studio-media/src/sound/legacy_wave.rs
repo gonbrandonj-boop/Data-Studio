@@ -74,24 +74,38 @@ fn pad_follows(bytes: &[u8], end: usize) -> bool {
 }
 
 /// Reads a WAV leniently (see the module's words): one or two channels, a `fmt ` of 16 bytes or more, and a `data`.
+/// Every chunk of a RIFF file, in file order, read leniently: its id, where its body starts, how many bytes of the
+/// body the file holds, and whether its pad byte follows ([`pad_follows`]).
+pub(super) fn chunks(bytes: &[u8]) -> Vec<([u8; 4], usize, usize, bool)> {
+    let (mut at, mut out) = (12usize, Vec::new());
+    while let Some(head) = at.checked_add(8).and_then(|end| bytes.get(at..end)) {
+        let size = u32_at(head, 4) as usize;
+        let body = at + 8;
+        let end = body.saturating_add(size);
+        let pad = size & 1 == 1 && pad_follows(bytes, end);
+        out.push((
+            [head[0], head[1], head[2], head[3]],
+            body,
+            size.min(bytes.len() - body),
+            pad,
+        ));
+        at = end.saturating_add(usize::from(pad));
+    }
+    out
+}
+
 pub fn read(bytes: &[u8]) -> Result<Wav> {
     if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err(bad("not a RIFF WAVE file"));
     }
-    let (mut at, mut fmt, mut data, mut frames) = (12usize, None, None, None);
-    while let Some(head) = at.checked_add(8).and_then(|end| bytes.get(at..end)) {
-        let size = u32_at(head, 4) as usize;
-        let body = at + 8;
-        let len = size.min(bytes.len() - body);
-        let end = body.saturating_add(size);
-        let pad = size & 1 == 1 && pad_follows(bytes, end);
-        match &head[..4] {
+    let (mut fmt, mut data, mut frames) = (None, None, None);
+    for (id, body, len, pad) in chunks(bytes) {
+        match &id {
             b"fmt " if fmt.is_none() => fmt = Some((body, len)),
             b"data" if data.is_none() => data = Some((body, len, pad)),
             b"fact" if frames.is_none() && len >= 4 => frames = Some(u32_at(bytes, body)),
             _ => {}
         }
-        at = end.saturating_add(usize::from(pad));
     }
     let (fmt_at, fmt_len) = fmt.ok_or_else(|| bad("the file has no fmt chunk"))?;
     let (data_at, data_len, data_pad) = data.ok_or_else(|| bad("the file has no data chunk"))?;
@@ -261,7 +275,7 @@ pub fn write(original: &[u8], samples: &[i16], rate: u32) -> Result<Vec<u8>> {
 
 /// A WAV's channels, rate, bits and 16-bit samples: as [`wave::inspect`] reads it (PCM of 8 to 32 bits, MS-ADPCM), or
 /// as this module does (IMA ADPCM too).
-fn heard(bytes: &[u8]) -> Result<(u16, u32, u16, Vec<i16>)> {
+pub(super) fn heard(bytes: &[u8]) -> Result<(u16, u32, u16, Vec<i16>)> {
     if let Ok(info) = wave::inspect(bytes) {
         let samples = wave::pcm16_samples(&info, bytes)?;
         return Ok((

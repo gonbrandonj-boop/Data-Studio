@@ -28,6 +28,15 @@ its own output before anything is written), **—** = none.
 | `data.spk` v3 | T3 | S (synthetic `data.spk` files made with the built-in and with made-up keys open with the first set that fits; other keys refused), R (`#[ignore]`, `STUDIO_SPK`, optional `STUDIO_SPK_KEY`) | AES-GCM + zstd, hashed names; opens with the official client's built-in keys, or a private server's key file set under Keys (80 bytes, hex or raw; tried first) | `studio-sah/src/archive/spk.rs` |
 | `data.spk`, other versions | T5 | — | refused | — |
 
+**Why `data.spk` has no writer (ruling, 2026-12-21).** The reader uses these fields and no others: of the header,
+bytes 0 to 84 and 108 to 112; of each 96-byte record, bytes 0 to 24 and 32 to 80. What bytes 84 to 108 and
+112 to 128 of the header and bytes 24 to 32 and 80 to 96 of a record hold is not known: a size, a time, or a hash of
+the file's bytes would each have to be written differently for a changed file, and a wrong one is a client that does
+not start. No `data.spk` is on the build PC (`STUDIO_SPK` is unset), so nothing can be read back from a real one, and
+no program that consumes one is run here. Until both exist the format stays read only, as `SPK_READ_ONLY` says in the
+app. Evidence needed to write it: a real `data.spk` of version 3 (to see what those bytes hold for whole, split and
+empty files), and one run of a copy saved by the studio in the client it belongs to.
+
 ## `.SData` tables (classic)
 
 The SData envelope (40-byte signature, CRC32, SEED body) is T1 (`studio-base/src/sdata/envelope.rs`). The cap is
@@ -108,7 +117,7 @@ The SData envelope (40-byte signature, CRC32, SEED body) is T1 (`studio-base/src
 | KTX2 | T1 (the studio's own container) | S | |
 | GIF | T3 (first frame) | S | |
 | CUR | T1 | S | |
-| WAV PCM 8/16 | T1 (chunks kept: JUNK/bext/LIST/cue) | S | |
+| WAV PCM 8/16 | T1 (chunks kept: JUNK/bext/LIST/cue) | S, R (trim and level: 4,526 sounds of the four samples, `sound/shape_tests.rs`) | cut and levelled by a recipe; `cue ` and `smpl` kept as they are (the game's reader skips them, `sound/wave.rs`) |
 | WAV PCM 24/32, MS-ADPCM, IMA ADPCM | T3 (decode; replace converts to PCM) | S | |
 | Icon sprite atlases | T5 | — | |
 

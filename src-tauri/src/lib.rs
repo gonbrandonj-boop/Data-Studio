@@ -138,6 +138,8 @@ pub fn run() {
             legacy::own_format::legacy_texture_save_as,
             legacy::own_format::legacy_sound_replace,
             legacy::own_format::legacy_sound_listen,
+            legacy::own_format::legacy_sound_shape,
+            legacy::own_format::legacy_sound_levels,
             legacy::own_format::legacy_sound_save,
             // Meshes into new files,.MLX sets, a row's files renamed with it.
             legacy::convert::legacy_mesh_save_as,
