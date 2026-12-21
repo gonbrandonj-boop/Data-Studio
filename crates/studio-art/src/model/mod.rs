@@ -18,6 +18,7 @@ pub mod anim;
 mod assemble;
 pub mod atlas;
 mod convert;
+pub mod fbx;
 pub mod glb;
 pub mod math;
 pub mod obj;

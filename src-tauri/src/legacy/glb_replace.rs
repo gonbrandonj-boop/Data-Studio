@@ -1,5 +1,5 @@
 //! "Replace from GLB" in an old client (plan 2026-12-15, T15): the files of a row, a mesh or a clip ([`Shape`]) made from
-//! a `.glb`, as one change of the client's change list, which one Undo takes back. The `.glb` may come from anyone: it is
+//! a `.glb`, or from an `.fbx` read as one ([`super::model_source`]), as one change of the client's change list, which one Undo takes back. The `.glb` may come from anyone: it is
 //! read only below [`MAX_GLB`], by the studio's own reader, which opens no other file.
 
 use std::path::{Path, PathBuf};
@@ -160,8 +160,14 @@ fn plan(place: &Place, source: &Path) -> CommandResult<Plan> {
         shape,
         three,
     } = *place;
-    let glb = super::import::read_own(state, source, MAX_GLB)?;
-    let mut plan = Plan::default();
+    // An .fbx is read as the .glb the studio makes of it: the digest is of that, so a picture beside the .fbx that
+    // changed since the check is a change too.
+    let super::model_source::Source { glb, notes } =
+        super::model_source::read(state, source, MAX_GLB)?;
+    let mut plan = Plan {
+        notes,
+        ..Plan::default()
+    };
     plan.from.extend(sha256(&glb));
     plan.from.push(u8::from(three));
     let body = match &shape.idle {

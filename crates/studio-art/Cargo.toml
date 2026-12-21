@@ -17,6 +17,7 @@ studio-document = { path = "../studio-document" }
 studio-media = { path = "../studio-media" }
 studio-tables = { path = "../studio-tables" }
 studio-worldfiles = { path = "../studio-worldfiles" }
+ufbx = "0.11.8"
 
 [lints]
 workspace = true

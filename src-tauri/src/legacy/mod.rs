@@ -57,6 +57,7 @@ pub(crate) mod map_sources;
 #[cfg(test)]
 mod map_sources_tests;
 // an old server's monsters in shStudio's file: its script, the client's list and the database beside it.
+mod model_source;
 pub(crate) mod monster_ex;
 pub(crate) mod original;
 // A client's file opened outside the studio through a temporary copy.

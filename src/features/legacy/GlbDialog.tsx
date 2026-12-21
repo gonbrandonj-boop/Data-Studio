@@ -1,4 +1,5 @@
-// "Export as GLB…" and "Replace from GLB…" of an old client's row, mesh or clip. What is left out
+// "Export as GLB…" and "Replace from GLB or FBX…" of an old client's row, mesh or clip (an .fbx is read as the .glb the
+// studio makes of it). What is left out
 // is said before anything is written; a replacement is one change of the client's change list, which one Undo takes back.
 
 import { useEffect, useRef, useState } from "react";
@@ -71,7 +72,7 @@ export default function GlbDialog({ archiveId, of, replace, onClose }: Props) {
   };
   const call = (source: string, wide: boolean, base: string | null) => glbApi.replace(of, index(), source, wide, base);
   const choose = async () => {
-    const source = await api.pickFile("Replace from a .glb", ["glb"], "GLB model");
+    const source = await api.pickFile("Replace from a .glb or an .fbx", ["glb", "fbx"], "GLB or FBX model");
     if (!source) return made ? undefined : onClose();
     const dry = await call(source, false, null);
     setThree(false);
@@ -131,13 +132,13 @@ export default function GlbDialog({ archiveId, of, replace, onClose }: Props) {
     const { dry } = made;
     return (
       <Modal
-        title="Replace from GLB"
+        title="Replace from GLB or FBX"
         onClose={close}
         footer={
           <>
             {cancel}
-            <Button disabled={busy} title="Pick a .glb again, and check it against the client's files as they are now" onClick={() => void attempt(choose, false)}>
-              Choose the .glb again…
+            <Button disabled={busy} title="Pick a .glb or an .fbx again, and check it against the client's files as they are now" onClick={() => void attempt(choose, false)}>
+              Choose the file again…
             </Button>
             <Button tone="primary" disabled={busy || !dry.files.length} onClick={apply}>
               {dry.lost.length ? "Change without these values" : "Replace"}
@@ -146,7 +147,7 @@ export default function GlbDialog({ archiveId, of, replace, onClose }: Props) {
         }
       >
         <div className="flex flex-col gap-2 text-sm text-text-1">
-          {!dry.files.length && <p>The .glb gives the files as they are: there is nothing to change.</p>}
+          {!dry.files.length && <p>The file gives the client's files as they are: there is nothing to change.</p>}
           <Lines title="Files that change" lines={dry.files} />
           <Lines title="Not kept" lines={dry.lost} />
           <Lines title="Filled in" lines={dry.filled} />
@@ -162,7 +163,7 @@ export default function GlbDialog({ archiveId, of, replace, onClose }: Props) {
     );
   }
   return (
-    <Modal title={replace ? "Replace from GLB" : "Export as GLB"} onClose={onClose}>
+    <Modal title={replace ? "Replace from GLB or FBX" : "Export as GLB"} onClose={onClose}>
       <p className="text-sm text-text-2">Reading the files…</p>
     </Modal>
   );
@@ -176,8 +177,8 @@ export function GlbButtons({ archiveId, entry }: { archiveId: number; entry: num
       <Button onClick={() => setOpen("export")} title="A new .glb file with this model; the client stays as it is">
         Export as GLB…
       </Button>
-      <Button onClick={() => setOpen("replace")} title="This file made from a .glb, as one change in the client's change list">
-        Replace from GLB…
+      <Button onClick={() => setOpen("replace")} title="This file made from a .glb or an .fbx, as one change in the client's change list">
+        Replace from GLB or FBX…
       </Button>
       {open && <GlbDialog archiveId={archiveId} of={{ archiveId, entry }} replace={open === "replace"} onClose={() => setOpen(null)} />}
     </>

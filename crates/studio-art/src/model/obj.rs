@@ -387,7 +387,7 @@ pub fn beside(name: &str) -> std::result::Result<String, String> {
 }
 
 /// A PNG, JPEG, BMP or TGA, its size checked before its pixels are read.
-fn read_image(bytes: &[u8], name: &str) -> Result<EmbeddedImage> {
+pub(super) fn read_image(bytes: &[u8], name: &str) -> Result<EmbeddedImage> {
     let bad = |e: &dyn std::fmt::Display| FormatError::invalid(format!("The picture {name}: {e}"));
     let open = || image::ImageReader::new(Cursor::new(bytes)).with_guessed_format();
     let (width, height) = open()

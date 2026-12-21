@@ -21,6 +21,9 @@ use crate::commands::legacy_stage::tests::{
     alt, character, character_of, clip, item_mesh, itm, list, mlt, mon,
 };
 
+#[path = "glb_fbx_tests.rs"]
+mod fbx;
+
 const PICTURE: &str = r"Monster\DDS\mob.dds";
 const IDLE: &str = r"Monster\ANI\i.ANI";
 const BODY: &str = r"Monster\3DC\body.3DC";

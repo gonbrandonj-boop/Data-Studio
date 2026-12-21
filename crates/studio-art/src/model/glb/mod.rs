@@ -4,6 +4,7 @@
 mod clip;
 mod material;
 mod mesh;
+pub(crate) mod pack;
 mod read;
 mod skeleton;
 #[cfg(test)]

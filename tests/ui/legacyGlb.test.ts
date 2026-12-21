@@ -11,7 +11,7 @@ test("one row of an old client's model lists goes to a .glb and back; a read-onl
     sorted: false, canRemove: true, removeReason: "", oneRow, record: true, pick: null, model: true, glb,
   });
   const offered = (c: MenuContext) => menuFor("row", c).items.map((i) => i.label).filter((l) => l.includes("GLB"));
-  assert.deepEqual(offered(ctx(true, true)), ["Export as GLB…", "Replace from GLB…"]);
+  assert.deepEqual(offered(ctx(true, true)), ["Export as GLB…", "Replace from GLB or FBX…"]);
   assert.deepEqual(offered(ctx(true, true, false)), ["Export as GLB…"]);
   assert.deepEqual(offered(ctx(true, false)), []);
   assert.deepEqual(offered(ctx(false, true)), []);
@@ -42,7 +42,7 @@ test("what is left out is shown before anything is written, and only the yes sen
   assert.equal(ui.match(/made\.dry\.base/g)?.length, 1);
   assert.match(ui, /"Change without these values"/);
   // A .glb that changed is chosen again here, and nothing closes while a change is written.
-  assert.match(ui, /attempt\(choose, false\)\}>\s*Choose the \.glb again…/);
+  assert.match(ui, /attempt\(choose, false\)\}>\s*Choose the file again…/);
   assert.match(ui, /const close = \(\) => writing \|\| onClose\(\);/);
   assert.match(ui, /disabled=\{writing\} onClick=\{close\}/);
   assert.equal(ui.match(/onClose=\{onClose\}/g)?.length, 1, "only while the files are read");
