@@ -162,6 +162,8 @@ pub fn run() {
             legacy::setup::legacy_setup_drop,
             legacy::setup::legacy_setup_unlink,
             legacy::tables::legacy_client_tables,
+            legacy::translations::legacy_translations,
+            legacy::translations::legacy_translation_rows,
             legacy::check::legacy_check_client,
             legacy::evidence::legacy_client_evidence,
             checks::links::links_check_client,

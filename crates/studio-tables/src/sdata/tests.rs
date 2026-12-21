@@ -19,6 +19,7 @@ mod more_tables;
 mod other_languages;
 mod server_numbers;
 mod server_quests;
+mod translations;
 
 /// The file whose path ends in `suffix` (lower case, e.g. `\monster\monster.sdata`) in each of the four real
 /// clients (`STUDIO_LEGACY_SAMPLES`), read only from its data.saf into memory. Fails when the samples are not set:

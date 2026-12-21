@@ -453,7 +453,7 @@ pub(super) fn folder_is(path: &str, folder: &str) -> bool {
 }
 
 /// The language a text file's name ends with (`DBItemText_GER.SData`: `GER`); empty for one without.
-fn language(path: &str) -> String {
+pub(super) fn language(path: &str) -> String {
     let name = file_name(path);
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     stem.split_once('_').map_or("", |(_, l)| l).to_owned()

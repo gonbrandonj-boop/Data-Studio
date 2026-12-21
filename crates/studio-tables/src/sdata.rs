@@ -11,6 +11,7 @@ mod ep8_languages;
 pub mod ep8_monsters;
 pub(crate) mod ep8_tables;
 pub(crate) mod ep8_texts;
+pub mod ep8_translations;
 pub mod episode;
 mod episode_db;
 mod episode_item;

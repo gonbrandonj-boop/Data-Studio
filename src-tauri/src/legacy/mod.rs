@@ -87,6 +87,7 @@ pub(crate) mod sdata_tool;
 pub(crate) mod server;
 pub(crate) mod setup;
 pub(crate) mod tables;
+pub(crate) mod translations;
 // The text editor and hex view of a client's files.
 pub(crate) mod text;
 pub(crate) mod tree;
@@ -223,6 +224,8 @@ mod tables_tests;
 pub(crate) mod tests;
 #[cfg(test)]
 mod text_tests;
+#[cfg(test)]
+mod translations_tests;
 
 /// Why a table read through the built-in layout is read only (plain words).
 /// It is edited in its old client, whose change list keeps its saves, and as a file on the disk; it is read

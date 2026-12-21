@@ -61,7 +61,7 @@ impl Ep8Format {
 }
 
 /// The spec of the `DB*` table `data`, whose texts are found by their key.
-fn spec_of(data: &str) -> Option<fn() -> Spec> {
+pub(super) fn spec_of(data: &str) -> Option<fn() -> Spec> {
     Some(match data {
         "DBItemData" => ep8_tables::items,
         "DBMonsterData" => ep8_tables::monsters,

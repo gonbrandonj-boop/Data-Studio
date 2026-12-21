@@ -1,14 +1,16 @@
 // An old client's tables page: Quick edit's most edited tables for its episode (Ctrl+E holds them too), then its tables by set. In Episode 8, BinarySData's tables are the game's and the older .SData files are also shipped; quests
 // whose texts do not fit them are named damaged and open read only. A table opens in the language chosen here, kept between
-// runs. Part of LegacyHome's chunk.
-import { useCallback, useEffect, useState } from "react";
+// runs. An Episode 8 table with text files also has its languages compared (Translations.tsx). Part of LegacyHome's chunk.
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronRight, RefreshCw, Search, Table2, X } from "lucide-react";
+import { ChevronRight, Languages, RefreshCw, Search, Table2, X } from "lucide-react";
 import { api, errorMessage } from "../../lib/api";
 import { LANGUAGE_KEY, LANGUAGES, SETS, entryFor, matchTables, missingLanguages, quickLabels, quickTables, savedLanguage, setTitle, shortPath, type ClientTable, type ClientTables } from "../../lib/legacy/quick";
 import { useApp } from "../../stores/app";
-import { Badge, Button, EmptyState, TextInput } from "../../components/ui/primitives";
+import { Badge, Button, EmptyState, IconButton, TextInput } from "../../components/ui/primitives";
 import { Banner } from "../../components/ui/Banner";
+
+const Translations = lazy(() => import("./Translations"));
 
 function stored(): string | null {
   try {
@@ -37,12 +39,12 @@ function inspect(archiveId: number, entry: number) {
 }
 const passed = () => clearTimeout(resting);
 
-function Row({ table, label, language, archiveId }: { table: ClientTable; label?: string; language: string; archiveId: number }) {
+function Row({ table, label, language, archiveId, onTranslations }: { table: ClientTable; label?: string; language: string; archiveId: number; onTranslations: (table: ClientTable, label?: string) => void }) {
   const missing = missingLanguages(table);
   const open = () => void openClientTable(archiveId, table, language);
   return (
-    <li className="min-w-0">
-      <button type="button" onClick={open} onMouseEnter={() => inspect(archiveId, table.entry)} onMouseLeave={passed} onFocus={() => inspect(archiveId, table.entry)} title={`Open ${shortPath(table.path)}`} className="group/row flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-left text-xs text-text-0 outline-offset-[-2px] hover:bg-bg-3/70 hover:text-gold">
+    <li className="flex min-w-0 items-stretch">
+      <button type="button" onClick={open} onMouseEnter={() => inspect(archiveId, table.entry)} onMouseLeave={passed} onFocus={() => inspect(archiveId, table.entry)} title={`Open ${shortPath(table.path)}`} className="group/row flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-left text-xs text-text-0 outline-offset-[-2px] hover:bg-bg-3/70 hover:text-gold">
         <Table2 aria-hidden size={15} className="shrink-0 text-text-3 group-hover/row:text-gold" />
         <span className="min-w-36 flex-1">
           {label && <span className="block truncate text-sm font-medium">{label}</span>}
@@ -53,6 +55,7 @@ function Row({ table, label, language, archiveId }: { table: ClientTable; label?
         {table.damaged && <Badge tone="err" title={table.damaged}>Damaged, read only</Badge>}
         <ChevronRight aria-hidden size={14} className="pointer-events-none text-text-3 group-hover/row:text-gold" />
       </button>
+      {table.texts.length > 0 && <IconButton icon={Languages} className="my-auto mr-1.5 shrink-0" label={`Translations of ${label ?? shortPath(table.path)}: what each language lacks`} onClick={() => onTranslations(table, label)} />}
     </li>
   );
 }
@@ -62,6 +65,8 @@ export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
   const [error, setError] = useState<string | null>(null);
   const [language, setLanguage] = useState(storedLanguage);
   const [query, setQuery] = useState("");
+  const [translating, setTranslating] = useState<{ table: ClientTable; label?: string } | null>(null);
+  const translations = (table: ClientTable, label?: string) => setTranslating({ table, label });
 
   const load = useCallback(() => {
     let live = true;
@@ -154,7 +159,7 @@ export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
           <h3 className="mb-2 text-[16px] font-semibold tracking-tight text-text-0">Quick edit</h3>
           <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,430px),1fr))] gap-2 [&>li]:overflow-hidden [&>li]:rounded-sm [&>li]:border [&>li]:border-line [&>li]:bg-bg-1">
             {quickTables(list).map(({ label, table }) => (
-              <Row key={table.entry} table={table} label={label} language={language} archiveId={archiveId} />
+              <Row key={table.entry} table={table} label={label} language={language} archiveId={archiveId} onTranslations={translations} />
             ))}
           </ul>
         </section>
@@ -165,7 +170,7 @@ export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
         const rows = (
           <ul className="flex flex-col divide-y divide-line overflow-hidden rounded-sm border border-line">
             {tables.map((t) => (
-              <Row key={t.entry} table={t} label={needle ? labels.get(t.entry) : undefined} language={language} archiveId={archiveId} />
+              <Row key={t.entry} table={t} label={needle ? labels.get(t.entry) : undefined} language={language} archiveId={archiveId} onTranslations={translations} />
             ))}
           </ul>
         );
@@ -181,6 +186,15 @@ export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
           </section>
         );
       })}
+      {translating && (
+        <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading Translations" />}>
+          <Translations
+            archiveId={archiveId} table={translating.table} label={translating.label} language={language}
+            onOpen={(code) => (setTranslating(null), void openClientTable(archiveId, translating.table, code))}
+            onClose={() => setTranslating(null)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -155,6 +155,12 @@ lines, and may start with a `**short name**`.
   gives it to the first item: one change of the table, checked like a typed one and taken back with Undo. A value
   that says which item it is, or that the first item's table cannot hold, is refused with the reason. Nothing else
   of the item, and nothing of the other items, is written.
+- **Translations of an Episode 8 table:** on a client's Tables page, each table with text files has a Translations
+  button. It compares the table's languages with the one you choose: how many records a language has no row for,
+  where a text is empty that the other language has, and how many rows still hold the other language's texts
+  (most likely never translated). A count opens its records with both languages' texts, which copy as a sheet for
+  a translator, and "Open in German" opens the table in that language to fill them in. It counts what is in the
+  change list too, and only reads.
 - **Records as JSON:** a table's row menu has "Copy records as JSON" beside "Copy records": the same rows as a
   list of objects named by the column keys, for scripts and other tools. Pasting such JSON over rows, or as new
   rows with Ctrl+Shift+V, goes through the same checks as the tab-separated records: a name the list does not
