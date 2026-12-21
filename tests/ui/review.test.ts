@@ -1,9 +1,10 @@
 // Review changes (features/review) and Quick edit's own fields (components/quickFields.ts): the rules, with no Tauri.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { afterSent, draftEdits, editId, editWords, extraOf, serverColumns, waitingWords, withDraft } from "../../src/features/review/serverDrafts.ts";
 import type { GridView, RowView, TableChange } from "../../src/lib/api.ts";
 import type { Beside } from "../../src/lib/legacy/dbApi.ts";
-import { applyOf, applyWhy, applyWords, changeId, clientSide, dbSide, issuesOf, pairOf, restWords, rowsOf, serverWords, tick } from "../../src/features/review/rules.ts";
+import { applyOf, applyWhy, applyWords, changeId, clientSide, dbSide, fileSide, issuesOf, pairOf, restWords, rowsOf, serverWords, tick } from "../../src/features/review/rules.ts";
 import { findFields, kindFilter, quickFields, rowKey } from "../../src/components/quickFields.ts";
 
 const change = (row: number, field: string, was: string, now: string, kind: TableChange["kind"] = "cell"): TableChange => ({
@@ -18,6 +19,7 @@ const beside: Beside = {
     { key: "1002", name: "Axe", row: 1, column: "Reqlevel", grid: "required_level", client: "40", database: "30", noImport: null, noWrite: null },
   ],
   paired: ["required_level", "name"],
+  columns: ["Reqlevel", "ItemName"],
   missing: [4],
 };
 const sidesOf = (changes: TableChange[], read: Beside | null = beside) => new Map(changes.map((c) => [changeId(c), dbSide(c, "ITEM", read, "no database is connected")]));
@@ -37,7 +39,7 @@ test("a change is held against the database's own column, with the value there",
 test("with no database its value is unknown, never made up, and the client can be staged alone", () => {
   assert.deepEqual(dbSide(level, "ITEM", null, "no database is connected"), { kind: "unknown", why: "no database is connected" });
   const a = applyOf([level, other], new Set([changeId(level)]), sidesOf([level, other], null), { client: true, database: true });
-  assert.deepEqual(a, { keep: [["cell", ["items", 0, "required_level"]]], picks: [] });
+  assert.deepEqual(a, { keep: [["cell", ["items", 0, "required_level"]]], picks: [], file: [] });
   assert.equal(applyWords(a), "Stage 1 client edit");
   assert.equal(applyWhy(a, { client: true, database: false }, { ticked: 1, stale: false, reading: true, plan: false, writing: false, database: "" }), null);
 });
@@ -66,7 +68,7 @@ test("the button says why it waits", () => {
   const early = applyOf([level], new Set([changeId(level)]), sidesOf([level], null), to);
   assert.match(applyWhy(early, to, { ...ok, reading: true })!, /Reading the database/, "never the client alone while the database is ticked");
   assert.match(applyWhy(a, { client: false, database: false }, ok)!, /Choose where/);
-  assert.match(applyWhy({ keep: [], picks: [] }, to, { ...ok, ticked: 0 })!, /Tick a change/);
+  assert.match(applyWhy({ keep: [], picks: [], file: [] }, to, { ...ok, ticked: 0 })!, /Tick a change/);
 });
 
 test("an item's two names are ticked together, and a row added goes with any client save", () => {
@@ -86,6 +88,53 @@ test("the server's own file is named only where there is one", () => {
   assert.match(serverWords("ITEM", null, true), /No separate server file.*Items/);
   assert.match(serverWords("NPCQ", "NpcQuest", false), /No server folder is linked/);
   assert.match(serverWords("SETI", null, true), /No server file is known/);
+});
+
+test("the server's own file takes the ticked values, with the client or alone", () => {
+  const quest = (row: number, now: string): TableChange => ({ ...change(row, "experience", "5", now), path: ["quests", row, "results", 0, "experience"], list: ["quests", row, "results"] });
+  const a = quest(0, "777"), b = quest(1, "12345"), changes = [a, b];
+  const file = { kind: "NpcQuest" as const, name: "NpcQuest.SData", seen: "ab", values: [{ path: a.path, server: "5", same: false }, { path: b.path, server: "12345", same: true }], refused: null };
+  assert.deepEqual(fileSide(a, file, ""), { kind: "write", value: "5" });
+  assert.deepEqual(fileSide(b, file, ""), { kind: "same" });
+  assert.deepEqual(fileSide(a, null, "reading it"), { kind: "unknown", why: "reading it" });
+  assert.match((fileSide(a, { ...file, refused: "A row was added" }, "") as { why: string }).why, /row was added/);
+  const files = new Map(changes.map((c) => [changeId(c), fileSide(c, file, "")])), none = new Map(), one = new Set([changeId(a)]);
+  const both = applyOf(changes, one, none, { client: true, database: false, file: true }, files);
+  assert.deepEqual([both.keep, both.file], [[["cell", a.path]], [["cell", a.path]]]);
+  assert.equal(applyWords(both), "Save 1 change to the client and the server's file");
+  assert.equal(restWords(2, both), "1 other change stays in the table, unsaved");
+  const alone = applyOf(changes, one, none, { client: false, database: false, file: true }, files);
+  assert.deepEqual([alone.keep, alone.file.length], [[], 1]);
+  assert.equal(applyWords(alone), "Save 1 value to the server's file");
+  assert.equal(restWords(2, alone), "The client's file is not touched: 2 changes stay in the table, unsaved");
+  const ok = { ticked: 1, stale: false, reading: false, plan: false, writing: false, database: "" };
+  assert.equal(applyWhy(alone, { client: false, database: false, file: true }, ok), null);
+  assert.match(applyWhy(alone, { client: false, database: false, file: true }, { ...ok, readingFile: true })!, /Reading the server's file/);
+  const unread = applyOf(changes, one, none, { client: true, database: false, file: true }, new Map([[changeId(a), fileSide(a, null, "")]]));
+  assert.match(applyWhy(unread, { client: true, database: false, file: true }, ok)!, /takes none/, "never the client alone while the server's file is ticked");
+  assert.equal(applyOf(changes, one, none, { client: true, database: false }, files).file.length, 0, "not ticked, not written");
+  // The file and the database in one press would save one of them only.
+  assert.match(applyWhy({ ...both, more: 1 }, { client: true, database: true, file: true }, { ...ok, plan: true, writing: true })!, /one after the other/);
+});
+
+test("a monster's server-only values wait as a draft, and go with the save", () => {
+  const monster = { mob: 7, columns: [{ name: "MobID" }, { name: "HP" }, { name: "Exp" }, { name: "Money1" }, { name: "AI" }].map((c) => ({ ...c, ty: "int", identity: false })) as never, values: ["7", "100", "5", null, "1"], drops: [{ place: 1, grade: "5", rate: "100" }, { place: 2, grade: null, rate: null }] };
+  assert.deepEqual(serverColumns(monster, ["hp"], "").map((c) => c.name), ["Exp", "Money1"], "what the client has no column for, the ones changed most");
+  assert.deepEqual(serverColumns(monster, ["hp"], "a").map((c) => c.name), ["AI"], "a search finds the others, never MobID or a paired one");
+  const draft = { mob: 7, name: "Wolf", monster, typed: { Exp: "150", AI: "1" }, drops: { 2: { grade: "6", rate: "" } } };
+  const edits = draftEdits(draft);
+  assert.deepEqual(edits, [{ kind: "value", column: "Exp", value: "150" }, { kind: "drop", place: 2, grade: "6", rate: "0" }]);
+  assert.deepEqual(edits.map((e) => editWords(draft, e)), [{ what: "Exp", was: "5", now: "150" }, { what: "Drop place 2", was: "no row", now: "grade 6, rate 0" }]);
+  const drafts = withDraft({}, 3, draft);
+  assert.equal(waitingWords(drafts[3]), "2 values typed for the server's database are not saved");
+  assert.deepEqual(extraOf(drafts[3], new Set([editId(7, edits[1]!)])), [{ mob: 7, edits: [edits[0]] }]);
+  const after = afterSent(draft, [edits[0]!]);
+  assert.deepEqual(draftEdits(after), [edits[1]], "what was sent is typed no more; the rest still waits");
+  assert.deepEqual(withDraft(drafts, 3, afterSent(after, [edits[1]!])), {}, "nothing left: no draft, no mark");
+  const a = { keep: [], picks: [], file: [], more: 2 };
+  assert.equal(applyWords(a), "Save 2 values to the database");
+  assert.equal(applyWords({ ...a, keep: [["cell", ["monsters", 0, "hp"]]] }), "Apply 3 selected changes");
+  assert.equal(restWords(0, a), "");
 });
 
 test("the checks shown are of the changed rows, errors first", () => {

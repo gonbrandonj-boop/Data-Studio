@@ -225,15 +225,18 @@ pub async fn legacy_db_plan(
     picks: Vec<Pick>,
     dialect: Option<Engine>,
     new_bag: Option<i64>,
+    extra: Option<Vec<edit::MobEdits>>,
 ) -> CommandResult<Plan> {
     on_state(&app, move |state| {
-        sync::plan_bag(state, table_id, index, &picks, dialect, new_bag)
+        let extra = extra.unwrap_or_default();
+        sync::plan_review(state, table_id, index, &picks, dialect, new_bag, &extra)
     })
     .await
 }
 
 /// The save the user confirmed: the plan `token` names, with Writing on, as one transaction read back.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn legacy_db_save(
     app: AppHandle,
     table_id: u64,
@@ -242,10 +245,13 @@ pub async fn legacy_db_save(
     token: String,
     new_bag: Option<i64>,
     client: Option<save::ClientSide>,
+    extra: Option<Vec<edit::MobEdits>>,
 ) -> CommandResult<Saved> {
     on_state(&app, move |state| {
-        let client = client.unwrap_or_default();
-        save::save_bag(state, table_id, index, &picks, &token, new_bag, &client)
+        let (client, extra) = (client.unwrap_or_default(), extra.unwrap_or_default());
+        save::save_review(
+            state, table_id, index, &picks, &token, new_bag, &client, &extra,
+        )
     })
     .await
 }
@@ -259,9 +265,11 @@ pub async fn legacy_db_plan_script(
     picks: Vec<Pick>,
     dialect: Engine,
     path: PathBuf,
+    extra: Option<Vec<edit::MobEdits>>,
 ) -> CommandResult<()> {
     on_state(&app, move |state| {
-        sync::write_plan(state, table_id, index, &picks, dialect, &path)
+        let extra = extra.unwrap_or_default();
+        sync::write_plan(state, table_id, index, &picks, dialect, &path, &extra)
     })
     .await
 }

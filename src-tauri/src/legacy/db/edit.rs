@@ -45,6 +45,38 @@ pub(crate) enum Edit {
     Clear { place: u8 },
 }
 
+/// A monster's changes sent with a review's save of a client table: the values the client's file has no place for.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct MobEdits {
+    pub mob: i64,
+    pub edits: Vec<Edit>,
+}
+
+/// The statements of `extra`, each monster read now, added to `into`: one transaction with what it holds already.
+/// Refused, before anything is sent, for a monster named twice and as [`planned`] refuses.
+pub(super) fn append(
+    s: &mut Session,
+    extra: &[MobEdits],
+    target: &Target,
+    into: &mut Planned,
+) -> CommandResult<()> {
+    for (i, one) in extra.iter().enumerate() {
+        if extra[..i].iter().any(|e| e.mob == one.mob) {
+            return Err(refuse(format!(
+                "Monster {} is named twice. Nothing was sent",
+                one.mob
+            )));
+        }
+        let read = found(s, one.mob)?;
+        let more = planned(&read, &one.edits, target)?;
+        into.writes.extend(more.writes);
+        into.checks.extend(more.checks);
+        into.undo.extend(more.undo);
+        into.from.push_str(&more.from);
+    }
+    Ok(())
+}
+
 /// A monster as the editor shows it: its row of `Mobs`, and its drop places 1 to 9.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

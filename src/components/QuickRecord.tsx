@@ -14,6 +14,8 @@ import { nameView } from "../features/record/names";
 import { track } from "../features/table/pending";
 import { seenAt } from "../features/table/seen";
 import { findFields, FIRST_SHOWN, kindFilter, quickFields, rowKey, type QuickField } from "./quickFields";
+import QuickServer from "./QuickServer";
+import { useServerDrafts, waitingWords } from "../features/review/serverDrafts";
 import { Button, cx, IconButton } from "./ui/primitives";
 
 /** The record shown: the client it is of, and its kind and number. */
@@ -53,6 +55,8 @@ export default function QuickRecord({ at, onBack, run, review }: { at: QuickAt; 
   const [all, setAll] = useState(false);
   const info = useApp((s) => (place ? s.tables[place.tableId] : undefined));
   const client = useApp((s) => s.archives[at.archiveId]?.client);
+  // A monster's values only the server has, typed below and waiting for a review.
+  const waiting = useServerDrafts((s) => waitingWords(s.drafts[at.archiveId]));
   const added = useRef<number | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const box = useRef<HTMLDivElement>(null);
@@ -118,7 +122,9 @@ export default function QuickRecord({ at, onBack, run, review }: { at: QuickAt; 
       void queue.current.then(() => {
         const s = useApp.getState();
         const table = s.tables[id];
-        if (table && !table.state.dirty && !table.fromStaged && s.activeTab !== `table:${id}` && useReviewAsk.getState().tableId !== id) s.closeTab(`table:${id}`);
+        // Its tab stays while values typed for the server wait: their review is this table's.
+        const waits = !!useServerDrafts.getState().drafts[at.archiveId];
+        if (table && !table.state.dirty && !table.fromStaged && !waits && s.activeTab !== `table:${id}` && useReviewAsk.getState().tableId !== id) s.closeTab(`table:${id}`);
       });
     },
     [write],
@@ -234,16 +240,17 @@ export default function QuickRecord({ at, onBack, run, review }: { at: QuickAt; 
                 </label>
               );
             })}
-            {!listed.length && <p className="px-2.5 py-1 text-xs text-text-2">No field matches</p>}
+            {!listed.length && <p className="px-2.5 py-1 text-xs text-text-2">No field of the client matches</p>}
+            {info?.schemaId === "MONS" && place && !ready.view.ownColumns && <QuickServer archiveId={at.archiveId} tableId={place.tableId} row={place.row} name={name} query={query} />}
           </div>
           {!query.trim() && fields.length > FIRST_SHOWN && (
             <button type="button" className="px-2.5 py-1 text-xs text-text-2 hover:text-text-0" onClick={() => setAll(!all)}>{all ? "Show the first fields" : `Show all ${fields.length} fields`}</button>
           )}
           <div className="mt-2 flex items-center gap-1.5 border-t border-line pt-2">
             <IconButton icon={Undo2} label={info?.state.undoWhy ?? "Undo the last change of this table"} disabled={!info?.state.canUndo} onClick={() => void undo()} />
-            <span className="min-w-0 flex-1 truncate text-2xs text-text-2">{info?.state.dirty ? `${info.state.unsaved} unsaved in this table` : "Nothing unsaved in this table"}</span>
+            <span className="min-w-0 flex-1 truncate text-2xs text-text-2">{[info?.state.dirty ? `${info.state.unsaved} unsaved in this table` : waiting ? "" : "Nothing unsaved in this table", waiting].filter(Boolean).join(" · ")}</span>
             <Button tone="ghost" icon={ExternalLink} onClick={full}>Full editor</Button>
-            <Button tone="primary" disabled={!info?.state.dirty && !fields.some((f) => typed[f.key] !== undefined && typed[f.key] !== f.text)} onClick={toReview} title="Ctrl+Enter">Review changes</Button>
+            <Button tone="primary" disabled={!info?.state.dirty && !waiting && !fields.some((f) => typed[f.key] !== undefined && typed[f.key] !== f.text)} onClick={toReview} title="Ctrl+Enter">Review changes</Button>
           </div>
         </>
       )}

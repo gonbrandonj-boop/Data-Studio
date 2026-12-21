@@ -18,6 +18,7 @@ use studio_formats::tables::session::FieldEdit;
 use studio_formats::tables::{Session as Table, Step};
 
 use super::browse::{self, DbColumn};
+use super::edit::MobEdits;
 use super::script::{self, Statement, Target, text_of, text_param};
 use super::{Session, Value, lock};
 use crate::commands::tables::{TableState, state_of, with_doc, with_edit};
@@ -254,6 +255,8 @@ pub(crate) struct Beside {
     pub differences: Vec<Shown>,
     /// The client table's columns the database has one for.
     pub paired: Vec<&'static str>,
+    /// The database's columns the client's table has a column for: a value of theirs is changed in the client's table.
+    pub columns: Vec<String>,
     /// Those of the rows the database lacks: a save never adds them.
     pub missing: Vec<usize>,
 }
@@ -486,10 +489,15 @@ pub(crate) fn beside(
         .map(|c| c.grid)
         .collect();
     paired.dedup();
+    let columns = (sides.pair.paired.columns.iter())
+        .filter(|c| sides.pair.column(&c.server).is_some())
+        .map(|c| c.server.to_string())
+        .collect();
     Ok(Beside {
         table: sides.pair.table.clone(),
         differences,
         paired,
+        columns,
         missing,
     })
 }
@@ -797,6 +805,7 @@ pub(super) fn token_of(revision: u64, planned: &Planned) -> String {
 
 /// The plan of a save of `picks` from the client table `table_id` into connection `index`, its script in `dialect`
 /// (the connection's own when `None`). Reading only: nothing is sent that changes anything.
+#[cfg(test)]
 pub(crate) fn plan(
     state: &AppState,
     table_id: u64,
@@ -807,8 +816,37 @@ pub(crate) fn plan(
     plan_bag(state, table_id, index, picks, dialect, None)
 }
 
+/// The statements of `picked` and of `extra` (monsters' values the client has no place for) for `target`: one save.
+pub(super) fn with_extra(
+    s: &mut Session,
+    sides: &Sides,
+    picked: &[&Difference],
+    extra: &[MobEdits],
+    target: &Target,
+) -> CommandResult<Planned> {
+    let mut planned = match picked.is_empty() {
+        true => super::edit::nothing(),
+        false => statements(sides, picked, target)?,
+    };
+    super::edit::append(s, extra, target, &mut planned)?;
+    Ok(planned)
+}
+
+/// `picks` as [`picked`] finds them; none at all is allowed when `extra` has something to send.
+pub(super) fn picked_or_extra<'a>(
+    sides: &'a Sides,
+    picks: &[Pick],
+    extra: &[MobEdits],
+) -> CommandResult<Vec<&'a Difference>> {
+    match picks.is_empty() && !extra.is_empty() {
+        true => Ok(Vec::new()),
+        false => picked(sides, picks),
+    }
+}
+
 /// [`plan`], refused when `bag`, a new bag the Grades view gave, is no longer new ([`bag_is_new`]): the plan page checks
 /// it again, as the save does.
+#[cfg(test)]
 pub(crate) fn plan_bag(
     state: &AppState,
     table_id: u64,
@@ -817,16 +855,30 @@ pub(crate) fn plan_bag(
     dialect: Option<Engine>,
     bag: Option<i64>,
 ) -> CommandResult<Plan> {
+    plan_review(state, table_id, index, picks, dialect, bag, &[])
+}
+
+/// [`plan_bag`] with `extra`: monsters' values the client's file has no place for (a review's server-only edits), in
+/// the same plan, so in the same transaction.
+pub(crate) fn plan_review(
+    state: &AppState,
+    table_id: u64,
+    index: usize,
+    picks: &[Pick],
+    dialect: Option<Engine>,
+    bag: Option<i64>,
+    extra: &[MobEdits],
+) -> CommandResult<Plan> {
     let (id, _) = client_of(state, table_id)?;
     let (connection, session) = super::opened(state, id, index)?;
     let mut s = lock(&session);
     let sides = sides(state, table_id, &mut s)?;
     bag_is_new(&sides, bag)?;
-    let picked = picked(&sides, picks)?;
+    let picked = picked_or_extra(&sides, picks, extra)?;
     let own = Target::of(s.engine, s.engine, &s.schema);
-    let planned = statements(&sides, &picked, &own)?;
+    let planned = with_extra(&mut s, &sides, &picked, extra, &own)?;
     let target = Target::of(s.engine, dialect.unwrap_or(s.engine), &s.schema);
-    let shown = statements(&sides, &picked, &target)?;
+    let shown = with_extra(&mut s, &sides, &picked, extra, &target)?;
     let revision = with_doc(state, table_id, |doc| Ok(doc.session.revision()))?;
     let header = script::header(
         &format!(
@@ -845,7 +897,7 @@ pub(crate) fn plan_bag(
         script: script::render(target.engine, &header, &shown.writes)?,
         token: token_of(revision, &planned),
         rows: planned.writes.len(),
-        values: picked.len(),
+        values: picked.len() + extra.iter().map(|e| e.edits.len()).sum::<usize>(),
         database: connection.database,
         writing: s.writing(),
     })
@@ -859,9 +911,10 @@ pub(crate) fn write_plan(
     picks: &[Pick],
     dialect: Engine,
     path: &std::path::Path,
+    extra: &[MobEdits],
 ) -> CommandResult<()> {
     crate::project::refuse_export_into(state, path, "The script")?;
-    let plan = plan(state, table_id, index, picks, Some(dialect))?;
+    let plan = plan_review(state, table_id, index, picks, Some(dialect), None, extra)?;
     write_atomically(path, plan.script.as_bytes())?;
     Ok(())
 }

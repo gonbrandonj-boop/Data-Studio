@@ -252,7 +252,17 @@ fn client_entry(pack: &ClientArchive, name: &str) -> Option<usize> {
     (0..pack.entries().len()).find(|&i| !pack.is_shadowed(i) && is(pack.display_name(i)))
 }
 
-fn read(state: &AppState, id: u64, archive: &OpenArchive, kind: PairKind) -> CommandResult<Pair> {
+/// The client's file of the pair `kind` in `pack`, when it has one.
+pub(super) fn entry_of(pack: &ClientArchive, kind: PairKind) -> Option<usize> {
+    client_entry(pack, kind.client())
+}
+
+pub(super) fn read(
+    state: &AppState,
+    id: u64,
+    archive: &OpenArchive,
+    kind: PairKind,
+) -> CommandResult<Pair> {
     let entry = client_entry(&archive.pack, kind.client()).ok_or_else(|| {
         refuse(format!(
             "This client has no {}: there is nothing to pair.",
@@ -314,7 +324,7 @@ fn read(state: &AppState, id: u64, archive: &OpenArchive, kind: PairKind) -> Com
 }
 
 /// The client's form, refused unless it is one file the server's form can stand beside.
-fn own_form(form: Form, shown: &str) -> CommandResult<Form> {
+pub(super) fn own_form(form: Form, shown: &str) -> CommandResult<Form> {
     match form {
         Form::SData(f) if f.old.is_some() => Err(refuse(format!(
             "{shown} is in Episode 4's or 5's form, which the server's file is not: they are not laid out the same, \

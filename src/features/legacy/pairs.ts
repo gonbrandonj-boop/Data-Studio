@@ -5,6 +5,16 @@ import type { Step } from "../../lib/api";
 
 export type PairKind = "NpcQuest" | "KillStatus";
 
+/** The server's own file beside the unsaved changes of the client's table (pairs_review.rs): what it holds at each
+ *  changed value; `seen` names the file as read, for the save; `refused`: why it takes none of them. */
+export interface FileBeside {
+  kind: PairKind;
+  name: string;
+  seen: string;
+  values: { path: (string | number)[]; server: string; same: boolean }[];
+  refused: string | null;
+}
+
 /** Each pair: the client's file below Data, and the server's at the top of its Data folder. SetItem and GuildHouse are
  *  not paired: their .ini holds other values. */
 export const PAIRS: readonly { kind: PairKind; client: string; server: string }[] = [

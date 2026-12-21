@@ -30,7 +30,7 @@ fn a_script_into_an_open_clients_folder_is_refused_and_writes_nothing() {
     let plan = f.client.join("plan.sql");
     let picks = [pick(&f, "1001", "Reqlevel")];
     let refused =
-        sync::write_plan(&f.state, f.table, 0, &picks, Engine::Postgres, &plan).unwrap_err();
+        sync::write_plan(&f.state, f.table, 0, &picks, Engine::Postgres, &plan, &[]).unwrap_err();
     assert!(
         refused.message.contains("old client's folder"),
         "{}",
@@ -56,6 +56,7 @@ fn a_script_into_an_open_clients_folder_is_refused_and_writes_nothing() {
         &picks,
         Engine::Postgres,
         &out.join("plan.sql"),
+        &[],
     )
     .unwrap();
 }

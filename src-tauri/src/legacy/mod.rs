@@ -65,6 +65,7 @@ pub(crate) mod own_format;
 // A client's table and the linked server's copy, paired.
 pub(crate) mod pairs;
 mod pairs_edits;
+pub(crate) mod pairs_review;
 mod pairs_save;
 pub(crate) mod pairs_undo;
 mod pairs_values;
@@ -172,6 +173,8 @@ mod outside_tests;
 mod own_format_tests;
 #[cfg(test)]
 mod pairs_edits_tests;
+#[cfg(test)]
+mod pairs_review_tests;
 #[cfg(test)]
 mod pairs_tests;
 #[cfg(test)]

@@ -34,7 +34,7 @@ pub(crate) fn kept_form(sha: [u8; 32], form: route::Form) -> Option<([u8; 32], r
 
 /// The form [`TableDoc::read_as`] keeps for bytes of SHA-256 `sha` read in `page`: an `.SData` form writes its names in
 /// the page it was read in, so one of another page is read again.
-fn kept_for(doc: &TableDoc, sha: [u8; 32]) -> Option<route::Form> {
+pub(super) fn kept_for(doc: &TableDoc, sha: [u8; 32]) -> Option<route::Form> {
     let page = doc.session.code_page;
     match doc.read_as {
         Some((at, route::Form::SData(f))) if at == sha && f.page != page => None,
@@ -160,7 +160,7 @@ fn pair_bytes(
 
 /// Whether `doc` was opened from the entry's bytes `was` as they are now: their SHA-256, or for an Episode 8 table read
 /// with its text file, `pair`, the pair's as it is now ([`pair_now`], [`route::on_disk`]).
-fn opened_from(doc: &TableDoc, was: &[u8], pair: Option<[u8; 32]>) -> bool {
+pub(super) fn opened_from(doc: &TableDoc, was: &[u8], pair: Option<[u8; 32]>) -> bool {
     doc.on_disk
         .is_some_and(|sha| sha == sha256(was) || Some(sha) == pair)
 }

@@ -526,6 +526,16 @@ impl Session {
         Ok(self.page(&was, Some(&lineage), offset, limit, labels))
     }
 
+    /// Whether a row was added or removed anywhere since the last save: in all of the changes, not a page of them.
+    pub fn rows_changed(&self) -> Result<bool> {
+        let (was, lineage) = self.as_saved()?;
+        let mut rows = false;
+        self.compare(&was, Some(&lineage), &mut |found| {
+            rows |= found.kind != ChangeKind::Cell;
+        });
+        Ok(rows)
+    }
+
     fn page(
         &self,
         was: &Session,
@@ -649,7 +659,7 @@ impl Session {
     }
 
     /// The whole value at `path` as text; an empty one when there is none.
-    fn full_text(&self, path: &[Step]) -> String {
+    pub fn full_text(&self, path: &[Step]) -> String {
         match resolve(self.schema(), &self.doc.root, path) {
             Ok(At::Slot(t, i)) => {
                 let cell = self.table_cell(t, i);

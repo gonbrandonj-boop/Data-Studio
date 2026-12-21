@@ -585,6 +585,114 @@ fn a_review_writes_only_the_picked_change_to_the_picked_targets() {
 }
 
 /// A review whose list was read before another edit stages nothing and changes nothing.
+/// A review's server-only values (a monster's EXP and a drop place, which the client's file has no place for) go in
+/// the same transaction as the client-paired value, and a row read back otherwise takes all of it back.
+#[test]
+fn a_review_sends_a_monsters_server_only_values_in_the_same_transaction() {
+    use super::edit::{Edit, MobEdits};
+    use super::fake_db::{drops, ep5_items_of, fixture_of, items, mobs};
+    use super::save::{ClientSide, save_review};
+    let _one = one();
+    let client = ep5_items_of(&[b"Sword", b"Axe"]);
+    let tables = vec![items(), mobs(), drops()];
+    let f = fixture_of("Item", "Item.SData", client, "items", tables);
+    f.set(0, "required_level", "70");
+    f.writing(true);
+    let picks = [pick(&f, "1001", "Reqlevel")];
+    let value = |column: &str, value: &str| Edit::Value {
+        column: column.into(),
+        value: value.into(),
+    };
+    let extra = [MobEdits {
+        mob: 1,
+        edits: vec![
+            value("Exp", "150"),
+            Edit::Drop {
+                place: 3,
+                grade: "6".into(),
+                rate: "25".into(),
+            },
+        ],
+    }];
+    let plan = sync::plan_review(&f.state, f.table, 0, &picks, None, None, &extra).unwrap();
+    assert_eq!((plan.rows, plan.values), (3, 3), "{:?}", plan.statements);
+    assert!(plan.statements[0].contains("[Items]") && plan.statements[1].contains("[Mobs]"));
+    assert!(plan.statements[2].contains("[MobItems]"));
+    let exp = |f: &Fixture| f.db_rows("Mobs", "MobID", "1")[0][6].clone();
+    let whole = ClientSide::Whole;
+
+    // The plan without the monster is another plan: its token sends nothing.
+    let alone = sync::plan(&f.state, f.table, 0, &picks, None).unwrap();
+    assert_ne!(alone.token, plan.token);
+    save_review(
+        &f.state,
+        f.table,
+        0,
+        &picks,
+        &alone.token,
+        None,
+        &whole,
+        &extra,
+    )
+    .unwrap_err();
+    assert_eq!(f.writes().1, []);
+
+    // A drop rate read back otherwise: the item's level and the EXP go back with it, and the client's file too.
+    f.db.lock().unwrap().trigger = Some(("DropRate", "24"));
+    let refused = save_review(
+        &f.state,
+        f.table,
+        0,
+        &picks,
+        &plan.token,
+        None,
+        &whole,
+        &extra,
+    );
+    assert!(refused.unwrap_err().message.contains("DropRate holds 24"));
+    assert_eq!(f.db_value("1001", "Reqlevel").as_deref(), Some("11"));
+    assert_eq!(exp(&f).as_deref(), Some("5"));
+    assert_eq!(f.writes().1, [Txn::Begin, Txn::Rollback]);
+    assert!(f.list().changes.is_empty() && f.dirty());
+
+    f.db.lock().unwrap().trigger = None;
+    let saved = save_review(
+        &f.state,
+        f.table,
+        0,
+        &picks,
+        &plan.token,
+        None,
+        &whole,
+        &extra,
+    )
+    .unwrap();
+    assert_eq!((saved.rows, saved.staged), (3, true));
+    assert_eq!(f.db_value("1001", "Reqlevel").as_deref(), Some("70"));
+    assert_eq!(exp(&f).as_deref(), Some("150"));
+    let place: Vec<_> = (f.db_rows("MobItems", "MobID", "1").into_iter())
+        .filter(|r| r[2].as_deref() == Some("3"))
+        .map(|r| (r[3].clone(), r[4].clone()))
+        .collect();
+    assert_eq!(place, [(Some("6".to_owned()), Some("25".to_owned()))]);
+    assert_eq!(f.writes().1[2..], [Txn::Begin, Txn::Commit]);
+    assert!(saved.undo.is_some(), "one script takes all three back");
+
+    // The monster alone, with no value of the table picked: its own transaction, the client untouched.
+    let extra = [MobEdits {
+        mob: 2,
+        edits: vec![value("Exp", "12")],
+    }];
+    let plan = sync::plan_review(&f.state, f.table, 0, &[], None, None, &extra).unwrap();
+    let left = ClientSide::Left;
+    let saved = save_review(&f.state, f.table, 0, &[], &plan.token, None, &left, &extra).unwrap();
+    assert_eq!((saved.rows, saved.staged), (1, false));
+    assert_eq!(f.db_rows("Mobs", "MobID", "2")[0][6].as_deref(), Some("12"));
+    let twice = [extra[0].clone(), extra[0].clone()];
+    let e = sync::plan_review(&f.state, f.table, 0, &[], None, None, &twice).unwrap_err();
+    assert!(e.message.contains("named twice"), "{}", e.message);
+}
+
 #[test]
 fn a_review_of_an_older_list_stages_nothing() {
     let _one = one();

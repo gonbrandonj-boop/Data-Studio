@@ -297,6 +297,8 @@ pub fn run() {
             legacy::pairs::legacy_pair_save,
             legacy::pairs::legacy_pair_renew,
             legacy::pairs::legacy_pair_close,
+            legacy::pairs_review::legacy_pair_review,
+            legacy::pairs_review::legacy_pair_review_save,
             legacy::pairs::legacy_map_client,
             commands::legacy_outside::legacy_outside_open,
             commands::legacy_outside::legacy_outside_offers,

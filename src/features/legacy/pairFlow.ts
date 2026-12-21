@@ -6,10 +6,10 @@
 // (asked first, naming how many). Every call runs in turn, after the ones asked before it, also once the view closed.
 
 import { invoke } from "@tauri-apps/api/core";
-import { errorMessage, type CellView, type GridView, type Step } from "../../lib/api.ts";
+import { errorMessage, type CellView, type GridView, type Only, type Step, type TableState } from "../../lib/api.ts";
 import type { ClientChanges } from "../../lib/legacy/editApi";
 import { inTurn } from "../../lib/legacy/mapEditApi.ts";
-import { placeWords, type PairKind } from "./pairs.ts";
+import { placeWords, type FileBeside, type PairKind } from "./pairs.ts";
 
 export type Side = "client" | "server" | "both";
 
@@ -70,6 +70,12 @@ export const pairsApi = {
   save: (pair: number) => invoke<PairSaved>("legacy_pair_save", { pair }),
   renew: (pair: number, keep: boolean) => invoke<PairState>("legacy_pair_renew", { pair, keep }),
   close: (pair: number) => invoke<void>("legacy_pair_close", { pair }),
+  /** The server's own file beside the unsaved changes of the client's table `tableId`; nothing is changed. */
+  review: (tableId: number) => invoke<FileBeside>("legacy_pair_review", { tableId }),
+  /** The changes `only` names into the server's file read as `seen`, and with `client` into the client's change list:
+   *  both or neither. The others stay in the table, unsaved. */
+  reviewSave: (tableId: number, only: Only, client: boolean, seen: string) =>
+    invoke<PairSaved & { state: TableState }>("legacy_pair_review_save", { tableId, only, client, seen }),
 };
 
 /** The cell picked: its row in the grid, its column, and its full path. */

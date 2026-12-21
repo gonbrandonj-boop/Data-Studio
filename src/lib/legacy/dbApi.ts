@@ -58,8 +58,13 @@ export interface Beside {
   table: string;
   differences: Shown[];
   paired: string[];
+  /** The database's columns the client's table has a column for. */
+  columns: string[];
   missing: number[];
 }
+
+/** A monster's values the client's file has no place for, sent with a review's save in the same transaction. */
+export interface MobEdits { mob: number; edits: Edit[] }
 
 /** What a save into the database does with the client's file: every unsaved edit staged, only the ones named, or none. */
 export type ClientSide = { kind: "whole" } | { kind: "picked"; only: Only } | { kind: "left" };
@@ -224,12 +229,12 @@ export const dbApi = {
   import: (tableId: number, index: number, picks: Pick[]) => invoke<TableState>("legacy_db_import", { tableId, index, picks }),
   /** What a save would send; nothing is sent. */
   /** `newBag`: a grade the Grades view gave as a new bag, refused if a database item outside it holds it now. */
-  plan: (tableId: number, index: number, picks: Pick[], dialect: Engine | null, newBag: number | null = null) =>
-    invoke<Plan>("legacy_db_plan", { tableId, index, picks, dialect, newBag }),
-  save: (tableId: number, index: number, picks: Pick[], token: string, newBag: number | null = null, client: ClientSide = { kind: "whole" }) =>
-    invoke<Saved>("legacy_db_save", { tableId, index, picks, token, newBag, client }).finally(readAgain),
-  planScript: (tableId: number, index: number, picks: Pick[], dialect: Engine, path: string) =>
-    invoke<void>("legacy_db_plan_script", { tableId, index, picks, dialect, path }),
+  plan: (tableId: number, index: number, picks: Pick[], dialect: Engine | null, newBag: number | null = null, extra: MobEdits[] = []) =>
+    invoke<Plan>("legacy_db_plan", { tableId, index, picks, dialect, newBag, extra }),
+  save: (tableId: number, index: number, picks: Pick[], token: string, newBag: number | null = null, client: ClientSide = { kind: "whole" }, extra: MobEdits[] = []) =>
+    invoke<Saved>("legacy_db_save", { tableId, index, picks, token, newBag, client, extra }).finally(readAgain),
+  planScript: (tableId: number, index: number, picks: Pick[], dialect: Engine, path: string, extra: MobEdits[] = []) =>
+    invoke<void>("legacy_db_plan_script", { tableId, index, picks, dialect, path, extra }),
   /** Every row of `table` as INSERTs in `dialect`; the rows written. */
   export: (id: number, index: number, table: string, dialect: Engine, path: string) => invoke<number>("legacy_db_export", { id, index, table, dialect, path }),
   dumpInfo: (id: number, index: number) => invoke<DumpInfo>("legacy_db_dump_info", { id, index }),

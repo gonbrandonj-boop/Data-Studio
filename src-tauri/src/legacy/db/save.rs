@@ -14,7 +14,7 @@ use studio_formats::tables::session::SavedMark;
 
 use super::browse::DbColumn;
 use super::script::{self, Target};
-use super::sync::{Pick, Planned, client_of, picked, refuse, sides, statements, token_of};
+use super::sync::{Pick, Planned, client_of, refuse, sides, token_of};
 use super::{Session, Txn, lock};
 use crate::commands::tables::{Only, with_doc};
 use crate::error::{CommandError, CommandResult};
@@ -81,6 +81,7 @@ pub(crate) fn save(
 /// unless it is still new ([`super::sync::bag_is_new`]). The client's file is staged first (when the table has edits, and
 /// as `client` says); then one transaction. Refused or rolled back, the database and the client's change list are as they were and the
 /// table keeps its values.
+#[cfg(test)]
 pub(crate) fn save_bag(
     state: &AppState,
     table_id: u64,
@@ -89,6 +90,21 @@ pub(crate) fn save_bag(
     token: &str,
     bag: Option<i64>,
     client: &ClientSide,
+) -> CommandResult<Saved> {
+    save_review(state, table_id, index, picks, token, bag, client, &[])
+}
+
+/// [`save_bag`] with `extra`, as [`super::sync::plan_review`] planned it: the same one transaction.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn save_review(
+    state: &AppState,
+    table_id: u64,
+    index: usize,
+    picks: &[Pick],
+    token: &str,
+    bag: Option<i64>,
+    client: &ClientSide,
+    extra: &[super::edit::MobEdits],
 ) -> CommandResult<Saved> {
     let _one = one_save()?;
     let (id, _) = client_of(state, table_id)?;
@@ -100,9 +116,9 @@ pub(crate) fn save_bag(
     }
     let sides = sides(state, table_id, &mut s)?;
     super::sync::bag_is_new(&sides, bag)?;
-    let picked = picked(&sides, picks)?;
+    let picked = super::sync::picked_or_extra(&sides, picks, extra)?;
     let own = Target::of(s.engine, s.engine, &s.schema);
-    let planned = statements(&sides, &picked, &own)?;
+    let planned = super::sync::with_extra(&mut s, &sides, &picked, extra, &own)?;
     let revision = with_doc(state, table_id, |doc| Ok(doc.session.revision()))?;
     if token != token_of(revision, &planned) {
         return Err(refuse(

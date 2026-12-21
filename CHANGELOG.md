@@ -34,6 +34,10 @@ lines, and may start with a `**short name**`.
   table. A value is checked as it is typed. Alt+Down goes to the next record.
 - **Review changes:** every unsaved change of a table beside what the client's file and the server's database hold.
   Tick the changes and where they go; the SQL is shown first. What is not ticked stays in the table, unsaved.
+- **The server's own file:** a quest or kill-status change can go into the server's NpcQuest.SData or KillStatus.SData
+  in the same save as the client: both files or neither, the server's old file kept.
+- **A monster's EXP, gold and drops:** Quick edit shows them from the server's database, where alone they are kept.
+  What is typed waits for Review changes and goes in the same save as the monster's other values.
 - **No database:** the client is saved without one. The database's values are then said to be not verified.
 - **Changed meanwhile:** a save over a value that changed in the database is refused, and nothing is written.
 

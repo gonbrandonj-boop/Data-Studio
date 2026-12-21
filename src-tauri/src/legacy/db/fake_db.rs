@@ -169,7 +169,7 @@ pub(super) struct Db {
     pub sent: Vec<(String, Vec<Value>)>,
     pub steps: Vec<Txn>,
     begun: Option<Vec<Vec<Vec<Option<String>>>>>,
-    /// A trigger: after an UPDATE, this column of the rows it changed holds this value.
+    /// A trigger of the table that has this column: after an UPDATE, it holds this value in the rows it changed.
     pub trigger: Option<(&'static str, &'static str)>,
     /// Every statement that changes something is refused.
     pub refuse: bool,
@@ -338,6 +338,8 @@ impl Link for FakeDb {
         }
         let trigger = db.trigger;
         let t = db.table_mut(&table_in(statement));
+        // A trigger is one table's: the one that has its column.
+        let trigger = trigger.filter(|(column, _)| t.columns.iter().any(|c| c.0 == *column));
         if statement.starts_with("INSERT") {
             let inside = statement
                 .split_once(" (")
