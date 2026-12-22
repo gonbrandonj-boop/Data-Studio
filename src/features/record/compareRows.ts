@@ -17,6 +17,8 @@ export interface Compared {
    *  change it (a part of the row's identity, a column that is read only). */
   typeOf?: (path: Step[]) => string | undefined;
   fixed?: (path: Step[]) => boolean;
+  /** It holds only some of the values (the database's row): one it lacks is no difference. */
+  partial?: boolean;
 }
 /** `raw`: the value as it is stored; `name`: what the number means; `also`: another number the item's other copy of the
  *  field holds; `delta`: how far from the first item's. */
@@ -31,6 +33,8 @@ export interface CompareRow {
   /** One an item; null: the item has no such field. */
   cells: (CompareCell | null)[];
   differs: boolean;
+  /** Only where a source is `partial`: the cells that are empty because their source keeps no such value. */
+  lacks?: boolean[];
 }
 
 /** Numbers that name something: how far apart two of them are says nothing. */
@@ -38,6 +42,8 @@ export const NAMES_A_THING = [
   "Model", "Icon", "Item set", "Drop group", "Skill it casts", "Model number", "Glow effect", "Rider bone", "Passenger bone", "Type byte", "Id byte",
   "Monster group", "Box contents", "Resurrection kind", "Cape cloth", "Seat row",
 ];
+/** The same of a monster (clientCopies.ts `MONSTER_COPIES`). */
+export const MONSTER_NAMES_A_THING = ["Skill of attack 1", "Skill of attack 2", "Skill of attack 3", "Quest item"];
 const FORM_ENDS = ["Other values", "Values"]; // columns no form names: what their numbers mean is not known
 
 const WHOLE = /^-?\d+$/;
@@ -67,7 +73,7 @@ function drafts(items: Compared[]): Draft[] {
           if (!inGroup) while (last >= 0 && rows[at]?.group === rows[last]!.group) at++;
           rows.splice(at, 0, {
             id, group: inGroup ? rows[last]!.group : g.name, label: set ?? f.label, unit: f.unit, hint: set ? undefined : f.hint, control: f.control, of: items.map(() => null),
-            counts: !f.options && !f.control && f.zero === undefined && !NAMES_A_THING.includes(f.label) && !FORM_ENDS.includes(g.name),
+            counts: !f.options && !f.control && f.zero === undefined && !NAMES_A_THING.includes(f.label) && !MONSTER_NAMES_A_THING.includes(f.label) && !FORM_ENDS.includes(g.name),
           });
         }
         (rows[at]!.of[i] ??= []).push(f);
@@ -95,12 +101,24 @@ function cellOf(item: Compared, fields: Field[]): CompareCell | null {
   return { raw, ...(name && { name }), ...(also !== null && { also }) };
 }
 
+/** Whether two cells say the same. `named`: both sources name what a number means, so the names count too; the
+ *  database's row names nothing. */
+const sameCell = (a: CompareCell | null, b: CompareCell | null, named: boolean): boolean => a?.raw === b?.raw && a?.also === b?.also && (!named || a?.name === b?.name);
+
+/** Whether cell `i` of a row that differs says another thing than the first: what the window marks. One its source
+ *  keeps no value for is never marked. `partial`: the sources that hold only some of the values. */
+export const differsFromFirst = (r: CompareRow, i: number, partial: readonly boolean[] = []): boolean =>
+  r.differs && i > 0 && !r.lacks?.[i] && !r.lacks?.[0] && !sameCell(r.cells[i]!, r.cells[0]!, !partial[i] && !partial[0]);
+
 export function compareRows(items: Compared[]): CompareRow[] {
   return drafts(items).flatMap(({ of, counts, ...row }): CompareRow[] => {
     const cells = of.map((fields, i) => fields && cellOf(items[i]!, fields));
     if (cells.every((c) => c === null)) return []; // an old episode's items keep no such value
     const first = cells[0];
-    const same = (c: CompareCell | null) => c?.raw === first?.raw && c?.also === first?.also && c?.name === first?.name;
+    const lacks = cells.map((c, i) => c === null && !!items[i]!.partial);
+    // What the others are held against: the first that could hold the value.
+    const at = lacks.indexOf(false);
+    const same = (c: CompareCell | null, i: number) => lacks[i] || at < 0 || sameCell(c, cells[at]!, !items[i]!.partial && !items[at]!.partial);
     return [{
       ...row,
       cells: cells.map((c, i) => {
@@ -108,6 +126,7 @@ export function compareRows(items: Compared[]): CompareRow[] {
         return c && by ? { ...c, delta: by } : c;
       }),
       differs: !cells.every(same),
+      ...(lacks.some(Boolean) && { lacks }),
     }];
   });
 }
@@ -119,22 +138,22 @@ const IDENTITY = ["Type byte", "Id byte"];
  *  writes it. Else why nothing is taken: the row is one only one of them has, it says which item it is, the table does
  *  not let it be changed, the first item's own type cannot hold the number, or it holds that value already. One flag of
  *  a set the other item lacks stays as it is. */
-export function takeValue(items: Compared[], id: string, from: number): { writes: Write[]; label: string } | { why: string } {
+export function takeValue(items: Compared[], id: string, from: number, noun = "item"): { writes: Write[]; label: string } | { why: string } {
   const row = drafts(items).find((r) => r.id === id);
   const first = items[0], other = items[from];
   if (!row || !first || !other || from < 1) return { why: "there is no such value here" };
   const mine = row.of[0], theirs = row.of[from];
-  if (!mine) return { why: `the first item has no ${row.label}` };
-  if (!theirs) return { why: `that item has no ${row.label}` };
+  if (!mine) return { why: `the first ${noun} has no ${row.label}` };
+  if (!theirs) return { why: `that ${noun} has no ${row.label}` };
   const writes: Write[] = [];
   for (const f of mine) {
     const places = placesOf(f, first.get);
-    if (IDENTITY.includes(f.label) || places.some((p) => Array.isArray(p) && p.length === 1 && p[0] === "key")) return { why: `${row.label} says which item it is` };
+    if (IDENTITY.includes(f.label) || places.some((p) => Array.isArray(p) && p.length === 1 && p[0] === "key")) return { why: `${row.label} says which ${noun} it is` };
     if (places.some((p) => Array.isArray(p) && first.fixed?.(p))) return { why: `${row.label} cannot be changed in this table` };
     const same = mine.length === 1 ? theirs[0] : theirs.find((x) => x.label === f.label);
     const text = same && readField(same, other.get);
     if (text === undefined) {
-      if (mine.length === 1) return { why: `that item has no ${row.label}` };
+      if (mine.length === 1) return { why: `that ${noun} has no ${row.label}` };
       continue;
     }
     if (text === readField(f, first.get) && otherCopy(f, first.get) === null) continue;
@@ -142,7 +161,7 @@ export function takeValue(items: Compared[], id: string, from: number): { writes
     if (bad) return { why: `${f.label}: ${text} ${bad}` };
     writes.push(...writeField(f, first.get, text));
   }
-  return writes.length ? { writes, label: row.label } : { why: `the first item already holds that ${row.label}` };
+  return writes.length ? { writes, label: row.label } : { why: `the first ${noun} already holds that ${row.label}` };
 }
 
 /** An item by its type and id: "Sword, type 93, ID 7". */
@@ -162,9 +181,9 @@ const forSheet = (said: string): string => {
   return /[\t\r\n]|^"/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 };
 /** The rows for a spreadsheet, tab separated: numbers alone, so they can be counted with. */
-export const asText = (heads: { name: string; number: string }[], rows: CompareRow[]): string =>
+export const asText = (heads: { name: string; number: string }[], rows: CompareRow[], numbers = "Type and ID"): string =>
   [
     ["Group", "Field", ...heads.map((h) => h.name)],
-    ["", "Type and ID", ...heads.map((h) => h.number)],
+    ["", numbers, ...heads.map((h) => h.number)],
     ...rows.map((r) => [r.group, r.unit ? `${r.label} (${r.unit})` : r.label, ...r.cells.map((c) => (c && !c.name && c.also === undefined ? c.raw : c ? cellWords(c) : ""))]),
   ].map((line) => line.map(forSheet).join("\t")).join("\r\n");

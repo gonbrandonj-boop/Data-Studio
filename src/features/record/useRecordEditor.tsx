@@ -1,11 +1,13 @@
 // Opens the record editor on a row of the grid or the tiles: a double click, or the menu's "Open editor". Also the menu's
-// "Compare items…", the selected rows beside each other, and "Add to category…".
+// "Compare items…" (any other list's "Compare monsters…", "Compare rows…"), the selected rows beside each other, and
+// "Add to category…".
 
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { api, errorMessage, type GridView, type RowView, type SortKey, type Step, type TableInfo } from "../../lib/api";
 import { isInside, rowInside, rowKey, stepsEqual } from "../table/common";
 import { namesChanged } from "../table/ownNames";
 import type { Run } from "../table/useChange";
+import { kindOf, type Kind } from "./compareKinds.ts";
 
 const RecordEditor = lazy(() => import("./RecordEditor"));
 const CompareItems = lazy(() => import("./CompareItems"));
@@ -55,13 +57,15 @@ export function useRecordEditor(a: {
     const r = a.row(position);
     if (r) setAt({ list: a.path, index: r.index, column: col === undefined ? undefined : a.head?.columns[a.display[col] ?? -1]?.key });
   };
-  const [comparing, setComparing] = useState<{ list: Step[]; keys: number[]; category: boolean } | null>(null);
-  /** The selected items, by their keys: their places change with an edit. A row without a key is left out. `category`: to put them in one. */
+  const [comparing, setComparing] = useState<{ list: Step[]; keys: number[]; category: boolean; kind: Kind } | null>(null);
+  /** The selected items, by their keys: their places change with an edit. A row without a key is left out. Any other
+   *  list's rows by their places (compareKinds.ts). `category`: to put the items in one. */
   const compare = (category = false) => {
     const list = a.path; // the answer may come after a move to another list
+    const kind = kindOf(a.head?.typeName ?? "");
     void a.rowIndexes()
-      .then((rows) => Promise.all(rows.map((index) => api.tableView(a.info.tableId, list, index, 1, "", []))))
-      .then((views) => setComparing({ list, category, keys: [...new Set(views.flatMap((v) => v.rows.map((r) => rowKey(v, r))))].filter(Boolean) }))
+      .then((rows) => (kind.by === "index" ? rows : Promise.all(rows.map((index) => api.tableView(a.info.tableId, list, index, 1, "", []))).then((views) => views.flatMap((v) => v.rows.map((r) => rowKey(v, r))).filter(Boolean))))
+      .then((keys) => setComparing({ list, category, kind, keys: [...new Set(keys)] }))
       .catch((e: unknown) => (namesChanged(e), a.toast("warn", errorMessage(e))));
   };
   const layer = at ? (
@@ -77,7 +81,7 @@ export function useRecordEditor(a: {
         <AddToCategory archiveId={a.info.archiveId} keys={comparing.keys} onClose={() => (setComparing(null), a.focusGrid())} />
       ) : (
         <CompareItems
-          table={a.info} list={comparing.list} keys={comparing.keys} take={a.info.editable ? a.run : undefined} onClose={() => (setComparing(null), a.focusGrid())}
+          table={a.info} list={comparing.list} keys={comparing.keys} kind={comparing.kind} take={a.info.editable ? a.run : undefined} onClose={() => (setComparing(null), a.focusGrid())}
           onOpen={records ? (index) => (setComparing(null), openAt(index, comparing.list)) : undefined}
         />
       )}

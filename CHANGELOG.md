@@ -155,6 +155,17 @@ lines, and may start with a `**short name**`.
   gives it to the first item: one change of the table, checked like a typed one and taken back with Undo. A value
   that says which item it is, or that the first item's table cannot hold, is refused with the reason. Nothing else
   of the item, and nothing of the other items, is written.
+- **Compare monsters, skills and any other rows:** the window that laid items beside each other now opens for every
+  list of records. Select two to seven rows and choose "Compare monsters…" ("Compare skills…", "Compare rows…") in
+  the row menu: one column a row, one line a value, what differs marked, numbers with how far they are from the
+  first. A skill is compared level by level, with the level chosen at the top. "Add…" finds more rows by the table's
+  own filter. "Same monster in another client…" lays the monster of the same ID from another open client beside it.
+  "As the database has it" lays the first row beside its row in the old server's database, for the tables that have
+  one there (items, monsters, skills, products): only the values the database keeps, and a value it lacks is not
+  counted as a difference. A value that differs can be given to the first row, also from the database's column, as
+  one change that Undo takes back; the database and the other client are never written. Rows other than items are
+  held by their place: where a place may hold another row after rows were added or removed, its column is taken out
+  and said. (An older version of a table was already compared with "More", "Compare with a file…".)
 - **Save a changed copy of a data.spk:** a `data.spk` is still never changed in place, but its view now has
   "Save a changed copy…". Extract its files, change them in the folder, and choose that folder: the studio
   compares the folder with the `data.spk`, shows which files differ, and writes a new `data.spk` elsewhere that

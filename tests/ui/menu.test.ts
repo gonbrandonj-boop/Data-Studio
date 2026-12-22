@@ -109,3 +109,15 @@ test("items with an enchant material offer its name in their descriptions, for o
     assert.equal(menuFor(target, { ...base, editable: false, readOnlyReason: "ro", materials: true }).absent.find((a) => a.label.startsWith("Enchant"))?.reason, "ro");
   }
 });
+
+test("any other list of records offers Compare for its rows, named as what they are; never a category", () => {
+  for (const target of ["cell", "row", "range"] as const) {
+    const menu = menuFor(target, { ...base, editable: false, readOnlyReason: "ro", rows: 3, rowsNoun: "monsters" });
+    assert.deepEqual(menu.items.find((i) => i.action === "compare"), { action: "compare", label: "Compare monsters…" }, target);
+    assert.ok(!actions(menu).includes("category"), "a category holds items");
+    const why = (rows: number) => menuFor(target, { ...base, rows, rowsNoun: "monsters" }).absent.find((a) => a.label === "Compare monsters…")?.reason;
+    assert.match(why(1)!, /two or more/);
+    assert.match(why(8)!, /7 monsters at most: the one the others are compared with, and 6 others/);
+    assert.equal(menuFor(target, { ...base, rows: 2 }).items.find((i) => i.action === "compare")?.label, "Compare rows…");
+  }
+});

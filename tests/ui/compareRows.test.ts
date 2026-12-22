@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { Step } from "../../src/lib/api.ts";
-import { asText, cellWords, compareRows, NAMES_A_THING, takeValue, type Compared, type CompareRow } from "../../src/features/record/compareRows.ts";
+import { asText, cellWords, compareRows, differsFromFirst, NAMES_A_THING, takeValue, type Compared, type CompareRow } from "../../src/features/record/compareRows.ts";
+import { a, elsewhere, fileName, kindOf, mayBeAnother, mostSaid, sameEntry, titleOf } from "../../src/features/record/compareKinds.ts";
+import { heldGet } from "../../src/features/record/dbRow.ts";
+import { MOST_COMPARED_SAID } from "../../src/features/table/menu.ts";
+import type { Held } from "../../src/lib/legacy/dbApi.ts";
 import { plainField, type Get, type Place } from "../../src/features/record/form.ts";
 import { itemForm } from "../../src/features/record/item.ts";
 
@@ -155,7 +159,7 @@ test("Compare items reads each column from its own table and gives the other cli
   assert.ok(page.includes("docs.forEach((d) => d.giveBack());"), "a table opened for the comparison is closed with it");
   assert.ok(page.includes('close: (id) => invoke("table_close", { tableId: id, ifSaved: true })'), "and never one that holds unsaved work");
   assert.ok(page.includes("{onOpen && !l.col.from &&"), "another client's item is not opened in this table's editor");
-  assert.ok(page.includes("has no item of"), "an item the other client lacks is said, not shown empty");
+  assert.ok(page.includes("has no ${kind.one} of"), "an item the other client lacks is said, not shown empty");
   assert.ok(page.includes("if (head.namesLate && (await readNames(table.tableId))) head = await page();"), "a table no tab shows reads its names first: a number without its name is no difference");
 });
 
@@ -192,7 +196,7 @@ test("the first item's own table says what it can hold and what it lets no one c
 
 test("Compare items writes a taken value into the row it read, once, through the table's own change", () => {
   const page = readFileSync(new URL("../../src/features/record/CompareItems.tsx", import.meta.url), "utf8");
-  assert.ok(page.includes("rows: { list, count: first.count }, seen: first.seen }"), "never into another row that sits at its place now");
+  assert.ok(page.includes("rows: { list: first.at.list, count: first.count }, seen: first.seen }"), "never into another row that sits at its place now");
   assert.ok(page.includes("api.tableSetFields(table.tableId, rowPath, got.writes, seen)"), "one change, as the record editor's Apply");
   assert.ok(page.includes("first.col.from ?"), "never into another client's table");
   assert.ok(page.includes("Apply or discard what is typed in the record editor first"), "nor under what is typed in the editor");
@@ -202,4 +206,100 @@ test("Compare items writes a taken value into the row it read, once, through the
   assert.ok(readFileSync(new URL("../../src/features/record/RecordEditor.tsx", import.meta.url), "utf8").includes("onTook={() => setReread((n) => n + 1)}"));
   // A merchant's goods compare items of a table held for reading only: no value is given there.
   assert.ok(!readFileSync(new URL("../../src/features/record/MerchantGoods.tsx", import.meta.url), "utf8").includes("take="));
+});
+
+// ---- Any list's rows, and the database's row (compareKinds.ts, dbRow.ts `heldGet`) ----
+
+test("an item is held by its key and any other row by its place; the words follow the kind", () => {
+  assert.deepEqual(kindOf("Item"), { type: "Item", one: "item", many: "items", by: "key", levels: false });
+  assert.deepEqual(kindOf("Monster"), { type: "Monster", one: "monster", many: "monsters", by: "index", levels: false });
+  assert.deepEqual(kindOf("SkillGroup"), { type: "SkillGroup", one: "skill", many: "skills", by: "index", levels: true });
+  assert.deepEqual(kindOf("Whatever"), { type: "Whatever", one: "row", many: "rows", by: "index", levels: false });
+  assert.deepEqual([a("item"), a("monster"), a("NPC")], ["an item", "a monster", "an NPC"]);
+  assert.equal(titleOf(kindOf("Monster")), "Compare monsters");
+  assert.equal(mostSaid(kindOf("Monster")), "7 monsters at most: the one the others are compared with, and 6 others");
+  assert.equal(mostSaid(kindOf("Item")), MOST_COMPARED_SAID, "as the menu says it for items");
+});
+
+test("a row held by its place is taken out once rows were added or removed, unless its place is what the game finds it by", () => {
+  const monsters = kindOf("Monster"), rows = kindOf("Whatever");
+  // A monster's ID is its row: nothing is ever put before it.
+  assert.equal(mayBeAnother(monsters, { by: "position" }, 3, 4), false);
+  assert.equal(mayBeAnother(kindOf("SkillGroup"), { by: "idIsPosition" }, 3, 4), false);
+  // Any other list: one row added or removed anywhere, and the place may hold another row.
+  assert.equal(mayBeAnother(rows, { by: "uniqueKey" }, 3, 4), true);
+  assert.equal(mayBeAnother(rows, null, 3, 4), true);
+  assert.equal(mayBeAnother(rows, null, 3, 3), false, "the same rows as when it was added");
+  assert.equal(mayBeAnother(rows, null, undefined, 9), false, "its first read: there is nothing to have changed since");
+  assert.equal(mayBeAnother(kindOf("Item"), null, 3, 4), false, "an item's key is its own");
+});
+
+test("the same row in another client: an item by its key, a monster by its place, any other not at all", () => {
+  assert.equal(elsewhere(kindOf("Item"), null, null), "key");
+  assert.equal(elsewhere(kindOf("Monster"), { by: "position" }, { by: "position" }), "place");
+  const none = elsewhere(kindOf("Npc"), { by: "uniqueKey" }, { by: "uniqueKey" });
+  assert.ok(typeof none !== "string" && none.why.includes("not numbered by their place"));
+  assert.ok(typeof elsewhere(kindOf("Monster"), { by: "position" }, null) !== "string", "both tables must find their rows by place");
+  // The other client's file of the same name and folder, and no other of that name.
+  const files = [{ name: "Monster\\Monster.SData", index: 4 }, { name: "Old\\Monster\\Monster.SData", index: 9 }];
+  assert.deepEqual(sameEntry(files, "data\\monster/monster.sdata"), { entry: 4 });
+  assert.deepEqual(sameEntry(files, "Npc\\Monster.SData"), { why: "it has no Npc\\Monster.SData" });
+  assert.deepEqual(sameEntry([...files, files[0]!], "Monster\\Monster.SData"), { why: "it has 2 files named Monster\\Monster.SData" });
+  assert.equal(fileName("Monster\\Monster.SData"), "Monster.SData");
+});
+
+test("the database's row is read like the client's: a column, a part of a list, the bytes of a record's number", () => {
+  const held = (grid: string, text: string, more: Partial<Held> = {}): Held => ({ grid, text, agrees: false, part: null, at: null, low: false, ...more });
+  const get = heldGet([
+    held("hp", "1200"), held("jobs", "true", { part: 0 }), held("jobs", "true (3)", { part: 1 }), held("fixed_record", "300", { at: [42, 2] }),
+    held("attacktype1", "513", { low: true }), held("name", ""), held("items", "77", { part: 2 }), held("items", "5", { part: 3 }), held("fixed_record", "70000", { at: [50, 2] }),
+  ]);
+  assert.equal(get(["hp"]), "1200");
+  // A monster's value says where its file keeps it too: it is still the column's value, and no byte of a record.
+  const monster = heldGet([held("level", "38", { at: [2, 2] }), held("hp", "4321", { at: [5, 4] })]);
+  assert.deepEqual([monster(["level"]), monster(["hp"]), monster(["level", 2]), monster(["fixed_record", 2]), monster(["fixed_record"])], ["38", "4321", undefined, undefined, undefined]);
+  assert.deepEqual([get(["jobs", 0]), get(["jobs", 1]), get(["jobs", 2])], ["1", "3", undefined], "a flag as its number; a part it does not keep");
+  assert.deepEqual([get(["fixed_record", 42]), get(["fixed_record", 43]), get(["fixed_record", 44])], ["44", "1", undefined], "300 is 44 and 1");
+  assert.equal(get(["attacktype1"]), "1", "the file keeps one byte of it: 513 is shown as that byte");
+  assert.equal(get(["name"]), "", "a NULL is an empty text");
+  assert.deepEqual([get(["items", 1, "id"]), get(["items", 1, "count"])], ["77", "5"], "a product's second item and its count");
+  assert.equal(get(["fixed_record", 50]), undefined, "a number two bytes cannot hold is not cut short");
+  assert.deepEqual([get(["level"]), get(["hp", 0]), get([3])], [undefined, undefined, undefined]);
+});
+
+test("a source that holds only some values: one it lacks is no difference, and its numbers need no name", () => {
+  const client = item(1, { Name: "Short", Attack: 100, Level: 10 });
+  // The database keeps the level and the attack, and names nothing.
+  const kept = new Map([[JSON.stringify(["required_level"]), "10"], [JSON.stringify(["fixed_record", 42]), "112"], [JSON.stringify(["fixed_record", 43]), "0"]]);
+  const database: Compared = { groups: client.groups, get: (path) => kept.get(JSON.stringify(path)), nameOf: () => undefined, partial: true };
+  const rows = compareRows([client, database]);
+  const attack = row(rows, "Attack"), name = row(rows, "Name");
+  assert.deepEqual([attack.differs, attack.cells[1]?.raw, attack.cells[1]?.delta], [true, "112", "+12"]);
+  assert.deepEqual([name.differs, name.cells[1], name.lacks], [false, null, [false, true]], "the database keeps no name: not a difference");
+  assert.deepEqual(rows.filter((r) => r.differs).map((r) => r.label), ["Attack"], "only what the database holds another value of");
+  assert.equal(differsFromFirst(attack, 1, [false, true]), true);
+  assert.equal(differsFromFirst(name, 1, [false, true]), false);
+  // Its value goes to the first item like any other's.
+  assert.deepEqual(takeValue([client, database], attack.id, 1), { label: "Attack", writes: [{ path: ["fixed_record", 42], text: "112" }, { path: ["fixed_record", 43], text: "0" }] });
+  // Without such a source no row says what it lacks.
+  assert.ok(compareRows([client, item(1, { Attack: 100 })]).every((r) => r.lacks === undefined));
+  // The words name the kind of row.
+  assert.deepEqual(takeValue([client, item(16, { Defense: 30 })], row(compareRows([client, item(16, { Defense: 30 })]), "Reach").id, 1, "monster"), { why: "that monster has no Reach" });
+});
+
+test("the comparison window is the same for every list of records", async () => {
+  const { byTable, colId, colName } = await import("../../src/features/record/compareSources.ts");
+  const page = readFileSync(new URL("../../src/features/record/CompareItems.tsx", import.meta.url), "utf8");
+  assert.ok(page.includes("api.tableView(table.tableId, list, place, 1, \"\", [])"), "a row held by its place is read at its place, unfiltered and unsorted");
+  assert.ok(page.includes("mayBeAnother(kind, l.identity, shapes.current.get(l.id), l.shape)"), "and taken out when its place may hold another row");
+  assert.ok(page.includes("may hold another row now: taken out of the comparison"), "which is said");
+  assert.ok(page.includes("const inner = [...list, row.step, ...LEVELS];"), "a skill is read as one of its levels");
+  assert.ok(page.includes("const rowPath = [...first.at.list, first.at.step];"), "and a value given to it goes into that level");
+  assert.ok(page.includes('first.col.db ? "The database\'s row is not changed here"'), "the database's row is never written from here");
+  assert.ok(page.includes("return [{ ...whole, item: { ...NOTHING, partial: true }, note: `Not read: ${errorMessage(e)}` }];"), "a database that cannot be asked is said in its column");
+  assert.ok(readFileSync(new URL("../../src/features/record/compareSources.ts", import.meta.url), "utf8").includes("if (c.db) continue;"), "the database's row is read from no table");
+  const editor = readFileSync(new URL("../../src/features/record/useRecordEditor.tsx", import.meta.url), "utf8");
+  assert.ok(editor.includes('kind.by === "index" ? rows :'), "the grid hands over places for rows that are not items");
+  assert.deepEqual([colId({ key: 5 }), colId({ key: 5, db: true }), colName({ key: 5, db: true }, "Wolf")], ["own:5", "db:5", "Wolf (database)"]);
+  assert.deepEqual(byTable([{ key: 5 }, { key: 5, db: true }], { tableId: 1, archiveId: 1, entry: 0, file: null }).map((g) => g.cols.length), [1]);
 });

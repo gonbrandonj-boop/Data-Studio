@@ -32,6 +32,9 @@ export type MenuContext = {
   editor?: boolean;
   /** The list is items: how many rows are selected, to compare them or put them in a category. */
   items?: number;
+  /** The list is records that are not items: how many rows are selected, to compare them, and what they are ("monsters"). */
+  rows?: number;
+  rowsNoun?: string;
   /** The items have an enchant material and a description. */
   materials?: boolean;
   /** What the row has in the old server's database (`CLIENT_LINKS`). */
@@ -91,8 +94,11 @@ function whyNot(a: MenuAction, c: MenuContext): string | null {
       return ro ?? (c.cellEditable || c.drill ? null : "This column cannot be edited here"); // a skill group's levels cell answers "open the levels"
     case "cut": case "paste": case "pasteRecords": case "clear": case "batch": case "materials": case "erase": case "rowFiles": case "glbReplace":
       return ro;
-    case "compare":
-      return c.items! < 2 ? "Select two or more rows first" : c.items! > MOST_COMPARED ? `${MOST_COMPARED_SAID}. Select fewer rows` : null;
+    case "compare": {
+      const rows = (c.items ?? c.rows)!;
+      const most = c.items === undefined ? MOST_COMPARED_SAID.replace("items", c.rowsNoun ?? "rows") : MOST_COMPARED_SAID;
+      return rows < 2 ? "Select two or more rows first" : rows > MOST_COMPARED ? `${most}. Select fewer rows` : null;
+    }
     case "category":
       return c.items! > MOST_KEPT ? `${MOST_KEPT} items at most: put whole types in the category instead` : null;
     case "pasteNew":
@@ -113,10 +119,10 @@ export function menuFor(target: MenuTarget, c: MenuContext): { items: MenuItem[]
   const absent: { label: string; reason: string }[] = [];
   for (let action of ORDER[target]) {
     if (LINKS.includes(action) && !c.links?.includes(action)) continue;
-    if ((action === "clearSort" && !c.sorted) || (action === "inspect" && !c.record) || (action === "model" && !c.model) || ((action === "compare" || action === "category") && c.items === undefined) || (action === "materials" && !c.materials) || (action === "rowFiles" && !(c.rowFiles && c.oneRow)) || (action.startsWith("glb") && !(c.glb && c.oneRow)) || (action === "editor" && !(c.editor && (target !== "range" || c.oneRow))) || (action === "pick" && c.pick === null)) continue;
+    if ((action === "clearSort" && !c.sorted) || (action === "inspect" && !c.record) || (action === "model" && !c.model) || (action === "compare" && c.items === undefined && c.rows === undefined) || (action === "category" && c.items === undefined) || (action === "materials" && !c.materials) || (action === "rowFiles" && !(c.rowFiles && c.oneRow)) || (action.startsWith("glb") && !(c.glb && c.oneRow)) || (action === "editor" && !(c.editor && (target !== "range" || c.oneRow))) || (action === "pick" && c.pick === null)) continue;
     if (action === "edit" && c.drill) action = "open"; // opening a list cell is not an edit
     if (action === "pin" && c.pinned) action = "unpin";
-    const [label, shortcut] = action === "pick" ? [c.pick === "ref" ? "Pick by name…" : "Pick icon…", "F4"] : LABELS[action];
+    const [label, shortcut] = action === "pick" ? [c.pick === "ref" ? "Pick by name…" : "Pick icon…", "F4"] : action === "compare" && c.items === undefined ? [`Compare ${c.rowsNoun ?? "rows"}…`] : LABELS[action];
     const reason = whyNot(action, c);
     if (reason === null) items.push(shortcut ? { action, label, shortcut } : { action, label });
     else absent.push({ label, reason });

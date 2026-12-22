@@ -3,12 +3,13 @@
 
 /** The table an item is read from: an open table document. */
 export interface FromTable { tableId: number; archiveId: number; entry: number; file: string | null }
-/** A column: an item by its key. `from`: the item table of another open client and that client's name; none: the table
- *  the window was opened from. */
-export interface Col { key: number; from?: { table: FromTable; client: string } }
+/** A column: an item by its key, any other row by its place (compareKinds.ts). `from`: the table of another open client
+ *  and that client's name; `db`: the row as the old server's database has it; neither: the table the window was opened
+ *  from. */
+export interface Col { key: number; from?: { table: FromTable; client: string }; db?: true }
 
-/** A column's own name here: the same key may stand once for each table. */
-export const colId = (c: Col): string => `${c.from?.table.tableId ?? "own"}:${c.key}`;
+/** A column's own name here: the same key may stand once for each table, and once for the database. */
+export const colId = (c: Col): string => `${c.db ? "db" : (c.from?.table.tableId ?? "own")}:${c.key}`;
 
 /** The folder a client is in, as its tab names it (`EP5` of `D:\Clients\EP5\data.sah`). */
 export function folderName(path: string): string {
@@ -37,10 +38,11 @@ export function itemEntry(rows: { name: string; index: number }[]): { entry: num
 }
 
 /** The columns by the table each is read from, in the order the tables first come: `own` stands for the columns with no
- *  `from`. */
+ *  `from`. The database's row is read from no table and is in none of them. */
 export function byTable<T extends FromTable>(cols: Col[], own: T): { table: FromTable; own: boolean; cols: Col[] }[] {
   const out: { table: FromTable; own: boolean; cols: Col[] }[] = [];
   for (const c of cols) {
+    if (c.db) continue;
     const table = c.from?.table ?? own;
     const at = out.find((g) => g.table.tableId === table.tableId && g.own === !c.from);
     if (at) at.cols.push(c);
@@ -49,5 +51,5 @@ export function byTable<T extends FromTable>(cols: Col[], own: T): { table: From
   return out;
 }
 
-/** A column's heading for a copy as text: the item's name, and the client it is of when that is another. */
-export const colName = (c: Col, name: string): string => (c.from ? `${name} (${c.from.client})` : name);
+/** A column's heading for a copy as text: the row's name, and the client it is of when that is another. */
+export const colName = (c: Col, name: string): string => (c.db ? `${name} (database)` : c.from ? `${name} (${c.from.client})` : name);

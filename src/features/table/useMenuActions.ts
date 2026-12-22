@@ -6,6 +6,7 @@ import type { ColumnView, Identity, RowView, SortKey, TableInfo } from "../../li
 import { ContextMenu } from "./ContextMenu";
 import { DRILL, identityText } from "./common";
 import { setHidden, setPinned, type ColumnLayout } from "./layout";
+import { kindOf } from "../record/compareKinds.ts";
 import { CLIENT_LINKS, menuFor, removeReason, type MenuAction, type MenuContext, type MenuTarget } from "./menu";
 import { blockOf, contains, hasRow, select, selectRows, type Bounds, type Selection } from "./selection";
 
@@ -168,6 +169,9 @@ export function useContextMenu(a: ContextMenuArgs): { onMenu: OnMenu; openKey: (
       model: a.models,
       editor: a.editRow !== null,
       items: a.typeName === "Item" ? a.rowCount : undefined,
+      // Any other list with the record editor has records to lay beside each other.
+      rows: a.typeName !== "Item" && a.editRow !== null ? a.rowCount : undefined,
+      rowsNoun: kindOf(a.typeName).many,
       materials: a.typeName === "Item" && ["record20", "description"].every((k) => a.columns.some((c) => c.key === k)),
       links: a.drops ? CLIENT_LINKS[a.typeName] : undefined,
       rowFiles: a.rowFiles !== null,
