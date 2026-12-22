@@ -103,6 +103,11 @@ The SData envelope (40-byte signature, CRC32, SEED body) is T1 (`studio-base/src
 What a double-click on a row opens. "Form" is the record editor with each value under its name and its choices; a
 named editor is a view built for that table on top of the form. Every value stays reachable in the grid.
 
+`tests/ui/formCoverage.test.ts` holds the forms to the layout (`tables/legacy_layout.rs`): each form is of a row type the
+layout has and names only fields that row has; every field of a row has a place, in its form or under its own name
+after it ("Other values"); and it lists the row types without a form (nine short inner lists) and the fields no form
+names (ten types, 34 fields), so a new table, field or form changes those lists on purpose.
+
 | Table | Editor | What is not there |
 |---|---|---|
 | Item | item form by kind, game tooltip, worn preview, compare | |
