@@ -165,7 +165,13 @@ lines, and may start with a `**short name**`.
   counted as a difference. A value that differs can be given to the first row, also from the database's column, as
   one change that Undo takes back; the database and the other client are never written. Rows other than items are
   held by their place: where a place may hold another row after rows were added or removed, its column is taken out
-  and said. (An older version of a table was already compared with "More", "Compare with a file…".)
+  and said. (An older version of a table was already compared with "More", "Compare with a file…", which also lists
+  the rows only one file has, each with "Add this row" or "Remove this row".)
+- **Give several values at once, after a look at them:** in the comparison, each column but the first has "Give …
+  several values of …": every value that column holds differently is listed with what the first row holds now and
+  what it would hold, each with a tick box. "All but the faction" unticks who may use it, for the same thing of the
+  other faction. The ticked values are written as one change, and one Undo takes them all back. A value that cannot
+  be given (it says which row it is, the table locks it, the number does not fit) is listed with the reason.
 - **Save a changed copy of a data.spk:** a `data.spk` is still never changed in place, but its view now has
   "Save a changed copy…". Extract its files, change them in the folder, and choose that folder: the studio
   compares the folder with the `data.spk`, shows which files differ, and writes a new `data.spk` elsewhere that

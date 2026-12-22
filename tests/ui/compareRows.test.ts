@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { Step } from "../../src/lib/api.ts";
-import { asText, cellWords, compareRows, differsFromFirst, NAMES_A_THING, takeValue, type Compared, type CompareRow } from "../../src/features/record/compareRows.ts";
+import { asText, cellWords, compareRows, differsFromFirst, FACTION_ROWS, NAMES_A_THING, takeMany, takeValue, type Compared, type CompareRow } from "../../src/features/record/compareRows.ts";
 import { a, elsewhere, fileName, kindOf, mayBeAnother, mostSaid, sameEntry, titleOf } from "../../src/features/record/compareKinds.ts";
 import { heldGet } from "../../src/features/record/dbRow.ts";
 import { MOST_COMPARED_SAID } from "../../src/features/table/menu.ts";
@@ -302,4 +302,39 @@ test("the comparison window is the same for every list of records", async () => 
   assert.ok(editor.includes('kind.by === "index" ? rows :'), "the grid hands over places for rows that are not items");
   assert.deepEqual([colId({ key: 5 }), colId({ key: 5, db: true }), colName({ key: 5, db: true }, "Wolf")], ["own:5", "db:5", "Wolf (database)"]);
   assert.deepEqual(byTable([{ key: 5 }, { key: 5, db: true }], { tableId: 1, archiveId: 1, entry: 0, file: null }).map((g) => g.cols.length), [1]);
+});
+
+// ---- Several values at once (compareRows.ts `takeMany`, GiveMany.tsx) ----
+
+test("several values at once: each that can be given with what it holds now and would hold, each that cannot with why", () => {
+  const first = item(1, { Name: "Light", Attack: 100, Level: 10, Faction: 1 });
+  const other = item(1, { Name: "Fury", Attack: 112, Level: 10, Faction: 2, "Fighter / Warrior": 1 });
+  const { can, cannot } = takeMany([first, other], 1);
+  assert.deepEqual(can.map((g) => g.label), ["Name", "Faction", "Classes", "Attack"], "in the order of the form; the level is the same and is not there");
+  const attack = can.find((g) => g.label === "Attack")!;
+  assert.deepEqual([attack.now, attack.then, attack.writes], ["100", "112", [{ path: ["fixed_record", 42], text: "112" }, { path: ["fixed_record", 43], text: "0" }]]);
+  assert.deepEqual(cannot, [], "both are the same kind of item, of the same type and ID");
+  // A copy for the other faction leaves who may use it.
+  assert.deepEqual(can.filter((g) => !FACTION_ROWS.includes(g.label)).map((g) => g.label), ["Name", "Classes", "Attack"]);
+  // Another item's type and ID are never given, and are said.
+  const helmet = takeMany([first, item(16, { Name: "Helm", Defense: 30, "Type byte": 16 })], 1);
+  assert.ok(helmet.cannot.some((c) => c.label === "Type byte" && c.why === "Type byte says which item it is"), JSON.stringify(helmet.cannot));
+  assert.ok(!helmet.can.some((g) => g.label === "Type byte" || g.label === "Reach"), "nor a value the other has none of");
+  // The first row itself, and a row that is not there: nothing.
+  assert.deepEqual(takeMany([first, other], 0), { can: [], cannot: [] });
+  assert.deepEqual(takeMany([first, other], 5), { can: [], cannot: [] });
+  // What the table lets no one change is said, not given.
+  const locked = takeMany([{ ...first, fixed: (path) => path[0] === "required_level" }, item(1, { Name: "Light", Attack: 100, Level: 20, Faction: 1 })], 1);
+  assert.deepEqual([locked.can, locked.cannot], [[], [{ label: "Level", why: "Level cannot be changed in this table" }]]);
+});
+
+test("the ticked values are written as one change of the first row, after they were shown", () => {
+  const page = readFileSync(new URL("../../src/features/record/CompareItems.tsx", import.meta.url), "utf8");
+  assert.ok(page.includes("const writes = given.flatMap((g) => g.writes);"), "all of them together");
+  assert.ok(page.includes("(seen) => api.tableSetFields(table.tableId, rowPath, writes, seen));"), "one write, so one undo step, into the row that was read");
+  assert.ok(page.includes("if (!take || !first || !other || noTake || given.length === 0) return;"), "never into another client's row, the database's, or under what is typed in the editor");
+  const many = readFileSync(new URL("../../src/features/record/GiveMany.tsx", import.meta.url), "utf8");
+  assert.ok(many.includes("onClick={() => onGive(ticked)}") && many.includes("disabled={why !== null || ticked.length === 0}"), "only what is ticked, and nothing while it cannot be given");
+  assert.ok(many.includes("setOff(new Set(faction.map((g) => g.id)))"), "All but the faction unticks who may use it");
+  assert.ok(many.includes("Nothing changes until you press the button"));
 });

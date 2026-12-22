@@ -12,11 +12,13 @@
 // one. And as the old server's database has it (dbRow.ts `heldGet`): only the values the database keeps.
 //
 // Where the caller gives `take` (a table that can be edited), a value that differs can be given to the first row: one
-// change of the table, as the record editor's Apply makes it (compareRows.ts `takeValue`), undone like any other. The
-// other rows, the other client, the database and every other value of the first row are never written.
+// change of the table, as the record editor's Apply makes it (compareRows.ts `takeValue`), undone like any other.
+// Several at once too: every value another row holds differently is shown first, ticked or not, and the ticked ones are
+// one change (GiveMany.tsx, `takeMany`). The other rows, the other client, the database and every other value of the
+// first row are never written.
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftToLine, ChevronsLeft, Database, Layers, Plus, SquarePen, X } from "lucide-react";
+import { ArrowLeftToLine, ChevronsLeft, Database, Layers, ListChecks, Plus, SquarePen, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { api, errorMessage, type FieldEdit, type GridView, type Identity, type RowView, type Step } from "../../lib/api";
 import { dbApi } from "../../lib/legacy/dbApi";
@@ -39,9 +41,10 @@ import type { Run } from "../table/useChange";
 import { cellAt, columnAt, isId, keyOf, typeAt, type Get } from "./form.ts";
 import { subtitleOf } from "./forms.ts";
 import { a, elsewhere, fileName, ITEMS, LEVELS, mayBeAnother, mostSaid, sameEntry, titleOf, type Kind } from "./compareKinds.ts";
-import { asText, cellWords, compareRows, differsFromFirst, itemNumber, takeValue, type CompareCell, type Compared, type CompareRow } from "./compareRows.ts";
+import { asText, cellWords, compareRows, differsFromFirst, itemNumber, takeMany, takeValue, type CompareCell, type Compared, type CompareRow, type Given } from "./compareRows.ts";
 import { byTable, colId, colName, itemEntry, otherClients, type Col } from "./compareSources.ts";
 import { heldGet } from "./dbRow.ts";
+import { GiveMany } from "./GiveMany";
 import { heldDoc } from "./heldDoc.ts";
 import { rowGroups } from "./FormFields";
 import type { ItemsOf } from "./goods.ts";
@@ -172,6 +175,7 @@ export default function CompareItems({ table, list, keys, kind = ITEMS, draft, t
   const [adding, setAdding] = useState(keys.length < 2);
   const [elsewhereOpen, setElsewhereOpen] = useState(false); // the list of the other open clients is shown
   const [fetching, setFetching] = useState(false);
+  const [giving, setGiving] = useState<string | null>(null); // the column whose values are shown to be given, several at once
   const archives = useApp((s) => s.archives);
   const others = useMemo(() => otherClients(archives, table.archiveId), [archives, table.archiveId]);
   // The other clients' tables this window opened, by archive: given back when it closes.
@@ -324,6 +328,23 @@ export default function CompareItems({ table, list, keys, kind = ITEMS, draft, t
     const whose = kind.levels ? `${nameOf(first)} (${first.number})` : nameOf(first);
     void take(set, `${got.label} of ${whose} is now as ${other.col.db ? "the database" : said(other)} has it. Undo takes it back.`).then((done) => done && onTook?.());
   };
+  // Several values at once, of the column `giving`: shown first, and the ticked ones written as one change.
+  const giver = giving ? items.findIndex((l) => l.id === giving) : -1;
+  const plan = useMemo(() => (giver > 0 ? takeMany(items.map((l) => l.item), giver, kind.one) : null), [items, giver, kind.one]);
+  const giveMany = (given: Given[]) => {
+    const other = items[giver];
+    if (!take || !first || !other || noTake || given.length === 0) return;
+    const rowPath = [...first.at.list, first.at.step];
+    const writes = given.flatMap((g) => g.writes);
+    const label = given.length === 1 ? given[0]!.label : `${given.length} values`;
+    const set = typedSet(table.tableId, { path: rowPath, rows: { list: first.at.list, count: first.count }, seen: first.seen }, label, undefined, (seen) => api.tableSetFields(table.tableId, rowPath, writes, seen));
+    const whose = kind.levels ? `${nameOf(first)} (${first.number})` : nameOf(first);
+    void take(set, `${label} of ${whose}: now as ${other.col.db ? "the database" : said(other)} has ${given.length === 1 ? "it" : "them"}. Undo takes ${given.length === 1 ? "it" : "them all"} back.`).then((done) => {
+      if (!done) return;
+      setGiving(null);
+      onTook?.();
+    });
+  };
   const copy = () =>
     void navigator.clipboard.writeText(asText(items.map((l) => ({ name: said(l), number: l.number })), shown, kind.by === "key" ? "Type and ID" : "Which")).then(
       () => toast("ok", `Copied ${shown.length} rows`),
@@ -368,6 +389,9 @@ export default function CompareItems({ table, list, keys, kind = ITEMS, draft, t
         {gone.length > 0 && <p role="status" className="text-sm text-text-1">{gone.map((g) => g.name).join(", ")}: no longer in the table</p>}
         {moved.length > 0 && <p role="status" className="text-sm text-text-1">Rows were added to or removed from the table, so the place of {moved.join(", ")} may hold another row now: taken out of the comparison. Add what you want to compare again.</p>}
         {error && <p role="alert" className="text-sm text-err">{error}</p>}
+        {plan && first && items[giver] && (
+          <GiveMany key={giving} first={nameOf(first)} other={items[giver].col.db ? "the database" : said(items[giver])} can={plan.can} cannot={plan.cannot} why={noTake} onGive={giveMany} onCancel={() => setGiving(null)} />
+        )}
         {elsewhereOpen && mine && (
           <section aria-label={`The same ${kind.one} in another client`} className="flex flex-wrap items-center gap-2 rounded-sm border border-line p-3">
             <p className="text-xs text-text-1">{nameOf(mine)} ({mine.number}) as it is in:</p>
@@ -411,6 +435,7 @@ export default function CompareItems({ table, list, keys, kind = ITEMS, draft, t
                       <div className="mt-1 flex items-center">
                         {i === 0 ? <span className="px-1 text-text-2">The others are compared with this one</span> : !l.col.db && <IconButton icon={ChevronsLeft} label={`Put ${said(l)} first`} onClick={() => setOrder([l.col, ...order.filter((x) => colId(x) !== l.id)])} />}
                         <span className="ml-auto flex">
+                          {take && i > 0 && <IconButton icon={ListChecks} label={`Give ${first ? nameOf(first) : "the first"} several values of ${said(l)}…`} onClick={() => setGiving(l.id)} />}
                           {onOpen && !l.col.from && !l.col.db && <IconButton icon={SquarePen} label={`${openLabel}: ${nameOf(l)}`} onClick={() => onOpen(l.index, l.key)} />}
                           <IconButton icon={X} label={`Remove ${said(l)} from here`} disabled={items.length < 2} onClick={() => setOrder(order.filter((x) => colId(x) !== l.id && !(x.db && !foreign(l.col) && x.key === l.key)))} />
                         </span>

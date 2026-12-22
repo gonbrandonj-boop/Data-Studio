@@ -164,6 +164,26 @@ export function takeValue(items: Compared[], id: string, from: number, noun = "i
   return writes.length ? { writes, label: row.label } : { why: `the first ${noun} already holds that ${row.label}` };
 }
 
+/** A value of a row that `takeMany` can give the first row: what it holds now, what it would hold, and what is written. */
+export interface Given { id: string; group: string; label: string; now: string; then: string; writes: Write[] }
+/** What giving the first row every value that row `from` holds another one of would do: each value that can be given
+ *  (`takeValue`), in the order of the form, and each that cannot with why. A value the first row holds already, or one
+ *  the other has none of, is in neither. Nothing is written here: the window shows it to be ticked first. */
+export function takeMany(items: Compared[], from: number, noun = "item"): { can: Given[]; cannot: { label: string; why: string }[] } {
+  const partial = items.map((c) => !!c.partial);
+  const can: Given[] = [], cannot: { label: string; why: string }[] = [];
+  for (const r of compareRows(items)) {
+    if (!differsFromFirst(r, from, partial) || !r.cells[0] || !r.cells[from]) continue;
+    const got = takeValue(items, r.id, from, noun);
+    if ("why" in got) cannot.push({ label: r.label, why: got.why });
+    else can.push({ id: r.id, group: r.group, label: r.label, now: cellWords(r.cells[0]), then: cellWords(r.cells[from]), writes: got.writes });
+  }
+  return { can, cannot };
+}
+
+/** The rows a copy to the other faction's item leaves as they are: who may use it. */
+export const FACTION_ROWS = ["Faction"];
+
 /** An item by its type and id: "Sword, type 93, ID 7". */
 export function itemNumber(key: number, own?: OwnNames): string {
   const kind = typeWords(key >> 8, own);
