@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { ColumnView } from "../../src/lib/api.ts";
-import { columnLine, MOST_RECIPES, percentOf, readRecipes, recipesFor, scalable, scaleLine, withinOf, withoutRecipe, withRecipe, writeRecipes, type Recipe } from "../../src/features/table/scale.ts";
+import { columnLine, mapLine, mapWords, MOST_RECIPES, onMap, percentOf, readRecipes, recipesFor, scalable, scaleLine, withinOf, withoutRecipe, withRecipe, writeRecipes, type MapMonsters, type Recipe } from "../../src/features/table/scale.ts";
 
 const column = (key: string, more: Partial<ColumnView> = {}): ColumnView => ({ key, step: key, ty: "ushort", kind: "integer", editable: true, note: "", fixedLen: null, ...more });
 const recipe = (name: string, more: Partial<Recipe> = {}): Recipe => ({ name, of: "MONS:monsters", columns: ["hp"], percent: "110", rounding: "nearest", within: null, ...more });
@@ -70,4 +71,35 @@ test("a recipe is offered for its kind of list only, with the columns this list 
   const got = recipesFor(all, "MONS:monsters", [column("hp"), column("level")]);
   assert.deepEqual(got.map((g) => [g.recipe.name, g.missing]), [["Harder", ["attack"]]]);
   assert.deepEqual(recipesFor(all, "MONS:monsters", [column("hp"), column("attack")])[0]!.missing, ["level"]);
+});
+
+test("one map narrows the rows to its monsters, a row's monster counted from the table's first number", () => {
+  const map: MapMonsters = { number: 5, name: "Reikeuseu", from: "the server's Map\\5.svmap", monsters: [[3, 1], [7, 7], [900, 2]], problem: null };
+  assert.deepEqual(onMap([0, 3, 4, 7, 8], map, 0), [3, 7]);
+  // A list written without the empty monster 0: row 2 is monster 3, row 6 monster 7.
+  assert.deepEqual(onMap([0, 2, 3, 6, 7], map, 1), [2, 6]);
+  assert.deepEqual(onMap([1, 2], { ...map, monsters: [] }, 0), [], "a map without monsters takes none");
+  assert.equal(mapWords(map), "5 - Reikeuseu (3 monsters)");
+  assert.equal(mapWords({ ...map, name: null, monsters: [[3, 1]] }), "5 (1 monster)");
+  assert.equal(mapWords({ ...map, monsters: [], problem: "cut short" }), "5 - Reikeuseu (not read)");
+  assert.equal(mapLine(map, null), "Map 5 holds 3 different monsters (10 in all), read from the server's Map\\5.svmap as last saved.");
+  assert.match(mapLine(map, { rows: 2, first: 0 }), /as last saved\. 2 of them are among the selected rows\. A monster's number is its row's place in this table, counted from 0\.$/);
+  assert.match(mapLine(map, { rows: 1, first: 1 }), /1 of them is among the selected rows\. This table has no row for monster 0: a monster's number is its row's place counted from 1\.$/);
+  assert.match(mapLine(map, { rows: 0, first: 0 }), /None of them is among the selected rows/);
+});
+
+test("the dialog narrows its preview, its change and the server's rows by the same map, and never guesses the first number", () => {
+  const dialog = readFileSync("src/features/table/ScaleDialog.tsx", "utf8");
+  // No reader of the rows but the narrowed one.
+  assert.equal(dialog.match(/rowIndexes\(by/g)?.length, 1);
+  assert.match(dialog, /const rows = await rowIndexes\(by, at\);\s+if \(!map\) return \{ rows, first: 0 \};/);
+  assert.ok(dialog.includes("if (first === null) throw new Error(NO_FIRST);"));
+  assert.ok(dialog.includes("rowsNow()\n        .then(async (rows) => show(await scaleApi.preview("), "the preview");
+  assert.ok(dialog.includes("sameRows(plan?.rows ?? [], await rowsNow(at))"), "the change");
+  assert.ok(dialog.includes("scaleApi.rows(tableId, path, await rowsNow(),"), "the server's rows");
+  // Another map, or another database, is another choice: its preview is read anew and the server's read is of it.
+  assert.ok(dialog.includes("JSON.stringify([scale, mapNo, database])"));
+  assert.ok(dialog.includes("range={JSON.stringify([within, mapNo, database])}"));
+  assert.ok(dialog.includes("disabled={m.problem !== null}"), "a map that was not read cannot be chosen");
+  assert.ok(dialog.includes("The maps' monsters could not be read"), "a failed read of the maps is said");
 });

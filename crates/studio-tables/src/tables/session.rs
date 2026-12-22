@@ -809,12 +809,16 @@ impl Session {
         }
     }
 
-    /// The root lists the window has a tab for: those with a row rule, without a server map's empty `objects`.
+    /// The root lists the window has a tab for: those with a row rule that the layout has a field for (a game's own
+    /// layout may keep a file another way, as GuildHouse.SData's bytes), without a server map's empty `objects`.
     pub fn lists(&self) -> impl Iterator<Item = &'static super::rules::RowRule> {
+        let root = self.schema().object(self.doc.root.object).ok();
         let rows = self.rules.into_iter().flat_map(|r| r.rows);
-        rows.filter(|r| {
-            r.field != server_map::OBJECTS_LIST
-                || tables_of(self.schema(), &self.doc.root, r.field).is_ok_and(|t| !t.is_empty())
+        rows.filter(move |r| {
+            root.is_some_and(|o| o.field_index(r.field).is_some())
+                && (r.field != server_map::OBJECTS_LIST
+                    || tables_of(self.schema(), &self.doc.root, r.field)
+                        .is_ok_and(|t| !t.is_empty()))
         })
     }
 

@@ -79,7 +79,7 @@ The SData envelope (40-byte signature, CRC32, SEED body) is T1 (`studio-base/src
 | SetItem | T1 | S | 13 members + 13 bonuses | `set_item.rs` |
 | KillStatus | T1 | S | 25 B records | `kill_status.rs` |
 | DualLayerClothes | T1 | S | 14 B records | `plain_tables.rs` |
-| GuildHouse | T1 (raw) | S | kept as the file's own bytes; no field layout | `plain_tables.rs` |
+| GuildHouse | T1 (fields from a public library, not the game's reader) | S, R (the same bytes back: `episode_small/real_tests.rs`, `legacy_layout/real_tests.rs`) | 648 B: 3 numbers, 36 × 15 B service levels, 24 NPC ids, as the public Parsec library reads it; a shorter file is kept as its bytes, a tail after 648 is kept | `plain_tables.rs` |
 | NpcQuest | T1 | S, R | EP5/6 six-result, EP4/5 three-result (165 B quests), EP8 pair with `NpcQuestTrans` | `npc_quest_old.rs`, `episode_quest` |
 | PriestTalk | T1 | S | the studio's own layout (no client reads it) | `priest_talk.rs` |
 | monsterEx | T1 | S | 168 or 173 B records, never encrypted; ANSI CSV + `monster.sql` (SQL Server) | `monster_ex/*` |
@@ -115,7 +115,7 @@ named editor is a view built for that table on top of the form. Every value stay
 | DualLayerClothes, TransformModel | form: the six parts by their names | no 3D preview of the parts together |
 | Sigil, SigilEffect, WeaponSkin, TransformWeaponModel (Episode 8) | form by the client's own loader's rules; a sigil effect by its kind (`forms8.ts`) | no 3D preview of a skin's model |
 | PriestTalk | form: both factions' texts | no reader of the file is known; the names are the studio's |
-| GuildHouse | none: the file's 648 bytes as they are | its field layout is not known here, so no value can be named. It needs the game's reader to be read first |
+| GuildHouse | form for each of its three lists: prices, the 36 service levels, the 24 NPCs (`guildHouse.ts`) | the names are the public Parsec library's; the game's own reader (ps0032 0x57A500) was not read for them, so what a rate does is not said. Only merchants (type 1) and gate keepers (type 2) are named, from the server's GuildHouse.ini |
 
 ## Text and strings
 

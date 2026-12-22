@@ -297,8 +297,7 @@ fn cell(doc: &TableDocument) -> Option<Vec<Step>> {
         b"MON_" => vec![f("records"), Step::Index(0), f("raw_render_byte")],
         b"ITM_" | b"MLT_" => vec![f("entries"), Step::Index(0), f("alpha")],
         b"ALT_" => vec![f("actions"), Step::Index(0), f("end_mode")],
-        // The client reads the file's bytes as they are: one of them.
-        b"GILD" => vec![f("bytes"), Step::Index(0)],
+        b"GILD" => vec![f("services"), Step::Index(1), f("upgrade_price")],
         b"PRST" => vec![f("entries"), Step::Index(0), f("value")],
         _ => return None,
     };

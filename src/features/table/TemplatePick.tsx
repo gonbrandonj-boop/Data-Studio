@@ -32,7 +32,8 @@ export function TemplatePick({ tableId, path, of, kinds, row, chosen, onChoose, 
   };
   useEffect(() => void attempt(() => readTemplates(localStorage.getItem(STORED))), []);
   const shown = templatesFor(all, of, kinds);
-  const at = shown.findIndex((t) => t.row === chosen);
+  // By what the row holds: every change of the kept templates reads them anew, so the chosen one is another object.
+  const at = shown.findIndex((t) => chosen !== null && t.row.of === chosen.of && t.row.kind === chosen.kind && t.row.bytes === chosen.bytes);
   const keep = async () => {
     if (row === null) return;
     const kept = await attempt(async () => {
@@ -46,7 +47,7 @@ export function TemplatePick({ tableId, path, of, kinds, row, chosen, onChoose, 
     if (t) void attempt(() => changeTemplates((now) => withoutTemplate(now, t))).then((ok) => ok && (setGone(t), onChoose(null)));
   };
   const restore = () => {
-    if (gone) void attempt(() => changeTemplates((now) => withTemplate(now, gone))).then((ok) => ok && setGone(null));
+    if (gone) void attempt(() => changeTemplates((now) => withTemplate(now, gone, true))).then((ok) => ok && setGone(null));
   };
   return (
     <div role="group" aria-label="Templates" className="flex flex-col gap-1">

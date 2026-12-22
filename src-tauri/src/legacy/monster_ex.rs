@@ -30,7 +30,7 @@ pub(crate) use make::{Made, To, make};
 pub(crate) use other::With;
 use other::{Other, other};
 pub(crate) use room::{Unfit, lowered};
-pub(crate) use source::{FromServer, from_server, number_in};
+pub(crate) use source::{FromServer, first_row, from_server, number_in};
 
 /// Differences sent to the window; the total counts all.
 const SHOWN: usize = 3000;

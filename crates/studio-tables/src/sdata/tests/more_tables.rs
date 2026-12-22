@@ -1,6 +1,7 @@
 //! Cash, set item, kill status, dual layer clothes, guild house and NPC quest tables, and the second readings.
 
 use super::super::ep8_file::Ep8Format;
+use super::super::fields::{field, read_int, tables_mut};
 use super::super::npc_quest::{Gate, NpcQuestFile, NpcRecord, QuestRecord, QuestResult};
 use super::*;
 
@@ -329,4 +330,160 @@ fn a_text_file_names_its_table() {
         Some(("DBItemSellData", false))
     );
     assert_eq!(of("Item.SData"), None);
+}
+
+/// A full GuildHouse.SData whose every byte differs from its neighbours, with `tail` after it.
+fn guild_file(tail: &[u8]) -> Vec<u8> {
+    let mut file: Vec<u8> = (0..plain_tables::GUILD_FULL)
+        .map(|k| (k as u8).wrapping_mul(7).wrapping_add(3))
+        .collect();
+    file.extend_from_slice(tail);
+    file
+}
+
+#[test]
+fn a_guild_house_reads_every_field_at_its_place_and_writes_the_same_bytes() {
+    let schema = crate::tables::legacy_layout::schema().unwrap();
+    for tail in [&b""[..], b"after"] {
+        let file = guild_file(tail);
+        let root = plain_tables::guild_to_doc(&file, &schema).unwrap();
+        let rows = |list: &str| tables_of(&schema, &root, list).unwrap();
+        assert_eq!(
+            (
+                rows("prices").len(),
+                rows("services").len(),
+                rows("npcs").len()
+            ),
+            (1, 36, 24)
+        );
+        let word = |at: usize, width: usize| read_int(&file, at, width);
+        let prices = &rows("prices")[0];
+        assert_eq!(int_of(&schema, prices, "unknown").unwrap(), word(0, 4));
+        assert_eq!(int_of(&schema, prices, "house_price").unwrap(), word(4, 4));
+        assert_eq!(
+            int_of(&schema, prices, "service_price").unwrap(),
+            word(8, 4)
+        );
+        // The second service level begins 15 bytes after the first, at 12 + 15.
+        let second = &rows("services")[1];
+        let fields = [
+            ("price_rate", 27, 1),
+            ("level", 28, 1),
+            ("mix_percent", 29, 1),
+            ("mix_decrease", 30, 1),
+            ("min_rank", 31, 1),
+            ("icon", 32, 2),
+            ("text", 34, 2),
+            ("upgrade_price", 36, 2),
+            ("service_price", 38, 2),
+            ("kind", 40, 1),
+            ("group", 41, 1),
+        ];
+        for (name, at, width) in fields {
+            assert_eq!(
+                int_of(&schema, second, name).unwrap(),
+                word(at, width),
+                "{name}"
+            );
+        }
+        // The ids follow the 36 levels: 12 + 36 * 15 = 552; the last one ends the 648.
+        assert_eq!(
+            int_of(&schema, &rows("npcs")[0], "npc").unwrap(),
+            word(552, 4)
+        );
+        assert_eq!(
+            int_of(&schema, &rows("npcs")[23], "npc").unwrap(),
+            word(644, 4)
+        );
+        assert_eq!(bytes_of(&schema, &root, "rest").unwrap(), tail);
+        assert_eq!(plain_tables::guild_from_doc(&schema, &root).unwrap(), file);
+    }
+}
+
+#[test]
+fn a_changed_guild_house_number_changes_its_bytes_alone() {
+    let schema = crate::tables::legacy_layout::schema().unwrap();
+    let file = guild_file(b"");
+    let mut root = plain_tables::guild_to_doc(&file, &schema).unwrap();
+    let services = tables_mut(&schema, &mut root, "services").unwrap();
+    set_int(&schema, &mut services[35], "upgrade_price", 0xBEEF).unwrap();
+    let written = plain_tables::guild_from_doc(&schema, &root).unwrap();
+    // The last level begins at 12 + 35 * 15 = 537; its upgrade price is 9 bytes in.
+    let mut want = file;
+    want[546..548].copy_from_slice(&0xBEEFu16.to_le_bytes());
+    assert_eq!(written, want);
+}
+
+/// The table document of a GuildHouse.SData, as the studio opens it.
+fn guild_doc(file: &[u8]) -> TableDocument {
+    let made = convert(&[(Kind::GuildHouse, file.to_vec())], &[], Some(LAYOUT)).unwrap();
+    let name = made.outputs[0].name.clone();
+    doc_of(&made, &name)
+}
+
+#[test]
+fn a_shorter_guild_house_is_kept_whole_and_each_of_its_lists_opens_empty() {
+    let schema = crate::tables::legacy_layout::schema().unwrap();
+    for short in [&b""[..], b"x", &guild_file(b"")[..647]] {
+        let root = plain_tables::guild_to_doc(short, &schema).unwrap();
+        assert_eq!(plain_tables::guild_from_doc(&schema, &root).unwrap(), short);
+        // As the studio opens it, written and read again: a tab for each list, each one opening with no row.
+        let doc = guild_doc(short);
+        assert_eq!(
+            plain_tables::guild_from_doc(&doc.schema, &doc.root).unwrap(),
+            short
+        );
+        let session = Session::of(doc, CodePage::default());
+        let lists: Vec<&str> = session.lists().map(|r| r.field).collect();
+        assert_eq!(lists, ["services", "npcs", "prices"]);
+        for list in lists {
+            let at = [Step::Field(list.to_owned())];
+            let view = session.view(&at, 0, usize::MAX, "", None, None).unwrap();
+            assert_eq!(view.rows.len(), 0, "{list}");
+        }
+    }
+}
+
+#[test]
+fn a_guild_house_list_of_another_length_is_refused_and_its_rows_keep_their_count() {
+    let schema = crate::tables::legacy_layout::schema().unwrap();
+    let full = guild_file(b"");
+    // A row fewer or more in any list would move every field after it.
+    for (list, count) in [("prices", 1), ("services", 36), ("npcs", 24)] {
+        for more in [false, true] {
+            let mut root = plain_tables::guild_to_doc(&full, &schema).unwrap();
+            let (at, _) = field(&schema, &root, list).unwrap();
+            let Some(Value::Vector(Vector::Tables(rows))) = &mut root.fields[at] else {
+                panic!("{list}")
+            };
+            match more {
+                true => rows.push(rows[0].clone()),
+                false => drop(rows.pop()),
+            }
+            let found = if more { count + 1 } else { count - 1 };
+            let error = plain_tables::guild_from_doc(&schema, &root).unwrap_err();
+            let want = format!("{list} holds {found} values, not {count}");
+            assert!(error.to_string().contains(&want), "{error}");
+        }
+        // In the window no row of it is added, copied or taken out; its numbers change.
+        let mut session = Session::of(guild_doc(&full), CodePage::default());
+        let at = [Step::Field(list.to_owned())];
+        assert!(session.insert_row(&at, None, None).is_err(), "{list}");
+        assert!(session.insert_row(&at, None, Some(0)).is_err(), "{list}");
+        assert!(session.remove_rows(&at, &[0]).is_err(), "{list}");
+        let written = plain_tables::guild_from_doc(&session.doc.schema, &session.doc.root);
+        assert_eq!(written.unwrap(), full, "{list}");
+    }
+}
+
+#[test]
+fn a_layout_that_keeps_the_guild_house_as_its_bytes_reads_and_writes_them_whole() {
+    let schema =
+        crate::tables::legacy_layout::schema_of("table GuildHouseTable { bytes: [ubyte]; }")
+            .unwrap();
+    for file in [guild_file(b""), guild_file(b"after"), b"short".to_vec()] {
+        let root = plain_tables::guild_to_doc(&file, &schema).unwrap();
+        assert_eq!(bytes_of(&schema, &root, "bytes").unwrap(), file);
+        assert_eq!(plain_tables::guild_from_doc(&schema, &root).unwrap(), file);
+    }
 }

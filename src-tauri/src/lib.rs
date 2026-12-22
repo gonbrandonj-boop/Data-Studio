@@ -340,6 +340,8 @@ pub fn run() {
             commands::scale::table_scale_preview,
             commands::scale::table_scale,
             commands::scale::table_scale_rows,
+            commands::scale::scale_map_monsters,
+            commands::scale::scale_first_monster,
             commands::copy_over::table_copy_over,
             npc_numbers::npc_numbers_plan,
             npc_numbers::npc_numbers_apply,

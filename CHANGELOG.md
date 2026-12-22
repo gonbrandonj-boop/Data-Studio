@@ -98,6 +98,28 @@ lines, and may start with a `**short name**`.
   folder shows the next time the window opens; files that do not read are listed with the reason, and the others
   still work. A profile holds no key, no path and nothing that runs. A client kept as a project whose episode was
   already set reads as that episode's profile until one is chosen here.
+- **The guild house opens as a table with a form:** `Npc\GuildHouse.SData` was shown as its 648 bytes. It opens now
+  as three lists: its prices (the house's and the service's), its 36 service levels (NPC type, group, level, name,
+  icon, upgrade and service price, lowest rank and three rates) and its 24 NPCs, each row with a form. The lists
+  keep their count and order, as the file reads them by place; a changed number changes its own bytes and no other.
+  The fields and their names are those of the public Parsec library, which reads this file; the game's own reader
+  was not read for them, and every form says so. A file shorter than 648 bytes, of which the game keeps its own
+  values past the end, stays as its bytes; bytes after the 648 are kept as they are.
+- **Scale only the monsters of one map:** "Scale several columns" on a client's monsters has a new choice, "Only the
+  monsters of map". It lists every map of the client and of its linked server with how many different monsters its
+  file holds (the server's own map when a server folder is linked and holds it, else the client's), read as last
+  saved. Choosing one narrows the selected rows to that map's monsters before the level range, in the preview, in
+  the change and in the server's values below; the line under it says how many of the map's monsters are among the
+  selected rows. A map whose file does not read is listed with the reason and cannot be chosen; a map the server's
+  folder lists is read from there or said to be unread, and the client's copy never stands in for it. Which row is
+  which monster comes from the connected database when there is one; without one the table must begin as the
+  game's own lists do, with a row of level 0 and no HP (its monster 0; rows then count from 0, as the game reads
+  them), or the rows are not narrowed and the dialog says why. A recipe keeps the columns, the percent and the range; the map is chosen each time.
+- **Kept row templates have a version and limits:** templates for "Create new" are kept with a version number now,
+  at most 200 of them, a name of at most 80 letters. The list an earlier version kept is read as before and gets
+  its version at the next change; one kept by a later version is left as it is and said, never written over. More
+  than 200 kept earlier all stay and can be deleted; Undo of a delete always gives the template back, and a
+  template chosen before another was deleted or given back stays chosen.
 - **A new monster's attack skills are named among what a table does not keep:** saving Episode 8's monsters from a
   table without the server's numbers said that new rows have 0 for HP, AI, the obelisk mark and the quest item, and
   left out the three attack skills, which are 0 there too. The save counts all seven now, and one test holds every

@@ -55,6 +55,7 @@ mod map_edit_replace_tests;
 #[cfg(test)]
 pub(crate) mod map_edit_tests;
 mod map_held;
+pub(crate) mod map_monsters;
 pub(crate) mod map_sources;
 #[cfg(test)]
 mod map_sources_tests;
