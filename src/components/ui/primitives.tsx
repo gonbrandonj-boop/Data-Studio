@@ -92,18 +92,22 @@ export function Switch({
   children,
   title,
   disabled,
+  label,
 }: {
   on: boolean;
   onChange: (on: boolean) => void;
   children: ReactNode;
   title?: string;
   disabled?: boolean;
+  /** What it switches, where its words ("Yes", "No") do not say. */
+  label?: string;
 }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={on}
+      aria-label={label}
       title={title}
       disabled={disabled}
       onClick={() => onChange(!on)}

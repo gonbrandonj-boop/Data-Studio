@@ -98,6 +98,26 @@ lines, and may start with a `**short name**`.
   folder shows the next time the window opens; files that do not read are listed with the reason, and the others
   still work. A profile holds no key, no path and nothing that runs. A client kept as a project whose episode was
   already set reads as that episode's profile until one is chosen here.
+- **A set builder, a storefront and a blessing ladder:** three tables open in an editor of their own (double-click a
+  row). A **set** shows its 13 pieces slot by slot with their icons, names and levels beside the items of the same
+  client: double-click or drag an item in. A piece after an empty place is marked as not read (the game stops at the
+  first empty place) with a button that moves the pieces up; the same item twice is said. Its bonuses are one place
+  for each count of pieces worn; a bonus that can never be reached, one switched off with text still in it, and a
+  "0" the game reads as no bonus are said beside it, and typing a text switches its place on so it is saved. A bonus
+  written as numbers with commas (a server's own form) gets a box for each number and a table of what each count
+  comes to, its place alone and added up; the studio has no proof of which a server gives or what each number is,
+  and says so. A **mall product** shows as a card (icon, name, price, tab, text, the items it gives with icons and
+  counts); its items are edited the same way with their counts; its code is checked against every other product
+  (the same code, or one that differs only in capitals) and so is its goods id, again after every change of the
+  table, with a button for a free goods id. The file has no discount or duration, and the card says so. A faction's
+  **blessing levels** show as a ladder over the table of all their values: the blessing each level needs, the step
+  from the level before, what the level adds, and what is out of order (a level that needs less than the one
+  before, a bonus that goes down, a slot that is not its place). A piece or a product item whose number is above
+  255 is shown as the item the game reads (the low byte) and says so.
+- **Episode 8's sigils, sigil effects, weapon skins and transformed weapons, and the priests' texts, as forms:** each
+  value under its name, with the choices the game's own loader takes. A sigil effect names the values its kind
+  reads (a stat and a value, a trigger, skill, chance and cooldown, hits and seconds), keeps the others reachable,
+  and says itself in one line under its name.
 - **The SData tool takes Episode 8's large tables:** Encrypt and Decrypt refused any file over 32 MiB with the
   words "no SData is larger". Episode 8's own tables have no such limit in the game, so the tool now takes them up
   to 256 MiB, and says that this limit is the studio's own memory limit, not the game's. A legacy table is still

@@ -14,56 +14,90 @@ import { ownTypesOf } from "../table/ownWords.ts";
 import { combineFilter, quote, type Chip } from "../table/filters.ts";
 
 /** A slot as the draft has it: its step in the list, the item's type and its id in that type, and whether text is still
- *  being typed in one of its boxes (it is then taken: nothing is put over it). */
-export type Slot = { step: Step; type: number; id: number; typed: boolean };
+ *  being typed in one of its boxes (it is then taken: nothing is put over it). `along`: what its shape keeps along with
+ *  the item (a count), as text, in the shape's order. */
+export type Slot = { step: Step; type: number; id: number; typed: boolean; along?: string[] };
 export type Item = { type: number; id: number };
+/** Where a list's rows keep their item: a merchant's goods in `type` and `type_id`, a set's pieces in a pair of words, a
+ *  mall product's in one number. `along`: fields that go with the item: 0 in an empty slot, `first` when an item comes
+ *  into one whose own is 0, and moved with the item. */
+export type Shape = {
+  item: readonly string[];
+  read: (n: (field: string) => number) => Item;
+  write: (item: Item) => Record<string, string>;
+  along?: readonly { field: string; label: string; first: string }[];
+};
+export const TYPE_AND_ID: Shape = { item: ["type", "type_id"], read: (n) => ({ type: n("type"), id: n("type_id") }), write: (i) => ({ type: String(i.type), type_id: String(i.id) }) };
+/** A set's piece (`Pair16`). */
+export const PAIR: Shape = { item: ["first", "second"], read: (n) => ({ type: n("first"), id: n("second") }), write: (i) => ({ first: String(i.type), second: String(i.id) }) };
+/** An item's whole number, type x 1000 + id, with how many of it (`CashItem`). */
+export const ITEM_ID_AND_COUNT: Shape = {
+  item: ["item_id"],
+  read: (n) => ({ type: Math.floor(n("item_id") / 1000), id: n("item_id") % 1000 }),
+  write: (i) => ({ item_id: String(i.type * 1000 + i.id) }),
+  along: [{ field: "count", label: "Count", first: "1" }],
+};
 export const hasItem = (s: Item): boolean => s.type !== 0 || s.id !== 0;
 export const isEmpty = (s: Slot): boolean => !s.typed && !hasItem(s);
-/** An item's key, `(type << 8) | id`. */
-export const keyOf = (item: Item): number => item.type * 256 + item.id;
+/** An item's key, `(type << 8) | id`, as the game makes it of a slot's numbers: both halves cut to bytes
+ *  (tables/labels.rs `key_of`), so a type or an id above 255 names the item of its low byte. Two slots with the same
+ *  key need not hold the same numbers: [`sameItem`] says that. */
+export const keyOf = (item: Item): number => (item.type & 255) * 256 + (item.id & 255);
+/** The same numbers, not only the same item as the game reads them. */
+export const sameItem = (a: Item, b: Item): boolean => a.type === b.type && a.id === b.id;
+/** Whether the game reads another item than the numbers say (one of them is above 255). */
+export const isCut = (item: Item): boolean => item.type > 255 || item.id > 255;
+/** "Above 255: the game reads it as 1, 44". */
+export const cutWords = (item: Item): string => `Above 255: the game reads the low byte of each, ${item.type & 255}, ${item.id & 255}`;
 
 /** The slots of the list at `path`, rows `steps`, as the editor's draft (`get`) and its typed text (`typed`) hold them. */
-export const slotsOf = (path: Step[], steps: Step[], get: Get, typed: (path: Step[]) => boolean): Slot[] =>
+export const slotsOf = (path: Step[], steps: Step[], get: Get, typed: (path: Step[]) => boolean, shape: Shape = TYPE_AND_ID): Slot[] =>
   steps.map((step) => {
     const at = (field: string): Step[] => [...path, step, field];
-    return { step, type: Number(get(at("type")) ?? 0), id: Number(get(at("type_id")) ?? 0), typed: typed(at("type")) || typed(at("type_id")) };
+    const along = shape.along?.map((a) => get(at(a.field)) ?? "0");
+    return { step, ...shape.read((field) => Number(get(at(field)) ?? 0)), typed: [...shape.item, ...(shape.along ?? []).map((a) => a.field)].some((field) => typed(at(field))), ...(along && { along }) };
   });
 
-const put = (path: Step[], s: Slot, item: Item): Write[] => [
-  { path: [...path, s.step, "type"], text: String(item.type) },
-  { path: [...path, s.step, "type_id"], text: String(item.id) },
+/** `item` into slot `s`: with `along`, what came with it from another slot; an empty slot's own becomes 0. */
+const put = (path: Step[], s: Slot, item: Item, shape: Shape, along?: string[]): Write[] => [
+  ...Object.entries(shape.write(item)).map(([field, text]) => ({ path: [...path, s.step, field], text })),
+  ...(shape.along ?? []).flatMap((a, i): Write[] => {
+    const text = !hasItem(item) ? "0" : (along?.[i] ?? (Number(s.along?.[i] ?? 0) === 0 ? a.first : null));
+    return text === null ? [] : [{ path: [...path, s.step, a.field], text }];
+  }),
 ];
 const taken = (s: Slot, at: number): string =>
   s.typed ? `Slot ${at + 1} has text typed in it: finish it first, or pick an empty slot` : `Slot ${at + 1} holds an item: empty it first, or pick an empty slot`;
 
 /** "<<", a double click or a drop: `item` goes into slot `target`, or with none into the first empty one. A slot that holds
  *  an item or typed text is refused. `hidden`: slots past those shown, which are not looked at. */
-export function putItem(path: Step[], slots: Slot[], target: number | null, item: Item, hidden = 0): { slot: number; writes: Write[] } | { why: string } {
+export function putItem(path: Step[], slots: Slot[], target: number | null, item: Item, hidden = 0, shape: Shape = TYPE_AND_ID, full = FULL): { slot: number; writes: Write[] } | { why: string } {
   const at = target ?? slots.findIndex(isEmpty);
   const s = slots[at];
   if (!s) {
     if (target !== null) return { why: `There is no slot ${target + 1}` };
     const more = hidden > 0 ? `; ${hidden} more slots are only in the table` : "";
-    return { why: `Every slot holds an item: empty one${hidden > 0 ? "" : `, or remove one: the original client keeps ${MOST_SLOTS} goods`}${more}` };
+    return { why: `Every slot holds an item: empty one${hidden > 0 ? "" : full}${more}` };
   }
-  return isEmpty(s) ? { slot: at, writes: put(path, s, item) } : { why: taken(s, at) };
+  return isEmpty(s) ? { slot: at, writes: put(path, s, item, shape) } : { why: taken(s, at) };
 }
 
 /** Removing a sold item: its slot becomes 0, 0. */
-export const emptySlot = (path: Step[], slots: Slot[], at: number): Write[] => (slots[at] ? put(path, slots[at], { type: 0, id: 0 }) : []);
+export const emptySlot = (path: Step[], slots: Slot[], at: number, shape: Shape = TYPE_AND_ID): Write[] => (slots[at] ? put(path, slots[at], { type: 0, id: 0 }, shape) : []);
 
 /** Moving a sold item to slot `to`, which must be empty: the slot it leaves becomes 0, 0. */
-export function moveItem(path: Step[], slots: Slot[], from: number, to: number): Write[] | { why: string } {
+export function moveItem(path: Step[], slots: Slot[], from: number, to: number, shape: Shape = TYPE_AND_ID): Write[] | { why: string } {
   const a = slots[from], b = slots[to];
   if (!a || !hasItem(a)) return { why: `Slot ${from + 1} holds no item` };
   if (a.typed) return { why: `Slot ${from + 1} has text that is not a number yet: finish it first` };
   if (!b) return { why: `There is no slot ${to + 1}` };
   if (!isEmpty(b)) return { why: taken(b, to) };
-  return [...put(path, b, a), ...emptySlot(path, slots, from)];
+  return [...put(path, b, a, shape, a.along), ...emptySlot(path, slots, from, shape)];
 }
 
-/** A merchant's goods as shown: the list's path, its slots, and how many more it has than are shown. */
-export type Goods = { path: Step[]; slots: Slot[]; hidden: number };
+/** A merchant's goods as shown: the list's path, its slots, and how many more it has than are shown. `shape`: where a
+ *  slot keeps its item (a merchant's, unless said); `full`: what ends the words for a list with no empty slot. */
+export type Goods = { path: Step[]; slots: Slot[]; hidden: number; shape?: Shape; full?: string };
 /** `held`: the item a drag picked up in slot `from`. "<<" and a double click add into the selected slot (`at`: the selection), a drop into the row dropped on. */
 export type GoodsEvent = { kind: "add"; item: Item; at: number | null } | { kind: "move"; from: number; to: number; held?: Item } | { kind: "empty"; at: number };
 /** What a gesture does: the writes for the draft, the slot selected after it, and why nothing was written. */
@@ -74,18 +108,18 @@ export function goodsEvent(g: Goods, selected: number | null, e: GoodsEvent): Do
   const refused = (words: string): Done => ({ writes: [], selected, words });
   switch (e.kind) {
     case "add": {
-      const p = putItem(g.path, g.slots, e.at, e.item, g.hidden);
+      const p = putItem(g.path, g.slots, e.at, e.item, g.hidden, g.shape, g.full);
       return "why" in p ? refused(p.why) : { writes: p.writes, selected: null, words: null };
     }
     case "move": {
       if (e.from === e.to) return { writes: [], selected, words: null };
       const now = g.slots[e.from];
-      if (e.held && (!now || keyOf(now) !== keyOf(e.held))) return refused(`Slot ${e.from + 1} changed while it was dragged: nothing was moved`);
-      const m = moveItem(g.path, g.slots, e.from, e.to);
+      if (e.held && (!now || !sameItem(now, e.held))) return refused(`Slot ${e.from + 1} changed while it was dragged: nothing was moved`);
+      const m = moveItem(g.path, g.slots, e.from, e.to, g.shape);
       return Array.isArray(m) ? { writes: m, selected: e.to, words: null } : refused(m.why);
     }
     case "empty":
-      return { writes: emptySlot(g.path, g.slots, e.at), selected, words: null };
+      return { writes: emptySlot(g.path, g.slots, e.at, g.shape), selected, words: null };
   }
 }
 
@@ -108,6 +142,7 @@ export function stepTo(count: number, at: number | null, key: string): number | 
 
 /** The original client keeps 100 goods a merchant: more overwrite what follows them. */
 export const MOST_SLOTS = 100;
+const FULL = `, or remove one: the original client keeps ${MOST_SLOTS} goods`;
 /** Whether an add goes into a new slot: none is chosen, none is empty, every slot is shown and there is room. */
 export const growsSlot = (g: Goods, e: GoodsEvent): boolean =>
   e.kind === "add" && e.at === null && g.hidden === 0 && !g.slots.some(isEmpty) && g.slots.length < MOST_SLOTS;
@@ -131,13 +166,16 @@ export function goodsShown(f: Field, view: GridView | undefined, query: string):
  *  data folder, that folder's; or why there is none (no other is taken). */
 type ItemSource = { file: string } | { archive: number } | { why: string };
 
-/** `info`: the NPC table's `TableInfo.file` and archive. */
-export function itemSource(info: Pick<TableInfo, "file" | "archiveId">): ItemSource {
+/** `info`: the NPC table's `TableInfo.file` and archive. `beside`: the table is one of the Item folder itself (the sets,
+ *  the mall's products), whose item table is the Item.SData beside it. */
+export function itemSource(info: Pick<TableInfo, "file" | "archiveId">, beside = false): ItemSource {
   if (info.file === null) return { archive: info.archiveId };
   const parts = info.file.split(/([\\/])/);
   // [..., folder, separator, file]: the file is in a folder named Npc, beside the data folder's Item folder.
-  if (parts.length >= 5 && parts.at(-3)!.toLowerCase() === "npc") return { file: [...parts.slice(0, -3), "Item", parts.at(-2)!, "Item.SData"].join("") };
-  return { why: "No items are listed: this NpcQuest.SData is in no Npc folder of a data folder, so its own Item\\Item.SData is not known, and no other item table is used. Type the numbers." };
+  if (!beside && parts.length >= 5 && parts.at(-3)!.toLowerCase() === "npc") return { file: [...parts.slice(0, -3), "Item", parts.at(-2)!, "Item.SData"].join("") };
+  if (beside && parts.length >= 5 && parts.at(-3)!.toLowerCase() === "item") return { file: [...parts.slice(0, -1), "Item.SData"].join("") };
+  const own = beside ? "file is in no Item folder" : "NpcQuest.SData is in no Npc folder";
+  return { why: `No items are listed: this ${own} of a data folder, so its own Item\\Item.SData is not known, and no other item table is used. Type the numbers.` };
 }
 
 /** What the Available items say their items are. */

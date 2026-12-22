@@ -14,8 +14,9 @@ const SDATA_ITEMS = "item\\item.sdata";
 /** The open item table and what its items are (`table`: the table itself; `open`: in a tab of its own, at a row), or why there is none; null while it is looked for. */
 export type ItemTable = { table: ItemsOf; source: string; open: (row: number, key: number) => void } | { why: string } | null;
 
-/** `on`: the editor shows a merchant's goods of the NPC table `info`. Once found, the table is kept until the editor goes. */
-export function useItemTable(on: boolean, info: Pick<TableInfo, "file" | "archiveId">): ItemTable {
+/** `on`: the editor shows a merchant's goods of the NPC table `info`. Once found, the table is kept until the editor goes.
+ *  `beside`: `info` is a table of the Item folder itself (goods.ts `itemSource`). */
+export function useItemTable(on: boolean, info: Pick<TableInfo, "file" | "archiveId">, beside = false): ItemTable {
   const [at, setAt] = useState<ItemTable>(null);
   const [docs] = useState(() =>
     heldDoc({
@@ -25,7 +26,7 @@ export function useItemTable(on: boolean, info: Pick<TableInfo, "file" | "archiv
     }),
   );
   const wanted = on || at !== null;
-  const source = itemSource(info);
+  const source = itemSource(info, beside);
   const key = JSON.stringify(source);
   useEffect(() => {
     if (!wanted) return;

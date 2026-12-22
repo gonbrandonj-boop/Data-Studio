@@ -8,6 +8,7 @@ import { MONSTER_COPIES, skillCopies } from "./clientCopies.ts";
 import { monsterGroups, rateHint } from "./monsterGroups.ts";
 import type { Field, Get, Group, Option } from "./form.ts";
 import { CLASSES, CONDITIONS, FACTIONS, itemForm, itemKind, itemType, MODES, WEAPONS } from "./item.ts";
+import { forms8, sigilEffectWords } from "./forms8.ts";
 
 const f = (label: string, key: string, more?: Partial<Field>): Field => ({ label, at: [[key]], ...more });
 const names = (list: string[], from = 0): Option[] => list.map((n, i) => [i + from, n]);
@@ -286,7 +287,7 @@ const parts = (id: Field, hint: string) => (): Group[] => [
 ];
 
 /** sysmsg 5127-5153 for types 1 to 27. */
-const BLESSINGS = [
+export const BLESSINGS = [
   "Max HP", "Max MP", "Max SP", "STR", "REC", "INT", "WIS", "DEX", "LUC", "HP recovery at rest", "SP recovery at rest", "MP recovery at rest", "HP recovery in battle", "SP recovery in battle",
   "MP recovery in battle", "Critical rate", "Physical attack success", "Physical defense", "Shooting defense", "Magic defense", "Physical evasion", "Shooting evasion", "Magic evasion",
   "Lapis chance", "Less EXP loss", "Cheaper repair", "Faster consumables",
@@ -449,6 +450,7 @@ export const FORMS: Record<string, (get: Get) => Group[]> = {
   QuestItem: () => slot("type", "type_id", "count"),
   DualLayerClothes: parts(f("Costume model", "index", { hint: "The model number of the costume item" }), "A row of the MLT list; 0 is row 0, a real part"),
   TransformModel: parts(f("Id", "id"), "A row of the MLT list; 0 draws no part, except for the head"),
+  ...forms8(BONUS, WEAPONS),
 };
 
 /** The form of a row; empty for a type without one (every column is then under its own name). */
@@ -469,6 +471,7 @@ export function subtitleOf(typeName: string, get: Get): string {
     case "Npc": return ROLES.find(([n]) => String(n) === at("type"))?.[1] ?? "NPC";
     case "Quest": return `Quest ${at("id")}, level ${at("minimum_level")} to ${at("maximum_level")}`;
     case "CashProduct": return `Item mall product, ${at("price")} points`;
+    case "SigilEffect": return sigilEffectWords(get, BONUS);
     default: return "";
   }
 }

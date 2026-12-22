@@ -114,8 +114,8 @@ function Control({ form, f, path, text, label }: { form: Form; f: Field; path: S
   const line = bad ? "border-err" : form.changed(f) ? "border-gold/70" : "border-line hover:border-line-strong";
   const stored = readField(f, form.stored) ?? "";
   const common = { "aria-label": label, "aria-invalid": bad || undefined, value: text };
-  if (cell?.kind === "bool") return <Switch on={text.startsWith("true")} onChange={(on) => form.type(f, on ? "true" : "false")}>{text.startsWith("true") ? "Yes" : "No"}</Switch>;
-  if (f.control === "flag") return <Switch on={text !== "0"} onChange={() => form.type(f, flip(text, stored))}>{text !== "0" ? "Yes" : "No"}</Switch>;
+  if (cell?.kind === "bool") return <Switch label={label} on={text.startsWith("true")} onChange={(on) => form.type(f, on ? "true" : "false")}>{text.startsWith("true") ? "Yes" : "No"}</Switch>;
+  if (f.control === "flag") return <Switch label={label} on={text !== "0"} onChange={() => form.type(f, flip(text, stored))}>{text !== "0" ? "Yes" : "No"}</Switch>;
 
   const isText = cell?.kind === "utf8" || cell?.kind === "codePage" || cell?.kind === "numbers";
   // Chosen by the stored text: a box that changed kind while typing would lose the focus.
@@ -481,7 +481,7 @@ function SmallTable({ form, path, view }: { form: Form; path: Step[]; view: Grid
           <tr key={r.label + i} className="border-t border-line align-top">
             <th scope="row" className="py-2.5 pr-2 text-right font-normal text-text-2 tabular">{i + 1}</th>
             {cells(r, i).map((f) => (
-              <td key={idOf(f)} className="py-1 pr-3">
+              <td key={idOf(f)} className="min-w-14 py-1 pr-3">{/* wide enough for a number where the column's name is short ("STR") */}
                 <FieldView form={form} f={f} bare />
               </td>
             ))}

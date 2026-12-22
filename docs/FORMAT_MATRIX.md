@@ -98,6 +98,25 @@ The SData envelope (40-byte signature, CRC32, SEED body) is T1 (`studio-base/src
 | Auto-discovered unknown `DB*.SData` | T5 | — | today only the named list (`ep8_file.rs:23-34`) |
 | EP8 `BinarySData` encryption | T1 for `DB*` (`open_db` envelope, CRC at 44, padded length at 48) | S | newer-client CRC mismatches are tolerated when the counts end in the padding |
 
+## Visual editors, table by table
+
+What a double-click on a row opens. "Form" is the record editor with each value under its name and its choices; a
+named editor is a view built for that table on top of the form. Every value stays reachable in the grid.
+
+| Table | Editor | What is not there |
+|---|---|---|
+| Item | item form by kind, game tooltip, worn preview, compare | |
+| Monster, monsterEx | form, model with clips, the server's values and drops | |
+| Skill, NpcSkill | form, all levels beside each other | |
+| NpcQuest (NPCs, merchants, quests) | form, portrait, merchant's goods from the item list, quest form | a branching view of the dialogue |
+| Cash | storefront card, items with counts from the item list, code and goods id checked against the other products (`Storefront.tsx`, `cashProduct.ts`) | discount and duration: the file has neither. The server's collation is not read: a code that differs only in capitals is always said |
+| SetItem | set builder: pieces with icons from the item list, a bonus for each count of pieces, a server's numbers in boxes (`SetBuilder.tsx`, `setItem.ts`) | which stat each of a server's numbers is, and whether a server adds the places up: no code was read for either, so no number is named. Place n as "n pieces worn" is from the sets' own texts, not from the game's code |
+| KillStatus | ladder of the levels over the table of all values, the other faction beside it (`BlessingLadder.tsx`, `killStatus.ts`) | |
+| DualLayerClothes, TransformModel | form: the six parts by their names | no 3D preview of the parts together |
+| Sigil, SigilEffect, WeaponSkin, TransformWeaponModel (Episode 8) | form by the client's own loader's rules; a sigil effect by its kind (`forms8.ts`) | no 3D preview of a skin's model |
+| PriestTalk | form: both factions' texts | no reader of the file is known; the names are the studio's |
+| GuildHouse | none: the file's 648 bytes as they are | its field layout is not known here, so no value can be named. It needs the game's reader to be read first |
+
 ## Text and strings
 
 | Format | Tier | Proof | Notes |

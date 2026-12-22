@@ -50,6 +50,9 @@ const CompareItems = lazy(() => import("./CompareItems"));
 const SkillLevels = lazy(() => import("./SkillLevels"));
 const CopyFaction = lazy(() => import("./CopyFaction"));
 const MonsterServer = lazy(() => import("./MonsterServer"));
+const SetBuilder = lazy(() => import("./SetBuilder"));
+const BlessingLadder = lazy(() => import("./BlessingLadder"));
+const Storefront = lazy(() => import("./Storefront"));
 
 /** `value`: what the user gave the field, which may be stored as several bytes. */
 type DraftWrite = Write & { field: string; label: string; value: string };
@@ -188,7 +191,9 @@ export default function RecordEditor(p: RecordEditorProps) {
   const npc = info.schemaId === "NPCQ" && list.length === 1 && list[0] === "npcs";
   // The item table a merchant sells from; a merchant lists the items to sell also before it sells any (goods.ts `isMerchant`).
   const merchant = isMerchant(rec?.row.cells[rec.head.columns.findIndex((c) => c.key === "key")]?.text);
-  const items = useItemTable(npc && ((views.get(keyOf(["shop_items"]))?.count ?? 0) > 0 || merchant), info);
+  // A set's pieces and a mall product's items are items of the Item.SData beside their own file.
+  const ofItems = rec?.head.typeName === "SetItem" || rec?.head.typeName === "CashProduct";
+  const items = useItemTable(ofItems || (npc && ((views.get(keyOf(["shop_items"]))?.count ?? 0) > 0 || merchant)), info, ofItems);
   const episode8 = useApp((s) => isEpisode8(s, info));
   const loading = rec?.row.index !== index;
   const beside = useDbRow(tableId, info.archiveId !== 0 && Object.hasOwn(PAIRED, info.schemaId), list, rec?.row.index ?? null, rec?.head.typeName === "SkillGroup", info.state.revision);
@@ -602,6 +607,7 @@ export default function RecordEditor(p: RecordEditorProps) {
                   {type === "KillStatusCountry" && aside && (
                     <Suspense fallback={<p aria-busy="true" className="pt-3 text-sm text-text-2">Reading the other faction…</p>}><CopyFaction form={form} list={list} onClose={() => setAside(false)} announce={announce} /></Suspense>
                   )}
+                  {type === "KillStatusCountry" && <Suspense fallback={null}><BlessingLadder form={form} /></Suspense>}
                   {npc ? (
                     <>
                       <Groups form={form} groups={groups.slice(0, 1)} opened={p.column} />
@@ -611,6 +617,10 @@ export default function RecordEditor(p: RecordEditorProps) {
                     <Suspense fallback={<p aria-busy="true" className="pt-3 text-sm text-text-2">Loading the levels…</p>}><SkillLevels form={form} announce={announce} /></Suspense>
                   ) : type === "Quest" ? (
                     <QuestForm form={form} groups={groups} opened={p.column} />
+                  ) : type === "CashProduct" ? (
+                    <Suspense fallback={<p aria-busy="true" className="pt-3 text-sm text-text-2">Loading the product…</p>}><Storefront form={form} groups={groups} opened={p.column} items={items} leave={leaveFor} list={list} episode8={episode8} /></Suspense>
+                  ) : type === "SetItem" ? (
+                    <Suspense fallback={<p aria-busy="true" className="pt-3 text-sm text-text-2">Loading the set…</p>}><SetBuilder form={form} groups={groups} opened={p.column} items={items} leave={leaveFor} /></Suspense>
                   ) : (
                     <Groups form={form} groups={source ? groups.filter((g) => !SERVER_GROUPS.has(g.name)) : groups} opened={p.column} />
                   )}
