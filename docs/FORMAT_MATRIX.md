@@ -83,7 +83,7 @@ The SData envelope (40-byte signature, CRC32, SEED body) is T1 (`studio-base/src
 | NpcQuest | T1 | S, R | EP5/6 six-result, EP4/5 three-result (165 B quests), EP8 pair with `NpcQuestTrans` | `npc_quest_old.rs`, `episode_quest` |
 | PriestTalk | T1 | S | the studio's own layout (no client reads it) | `priest_talk.rs` |
 | monsterEx | T1 | S | 168 or 173 B records, never encrypted; ANSI CSV + `monster.sql` (SQL Server) | `monster_ex/*` |
-| Other EP1–EP6 tables | none found | R (2026-12-22: every `.SData` of an Episode 4, 5, 6 and 8 client was opened in the app: each is one of the tables above) | a file by another name is refused with the names the studio knows; no layout can be given to it yet | `sdata/file.rs:65` |
+| Other EP1–EP6 tables | none found | R (2026-12-22: every `.SData` of an Episode 4, 5, 6 and 8 client was opened in the app: each is one of the tables above) | a file by another name is refused with the names the studio knows and with what its bytes read as (`sdata/unknown.rs`: size, envelope, an Episode 8 table's own columns and rows, or a count and equal records); no layout can be given to it yet | `sdata/file.rs:65` |
 | Regional struct variants (e.g. Chinese Monster) | T5 | — | only the 31/36 trial parse exists; a different length is refused | — |
 
 ## EP8 tables
@@ -95,7 +95,7 @@ The SData envelope (40-byte signature, CRC32, SEED body) is T1 (`studio-base/src
 | `DBSkillData` + Text, `DBNpcSkillData` + Text | T1 | S, R | `episode_skill/db_tests.rs` |
 | `DBSetItemData` + Text, `DBItemSellData` + Text | T1 | S | `episode_small/tests.rs:537` |
 | `DBDualLayerClothesData`, `DBTransformModelData`, `DBTransformWeaponModelData`, `DBSigilData`, `DBSigilEffectData`, `DBWeaponSkinData` | T1 | S, R | no text pair in the code today. The brief lists `DBSigilText`, `DBSigilEffectText` and `DBWeaponSkinText`: existence unverified (U) |
-| Auto-discovered unknown `DB*.SData` | T5 | — | today only the named list (`ep8_file.rs:23-34`) |
+| Auto-discovered unknown `DB*.SData` | T5 | S (the refusal's words: `sdata/unknown.rs`) | only the named list opens (`ep8_file.rs:23-34`); another one is refused with its own column names and row count said. The file names its columns itself, so an editor by column is possible and not built: no sample client has such a file |
 | EP8 `BinarySData` encryption | T1 for `DB*` (`open_db` envelope, CRC at 44, padded length at 48) | S | newer-client CRC mismatches are tolerated when the counts end in the padding |
 
 ## Visual editors, table by table

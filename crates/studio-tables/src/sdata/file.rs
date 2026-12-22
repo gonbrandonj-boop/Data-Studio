@@ -62,8 +62,9 @@ pub fn open(
 ) -> Result<(Vec<u8>, SDataFormat)> {
     let kind = kind_of(name, bytes).ok_or_else(|| {
         FormatError::invalid(format!(
-            "{name}: a table is known by its file name, which starts as one of {}",
-            Kind::ALL.map(Kind::file_name).join(", ")
+            "{name}: a table is known by its file name, which starts as one of {}. This file is {}.",
+            Kind::ALL.map(Kind::file_name).join(", "),
+            super::unknown::words(name, bytes)
         ))
     })?;
     let body = plain(kind, bytes)?;

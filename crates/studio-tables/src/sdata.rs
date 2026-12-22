@@ -34,6 +34,7 @@ pub mod priest_talk;
 pub mod set_item;
 pub mod skill;
 mod skill_old;
+mod unknown;
 
 pub use studio_base::sdata::{envelope, seed};
 pub use studio_document::sdata::fields;

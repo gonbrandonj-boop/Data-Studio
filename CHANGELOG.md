@@ -56,6 +56,11 @@ lines, and may start with a `**short name**`.
   one Undo takes all of it back, in every table, and if any table refuses its part nothing is changed anywhere. The
   other tables are changed but not saved: Save or Review changes writes them. A set, a quest that asks for the item
   and a quest link are counted and left alone.
+- **A table file the studio does not know says what it holds:** opening an `.SData` by a name the studio has no
+  editor for is still refused, and the refusal now describes the file: its size, whether it is in the game's
+  envelope, and what its bytes read as. An Episode 8 table names its own columns, so those and its row count are
+  said; an older one is said as a count and equal records when its length fits that, and as of unknown form when it
+  does not. Nothing is guessed about what a record holds.
 - **A costume table's row is drawn:** a row of `DualLayerClothes.SData` (Episode 8: `DBDualLayerClothesData`) shows
   its six parts together on a character, in the row's own window and with F6 in the grid. Any class, man or woman,
   can be picked, with that character's clips. The picture follows what you type before it is applied. A part row
