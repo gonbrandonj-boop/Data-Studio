@@ -56,6 +56,14 @@ lines, and may start with a `**short name**`.
   one Undo takes all of it back, in every table, and if any table refuses its part nothing is changed anywhere. The
   other tables are changed but not saved: Save or Review changes writes them. A set, a quest that asks for the item
   and a quest link are counted and left alone.
+- **A cloned armour piece can get files of its own:** the clone form's "Give the copy files of its own" now works
+  for helmets, upper and lower armour, gloves and boots as it does for weapons and shields. An armour is drawn from
+  a list per body that wears it, so the copy gets one new model number that is the same in every one of those lists
+  (a shorter list is filled up to it with empty rows, as the game's own lists have them), and each body's model and
+  texture file is copied under its own name with the ending you type (plate.dds becomes plate_2.dds). The form says
+  which lists get the model, which files are copied, and which bodies draw nothing of the item. An Episode 8
+  texture's colour mask is copied with it. It is one action: one Undo takes the row, every list's rows and the new
+  files back. A costume, which is drawn from its own table, is not yet covered.
 - **Create new looks at the row before it makes it, and makes random boxes:** "Create new Item / Skill / Monster"
   now shows, before Create, what the studio finds of the row it would make: a problem by the table's own rules, an
   id it names that no row of another table has, and a file its model draws that this client does not have. That is

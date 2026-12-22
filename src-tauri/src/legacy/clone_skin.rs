@@ -1,10 +1,13 @@
-//! "Its own look" of a cloned item: the copy gets an entry of its own in the item type's model list (`Item\NN.ITM`),
-//! which names a copy of the original's texture, of its mesh, or of both, under new names. The new files go into the
-//! client's change list, the entry into the list's open table, and the copy's `model` names the entry: all of it is a
-//! part of the clone's one action (`commands/clone.rs`).
+//! "Its own look" of a cloned item: the copy gets a model of its own in the lists the game reads its files from, which
+//! names a copy of the original's texture, of its mesh, or of both, under new names. The new files go into the
+//! client's change list, the model into each list's open table, and the copy's `model` names it: all of it is a part of
+//! the clone's one action (`commands/clone.rs`).
 //!
-//! Only an item whose model is an entry of such a list has one (a weapon or a shield, `looks::Wanted::Weapon`): armour
-//! is drawn from a body's own lists and a weapon skin from its own table, and neither is copied here.
+//! A weapon or a shield has one list, its type's (`Item\NN.ITM`, `looks::Wanted::Weapon`). An armour piece has one per
+//! body that wears it (`Character\<race>\<stem>_<part>.MLT`), and one `model` for them all: the copy's model is the
+//! number after the longest of the part's lists of every body, so that it is this armour on each, and a shorter list
+//! is filled up to it with empty rows (mesh -1, as real lists have them). A costume is drawn from its own table and a
+//! weapon skin from its own, and neither is copied here.
 //!
 //! Everything is looked at before anything changes ([`ready`]): the client's change list is held first, as everywhere,
 //! then the tables are read, then the files. [`Ready::still`] is asked again once the tables are locked for the copy.
@@ -14,48 +17,57 @@
 //! the files in the list: a table of the action saved since names them in its saved file, so they stay; and a file
 //! taken out of the list by hand is out already (`changes/step.rs`, `undo_group::step_list`).
 
+mod files;
+mod lists;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use studio_formats::file_name::decode_ansi;
-use studio_formats::legacy::looks::{self, Wanted};
-use studio_formats::tables::characters::bad_name;
-use studio_formats::tables::models::{bytes, item_model_assets, tables};
+use studio_formats::tables::Step;
 use studio_formats::tables::session::{FieldEdit, RowsEdit};
-use studio_formats::tables::{Step, TableDocument};
 
+use super::ani6;
 use super::changes::{self, ChangeList, ClientChanges, ListStep};
-use super::changes_table::client_table;
 use super::glb_replace::{self, Made};
 use super::hold::Held;
-use super::rebase::{added_copy, refuse_deleted};
-use super::route::bytes_now;
-use super::row_files::entry_now;
+use super::rebase::added_copy;
+use super::row_files::{change_list, entry_now};
 use crate::commands::tables::with_doc;
 use crate::error::{CommandError, CommandResult};
 use crate::state::{AppState, OpenArchive, TableDoc};
 
-/// The most bytes of one file that is copied: the copy is kept with the action, so that Redo can put it back.
-const MOST_COPIED: usize = 64 << 20;
-/// The numbers tried for a name not taken yet: `sword_2.dds` to `sword_99.dds`.
-const MOST_TRIED: u32 = 99;
+use files::{
+    Client, Gathered, MOST_TRIED, file_of, folder_of, free_name, named, there, with_ending,
+};
+use lists::{
+    Kind, ListShape, Shape, absent_words, asked, empty_words, has, listed, longest, read_table,
+    shape,
+};
 
 /// What the form asks for.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Skin {
-    /// The item type's model list, open as a table.
-    pub table_id: u64,
+    /// The lists the copy's model goes into, open as tables: a weapon's one, an armour's one per body.
+    pub tables: Vec<u64>,
     /// The client's index as the page saw it ([`changes::client_seen`]).
     pub seen: String,
-    /// The name of the copy's own texture file; `None`: it keeps the original's.
+    /// The copy gets textures of its own: a weapon's by this name, an armour's each by its own name with this ending
+    /// (`plate.dds` with `2` is `plate_2.dds`); `None`: it keeps the original's.
     pub texture: Option<String>,
-    /// The name of the copy's own mesh file; `None`: it keeps the original's.
+    /// The same for its meshes.
     pub mesh: Option<String>,
-    /// The entry the form showed for it; another one now refuses the copy.
+    /// The model the form showed for it; another one now refuses the copy.
     pub expect: Option<usize>,
+}
+
+/// A list of a look: its path in the client, and its entry there, which the form opens as a table.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct OfferList {
+    pub entry: usize,
+    pub list: String,
 }
 
 /// What the form offers for a row: where its model is listed, and names not taken yet.
@@ -63,54 +75,53 @@ pub struct Skin {
 #[serde(rename_all = "camelCase")]
 pub struct SkinOffer {
     pub archive_id: u64,
-    /// The list's file in the client, which the form opens as a table.
-    pub entry: usize,
-    pub list: String,
+    pub lists: Vec<OfferList>,
     pub record: u32,
+    /// How the new files are named: `name`, each by the name typed for it (a weapon's two files); `ending`, each by
+    /// its own name with the one ending typed (an armour's, a file or more per body).
+    pub naming: &'static str,
+    /// The original's files, the first of them; `meshes` and `textures` count them all.
     pub mesh: String,
     pub texture: Option<String>,
+    pub meshes: usize,
+    pub textures: usize,
+    /// A name, or an ending, not taken yet.
     pub mesh_new: String,
     pub texture_new: Option<String>,
+    /// What the copy will not get, in words: a body that draws nothing of the item.
+    pub notes: Vec<String>,
 }
 
 /// What a copy with its own look adds, in words for the form.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SkinPlan {
-    pub list: String,
-    /// The entry the list gets, which the copy's `model` names.
+    /// The lists that get the model.
+    pub lists: Vec<String>,
+    /// The model they get, which the copy's `model` names.
     pub entry: usize,
+    /// How many new files the client's change list gets.
+    pub files: usize,
     pub lines: Vec<String>,
 }
 
+/// The highest model an item's row can name: its `model` is one byte (`legacy_layout.rs`, `table Item`).
+const MOST_MODEL: usize = 255;
+/// The values of an item that decide which bodies wear it (`looks::wearers`), with their titles.
+const WEARER_FIELDS: [(&str, &str); 3] =
+    [("family", "Family"), ("jobs", "Jobs"), ("special", "Use")];
+
 fn refuse(message: impl Into<String>) -> CommandError {
     CommandError::new("invalid_input", message.into())
-}
-
-/// The row's model list as the tables say it: read with the tables locked.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Shape {
-    archive_id: u64,
-    /// The list's path in the client, and its entry there.
-    list: String,
-    entry: usize,
-    record: u32,
-    mesh: String,
-    texture: Option<String>,
-    /// How many rows `meshes`, `textures` and `entries` have.
-    counts: [usize; 3],
-    names: [Vec<String>; 2],
-    /// The list's table as it was read.
-    revision: u64,
 }
 
 /// A copy's own look, looked at and ready to be made: the client's change list is held until it is dropped.
 pub(crate) struct Ready {
     shape: Shape,
     pub plan: SkinPlan,
-    /// The list's table, and what is added to it.
-    pub table_id: u64,
-    pub parts: Vec<RowsEdit>,
+    /// The lists' tables as the form named them, and what is added to each that gets something.
+    tables: Vec<u64>,
+    pub lists: Vec<(u64, Vec<RowsEdit>)>,
     /// The new files: each one's path as the lists name it, its path in the index, and its bytes (none read: a
     /// preview).
     files: Vec<(String, Vec<u8>, Vec<u8>)>,
@@ -120,274 +131,122 @@ pub(crate) struct Ready {
     _held: Held,
 }
 
-/// What row `row` of `list` of the main table asks for, if that is an entry of a model list.
-fn weapon(main: &TableDoc, list: &[Step], row: usize) -> CommandResult<(String, u32)> {
-    let s = &main.session;
-    let schema_id = s.rules.map_or("", |r| r.schema_id);
-    match looks::wanted(
-        schema_id,
-        &main.title,
-        &s.doc.schema,
-        &s.doc.root,
-        list,
-        row,
-    ) {
-        Ok(Wanted::Weapon { table, record }) => Ok((table, record)),
-        Ok(Wanted::Skin { .. }) => Err(refuse(
-            "A weapon skin's model is kept in the weapon skin table: choose it with the model picker",
-        )),
-        Ok(_) => Err(refuse(
-            "Only an item whose model is an entry of a model list (a weapon or a shield) gets files of its own here",
-        )),
-        Err(why) => Err(refuse(why)),
-    }
-}
-
-/// The names of the list `names` of a model list's document.
-fn names_of(doc: &TableDocument, names: &str) -> CommandResult<Vec<String>> {
-    let read = || -> studio_formats::error::Result<Vec<String>> {
-        (tables(&doc.schema, &doc.root, names)?.iter())
-            .map(|t| bytes(&doc.schema, t, "bytes").map(decode_ansi))
-            .collect()
-    };
-    read().map_err(|e| CommandError::new("invalid_data", e.to_string()))
-}
-
-/// A model of a model list: its mesh, its texture, how many rows `meshes`, `textures` and `entries` have, and the
-/// names of the first two.
-type Listed = (String, Option<String>, [usize; 3], [Vec<String>; 2]);
-
-/// The model `record` of the model list `doc`: its mesh, its texture, and the list's names and counts.
-fn listed(doc: &TableDocument, record: u32) -> CommandResult<Listed> {
-    let (mesh, texture, _) = item_model_assets(record, &doc.schema, &doc.root).map_err(refuse)?;
-    let entries = tables(&doc.schema, &doc.root, "entries")
-        .map_err(|e| CommandError::new("invalid_data", e.to_string()))?
-        .len();
-    let names = [names_of(doc, "meshes")?, names_of(doc, "textures")?];
-    let counts = [names[0].len(), names[1].len(), entries];
-    Ok((mesh, texture, counts, names))
-}
-
-/// The file's own name of a path of the client.
-fn file_of(path: &str) -> &str {
-    path.rsplit('\\').next().unwrap_or(path)
-}
-
-fn folder_of(path: &str) -> &str {
-    path.rsplit_once('\\').map_or("", |(folder, _)| folder)
-}
-
 /// Whether `path` is a file the change list of the client `id` adds: one that waits for the client's save.
 pub(crate) fn waits(state: &AppState, id: u64, path: &str) -> bool {
     added_copy(state, id, path).is_some()
 }
 
-/// Whether the client, with its change list as it is, has a file at `path`.
-fn there(state: &AppState, archive: &OpenArchive, id: u64, path: &str) -> bool {
-    entry_now(state, archive, path).is_some() || added_copy(state, id, path).is_some()
-}
-
-/// A name beside `path` that neither the client nor the list `names` has: `sword_2.dds`.
-fn free_name(
-    state: &AppState,
-    archive: &OpenArchive,
-    id: u64,
-    path: &str,
-    names: &[String],
-) -> String {
-    let name = file_of(path);
-    let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
-    let dot = if ext.is_empty() { "" } else { "." };
-    let free = |new: &String| {
-        !names.iter().any(|n| n.eq_ignore_ascii_case(new))
-            && !there(state, archive, id, &format!("{}\\{new}", folder_of(path)))
-    };
-    (2..=MOST_TRIED)
-        .map(|n| format!("{stem}_{n}{dot}{ext}"))
-        .find(free)
-        .unwrap_or_else(|| format!("{stem}_copy{dot}{ext}"))
-}
-
-/// What the form offers for row `row` of `list` of the open table `table_id`; refused where the row has no entry of a
-/// model list.
+/// What the form offers for row `row` of `list` of the open table `table_id`; refused where the row's model is no row
+/// of the client's lists.
 pub(crate) fn offer(
     state: &AppState,
     table_id: u64,
     list: &[Step],
     row: usize,
 ) -> CommandResult<SkinOffer> {
-    let (archive_id, (table, record)) = with_doc(state, table_id, |main| {
-        Ok((main.archive_id, weapon(main, list, row)?))
+    let (archive_id, asked) = with_doc(state, table_id, |main| {
+        Ok((main.archive_id, asked(main, list, row)?))
     })?;
     let archive = state.archive(archive_id)?;
-    let missing = || CommandError::not_found(format!("{table} is not in this client"));
-    let entry = entry_now(state, &archive, &table).ok_or_else(missing)?;
-    let doc = crate::commands::legacy_stage::client_table(state, &archive, archive_id, &table)
-        .map_err(|m| CommandError::new("invalid_data", m))?
-        .ok_or_else(missing)?;
-    let (mesh, texture, _, names) = listed(&doc, record)?;
-    Ok(SkinOffer {
-        archive_id,
-        entry,
-        mesh_new: free_name(state, &archive, archive_id, &mesh, &names[0]),
-        texture_new: (texture.as_deref())
-            .map(|t| free_name(state, &archive, archive_id, t, &names[1])),
-        mesh: file_of(&mesh).to_owned(),
-        texture: texture.as_deref().map(|t| file_of(t).to_owned()),
-        list: table,
-        record,
-    })
-}
-
-/// The row's model list as the two open tables say it.
-fn shape(
-    state: &AppState,
-    tables: &HashMap<u64, TableDoc>,
-    (main_id, list, row): (u64, &[Step], usize),
-    table_id: u64,
-) -> CommandResult<Shape> {
-    let main = (tables.get(&main_id))
-        .ok_or_else(|| CommandError::not_found(format!("table {main_id} is not open")))?;
-    let (table, record) = weapon(main, list, row)?;
-    let of = (tables.get(&table_id))
-        .filter(|_| table_id != main_id)
-        .ok_or_else(|| {
-            refuse(format!(
-                "{table} was closed meanwhile: look at the copy again"
-            ))
-        })?;
-    if let Some(why) = &of.older {
-        return Err(refuse(format!("{table}: {why}")));
-    }
-    let own = client_table(state, of).filter(|(id, _)| *id == main.archive_id);
-    let is_list = (of.session.rules).is_some_and(|r| r.schema_id == "ITM_")
-        && looks::in_client(&of.title).eq_ignore_ascii_case(&table);
-    let Some((archive_id, entry)) = own.filter(|_| is_list) else {
-        return Err(refuse(format!(
-            "The table opened for the copy's look is not {table} of this client"
-        )));
-    };
-    let (mesh, texture, counts, names) = listed(&of.session.doc, record)?;
-    Ok(Shape {
-        archive_id,
-        list: table,
-        entry,
-        record,
-        mesh,
-        texture,
-        counts,
-        names,
-        revision: of.session.revision(),
-    })
-}
-
-/// The new name `new` for a copy of the file `old`, checked: `kind` is "texture" or "model".
-fn new_name(kind: &str, old: &str, new: &str, names: &[String]) -> CommandResult<String> {
-    let new = new.trim();
-    let old = file_of(old);
-    if new.is_empty() {
-        return Err(refuse(format!("Type a name for the copy's {kind} file")));
-    }
-    // A list keeps a name as bytes the game reads; plain characters are the same bytes in every code page.
-    if !new.is_ascii() {
-        return Err(refuse(format!(
-            "\"{new}\": use plain letters, digits and signs for a file name"
-        )));
-    }
-    if let Some(why) = bad_name(new.as_bytes()) {
-        return Err(refuse(format!("\"{new}\" {why}")));
-    }
-    changes::name_bytes(new)?;
-    let ext = |name: &str| name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
-    match (ext(old), ext(new)) {
-        (Some(was), is) if is.as_ref() != Some(&was) => {
-            return Err(refuse(format!(
-                "\"{new}\" must end in .{was}, as {old} does: the game reads a file by its ending"
-            )));
-        }
-        _ => {}
-    }
-    if names.iter().any(|n| n.eq_ignore_ascii_case(new)) {
-        return Err(refuse(format!(
-            "The list names {new} already: choose another name for the copy's {kind} file"
-        )));
-    }
-    Ok(new.to_owned())
-}
-
-/// The bytes of the file at `path` as the client has it now, its staged copy if it has one.
-fn bytes_at(
-    state: &AppState,
-    archive: &OpenArchive,
-    id: u64,
-    path: &str,
-) -> CommandResult<Vec<u8>> {
-    let bytes = match entry_now(state, archive, path) {
-        Some(entry) => bytes_now(state, id, entry)?,
-        None => {
-            let copy = added_copy(state, id, path).ok_or_else(|| {
-                refuse(format!(
-                    "{path} is not in this client: there is no file to copy"
-                ))
-            })?;
-            std::fs::read(&copy)
-                .map_err(|e| CommandError::new("io", format!("{}: {e}", copy.display())))?
-        }
-    };
-    if bytes.len() > MOST_COPIED {
-        return Err(refuse(format!(
-            "{path} is larger than {} MB: copy it in the client's files instead",
-            MOST_COPIED >> 20
-        )));
-    }
-    Ok(bytes)
-}
-
-/// The client a copy's files are made in, its change list held and read.
-struct Client<'a> {
-    state: &'a AppState,
-    archive: &'a OpenArchive,
-    id: u64,
-    before: &'a ChangeList,
-}
-
-impl Client<'_> {
-    /// A copy of the file `old` named `new` beside it: its path as the lists name it, its path in the index and, when
-    /// `read`, its bytes. Refused where the client or its change list has such a file, or none to copy.
-    fn copied(
-        &self,
-        kind: &str,
-        old: &str,
-        new: &str,
-        read: bool,
-    ) -> CommandResult<(String, Vec<u8>, Vec<u8>)> {
-        let Self {
-            state,
-            archive,
-            id,
-            before,
-        } = *self;
-        let to = format!("{}\\{new}", folder_of(old));
-        if there(state, archive, id, &to) {
-            return Err(refuse(format!(
-                "{to} is there already: choose another name for the copy's {kind} file"
-            )));
-        }
-        let index = archive.pack.client().index();
-        let path = glb_replace::new_path(index, &to)?;
-        refuse_deleted(&before.changes, index, &path, None)?;
-        changes::refuse_added_twin(index, changes::added(&before.changes), &path)?;
-        let bytes = match read {
-            true => bytes_at(state, archive, id, old)?,
-            false if there(state, archive, id, old) => Vec::new(),
-            false => {
-                return Err(refuse(format!(
-                    "{old} is not in this client: there is no file to copy"
+    let mut lists = Vec::new();
+    let mut notes = Vec::new();
+    // The original's files, each once, and every name the lists have.
+    let mut files: [Vec<String>; 2] = Default::default();
+    let mut taken: [Vec<String>; 2] = Default::default();
+    for path in asked.lists {
+        let found = match entry_now(state, &archive, &path) {
+            Some(entry) => read_table(state, &archive, archive_id, &path)?.map(|doc| (entry, doc)),
+            None => None,
+        };
+        let Some((entry, doc)) = found else {
+            if asked.kind == Kind::Weapon {
+                return Err(CommandError::not_found(format!(
+                    "{path} is not in this client"
                 )));
             }
+            notes.push(absent_words(&path));
+            continue;
         };
-        Ok((to, path, bytes))
+        let (source, _, names) = listed(asked.kind, &path, &doc, asked.record)?;
+        match source {
+            Some((mesh, texture)) => {
+                for (all, file) in files.iter_mut().zip([Some(mesh), texture]) {
+                    if let Some(file) = file.filter(|f| !has(all, f)) {
+                        all.push(file);
+                    }
+                }
+            }
+            None => notes.push(empty_words(&path, asked.record)),
+        }
+        for (all, names) in taken.iter_mut().zip(names) {
+            all.extend(names);
+        }
+        lists.push(OfferList { entry, list: path });
     }
+    let [meshes, textures] = files;
+    let Some(mesh) = meshes.first() else {
+        return Err(refuse(format!(
+            "Model {} draws nothing on the bodies that wear this item, so there is no file to copy",
+            asked.record
+        )));
+    };
+    let free = |path: &str, names: &[String]| free_name(state, &archive, archive_id, path, names);
+    let (mesh_new, texture_new) = match asked.kind {
+        Kind::Weapon => (
+            free(mesh, &taken[0]),
+            textures.first().map(|t| free(t, &taken[1])),
+        ),
+        Kind::Armour => {
+            // An ending is free when the copy itself would take every name it makes, a colour mask's too.
+            let before = change_list(state, &archive);
+            let masked = ani6::episode8(&archive);
+            let fits = |ending: &String| {
+                let mut tried = Gathered::default();
+                let kinds = [
+                    ("model", &meshes, &taken[0]),
+                    ("texture", &textures, &taken[1]),
+                ];
+                kinds.into_iter().all(|(kind, files, names)| {
+                    files.iter().all(|old| {
+                        let new = with_ending(file_of(old), ending);
+                        let Some(before) = &before else {
+                            let to = format!("{}\\{new}", folder_of(old));
+                            return !has(names, &new) && !there(state, &archive, archive_id, &to);
+                        };
+                        let client = Client {
+                            state,
+                            archive: &archive,
+                            id: archive_id,
+                            before,
+                        };
+                        let masked = masked && kind == "texture";
+                        (tried.copy(&client, (kind, masked), (old, &new), names, false)).is_ok()
+                    })
+                })
+            };
+            let ending = (2..=MOST_TRIED)
+                .map(|n| n.to_string())
+                .find(fits)
+                .unwrap_or_else(|| "copy".to_owned());
+            (ending.clone(), textures.first().map(|_| ending))
+        }
+    };
+    Ok(SkinOffer {
+        archive_id,
+        lists,
+        record: asked.record,
+        naming: match asked.kind {
+            Kind::Weapon => "name",
+            Kind::Armour => "ending",
+        },
+        mesh: file_of(mesh).to_owned(),
+        texture: textures.first().map(|t| file_of(t).to_owned()),
+        meshes: meshes.len(),
+        textures: textures.len(),
+        mesh_new,
+        texture_new,
+        notes,
+    })
 }
 
 /// Refuses a model typed for a copy whose own look gives it one.
@@ -417,6 +276,94 @@ fn read_list(work: &std::path::Path) -> CommandResult<ChangeList> {
     }
 }
 
+fn value(field: &str, text: impl Into<String>) -> FieldEdit {
+    FieldEdit {
+        path: vec![Step::Field(field.to_owned())],
+        text: text.into(),
+    }
+}
+
+fn add_to(list: &str, duplicate: Option<usize>, edits: Vec<FieldEdit>) -> RowsEdit {
+    RowsEdit::Add {
+        list: vec![Step::Field(list.to_owned())],
+        duplicate,
+        edits,
+    }
+}
+
+/// What one list gets for model `entry`: the rows that fill it up to there, the new files' names, and the model, a
+/// copy of the original's that names them. Nothing where the original draws nothing.
+fn list_parts(
+    shape: &Shape,
+    l: &ListShape,
+    entry: usize,
+    skin: &Skin,
+    (client, read): (&Client<'_>, bool),
+    made: &mut Gathered,
+) -> CommandResult<Vec<RowsEdit>> {
+    let Some((mesh, texture)) = &l.source else {
+        made.lines.push(empty_words(&l.list, shape.record));
+        return Ok(Vec::new());
+    };
+    let [meshes, textures, rows] = l.counts;
+    let armour = shape.kind == Kind::Armour;
+    let mut parts = Vec::new();
+    if rows < entry {
+        // A row that names no mesh draws nothing, as a number past the list does.
+        let empty = || vec![value("mesh", "-1"), value("texture", "-1")];
+        parts.extend((rows..entry).map(|_| add_to("entries", None, empty())));
+        made.lines.push(format!(
+            "{} gets {} empty row{} first, so that model {entry} is the same number in every list.",
+            file_of(&l.list),
+            entry - rows,
+            if entry - rows == 1 { "" } else { "s" }
+        ));
+    }
+    let wanted = [
+        ("model", "meshes", "mesh", meshes, &skin.mesh, Some(mesh)),
+        (
+            "texture",
+            "textures",
+            "texture",
+            textures,
+            &skin.texture,
+            texture.as_ref(),
+        ),
+    ];
+    let mut entry_edits = Vec::new();
+    for ((kind, names, field, at, typed, old), taken) in wanted.into_iter().zip(&l.names) {
+        let Some(typed) = typed else { continue };
+        let Some(old) = old else {
+            // A weapon's one list is the whole look; a body drawn without a texture stays so, and is told.
+            if !armour {
+                return Err(refuse(format!(
+                    "Model {} of {} names no {kind} file, so there is none to copy",
+                    shape.record, l.list
+                )));
+            }
+            made.lines.push(format!(
+                "{} names no {kind} file for model {}, so the copy has none of its own there.",
+                file_of(&l.list),
+                shape.record
+            ));
+            continue;
+        };
+        made.kinds.push(kind);
+        if armour && typed.trim().is_empty() {
+            return Err(refuse(format!(
+                "Type an ending for the names of the copy's {kind} files"
+            )));
+        }
+        let masked = armour && kind == "texture" && ani6::episode8(client.archive);
+        let new = named(shape.kind, old, typed);
+        let new = made.copy(client, (kind, masked), (old, &new), taken, read)?;
+        parts.push(add_to(names, None, vec![value("bytes", new)]));
+        entry_edits.push(value(field, at.to_string()));
+    }
+    parts.push(add_to("entries", Some(shape.record as usize), entry_edits));
+    Ok(parts)
+}
+
 /// Looks at the look `skin` asks for the copy of row `row` of `list` of table `main_id`; `read`: the files' bytes are
 /// read too, for the copy itself. Refused, nothing is held.
 pub(crate) fn ready(
@@ -428,106 +375,111 @@ pub(crate) fn ready(
     if skin.texture.is_none() && skin.mesh.is_none() {
         return Err(refuse("Choose which file the copy gets of its own"));
     }
-    let archive_id = with_doc(state, main_id, |main| Ok(main.archive_id))?;
+    let (archive_id, part) = with_doc(state, main_id, |main| {
+        Ok((main.archive_id, asked(main, list, row)?.part))
+    })?;
     let archive = changes::client_seen(state, archive_id, &skin.seen)?;
     let work = changes::work_of(state, &archive)?;
     // The list first, then the documents: the order the list's save and Undo take them in.
     let held = super::hold::hold(&work)?;
     let before = changes::current(&archive, &work)?;
-    let shape = shape(state, &state.tables(), (main_id, list, row), skin.table_id)?;
-    if entry_now(state, &archive, &shape.list) != Some(shape.entry) {
+    // An armour's model is past every body's list of its part, the bodies that do not wear it too.
+    let most = match part {
+        Some(part) => longest(state, &archive, archive_id, part)?,
+        None => 0,
+    };
+    let shape = shape(state, &state.tables(), (main_id, list, row), &skin.tables)?;
+    for l in &shape.lists {
+        if entry_now(state, &archive, &l.list) != Some(l.entry) {
+            return Err(refuse(format!(
+                "{} is another file in the client now: look at the copy again",
+                l.list
+            )));
+        }
+    }
+    let entry = (shape.lists.iter().map(|l| l.counts[2])).fold(most, usize::max);
+    // Said before a list is filled up to a number the copy could not name.
+    if shape.kind == Kind::Armour && entry > MOST_MODEL {
         return Err(refuse(format!(
-            "{} is another file in the client now: look at the copy again",
-            shape.list
+            "The lists of this part have {entry} models already, and an item's Model counts to {MOST_MODEL}: there \
+             is no number left for a model of its own"
         )));
     }
-    let [meshes, textures, entry] = shape.counts;
-    let mut parts = Vec::new();
-    let mut files = Vec::new();
-    let mut lines = Vec::new();
-    let mut entry_edits = Vec::new();
-    let wanted = [
-        (
-            "model",
-            "meshes",
-            "mesh",
-            meshes,
-            skin.mesh.as_deref(),
-            Some(shape.mesh.as_str()),
-            &shape.names[0],
-        ),
-        (
-            "texture",
-            "textures",
-            "texture",
-            textures,
-            skin.texture.as_deref(),
-            shape.texture.as_deref(),
-            &shape.names[1],
-        ),
-    ];
     let client = Client {
         state,
         archive: &archive,
         id: archive_id,
         before: &before,
     };
-    for (kind, names, field, at, new, old, taken) in wanted {
-        let Some(new) = new else { continue };
-        let old = old.ok_or_else(|| {
-            refuse(format!(
-                "Model {} of {} names no {kind} file, so there is none to copy",
-                shape.record, shape.list
-            ))
-        })?;
-        let new = new_name(kind, old, new, taken)?;
-        let (to, path, bytes) = client.copied(kind, old, &new, read)?;
-        parts.push(RowsEdit::Add {
-            list: vec![Step::Field(names.to_owned())],
-            duplicate: None,
-            edits: vec![FieldEdit {
-                path: vec![Step::Field("bytes".to_owned())],
-                text: new,
-            }],
-        });
-        entry_edits.push(FieldEdit {
-            path: vec![Step::Field(field.to_owned())],
-            text: at.to_string(),
-        });
-        lines.push(format!(
-            "{old} is copied as {to}: a new file in the client's change list."
-        ));
-        files.push((to, path, bytes));
+    let mut made = Gathered::default();
+    let mut lists = Vec::new();
+    for l in &shape.lists {
+        let parts = list_parts(&shape, l, entry, skin, (&client, read), &mut made)?;
+        if !parts.is_empty() {
+            lists.push((l.table_id, parts));
+        }
     }
-    parts.push(RowsEdit::Add {
-        list: vec![Step::Field("entries".to_owned())],
-        duplicate: Some(shape.record as usize),
-        edits: entry_edits,
-    });
+    let Gathered {
+        files,
+        mut lines,
+        kinds,
+    } = made;
+    let got: Vec<&str> = (shape.lists.iter())
+        .filter(|l| l.source.is_some())
+        .map(|l| file_of(&l.list))
+        .collect();
+    if got.is_empty() {
+        return Err(refuse(format!(
+            "Model {} draws nothing on the bodies that wear this item, so there is no file to copy",
+            shape.record
+        )));
+    }
+    // What was asked for and no list has: nothing is made for half of what the form shows.
+    let asked = [("model", &skin.mesh), ("texture", &skin.texture)];
+    let none = |(kind, typed): &(&str, &Option<String>)| typed.is_some() && !kinds.contains(kind);
+    if let Some((kind, _)) = asked.iter().find(|a| none(a)) {
+        return Err(refuse(format!(
+            "No list names a {kind} file for model {}, so there is none to copy",
+            shape.record
+        )));
+    }
+    let many = if files.len() == 1 { "" } else { "s" };
     lines.insert(
         0,
-        format!(
-            "{} gets model {entry}, a copy of model {} that names the new file{}.",
-            file_of(&shape.list),
-            shape.record,
-            if files.len() == 1 { "" } else { "s" }
-        ),
+        match &got[..] {
+            [one] => format!(
+                "{one} gets model {entry}, a copy of model {} that names the new file{many}.",
+                shape.record
+            ),
+            _ => format!(
+                "{} lists get model {entry}, a copy of their model {} with the new file{many} where it names the \
+                 original's: {}.",
+                got.len(),
+                shape.record,
+                got.join(", ")
+            ),
+        },
     );
+    lines.extend(shape.absent.iter().map(|path| absent_words(path)));
     if skin.expect.is_some_and(|e| e != entry) {
         return Err(refuse(format!(
             "{} changed meanwhile: look at the copy again",
-            shape.list
+            shape.said()
         )));
     }
     Ok(Ready {
         plan: SkinPlan {
-            list: shape.list.clone(),
+            lists: (shape.lists.iter())
+                .filter(|l| l.source.is_some())
+                .map(|l| l.list.clone())
+                .collect(),
             entry,
+            files: files.len(),
             lines,
         },
         shape,
-        table_id: skin.table_id,
-        parts,
+        tables: skin.tables.clone(),
+        lists,
         files,
         archive,
         work,
@@ -539,10 +491,27 @@ pub(crate) fn ready(
 impl Ready {
     /// The value of the copy's row that names its new model.
     pub(crate) fn model(&self) -> FieldEdit {
-        FieldEdit {
-            path: vec![Step::Field("model".to_owned())],
-            text: self.plan.entry.to_string(),
+        value("model", self.plan.entry.to_string())
+    }
+
+    /// Refuses a value typed for the copy that would make other bodies wear it than the original's: an armour's new
+    /// model goes into the lists of those, and any other body would draw nothing of the copy.
+    pub(crate) fn refuse_typed(&self, edits: &[FieldEdit]) -> CommandResult<()> {
+        let typed = |field: &str| {
+            (edits.iter()).any(|e| matches!(e.path.first(), Some(Step::Field(f)) if f == field))
+        };
+        match WEARER_FIELDS.iter().find(|(field, _)| typed(field)) {
+            Some((_, title)) if self.shape.kind == Kind::Armour => Err(refuse(format!(
+                "The copy's own files are made for the bodies that wear the original: take {title} out of the values \
+                 typed for it, or untick its own files"
+            ))),
+            _ => Ok(()),
         }
+    }
+
+    /// Whether `table_id` is one of the look's lists.
+    pub(crate) fn lists(&self, table_id: u64) -> bool {
+        self.tables.contains(&table_id)
     }
 
     /// Refuses when the tables, now locked for the copy, are not as they were looked at.
@@ -552,11 +521,11 @@ impl Ready {
         tables: &HashMap<u64, TableDoc>,
         main: (u64, &[Step], usize),
     ) -> CommandResult<()> {
-        match shape(state, tables, main, self.table_id) {
+        match shape(state, tables, main, &self.tables) {
             Ok(now) if now == self.shape => Ok(()),
             Ok(_) => Err(refuse(format!(
                 "{} changed meanwhile: look at the copy again. Nothing was changed",
-                self.shape.list
+                self.shape.said()
             ))),
             Err(why) => Err(why),
         }
@@ -603,3 +572,7 @@ impl Ready {
 #[cfg(test)]
 #[path = "clone_skin_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "clone_skin_armour_tests.rs"]
+mod armour_tests;

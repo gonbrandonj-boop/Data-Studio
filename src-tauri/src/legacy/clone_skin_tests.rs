@@ -2,11 +2,13 @@
 //! change list and the copy's model, made as one action that one Undo takes back; refused, nothing changes.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use studio_formats::tables::models::int;
+use studio_formats::file_name::decode_ansi;
+use studio_formats::tables::models::{int, tables};
 use studio_formats::tables::session::FieldEdit;
 
 use super::super::changes::{self, Change};
 use super::super::changes_tests::{copies, kept, seen};
+use super::lists::names_of;
 use super::*;
 use crate::commands::clone::{Cloned, Copy, clone};
 use crate::commands::legacy_stage::target;
@@ -37,7 +39,7 @@ impl Shop {
 
     fn skin(&self, texture: Option<&str>, mesh: Option<&str>) -> Skin {
         Skin {
-            table_id: self.itm,
+            tables: vec![self.itm],
             seen: seen(&self.o.state, self.o.id),
             texture: texture.map(str::to_owned),
             mesh: mesh.map(str::to_owned),
@@ -127,7 +129,8 @@ fn ends(path: &str, with: &str) -> bool {
 fn the_form_is_offered_the_rows_list_and_names_not_taken() {
     let s = Shop::new();
     let offer = offer(&s.o.state, s.items, &list("items"), 0).unwrap();
-    assert_eq!((offer.list.as_str(), offer.record), (LIST, 1));
+    assert_eq!((offer.lists[0].list.as_str(), offer.record), (LIST, 1));
+    assert_eq!((offer.lists.len(), offer.naming), (1, "name"));
     assert_eq!(
         (offer.mesh.as_str(), offer.texture.as_deref()),
         ("sword.3DO", Some("sword.dds"))
@@ -136,11 +139,9 @@ fn the_form_is_offered_the_rows_list_and_names_not_taken() {
         (offer.mesh_new.as_str(), offer.texture_new.as_deref()),
         ("sword_2.3DO", Some("sword_2.dds"))
     );
-    // A model the list has no entry for, and an armour, which no such list draws.
+    // A model the list has no entry for.
     let none = offer_err(&s, 1);
     assert!(none.contains("no mesh for model 7"), "{none}");
-    let armour = offer_err(&s, 2);
-    assert!(armour.contains("a weapon or a shield"), "{armour}");
 }
 
 fn offer_err(s: &Shop, row: usize) -> String {
@@ -310,7 +311,7 @@ fn a_look_is_looked_at_and_nothing_is_changed() {
     let plan = ready(&s.o.state, (s.items, &items, 0), &skin, false)
         .unwrap()
         .plan;
-    assert_eq!((plan.list.as_str(), plan.entry), (LIST, 2));
+    assert_eq!((&plan.lists[..], plan.entry), (&[LIST.to_owned()][..], 2));
     assert_eq!(plan.lines.len(), 3);
     assert!(
         plan.lines[0].contains("01.ITM gets model 2"),

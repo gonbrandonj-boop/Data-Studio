@@ -10,10 +10,10 @@
 //! refused, which counts as a change of its table as any refused new row does (`session/draft.rs` `insert_then`).
 //! The form shows such a refusal first, from the preview.
 //!
-//! An item's copy can get a look of its own ([`Skin`], `legacy/clone_skin.rs`): an entry of its own in the item
-//! type's model list, and copies of the original's files in the client's change list. The list's table is one more
-//! table of the action; the files go in last, when every table took its part, and Undo takes them out with the
-//! tables' steps.
+//! An item's copy can get a look of its own ([`Skin`], `legacy/clone_skin.rs`): a model of its own in the lists the
+//! game reads its files from (a weapon's one, an armour's one per body that wears it), and copies of the original's
+//! files in the client's change list. Each list's table is one more table of the action; the files go in last, when
+//! every table took its part, and Undo takes them out with the tables' steps.
 
 use serde::{Deserialize, Serialize};
 use studio_formats::tables::Step;
@@ -115,6 +115,9 @@ pub async fn table_clone_preview(
         let ready = (skin.as_ref())
             .map(|s| clone_skin::ready(state, (table_id, &list, copy), s, false))
             .transpose()?;
+        if let Some(ready) = &ready {
+            ready.refuse_typed(&edits)?;
+        }
         let mut edits = edits;
         edits.extend(ready.as_ref().map(clone_skin::Ready::model));
         let preview = with_edit(state, table_id, |doc| {
@@ -196,6 +199,9 @@ pub(crate) fn clone(
     let ready = skin
         .map(|s| clone_skin::ready(state, row, s, true))
         .transpose()?;
+    if let Some(ready) = &ready {
+        ready.refuse_typed(of.edits)?;
+    }
     let mut tables = state.tables();
     // Every table is looked at before the first one changes.
     for (at, l) in linked.iter().enumerate() {
@@ -205,7 +211,7 @@ pub(crate) fn clone(
         if l.table_id == of.table_id {
             return Err(no("the copy is made in this table, so its rows move"));
         }
-        let listed = ready.as_ref().is_some_and(|r| r.table_id == l.table_id);
+        let listed = ready.as_ref().is_some_and(|r| r.lists(l.table_id));
         if listed || linked[..at].iter().any(|b| b.table_id == l.table_id) {
             return Err(no("it is there twice"));
         }
@@ -233,11 +239,11 @@ pub(crate) fn clone(
         .chain(ready.as_ref().map(clone_skin::Ready::model))
         .collect();
     let others = (linked.iter().map(|l| (l.table_id, &l.parts[..])))
-        .chain(ready.as_ref().map(|r| (r.table_id, &r.parts[..])));
+        .chain((ready.iter()).flat_map(|r| r.lists.iter().map(|(id, parts)| (*id, &parts[..]))));
     // The other tables first, the copy last: each is taken back if one after it refuses. Only a table that got a
     // step is a part of the action: tying one that recorded nothing would tie an older step of its own.
-    let mut changed = Vec::with_capacity(linked.len() + 2);
-    let mut stepped = Vec::with_capacity(linked.len() + 2);
+    let mut changed = Vec::new();
+    let mut stepped = Vec::new();
     let make =
         |changed: &mut Vec<(u64, StepsNow)>, stepped: &mut Vec<u64>| -> CommandResult<usize> {
             let gone = || refuse("a table was closed meanwhile");
@@ -311,7 +317,7 @@ pub(crate) fn clone(
             .ok_or_else(|| CommandError::not_found("the table was closed meanwhile"))?,
         value,
         linked: (linked.iter().map(|l| l.table_id))
-            .chain(ready.as_ref().map(|r| r.table_id))
+            .chain((ready.iter()).flat_map(|r| r.lists.iter().map(|(id, _)| *id)))
             .filter_map(|table_id| {
                 Some(LinkedDone {
                     table_id,

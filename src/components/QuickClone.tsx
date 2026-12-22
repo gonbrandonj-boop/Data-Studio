@@ -22,7 +22,7 @@ import CloneFollow from "./CloneFollow";
 import { follows, othersLine } from "./cloneLinks";
 import { planFollows, sameLines, type FollowLine } from "./cloneLinksRead";
 import CloneLook from "./CloneLook";
-import { followOffer, lookMade, lookWanted, noLook, skinOf, type Look, type LookOffer } from "./cloneLookRules";
+import { followOffer, listsKey, lookMade, lookWanted, noLook, openLists, shutList, skinOf, type Look, type LookOffer } from "./cloneLookRules";
 import { cloneName, cloneOf, cloneWhere, extraEdits, extraFields, OVER_WORDS, overWords, SERVER_WORDS, type Extra } from "./cloneRules";
 import { CloneExtras, ClonePreviewTable } from "./CloneValues";
 import { quickFields, rowKey } from "./quickFields";
@@ -93,12 +93,13 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
   const fields = useMemo(() => extraFields(quickFields(view, row)), [view, row]);
   const typedFor = useMemo(() => extraEdits(extras, fields), [extras, fields]);
 
-  // A weapon's or a shield's copy: files of its own, as an entry of the type's model list, whose table is opened
-  // behind once a box is ticked.
+  // A weapon's, a shield's or an armour's copy: files of its own, as a model of its own in the lists the game reads
+  // (the type's one, or one per body that wears the armour), whose tables are opened behind once a box is ticked.
   const looked = thing === "item" && archiveId !== undefined && can;
   const [offer, setOffer] = useState<LookOffer | { why: string } | null>(null);
   const [look, setLook] = useState<Look>(() => noLook(null));
-  const [lookTable, setLookTable] = useState<number | null>(null);
+  /** The lists' tables, once every one is open. */
+  const [lookTables, setLookTables] = useState<number[] | null>(null);
   const [lookProblem, setLookProblem] = useState<string | null>(null);
   const lastOffer = useRef<LookOffer | null>(null);
   // Read again when the table changes: the original's model may be another one by then. The ticks stay, and so does
@@ -118,37 +119,43 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
     );
     return () => void (live = false);
   }, [looked, tableId, list, row.index, view.tableRevision]);
-  const wanted = lookWanted(look);
-  const listEntry = offer && !("why" in offer) ? offer.entry : null;
-  // The list's table as the store has it: closed in its tab, it is opened again; changed there, the copy is asked anew.
-  const lookRevision = useApp((s) => (lookTable === null ? null : (s.tables[lookTable]?.state.revision ?? "closed")));
+  // A row whose model is in no list any more (its type or model was changed meanwhile) gets no files of its own:
+  // the form says why in place of the boxes, and the copy shares the original's files.
+  const wanted = lookWanted(look) && !(offer && "why" in offer);
+  const listEntries = listsKey(offer);
+  // The lists' tables as the store has them: one closed in its tab, they are opened again; one changed there, the
+  // copy is asked anew.
+  const lookRevision = useApp((s) => (lookTables === null ? null : lookTables.map((t) => s.tables[t]?.state.revision ?? "closed").join(",")));
   useEffect(() => {
-    if (lookRevision === "closed") setLookTable(null);
+    if (lookRevision?.includes("closed")) setLookTables(null);
   }, [lookRevision]);
+  // Another row's lists, or other bodies' once the row's wearers changed: the tables open are not the ones asked for.
+  useEffect(() => setLookTables(null), [listEntries]);
   useEffect(() => {
     setLookProblem(null);
-    if (!wanted || listEntry === null || archiveId === undefined || lookTable !== null) return;
+    if (!wanted || listEntries === "" || archiveId === undefined || lookTables !== null) return;
     let live = true;
-    openTableBehind(archiveId, listEntry).then(
-      ({ info, added }) => {
-        if (added) keepOpened([info.tableId]);
+    const unshared = "Untick the boxes to make a copy that shares the original's files.";
+    openLists(listEntries.split(",").map(Number), (entry) => openTableBehind(archiveId, entry), keepOpened).then(
+      (opened) => {
         if (!live) return;
-        if (info.editable) setLookTable(info.tableId);
-        else setLookProblem(`The model list is read only${info.readOnlyReason ? `: ${info.readOnlyReason}` : ""}, so it takes no entry for the copy. Untick the boxes to make a copy that shares the original's files.`);
+        const shut = shutList(opened);
+        if (shut === null) setLookTables(opened.map((o) => o.info.tableId));
+        else setLookProblem(`${shut} ${unshared}`);
       },
-      (e: unknown) => live && setLookProblem(`${errorMessage(e)} Untick the boxes to make a copy that shares the original's files.`),
+      (e: unknown) => live && setLookProblem(`${errorMessage(e)} ${unshared}`),
     );
     return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the tabs opened are kept by a ref
-  }, [wanted, listEntry, archiveId, lookTable]);
+  }, [wanted, listEntries, archiveId, lookTables]);
   // The client's index as the change list has it now, else as it was opened: a look is asked for against it.
   const listSha = useChanges((s) => (archiveId === undefined ? undefined : s[archiveId]?.indexSha256));
   const skin = useMemo(
-    () => skinOf(look, lookTable, archiveId === undefined ? null : seenOf(archiveId)),
+    () => skinOf(look, lookTables, archiveId === undefined ? null : seenOf(archiveId)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `seenOf` reads the index that `listSha` names
-    [look, lookTable, archiveId, listSha],
+    [look, lookTables, archiveId, listSha],
   );
-  /** A box is ticked and its list is not open yet: what the copy would be cannot be asked. */
+  /** A box is ticked and its lists are not open yet: what the copy would be cannot be asked. */
   const lookWaits = wanted && !skin;
 
   useEffect(() => {
@@ -244,11 +251,11 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
     if (cannot) throw new Error(`${cannot === 1 ? "A ticked place" : `${cannot} ticked places`} cannot take the copy, as said there: untick ${cannot === 1 ? "it" : "them"} or make room first. Nothing was changed.`);
     if (moved) throw new Error("The places changed since they were shown: where the copy goes is said again above. Nothing was made yet: create it once that is right.");
     // The look is made as the preview showed it: another entry of the list by now refuses the copy.
-    const own = wanted ? skinOf(look, lookTable, archiveId === undefined ? null : seenOf(archiveId), preview.skin?.entry) : null;
+    const own = wanted ? skinOf(look, lookTables, archiveId === undefined ? null : seenOf(archiveId), preview.skin?.entry) : null;
     if (wanted && (!own || !preview.skin)) throw new Error("What the copy's own files would be is still being read: try again in a moment.");
     const all = api.tableClone(tableId, [list], form(typed.trim(), typedFor.edits, preview.id), seen, planned.linked, own);
     planned.linked.forEach((l) => void track(l.tableId, all).catch(() => undefined));
-    if (own) void track(own.tableId, all).catch(() => undefined);
+    own?.tables.forEach((t) => void track(t, all).catch(() => undefined));
     const made = await track(tableId, all);
     const { setTableState, toast } = useApp.getState();
     setTableState(tableId, made.state);

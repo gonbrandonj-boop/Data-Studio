@@ -308,13 +308,18 @@ export interface CloneForm { like?: number; key?: number; copy: number; name: st
  *  places were read. A part is a `RowsEdit` (session/rows_edit.rs). */
 export interface CloneLinked { tableId: number; revision: number; parts: unknown[] }
 export interface Cloned { state: TableState; value: number; linked: { tableId: number; state: TableState }[]; /** The client's change list with the copy's new files, for a copy with a look of its own. */ changes?: ClientChanges | null }
-/** A look of its own for an item's copy (legacy/clone_skin.rs `Skin`): the model list's open table, the client's index
- *  as the page saw it, the new files' names (null: the original's file is shared) and the entry the preview showed. */
-export interface CloneSkin { tableId: number; seen: string; texture: string | null; mesh: string | null; expect?: number }
-/** What such a look adds, in words (`SkinPlan`): `entry` is the model the list gets. */
-export interface SkinPlan { list: string; entry: number; lines: string[] }
-/** What the clone form is offered for a row (`SkinOffer`): where its model is listed, and names not taken yet. */
-export interface SkinOffer { archiveId: number; entry: number; list: string; record: number; mesh: string; texture: string | null; meshNew: string; textureNew: string | null }
+/** A look of its own for an item's copy (legacy/clone_skin.rs `Skin`): the open tables of the lists its model goes
+ *  into (a weapon's one, an armour's one per body), the client's index as the page saw it, the new files' names or
+ *  the ending of their names (null: the original's files are shared) and the model the preview showed. */
+export interface CloneSkin { tables: number[]; seen: string; texture: string | null; mesh: string | null; expect?: number }
+/** What such a look adds, in words (`SkinPlan`): the lists that get model `entry`, and how many new files the
+ *  client's change list gets. */
+export interface SkinPlan { lists: string[]; entry: number; files: number; lines: string[] }
+/** What the clone form is offered for a row (`SkinOffer`): the lists its model is in, each with its entry in the
+ *  client; how the new files are named (`name`: each by the name typed, `ending`: each by its own name with the
+ *  ending typed); the original's first files and how many there are; a name or an ending not taken yet; and what
+ *  the copy will not get, in words. */
+export interface SkinOffer { archiveId: number; lists: { entry: number; list: string }[]; record: number; naming: "name" | "ending"; mesh: string; texture: string | null; meshes: number; textures: number; meshNew: string; textureNew: string | null; notes: string[] }
 /** `newer`: Episode 6 or later, so pets, wings and costumes may be made (Episode 4's and 5's 81-byte items: false). */
 /** An item type with how many items it has, and the uses (`special`, none aside) its items have, each with a count. */
 export interface NewRowKind { kind: number; count: number; specials?: [number, number][] }
