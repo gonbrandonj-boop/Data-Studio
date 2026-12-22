@@ -486,7 +486,7 @@ fn settled(renderer: &mut Renderer, frame: &Frame, time: Duration) -> (usize, Du
     (changes, last)
 }
 
-/// The real clients named by `STUDIO_LEGACY_SAMPLES` (its `EP4`, `EP5`, `EP6`, `EP8`) and `STUDIO_NOTORIOUS_DATA`.
+/// The real clients named by `STUDIO_LEGACY_SAMPLES` (its `EP4`, `EP5`, `EP6`, `EP8`) and `SHAIYA_CORPUS_DIR`.
 pub(super) fn real_clients() -> Vec<(String, std::path::PathBuf)> {
     let mut clients = Vec::new();
     if let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from) {
@@ -494,14 +494,14 @@ pub(super) fn real_clients() -> Vec<(String, std::path::PathBuf)> {
             clients.push((name.to_owned(), samples.join(name).join("data.sah")));
         }
     }
-    if let Some(dir) = std::env::var_os("STUDIO_NOTORIOUS_DATA").map(std::path::PathBuf::from) {
+    if let Some(dir) = std::env::var_os("SHAIYA_CORPUS_DIR").map(std::path::PathBuf::from) {
         clients.push(("capture".to_owned(), dir.join("data.sah")));
     }
     clients.retain(|(_, sah)| sah.is_file());
     clients
 }
 
-/// A measurement over real clients (`STUDIO_LEGACY_SAMPLES`, `STUDIO_NOTORIOUS_DATA`; skipped without them), on the
+/// A measurement over real clients (`STUDIO_LEGACY_SAMPLES`, `SHAIYA_CORPUS_DIR`; skipped without them), on the
 /// graphics card: each client's first maps from above (the whole map), as the studio opens one, close to the
 /// ground, and from a corner across the field; drawn with everything and with what is in view. For each: draw calls, placements drawn of those placed,
 /// triangles, this process's microseconds a frame and the graphics card's, and the pixels that differ between the

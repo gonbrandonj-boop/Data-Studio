@@ -2969,7 +2969,7 @@ the sample clients are marked ignored. Run in a test copy of the debug build rea
 - `cargo test --workspace -j 6 --no-fail-fast`, plain: 46 suites, 2,915 passed, 0 failed, 214 ignored (before:
   3,059 passed, 70 ignored; 144 moved from one to the other).
 - The 144 asked for by name (`BUILD.md`, "Checks", the Git Bash line) with no folder named: 144 failed, 143 with
-  "STUDIO_LEGACY_SAMPLES is not set" and one with "neither STUDIO_LEGACY_SAMPLES nor STUDIO_NOTORIOUS_DATA names
+  "STUDIO_LEGACY_SAMPLES is not set" and one with "neither STUDIO_LEGACY_SAMPLES nor SHAIYA_CORPUS_DIR names
   a client that is there".
 - The same with the sample clients named: 138 passed, 6 failed, in 12 minutes 6 seconds. The six are the same six
   as in every run with the samples since before section 22 (`STATE.md`). Before and after, each sample's

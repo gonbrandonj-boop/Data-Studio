@@ -133,7 +133,7 @@ test("the same item of another open client is a column of its own, read from tha
   const archives = {
     1: { id: 1, path: "D:\\a\\EP4\\data.sah", client: {} },
     2: { id: 2, path: "D:\\a\\EP5\\data.sah", client: {} },
-    3: { id: 3, path: "D:\\packs\\art.pak", client: null },
+    3: { id: 3, path: "D:\\packs\\art.zip", client: null },
     5: { id: 5, path: "D:\\b\\EP5\\data.sah", client: {} },
     6: undefined,
   };

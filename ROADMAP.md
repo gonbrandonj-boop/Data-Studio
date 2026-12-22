@@ -535,7 +535,7 @@ Found while running the first milestone's list on the program (2026-12-18), not 
     just after the studio started and about 150 later, and why was not found; the numbers at the limit were not
     measured again after the review's fixes.
     Not from this section, seen in it: nine test files name a drive folder as their default place for real data
-    (`git grep NotoriousCaptureData`), to be looked at before the repository is pushed.
+    (taken out since: they read `SHAIYA_CORPUS_DIR` only), to be looked at before the repository is pushed.
 104. **What section 20 (undo, redo and the history) left** (2026-12-20; no critical or high finding is open; the
     choices are `QUESTIONS.md` 15).
     To be taken first, measured: **an edit of the client's map gets slower with every edit the tab keeps.** Each
@@ -618,8 +618,8 @@ Found while running the first milestone's list on the program (2026-12-18), not 
     asks a test for every fixed fault: not met, and the first thing to take up after gap 104. Not done at all:
     the game itself run with a saved map; the installers signed, installed or tried on a second machine.
     Since the owner's answers of 2026-12-20 the 144 tests that read the sample clients are `#[ignore]`, and fail
-    when asked for without the folder. Left: tests that read other real folders (`STUDIO_NOTORIOUS_DATA`, whose
-    default is a folder on one PC, `STUDIO_FOLDER_CLIENT`, `STUDIO_EP6_DATA`, `STUDIO_EP8_FILES`,
+    when asked for without the folder. Left: tests that read other real folders (`SHAIYA_CORPUS_DIR`,
+    `STUDIO_FOLDER_CLIENT`, `STUDIO_EP6_DATA`, `STUDIO_EP8_FILES`,
     `STUDIO_SCRAMBLED_SAH` and the like) still return at once, as passed, when their folder is missing; inside
     the sample tests a client folder that is missing from the samples (`EP4` … `EP8`) is passed over the same
     way; and no start runs the sample tests alone but the Git Bash line in `BUILD.md`.

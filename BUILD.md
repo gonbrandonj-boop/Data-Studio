@@ -62,7 +62,7 @@ runs every ignored test: these 144, and with them the long fuzz and timing runs 
 cargo test --workspace --no-fail-fast -- --ignored $(grep -rhA1 'ignore = "needs STUDIO_LEGACY_SAMPLES' crates src-tauri | grep -o 'fn [a-z0-9_]*' | cut -c4-)
 ```
 
-Tests that read other real folders (`STUDIO_NOTORIOUS_DATA`, `STUDIO_FOLDER_CLIENT`, `STUDIO_EP6_DATA` and the
+Tests that read other real folders (`SHAIYA_CORPUS_DIR`, `STUDIO_FOLDER_CLIENT`, `STUDIO_EP6_DATA` and the
 like) are not all marked so: some of them still return at once when their folder is missing (`ROADMAP.md`, gap 106).
 
 Every map of a client is read and tried from the command line, with no window (`README.md`, "Checking a client's

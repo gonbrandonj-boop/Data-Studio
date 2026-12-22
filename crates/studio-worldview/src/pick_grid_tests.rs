@@ -575,13 +575,13 @@ fn picks_over_made_up_fields_are_timed() {
     }
 }
 
-/// A measurement over a real client (`STUDIO_NOTORIOUS_DATA`: the folder of its `data.sah`; skipped without it): the
+/// A measurement over a real client (`SHAIYA_CORPUS_DIR`: the folder of its `data.sah`; skipped without it): the
 /// time a pick takes on each map of `STUDIO_PICK_MAPS` (numbers with commas between; map 0 without it), from a camera
 /// looking across the map's middle and from one looking down on it. Run it alone, with `--ignored --nocapture`.
 #[test]
 #[ignore = "a measurement over a real client: run it alone with --ignored --nocapture"]
 fn picks_over_real_maps_are_timed() {
-    let Some(dir) = std::env::var_os("STUDIO_NOTORIOUS_DATA") else {
+    let Some(dir) = std::env::var_os("SHAIYA_CORPUS_DIR") else {
         return;
     };
     let maps = std::env::var("STUDIO_PICK_MAPS").unwrap_or_default();

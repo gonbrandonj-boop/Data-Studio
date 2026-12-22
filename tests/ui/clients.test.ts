@@ -36,7 +36,7 @@ const OPEN = ["a", "b", "c", "d"];
 
 test("a client is known by its place, which a restart keeps; one without a place by its path", () => {
   assert.equal(identityOf({ path: "C:\\Clients\\EP4\\data.sah", client: { place: "ep4-1a2b" } }), "ep4-1a2b");
-  assert.equal(identityOf({ path: "C:\\Packs\\one.pak", client: null }), "C:\\Packs\\one.pak");
+  assert.equal(identityOf({ path: "C:\\Packs\\one.zip", client: null }), "C:\\Packs\\one.zip");
   // Two clients whose files have the same name are two clients.
   assert.notEqual(identityOf({ path: "C:\\A\\data.sah", client: { place: "a-1" } }), identityOf({ path: "C:\\B\\data.sah", client: { place: "b-2" } }));
 });

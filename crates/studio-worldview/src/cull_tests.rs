@@ -589,7 +589,7 @@ fn the_views_planes_are_the_ones_its_matrix_draws_with() {
     }
 }
 
-/// A measurement over real clients (`STUDIO_LEGACY_SAMPLES`, `STUDIO_NOTORIOUS_DATA`; skipped without them): how
+/// A measurement over real clients (`STUDIO_LEGACY_SAMPLES`, `SHAIYA_CORPUS_DIR`; skipped without them): how
 /// well the placements of a real map, in the order its file gives them, are left out of a view. For a view of the
 /// whole map and two close ones: the placements whose own sphere is in view, those drawn, and the stretches drawn;
 /// then the same with the placements put in strips first, which would draw fewer but in another order. Run it
@@ -603,7 +603,7 @@ fn real_placements_are_left_out_in_their_own_order() {
             clients.push((name.to_owned(), samples.join(name).join("data.sah")));
         }
     }
-    if let Some(dir) = std::env::var_os("STUDIO_NOTORIOUS_DATA").map(std::path::PathBuf::from) {
+    if let Some(dir) = std::env::var_os("SHAIYA_CORPUS_DIR").map(std::path::PathBuf::from) {
         clients.push(("capture".to_owned(), dir.join("data.sah")));
     }
     for (name, sah) in clients.into_iter().filter(|(_, sah)| sah.is_file()) {

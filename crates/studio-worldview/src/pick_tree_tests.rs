@@ -414,7 +414,7 @@ fn rays_that_are_no_rays_are_answered_as_trying_every_triangle() {
 }
 
 /// The sample clients (`STUDIO_LEGACY_SAMPLES`: `EP4`, `EP5`, `EP6`, `EP8`, each a `data.sah`) and the one of
-/// `STUDIO_NOTORIOUS_DATA`, those that are there.
+/// `SHAIYA_CORPUS_DIR`, those that are there.
 fn real_clients() -> Vec<(String, std::path::PathBuf)> {
     let mut clients = Vec::new();
     if let Some(samples) = std::env::var_os("STUDIO_LEGACY_SAMPLES").map(std::path::PathBuf::from) {
@@ -422,23 +422,23 @@ fn real_clients() -> Vec<(String, std::path::PathBuf)> {
             clients.push((name.to_owned(), samples.join(name).join("data.sah")));
         }
     }
-    if let Some(dir) = std::env::var_os("STUDIO_NOTORIOUS_DATA").map(std::path::PathBuf::from) {
+    if let Some(dir) = std::env::var_os("SHAIYA_CORPUS_DIR").map(std::path::PathBuf::from) {
         clients.push(("capture".to_owned(), dir.join("data.sah")));
     }
     clients.retain(|(_, sah)| sah.is_file());
     clients
 }
 
-/// Real (`STUDIO_LEGACY_SAMPLES`, `STUDIO_NOTORIOUS_DATA`; ignored unless asked for): every model the first map of each
+/// Real (`STUDIO_LEGACY_SAMPLES`, `SHAIYA_CORPUS_DIR`; ignored unless asked for): every model the first map of each
 /// client places, each in one of its own placements, under rays of every kind: the tree, trying every triangle and
 /// the pick as it was before the tree name the same distance. Prints what was tried.
 #[test]
-#[ignore = "needs STUDIO_LEGACY_SAMPLES or STUDIO_NOTORIOUS_DATA, a folder of real clients"]
+#[ignore = "needs STUDIO_LEGACY_SAMPLES or SHAIYA_CORPUS_DIR, a folder of real clients"]
 fn real_models_are_hit_at_the_same_distance_with_the_tree() {
     let clients = real_clients();
     assert!(
         !clients.is_empty(),
-        "neither STUDIO_LEGACY_SAMPLES nor STUDIO_NOTORIOUS_DATA names a client that is there"
+        "neither STUDIO_LEGACY_SAMPLES nor SHAIYA_CORPUS_DIR names a client that is there"
     );
     for (name, sah) in clients {
         let open = crate::protocol::Open {
