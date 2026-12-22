@@ -48,7 +48,7 @@ test("a row's record page plays its clips with a bar loaded with the first row t
   assert.match(bar, /await pose\(clip, at\);\s+onFrame\(modelId, await api\.modelFrame\(modelId, null\)\);/);
   // A new row or target starts on its idle clip, still; how a clip plays is ClipBar's (clipBar.test.ts).
   assert.match(bar, /useEffect\(\(\) => setClip\(0\), \[modelId, clips\]\);/);
-  assert.match(bar, /<ClipBar of=\{`\$\{modelId\}:\$\{name\}`\} draw=\{draw\} \/>/);
+  assert.match(bar, /<ClipBar of=\{`\$\{modelId\}:\$\{name\}`\} draw=\{draw\} drawn=\{drawn\} \/>/);
   assert.doesNotMatch(bar, /ModelViewer/, "the bar keeps the viewer's chunk out of the record page");
   // F6 takes the row's clips along: the tab poses the same parts, another body's once it is picked.
   assert.match(read("src/lib/legacy/stageApi.ts"), /client: \{ tableId, list, row, bodies: t\.bodies, clips: t\.clips, worn: t\.worn \}/);

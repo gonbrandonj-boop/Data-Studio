@@ -8,12 +8,15 @@ import { api, errorMessage, type MeshBuffers, type ModelInfo, type RefView } fro
 import { baseName, formatCount } from "../lib/format";
 import { useKept } from "../lib/useKept";
 import { useApp } from "../stores/app";
+import { meshDocApi } from "../lib/legacy/meshDocApi";
 import { stageApi, type ClientPart, type ClientRow, type ClientTarget } from "../lib/legacy/stageApi";
 import { Badge, Button, EmptyState, IconButton, TextInput, cx } from "../components/ui/primitives";
 import { ModelViewport, type ViewOptions, type ViewportHandle } from "../components/ModelViewport";
 import { ClipBar } from "../components/ClipBar";
 import { FRAME } from "../components/clipTime.ts";
 import RowModel from "./legacy/RowModel";
+import { MeshEdit } from "./legacy/MeshEdit";
+import { drawsAnew, editableFiles, latestOnly, meshesOf } from "./legacy/meshDoc";
 import { BodyBar, isWorn, useTextures, viewMeshes } from "./modelParts";
 
 /** An old client's row in a model tab: its parts and the clips that move them. */
@@ -105,12 +108,13 @@ function Header({ info, extra, edit }: { info: ModelInfo; extra: [string, string
 export function Viewer({ info, tabKey, alpha, moves, sequence }: { info: ModelInfo; tabKey?: string; alpha?: number; moves?: Moves; sequence?: number }) {
   if (info.view === "animation") return <AnimationView info={info} />;
   if (info.view === "effect" && info.effect?.kind !== "threeDe") return <EffectView info={info} tabKey={tabKey} startSequence={sequence} />;
-  return <MeshView info={info} alpha={alpha} moves={moves} />;
+  return <MeshView info={info} tabKey={tabKey} alpha={alpha} moves={moves} />;
 }
 
 // ---- models and 3DE meshes -----------------------------------------------------------------------------------------
 
-function MeshView({ info, alpha, moves }: { info: ModelInfo; alpha?: number; moves?: Moves }) {
+/** `tabKey`: the tab, which holds the documents of the row's item meshes while they are edited here. */
+function MeshView({ info, tabKey, alpha, moves }: { info: ModelInfo; tabKey?: string; alpha?: number; moves?: Moves }) {
   const isEffect = info.view === "effect";
   const [buffers, setBuffers] = useState<MeshBuffers[] | null>(null);
   const { textures } = useTextures(info);
@@ -132,6 +136,33 @@ function MeshView({ info, alpha, moves }: { info: ModelInfo; alpha?: number; mov
   const clips = moves?.clips ?? [];
   const moved = clips.length > 0; // by the clips of its row
   const viewport = useRef<ViewportHandle | null>(null);
+  const pane = useRef<HTMLDivElement | null>(null);
+  // The row's item meshes (.3DO) are edited here, one at a time: each through its file's document, which the file's
+  // own tab shows too. A click on one of its parts chooses it.
+  const names = useMemo(() => info.meshes.map((m) => m.name), [info.meshes]);
+  const files = useMemo(() => (tabKey && moves ? editableFiles(moves.parts) : []), [tabKey, moves]);
+  const [chosen, setChosen] = useKept(`${tabKey}:edited-file`, 0);
+  const file = files[Math.min(chosen, files.length - 1)];
+  const edited = useMemo(() => new Set(file ? meshesOf(names, file) : []), [names, file]);
+  const [bounds, setBounds] = useState(info.bounds);
+  const [redrawn, setRedrawn] = useState(0); // moves when a document changed what the clip's pose is made of
+  // A document changed what it shows: the same view draws it. Under a clip its time is posed again; else the parts
+  // are read again as they stand. One drawing at a time, and the newest last.
+  const reshow = useMemo(
+    () =>
+      latestOnly(async () => {
+        if (!moves) return;
+        if (moved) return setRedrawn((n) => n + 1); // the clip bar poses the parts, reading each through its document
+        try {
+          setBounds((await meshDocApi.reshowParts(info.modelId, moves.archiveId, moves.parts)).bounds);
+          setBuffers(await api.modelFrame(info.modelId, null));
+          setFailure(null);
+        } catch (e) {
+          setFailure(errorMessage(e));
+        }
+      }),
+    [info.modelId, moves, moved],
+  );
 
   const show = async (clock: number | null) => {
     try {
@@ -144,9 +175,20 @@ function MeshView({ info, alpha, moves }: { info: ModelInfo; alpha?: number; mov
     }
   };
   useEffect(() => {
-    if (!animated && !moved) void show(null).catch(() => undefined); // a clip bar shows a moving one
+    // A clip bar shows a moving one. A row with item meshes is read again as their documents stand: one of them
+    // may have changed while this tab was not shown.
+    if (!animated && !moved) void (files.length ? reshow() : show(null).catch(() => undefined));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [info.modelId]);
+  // Another view (the file's own tab beside this one) changed a document of this client: its file may be one of
+  // this row's parts, whichever of them is chosen below. Each revision is drawn once, here or by the panel.
+  useEffect(() => {
+    if (!files.length || !moves) return;
+    const heard = meshDocApi.onChanged((e) => {
+      if (e.archiveId === moves.archiveId && drawsAnew(info.modelId, e.docId, e.revision)) void reshow();
+    });
+    return () => void heard.then((off) => off());
+  }, [files.length, moves, info.modelId, reshow]);
   const draw = async (at: number) => {
     await show(at > 0 ? at / FRAME : null);
     return (maxKey + 1) * FRAME;
@@ -163,8 +205,8 @@ function MeshView({ info, alpha, moves }: { info: ModelInfo; alpha?: number; mov
   if (info.joints) extra.push(["Bones", String(info.joints)]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <Header info={info} extra={extra} />
+    <div ref={pane} className="flex h-full min-h-0 flex-col">
+      <Header info={info} extra={extra} edit={file ? <Badge tone="info" title="Its .3DO item meshes are edited in the inspector: steps shown here at once, undone, added to the client's change list">Item meshes editable</Badge> : undefined} />
       <div className="media-tools" role="group" aria-label="Model display">
         {(
           [
@@ -200,7 +242,7 @@ function MeshView({ info, alpha, moves }: { info: ModelInfo; alpha?: number; mov
         <IconButton icon={Maximize} label="Fit (double-click)" onClick={() => viewport.current?.fit()} />
         <IconButton icon={inspect ? PanelRightClose : PanelRightOpen} label={inspect ? "Hide model inspector" : "Show model inspector"} aria-expanded={inspect} onClick={() => { setSelected(null); setInspect(!inspect); }} />
       </div>
-      {moved && <RowModel key={info.modelId} modelId={info.modelId} clips={clips} pose={(clip, at) => stageApi.pose(info.modelId, moves!, clips[clip]!, at)} onFrame={(_, b) => setBuffers(b)} />}
+      {moved && <RowModel key={info.modelId} modelId={info.modelId} clips={clips} pose={(clip, at) => stageApi.pose(info.modelId, moves!, clips[clip]!, at)} onFrame={(_, b) => setBuffers(b)} drawn={redrawn} />}
       <div className="flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1">
           <ModelViewport meshes={meshes} options={options} handle={viewport} hidden={hidden} selected={selected} alphaMode={alpha} fitKey={`${info.modelId}:${buffers ? "ready" : "loading"}`} />
@@ -248,9 +290,22 @@ function MeshView({ info, alpha, moves }: { info: ModelInfo; alpha?: number; mov
                   >
                     {hidden.has(i) ? <EyeOff size={13} /> : <Eye size={13} />}
                   </button>
-                  <span className={cx("min-w-0 flex-1 truncate font-mono", hidden.has(i) ? "text-text-3" : "text-text-0")} title={m.name}>
-                    {m.name}
-                  </span>
+                  {files.some((f) => meshesOf(names, f).includes(i)) ? (
+                    <button
+                      type="button"
+                      aria-pressed={edited.has(i)}
+                      className={cx("flex min-w-0 flex-1 items-center gap-1 truncate text-left font-mono hover:underline", hidden.has(i) ? "text-text-3" : "text-text-0")}
+                      title={edited.has(i) ? `${m.name}: edited below` : `${m.name}: click to edit this file below`}
+                      onClick={() => setChosen(Math.max(0, files.findIndex((f) => meshesOf(names, f).includes(i))))}
+                    >
+                      {edited.has(i) && <Pencil size={11} className="shrink-0 text-gold" aria-hidden="true" />}
+                      <span className="truncate">{m.name}</span>
+                    </button>
+                  ) : (
+                    <span className={cx("min-w-0 flex-1 truncate font-mono", hidden.has(i) ? "text-text-3" : "text-text-0")} title={m.name}>
+                      {m.name}
+                    </span>
+                  )}
                   <span className="font-mono text-2xs text-text-3 tabular">
                     {formatCount(m.vertices)}v · {formatCount(m.triangles)}t
                   </span>
@@ -262,14 +317,29 @@ function MeshView({ info, alpha, moves }: { info: ModelInfo; alpha?: number; mov
             </ul>
             <p className="mt-3 text-2xs text-text-2">Right-handed view. The Z axis mirrors the client’s left-handed space.</p>
           </section>
+          {tabKey && moves && file && (
+            <section aria-label="Edit an item mesh">
+              <h3 className="mb-1 text-2xs font-medium text-text-3">Edit an item mesh</h3>
+              {files.length > 1 ? (
+                <select aria-label="The file edited" className="h-7 w-full rounded-sm border border-line-strong bg-bg-2 px-1 font-mono text-xs text-text-0" value={files.indexOf(file)} onChange={(e) => setChosen(Number(e.target.value))}>
+                  {files.map((f, i) => (
+                    <option key={f} value={i}>{baseName(f)}</option>
+                  ))}
+                </select>
+              ) : (
+                <div className="truncate font-mono text-xs text-text-0" title={file}>{baseName(file)}</div>
+              )}
+              <MeshEdit key={file} archiveId={moves.archiveId} file={{ path: file }} holder={tabKey} modelId={info.modelId} shown={() => void reshow()} root={pane} />
+            </section>
+          )}
           {info.textures.length > 0 && <Refs title="Textures" refs={info.textures} kind="texture" />}
-          {info.bounds && (
+          {bounds && (
             <section>
               <h3 className="mb-2 text-2xs font-medium text-text-3">Bounds (client space)</h3>
               <div className="font-mono text-2xs text-text-1">
-                min {info.bounds[0].map((v) => v.toFixed(3)).join(", ")}
+                min {bounds[0].map((v) => v.toFixed(3)).join(", ")}
                 <br />
-                max {info.bounds[1].map((v) => v.toFixed(3)).join(", ")}
+                max {bounds[1].map((v) => v.toFixed(3)).join(", ")}
               </div>
             </section>
           )}

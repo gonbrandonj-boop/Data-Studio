@@ -131,7 +131,7 @@ named editor is a view built for that table on top of the form. Every value stay
 | Format | Tier | Proof | Notes | Where |
 |---|---|---|---|---|
 | `.3DC` (character mesh, cloak cloth) | T1 | S, R, RT | 333/444 vertex layouts, convert and scale | `studio-art/src/legacy/mesh*.rs`, `convert.rs` |
-| `.3DO` (item mesh) | T1 | S, R, RT | | `mesh_write.rs` |
+| `.3DO` (item mesh) | T1 | S, R, RT | edited in the studio as one document for every view of the file (move, turn, UVs; undo, preview, change list, new file) | `mesh_write.rs`, `reshape.rs`, `src-tauri/src/legacy/mesh_doc.rs` |
 | `.SMOD` | T3 | S | EP8 vs older collision rule | `smod.rs` |
 | `.VANI` | T3 | S | one frame shown | `vani.rs` |
 | `.ANI` | T1 | S, R, RT | unsigned and `ANI_V2`; `ANI_V8` refused in words | `ani.rs`, `ani_write.rs` |

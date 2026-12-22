@@ -95,6 +95,30 @@ fn floats2(bytes: &[u8], at: usize) -> [f32; 2] {
     [f(at), f(at + 4)]
 }
 
+/// What an item mesh holds, counted in the file's own order: an edit here never adds, removes or reorders one of
+/// them, so a vertex's or a triangle's place in the file names it for as long as the file is this mesh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemCounts {
+    pub vertices: usize,
+    pub triangles: usize,
+    /// The vertex frames after the triangles; 0 for a mesh that has none.
+    pub frames: usize,
+}
+
+/// The counts of the item mesh `bytes`, read as the client's reader takes it.
+pub fn item_counts(bytes: &[u8]) -> Result<ItemCounts> {
+    let opened = read(Reader::Item, bytes, false, 0)?;
+    let spots = item_spots(bytes)?;
+    let vertices = spots.positions.len();
+    Ok(ItemCounts {
+        vertices,
+        triangles: (opened.model.meshes.iter())
+            .map(|m| m.indices.len() / 3)
+            .sum(),
+        frames: spots.frames.len().checked_div(vertices).unwrap_or(0),
+    })
+}
+
 /// The item mesh `bytes` with `edit` made. A stored number that is no number (some of a client's own meshes hold
 /// such) is left as it is, with the rest of its vertex: it has no place to move from.
 pub fn reshape(bytes: &[u8], edit: &Reshape) -> Result<Converted> {

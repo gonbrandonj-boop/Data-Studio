@@ -44,6 +44,17 @@ lines, and may start with a `**short name**`.
   other record's number moves, and Undo takes the copy back. Where every id of an item's type has a row already (the
   official clients fill each type with 255), the copy is written over a row of that type that you choose from those
   that look unused; that row keeps its number.
+- **Edit an item model in the studio:** a `.3DO` file of an old client can be moved, turned and have its UVs
+  flipped, scaled or moved without any other program. Open the file itself, or a weapon or item row's model (F6):
+  both show the same boxes, and both edit the same model, so a step made in one is drawn in the other. What you
+  type is drawn on the model at once as a preview; "Make it a step" keeps it. Steps are undone and made again
+  (Ctrl+Z, Ctrl+Y), every one back to the file as it was, byte for byte. "Add to change list" puts the model into
+  the client's change list as one replacement of the file, which Save then writes; "Save as…" writes a new file and
+  leaves the client alone. A preview is never saved. If something else replaces the file in the change list while
+  you have steps, they are not put over it: the studio says so, and Save as still gives them. Closing a tab that
+  would lose steps or a typed edit asks first (not when another tab still shows the model and keeps them), and so
+  does opening a project from Home, which closes the tabs of files opened from a client. Only item meshes for now: one part, whose vertices and triangles
+  keep their places; a character mesh, bones, materials and clips are not edited here yet.
 - **Replace a model from an FBX file:** "Replace from a model file…" (it was "Replace from GLB…") on a model row, a
   mesh or a clip of an old client takes an `.fbx` too, binary or text. It is read by the ufbx library (MIT, compiled into the exe), turned to the
   game's axes and to metres, and then held to every check a `.glb` is: meshes of any polygons, the first UV set,

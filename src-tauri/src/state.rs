@@ -72,6 +72,8 @@ pub struct AppState {
     pub sounds: Mutex<HashMap<u64, crate::commands::sounds::SoundDoc>>,
     /// Open model, animation and effect views by id (read-only).
     pub models: Mutex<HashMap<u64, crate::commands::models::ModelDoc>>,
+    /// The item meshes being edited, one document a file ([`crate::legacy::mesh_doc`]).
+    pub mesh_docs: Mutex<HashMap<u64, crate::legacy::mesh_doc::MeshDoc>>,
     /// The studio's own settings folder, set at startup; `None` in tests (and when `%APPDATA%` is unset). The game's maps
     /// are backed up in it ([`crate::server_maps`]).
     pub settings: Option<std::path::PathBuf>,
@@ -116,6 +118,7 @@ impl AppState {
         self.textures().clear();
         self.sounds().clear();
         self.models().clear();
+        self.mesh_docs().clear();
         self.tables().retain(|_, doc| doc.file.is_some());
         self.bump_change_generation();
     }
@@ -155,11 +158,21 @@ impl AppState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// The item meshes being edited (a poisoned lock is recovered, as for tables).
+    pub fn mesh_docs(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<u64, crate::legacy::mesh_doc::MeshDoc>> {
+        self.mesh_docs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Drops every document of archive `id` (the archive is closing; its unsaved work was confirmed away by the UI).
     pub fn drop_archive_documents(&self, id: u64) {
         self.textures().retain(|_, t| t.archive_id != id);
         self.sounds().retain(|_, t| t.archive_id != id);
         self.models().retain(|_, t| t.archive_id != id);
+        self.mesh_docs().retain(|_, t| t.archive_id != id);
         self.tables().retain(|_, t| t.archive_id != id);
     }
 
@@ -192,6 +205,14 @@ impl AppState {
                 .values()
                 .filter(|t| on(t.archive_id, t.entry))
                 .map(|t| t.title.clone()),
+        );
+        // A mesh being edited whose steps are not in the change list: closing its views would lose them. (Its views
+        // are open models, listed above: a document with nothing to lose adds nothing.)
+        out.extend(
+            self.mesh_docs()
+                .values()
+                .filter(|t| on(t.archive_id, t.entry) && t.changed())
+                .map(|t| format!("{} (model steps not in the change list)", t.title)),
         );
         out
     }

@@ -142,7 +142,7 @@ test("an .MLX opens its own page, loaded on first use; a mesh page has the new-f
   assert.match(page, /setDraft\(tabKey, typed\.current, UNSAVED\)/);
   assert.match(page, /mlxApi\.save\(archiveId, seen, entry, base, sets\)/);
   assert.match(page, /mlxApi\.target\(archiveId, entry, at, body, dirty \? sets : null\)/);
-  assert.match(read("src/features/legacy/LegacyModel.tsx"), /<MeshFile archiveId=\{archiveId\} entry=\{entry\} reader=\{opened\.reader\} byPath=\{opened\.byPath\} layout=\{info\.layout\} path=\{info\.title\} \/>/);
+  assert.match(read("src/features/legacy/LegacyModel.tsx"), /<MeshFile archiveId=\{archiveId\} entry=\{entry\} reader=\{opened\.reader\} byPath=\{opened\.byPath\} layout=\{info\.layout\} path=\{info\.title\} doc=\{\{ holder: tabKey, modelId: id, shown: \(\) => void reshow\(\) \}\} root=\{pane\} \/>/);
   // The rename's dialog is in the pickers' layer, loaded on first use, only on an old client's .MLT, .ITM or .MON rows.
   const pick = read("src/features/table/usePick.ts");
   assert.match(pick, /const RowFilesDialog = lazy\(\(\) => import\("\.\.\/legacy\/RowFilesDialog"\)\);/);
@@ -173,7 +173,8 @@ test("an item mesh's edit is read from its boxes: empty changes nothing, and an 
 
 test("the item mesh's edit is a new file only, offered for the reader that keeps frames with vertices", () => {
   const page = readFileSync("src/features/legacy/MeshFile.tsx", "utf8");
-  assert.match(page, /\{reader === "item" && \(\s+<form aria-label="Move, turn and UVs"/);
+  // A .3DO read as the item mesh it is has a document (meshDoc.test.ts); one read as an item mesh by hand has this form.
+  assert.match(page, /\{reader === "item" && byPath === "item" && doc \? \(\s+<MeshEdit [^\n]+\s+\) : reader === "item" && \(\s+<form aria-label="Move, turn and UVs"/);
   assert.match(page, /if \("edit" in reshape\) void saveAs\(\{ reshape: reshape\.edit \}, "_edited"\);/);
   assert.match(page, /disabled=\{"why" in reshape\}/);
   const api = readFileSync("src/lib/legacy/mlxApi.ts", "utf8");

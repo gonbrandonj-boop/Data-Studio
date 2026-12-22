@@ -22,7 +22,7 @@ use studio_formats::tables::{Path as ListPath, Step, TableDocument};
 use tauri::AppHandle;
 use tauri::ipc::Response;
 
-use crate::commands::legacy_models::{describe, locate, read};
+use crate::commands::legacy_models::{describe, locate, read, shown_now};
 use crate::commands::models::{Decoded, ModelDoc, ModelInfo, model_info, read_bytes};
 use crate::commands::table_assets::{atlas_paths, first_atlas_png};
 use crate::commands::tables::code_page;
@@ -608,12 +608,15 @@ struct ReadParts {
     first: (usize, Reader),
 }
 
-/// `parts` read from the client `archive`, as the client reads each.
+/// `parts` read from the client `archive`, as the client reads each. `edited`: for a model view, which draws an item
+/// mesh that is being edited as its document shows it; not for poses a map keeps for its crowd, which are of the
+/// files themselves.
 fn read_parts(
     state: &AppState,
     archive: &Arc<OpenArchive>,
     archive_id: u64,
     parts: &[Part],
+    edited: bool,
 ) -> CommandResult<ReadParts> {
     // The client draws 1 to 10 parts of a model (`LoadEntityModelAt`).
     if parts.len() > 10 {
@@ -632,10 +635,21 @@ fn read_parts(
         let entry = entry_now(state, archive, &part.mesh)
             .ok_or_else(|| not_drawn(format!("{} is not in this client", part.mesh)))?;
         first.get_or_insert((entry, reader));
-        let key = kept::Key::of(state, archive, archive_id, entry, format!("{reader:?}"));
-        let opened = MESHES
-            .or_read(key, || read(state, archive, archive_id, entry, reader, 0))
-            .map_err(|e| not_drawn(format!("{}: {}", part.mesh, e.message)))?;
+        // A file whose document shows a step or a preview is read from the document each time and never kept: what
+        // is kept is the file alone, so a preview is never drawn once its document is gone, and the meshes typed
+        // through do not push the kept ones out.
+        let shown = match edited {
+            true => shown_now(state, archive, archive_id, entry, reader, 0),
+            false => None,
+        };
+        let opened = match shown {
+            Some(shown) => shown.map(Arc::new),
+            None => {
+                let key = kept::Key::of(state, archive, archive_id, entry, format!("{reader:?}"));
+                MESHES.or_read(key, || read(state, archive, archive_id, entry, reader, 0))
+            }
+        }
+        .map_err(|e| not_drawn(format!("{}: {}", part.mesh, e.message)))?;
         let opened = legacy::Opened::clone(&opened);
         alphas.extend(std::iter::repeat_n(part.alpha, opened.model.meshes.len()));
         layouts.push(opened.layout);
@@ -667,7 +681,7 @@ pub(crate) fn open_parts(
         alphas,
         layouts,
         first: (entry, reader),
-    } = read_parts(state, &archive, archive_id, parts)?;
+    } = read_parts(state, &archive, archive_id, parts, true)?;
     let mut model = assemble(&assembly, None, false).map_err(|e| not_drawn(e.to_string()))?;
     to_right_handed(&mut model);
     let textures = model
@@ -735,7 +749,7 @@ pub(crate) fn pose_parts(
         return Err(not_row());
     }
     let animation = read_clip(state, &archive, archive_id, clip)?;
-    let read = read_parts(state, &archive, archive_id, parts)?;
+    let read = read_parts(state, &archive, archive_id, parts, true)?;
     let pose = sample(&animation, seconds);
     let mut model = assemble(&read.assembly, Some(&pose), worn)
         .map_err(|e| not_drawn(format!("with {clip}: {e}")))?;
@@ -755,6 +769,67 @@ pub(crate) fn pose_parts(
     }
     d.decoded = Decoded::Model(Box::new(model));
     Ok(animation.duration_seconds)
+}
+
+/// Reads the parts the open view `model_id` was opened with again, each as its document has it now, and draws them
+/// as stored (in no clip's pose): the same view, drawn anew.
+#[tauri::command]
+pub async fn legacy_model_reshow_parts(
+    app: AppHandle,
+    model_id: u64,
+    archive_id: u64,
+    parts: Vec<Part>,
+) -> CommandResult<ModelInfo> {
+    on_state(&app, move |state| {
+        reshow_parts(state, model_id, archive_id, &parts)
+    })
+    .await
+}
+
+/// [`legacy_model_reshow_parts`] on the app state.
+pub(crate) fn reshow_parts(
+    state: &AppState,
+    model_id: u64,
+    archive_id: u64,
+    parts: &[Part],
+) -> CommandResult<ModelInfo> {
+    let archive = client(state, archive_id)?;
+    let not_open = || CommandError::not_found(format!("model {model_id} is not open"));
+    let not_these = || {
+        CommandError::new(
+            "invalid_input",
+            "these parts are not the ones this model was opened with",
+        )
+    };
+    // Refused before any file is read.
+    if !is_row(
+        state.models().get(&model_id).ok_or_else(not_open)?,
+        archive_id,
+    ) {
+        return Err(not_these());
+    }
+    let read = read_parts(state, &archive, archive_id, parts, true)?;
+    let mut model = assemble(&read.assembly, None, false).map_err(|e| not_drawn(e.to_string()))?;
+    to_right_handed(&mut model);
+    let mut models = state.models();
+    let d = models.get_mut(&model_id).ok_or_else(not_open)?;
+    let Decoded::Model(old) = &d.decoded else {
+        return Err(not_these());
+    };
+    // Only the parts it was opened with: never another document's meshes or textures.
+    let names = |m: &PreviewModel| m.meshes.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+    if !is_row(d, archive_id) || names(old) != names(&model) || old.textures != model.textures {
+        return Err(not_these());
+    }
+    d.decoded = Decoded::Model(Box::new(model));
+    describe(
+        state,
+        model_id,
+        d,
+        &archive,
+        read.first.1,
+        &read.layouts.join("; "),
+    )
 }
 
 /// The most bytes [`clip_poses`] answers with: a body with more vertices is given fewer poses.
@@ -778,7 +853,7 @@ pub(crate) fn clip_poses(
 ) -> CommandResult<Vec<u8>> {
     let archive = client(state, archive_id)?;
     let animation = read_clip(state, &archive, archive_id, clip)?;
-    let read = read_parts(state, &archive, archive_id, parts)?;
+    let read = read_parts(state, &archive, archive_id, parts, false)?;
     let at = |frame: u32| -> CommandResult<PreviewModel> {
         // The game's frame `frame` is `frame / 30` seconds in (`sample`).
         let pose = sample(&animation, frame as f32 / animation.fps);

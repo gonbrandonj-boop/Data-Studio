@@ -2,7 +2,7 @@
 // (333 or 444), any mesh scaled by three factors, or an item mesh (.3DO) moved, turned and its UVs changed; and what
 // names the mesh ("Used by").
 
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type RefObject } from "react";
 import { api, errorMessage } from "../../lib/api";
 import { mlxApi, type MeshChange } from "../../lib/legacy/mlxApi";
 import type { MeshReader } from "../../lib/legacy/modelsApi";
@@ -10,18 +10,26 @@ import { useApp } from "../../stores/app";
 import { Button } from "../../components/ui/primitives";
 import { FormatButton } from "./FileFormat";
 import { GlbButtons } from "./GlbDialog";
+import { pendingOf } from "../../lib/legacy/meshDocHeld";
+import { useSaver } from "../../lib/savers";
+import { MeshEdit } from "./MeshEdit";
 import { NO_RESHAPE, factorsOf, otherLayout, reshapeOf, usersText, type ReshapeTexts } from "./mlxRules";
 
 /** The readers whose meshes are scaled (convert.rs `scale`). */
 const SCALED: MeshReader[] = ["character", "cloth", "item"];
 const FIELD = "h-7 w-16 rounded-sm border border-line-strong bg-bg-2 px-1 text-sm text-text-0";
 
-export function MeshFile({ archiveId, entry, reader, byPath, layout, path }: { archiveId: number; entry: number; reader: MeshReader; byPath: MeshReader | null; layout: string; path: string }) {
+/** `doc`: the tab, its view and how that is drawn anew, for an item mesh's document (MeshEdit); without it a new file is all it makes. */
+export function MeshFile({ archiveId, entry, reader, byPath, layout, path, doc, root }: { archiveId: number; entry: number; reader: MeshReader; byPath: MeshReader | null; layout: string; path: string; doc?: { holder: string; modelId: number; shown: () => void }; root?: RefObject<HTMLElement | null> }) {
   const [factors, setFactors] = useState(["1", "1", "1"]);
   const [lines, setLines] = useState<string[] | null>(null);
   const [edit, setEdit] = useState<ReshapeTexts>(NO_RESHAPE);
   const reshape = reshapeOf(edit);
   const toast = useApp((s) => s.toast);
+  // Read as something else than the item mesh it is, its document's panel is not shown: Save all hears why the
+  // steps it may hold are not added from here.
+  const away = !!doc && byPath === "item" && reader !== "item";
+  useSaver(away ? doc.holder : null, async (say) => !pendingOf(doc?.holder ?? "") || (say("warn", `${path} is read as another kind of mesh here: read it as an item mesh again to add its steps to the change list.`), false));
   const name = path.split("\\").pop() ?? path;
   const other = otherLayout(reader, layout);
   const scale = factorsOf(factors);
@@ -88,8 +96,11 @@ export function MeshFile({ archiveId, entry, reader, byPath, layout, path }: { a
         )}
       </form>
       {/* An item mesh alone: its file is a name, vertices, triangles and vertex frames, all of which the edit keeps
-          together (reshape.rs). The axes are the file's own. */}
-      {reader === "item" && (
+          together (reshape.rs). The axes are the file's own. A .3DO read as one has a document: steps shown on the
+          model, undone, added to the change list. One read as an item mesh by hand makes a new file only. */}
+      {reader === "item" && byPath === "item" && doc ? (
+        <MeshEdit archiveId={archiveId} file={{ entry }} holder={doc.holder} modelId={doc.modelId} shown={doc.shown} root={root} />
+      ) : reader === "item" && (
         <form aria-label="Move, turn and UVs" className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5" onSubmit={onReshape}>
           {boxes("Turn°", "turned", ["X", "Y", "Z"], "0")}
           {boxes("Move", "moved", ["X", "Y", "Z"], "0")}

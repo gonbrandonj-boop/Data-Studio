@@ -52,6 +52,19 @@ pub struct ReshapeAsked {
     uv_moved: [f32; 2],
 }
 
+impl From<ReshapeAsked> for convert::Reshape {
+    fn from(r: ReshapeAsked) -> Self {
+        Self {
+            turned: r.turned,
+            moved: r.moved,
+            flip_u: r.flip_u,
+            flip_v: r.flip_v,
+            uv_scaled: r.uv_scaled,
+            uv_moved: r.uv_moved,
+        }
+    }
+}
+
 /// What the new file is of the mesh it is made from.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum MeshWanted {
@@ -77,14 +90,7 @@ pub async fn legacy_mesh_save_as(
     let wanted = match (to, factors, reshape) {
         (Some(to), None, None) => MeshWanted::Layout(to),
         (None, Some(factors), None) => MeshWanted::Scale(factors),
-        (None, None, Some(r)) => MeshWanted::Reshape(convert::Reshape {
-            turned: r.turned,
-            moved: r.moved,
-            flip_u: r.flip_u,
-            flip_v: r.flip_v,
-            uv_scaled: r.uv_scaled,
-            uv_moved: r.uv_moved,
-        }),
+        (None, None, Some(r)) => MeshWanted::Reshape(r.into()),
         _ => {
             return Err(refuse(
                 "Give a layout, three factors or an edit, and one of them only",
@@ -116,15 +122,9 @@ pub(crate) fn mesh_save_as(
     mesh_made(state, archive_id, entry, reader, wanted, target)
 }
 
-/// [`legacy_mesh_save_as`] on the app state.
-pub(crate) fn mesh_made(
-    state: &AppState,
-    archive_id: u64,
-    entry: usize,
-    reader: Reader,
-    wanted: MeshWanted,
-    target: &std::path::Path,
-) -> CommandResult<MeshMade> {
+/// Refuses a `target` a mesh is never saved to: a place holding key material, a client's own folder, a file that is
+/// there already.
+pub(crate) fn new_file_only(state: &AppState, target: &std::path::Path) -> CommandResult<()> {
     super::import::refuse_key(target).map_err(|_| {
         refuse("A place holding key material was chosen: the studio never writes a mesh there. Nothing was written.")
     })?;
@@ -136,6 +136,19 @@ pub(crate) fn mesh_made(
             crate::file_io::shown(target)
         )));
     }
+    Ok(())
+}
+
+/// [`legacy_mesh_save_as`] on the app state.
+pub(crate) fn mesh_made(
+    state: &AppState,
+    archive_id: u64,
+    entry: usize,
+    reader: Reader,
+    wanted: MeshWanted,
+    target: &std::path::Path,
+) -> CommandResult<MeshMade> {
+    new_file_only(state, target)?;
     let bytes = bytes_now(state, archive_id, entry)?;
     let made: Converted = match wanted {
         MeshWanted::Layout(to) => convert::layout(reader, &bytes, to)?,

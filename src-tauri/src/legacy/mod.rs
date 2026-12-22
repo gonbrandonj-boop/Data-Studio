@@ -61,6 +61,7 @@ pub(crate) mod map_sources;
 mod map_sources_tests;
 pub(crate) mod profiles;
 // an old server's monsters in shStudio's file: its script, the client's list and the database beside it.
+pub(crate) mod mesh_doc;
 mod model_source;
 pub(crate) mod monster_ex;
 pub(crate) mod original;

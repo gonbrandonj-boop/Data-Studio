@@ -191,7 +191,8 @@ export default function Welcome() {
   const open = async (dir: string, name: string) => {
     try {
       let view!: ProjectView;
-      if (!(await switchProject(async () => (view = await api.projectOpen(dir))))) return;
+      // Asked first: a project's opening closes the tabs of files opened from a client, with what they hold.
+      if (!(await switchProject(async () => (view = await api.projectOpen(dir)), undefined, true))) return;
       // A project brings its client's tab to the front, with the list kept in the project.
       const sah = view.manifest.archives[0];
       if (sah) await openClient(sah);

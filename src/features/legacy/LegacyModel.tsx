@@ -3,12 +3,14 @@
 // and, for a .3DC or .3DO, the client's other readers; what names it, and a new file of it in the other
 // layout or scaled (MeshFile). Loaded on first use (route.ts).
 
-import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import "../media.css";
 import { Box, CircleAlert, ClipboardCopy, Info, Lock, Unlock } from "lucide-react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { api, errorMessage, type MeshBuffers, type ModelInfo } from "../../lib/api";
+import { meshDocApi } from "../../lib/legacy/meshDocApi";
+import { latestOnly } from "./meshDoc";
 import { modelsApi, type LegacyModel as Opened, type MeshReader } from "../../lib/legacy/modelsApi";
 import { useApp } from "../../stores/app";
 import { Badge, Button, EmptyState, IconButton } from "../../components/ui/primitives";
@@ -85,10 +87,10 @@ function MeshPage({ tabKey, archiveId, entry }: { tabKey: string; archiveId: num
       </EmptyState>
     );
   if (!opened) return <div className="p-6 text-sm text-text-2">Reading…</div>;
-  return <MeshPane key={opened.info.modelId} opened={opened} archiveId={archiveId} entry={entry} readerChoice={choice(opened.byPath, opened.reader)} />;
+  return <MeshPane key={opened.info.modelId} opened={opened} tabKey={tabKey} archiveId={archiveId} entry={entry} readerChoice={choice(opened.byPath, opened.reader)} />;
 }
 
-function MeshPane({ opened, archiveId, entry, readerChoice }: { opened: Opened; archiveId: number; entry: number; readerChoice: ReactNode }) {
+function MeshPane({ opened, tabKey, archiveId, entry, readerChoice }: { opened: Opened; tabKey: string; archiveId: number; entry: number; readerChoice: ReactNode }) {
   const [info, setInfo] = useState<ModelInfo>(opened.info);
   const [buffers, setBuffers] = useState<MeshBuffers[] | null>(null);
   const [textures, setTextures] = useState<Texture[]>([]);
@@ -166,6 +168,22 @@ function MeshPane({ opened, archiveId, entry, readerChoice }: { opened: Opened; 
       toast("error", `Not copied: ${errorMessage(e)}`);
     }
   };
+  // The file's document changed what it shows (a step, a preview, an undo): the same view draws it, where it looks.
+  // One drawing at a time, and the newest last: one that ends late never leaves an earlier mesh on screen.
+  const reshow = useMemo(
+    () =>
+      latestOnly(async () => {
+        try {
+          setInfo(await meshDocApi.reshow(id));
+          setBuffers(await api.modelFrame(id, null));
+          drawn.current = null; // the mesh on screen is the document's first frame, whatever frame was drawn before
+          setFailure(null);
+        } catch (e) {
+          setFailure(errorMessage(e));
+        }
+      }),
+    [id],
+  );
   const retexture = async (e: FormEvent) => {
     e.preventDefault();
     try {
@@ -212,7 +230,7 @@ function MeshPane({ opened, archiveId, entry, readerChoice }: { opened: Opened; 
           <ClipBar of={String(id)} draw={drawFrame} frame={frameSeconds} words={(at) => `Frame ${frameAt(at, frames, frameSeconds) + 1} of ${frames}`} />
         )}
       </form>
-      <MeshFile archiveId={archiveId} entry={entry} reader={opened.reader} byPath={opened.byPath} layout={info.layout} path={info.title} />
+      <MeshFile archiveId={archiveId} entry={entry} reader={opened.reader} byPath={opened.byPath} layout={info.layout} path={info.title} doc={{ holder: tabKey, modelId: id, shown: () => void reshow() }} root={pane} />
       <div className="relative min-h-0 flex-1">
         {failure ? (
           <EmptyState icon={CircleAlert} title="This mesh cannot be shown">

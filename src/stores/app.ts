@@ -18,7 +18,8 @@ import {
   type StageResult,
 } from "../lib/api";
 import { undoQuestion } from "../lib/folderText";
-import { closeAssetDoc } from "./assetDocs";
+import { closeAssetDoc, letGoModelDocs, withSaid } from "./assetDocs";
+import { keptByOthers } from "../lib/legacy/meshDocHeld";
 import { newTurn } from "../lib/turn";
 import { droppedTables, TABLE_FILES, TABLE_FILES_TEXT } from "../lib/droppedTables";
 import { fileTabTitle } from "../lib/tableNames";
@@ -276,13 +277,16 @@ export function saidNotOpened(name: string, e: unknown) {
 }
 /** Whether the open project's unsaved work may go, asked when some would be lost: on closing it, or on another opening. */
 function mayDiscard(): Promise<boolean> {
-  const { project, tables, pending, askConfirm } = useApp.getState();
-  if (!project) return Promise.resolve(true);
-  const lost = losses(Object.values(tables).filter((t) => !t.file && t.state.dirty).length, Object.keys(pending).length);
+  const { project, tables, pending, tabs, askConfirm } = useApp.getState();
+  // With no project open, a project's opening still closes the tabs of files opened from a client (setProject):
+  // what those hold is asked about too. A client's own tab, a file's table and Settings stay.
+  const goes = (key: string) => tabs.some((t) => t.key === key && !!t.asset);
+  const lost = project
+    ? losses(Object.values(tables).filter((t) => !t.file && t.state.dirty).length, Object.keys(pending).length)
+    : losses(0, Object.keys(pending).filter(goes).length);
   if (!lost) return Promise.resolve(true);
-  return new Promise((answer) =>
-    askConfirm({ title: `Close ${project.manifest.name} and discard your work?`, text: lost, yes: "Discard and close", onYes: () => answer(true), onNo: () => answer(false) }),
-  );
+  const title = project ? `Close ${project.manifest.name} and discard your work?` : "Open the project and discard your work?";
+  return new Promise((answer) => askConfirm({ title, text: lost, yes: project ? "Discard and close" : "Discard and open", onYes: () => answer(true), onNo: () => answer(false) }));
 }
 /** The project being opened, made or closed. */
 let switching: Promise<unknown> | null = null;
@@ -457,6 +461,8 @@ export const useApp = create<AppStore>((set, get) => ({
     const kept = get().tabs.filter((t) => (t.tableId !== undefined && t.tableId in files) || (t.kind === "archive" && t.archiveId !== undefined && t.archiveId in clients) || t.kind === "settings");
     const has = (key: string) => key === DASHBOARD.key || kept.some((t) => t.key === key);
     const still = <T>(byTab: Record<string, T>) => Object.fromEntries(Object.entries(byTab).filter(([key]) => has(key)));
+    // The tabs that go take their model documents with them: a tab opened later under the same key starts clean.
+    if (reset) for (const t of get().tabs) if (!has(t.key)) letGoModelDocs(t.key, t.asset?.type === "model");
     set(() => ({
       project,
       ...(reset
@@ -549,7 +555,9 @@ export const useApp = create<AppStore>((set, get) => ({
     const dirty = affected.filter((t) => t.state.dirty);
     // The tabs closing with it that can hold pending work: this one, and every asset tab of a closing archive.
     const assetTabs = tabs.filter((t) => (t.key === key ? t.kind !== "table" : (t.asset || t.kind === "legacyfile") && tab.kind === "archive" && t.archiveId === tab.archiveId));
-    const pendingAssets = assetTabs.filter((t) => get().pending[t.key]);
+    // A tab whose model steps stay open in a tab that is not closing loses nothing by closing.
+    const closing = assetTabs.map((t) => t.key);
+    const pendingAssets = assetTabs.filter((t) => get().pending[t.key] && !keptByOthers(t.key, closing));
     // A server map's client half (its .wld edits) closes with its table.
     const halves = heldHalves(ids, get().pending);
     const proceed = () => {
@@ -557,7 +565,7 @@ export const useApp = create<AppStore>((set, get) => ({
       // Before their tables and client close in the backend, which is how a map's folder is found.
       const forgotten = forgetKept(ids).then((why) => void (why && get().toast("warn", NOT_FORGOTTEN(why), true)));
       const docs = { ...get().assetDocs };
-      const pending = { ...get().pending };
+      let pending = { ...get().pending };
       const drafts = { ...get().drafts };
       for (const k of ids.map(clientKey)) {
         delete pending[k];
@@ -569,6 +577,8 @@ export const useApp = create<AppStore>((set, get) => ({
         const id = docs[t.key];
         // A closing archive drops its documents in the backend itself.
         if (id !== undefined && t.asset && tab.kind !== "archive") void closeAssetDoc(t.asset.type, id);
+        // A tab left alone on a model's steps says so at once: the next tab closed in the same go may be that one.
+        pending = withSaid(pending, letGoModelDocs(t.key, t.asset?.type === "model" && tab.kind !== "archive"));
         delete docs[t.key];
         delete pending[t.key];
         delete drafts[t.key];
@@ -779,7 +789,8 @@ export const useApp = create<AppStore>((set, get) => ({
       return void get().toast("error", `${tab.title} could not be shown anew: ${errorMessage(e)}`, "message");
     }
     set((s) => {
-      const [docs, pending, drafts] = [{ ...s.assetDocs }, { ...s.pending }, { ...s.drafts }];
+      const [docs, drafts] = [{ ...s.assetDocs }, { ...s.drafts }];
+      const pending = withSaid(s.pending, letGoModelDocs(key, tab.asset?.type === "model"));
       delete docs[key];
       delete pending[key];
       delete drafts[key];
