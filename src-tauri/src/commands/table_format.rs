@@ -90,6 +90,42 @@ pub struct WrittenFile {
     pub sha256: String,
 }
 
+/// One field of a record in a change of format (`episode::Fared`), as the review lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldFared {
+    pub what: String,
+    /// `dropped`, `cut`, `filled`, `mapped`, `moved` or `copied`.
+    pub fate: &'static str,
+    /// What a row is: `item`, `skill level`.
+    pub unit: &'static str,
+    /// The rows of the table, and those of them whose value is not kept.
+    pub rows: usize,
+    pub changed: usize,
+}
+
+/// `fields` for the page, the worst first and each fate in the record's order.
+pub(crate) fn fared(fields: &[episode::Fared]) -> Vec<FieldFared> {
+    let word = |fate| match fate {
+        episode::Fate::Dropped => "dropped",
+        episode::Fate::Cut => "cut",
+        episode::Fate::Filled => "filled",
+        episode::Fate::Mapped => "mapped",
+        episode::Fate::Moved => "moved",
+        episode::Fate::Copied => "copied",
+    };
+    let mut sorted: Vec<&episode::Fared> = fields.iter().collect();
+    sorted.sort_by_key(|f| f.fate);
+    let shown = |f: &episode::Fared| FieldFared {
+        what: f.what.clone(),
+        fate: word(f.fate),
+        unit: f.unit,
+        rows: f.rows,
+        changed: f.changed,
+    };
+    sorted.into_iter().map(shown).collect()
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormatResult {
@@ -99,6 +135,8 @@ pub struct FormatResult {
     pub filled: Vec<String>,
     /// The format is the table's own: only the envelope may change.
     pub same: bool,
+    /// What becomes of each field of a record, the worst first; none where the table has no such account.
+    pub fields: Vec<FieldFared>,
     pub written: Vec<WrittenFile>,
     pub staged: Option<StageResult>,
     /// A change was added to the client's change list (`staged` holds its warnings, or why none was added).
@@ -347,6 +385,7 @@ fn shown(
         lost: change.lost.iter().map(episode::Lost::line).collect(),
         filled: change.filled.clone(),
         same: change.same,
+        fields: fared(&change.fields),
         written,
         staged: staged.map(|(staged, ..)| staged),
         added,

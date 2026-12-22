@@ -3,6 +3,8 @@
 // table itself never changes. Episode 8's BinarySData is written over its own files: from a folder the user chooses
 // first, as new files, or from a client's table over that client's own files, as one change; a weapon list's IT2 over
 // Episode 8's file of its name, as a new file or into its client. A server map is saved as a copy of itself only.
+import { FieldsFared } from "./FieldsFared";
+import type { FieldFared } from "./faredWords";
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { FolderOpen } from "lucide-react";
@@ -16,7 +18,7 @@ import { copyToOpen, envelopeChoice } from "./copyFormats";
 import { formatOutcome } from "./formatWords";
 import { runningChange } from "./pending";
 
-type Found = { lost: string[]; filled: string[]; same: boolean };
+type Found = { lost: string[]; filled: string[]; fields?: FieldFared[]; same: boolean };
 const NOTHING: Found = { lost: [], filled: [], same: false };
 
 const name = (path: string) => path.split(/[\\/]/).pop() ?? path;
@@ -289,6 +291,7 @@ export default function SaveCopyDialog({ info, start = null, onClose }: { info: 
         {choice && found && lost.length === 0 && (
           <p className="text-text-1">This format holds every value.{found.same ? " It is this file's own format: only the envelope may change." : ""}</p>
         )}
+        {found && !found.same && <FieldsFared fields={found.fields ?? []} />}
         {!into && (
           <label className="flex items-baseline gap-2">
             <input type="checkbox" checked={open} disabled={busy} onChange={(e) => setOpen(e.target.checked)} />

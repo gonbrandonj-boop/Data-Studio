@@ -3,10 +3,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { errorMessage, type TableState } from "../../lib/api";
 import { useApp } from "../../stores/app";
+import type { FieldFared } from "./faredWords";
 import { autoSaveWaits, notChecked, type MenuItem } from "./formatWords";
 
 /** What a change of format in place did, or on a dry run would do. */
-export type FormatSwitched = { lost: string[]; filled: string[]; same: boolean; revision: number; state: TableState | null; warning: string | null };
+export type FormatSwitched = { lost: string[]; filled: string[]; fields: FieldFared[]; same: boolean; revision: number; state: TableState | null; warning: string | null };
 
 export const formatApi = {
   menu: (tableId: number) => invoke<{ items: MenuItem[]; sealed: boolean | null }>("table_format_menu", { tableId }),

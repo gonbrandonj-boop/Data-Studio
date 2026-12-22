@@ -73,6 +73,23 @@ fn a_dry_run_writes_nothing_and_lists_what_the_format_cannot_hold() {
     std::fs::create_dir_all(&out).unwrap();
     let made = change_format(&state, table, "ep5", &new_file(&out), true).unwrap();
     assert_eq!(made.lost, ["record5c: 1 item (1:2)"]);
+    // Every field of the record, the worst first: the one that loses a value, then those no item has a value in.
+    let first = &made.fields[0];
+    assert_eq!(
+        (first.what.as_str(), first.fate, first.unit),
+        ("record5c", "dropped", "item")
+    );
+    assert_eq!((first.changed, first.rows), (1, first.rows));
+    let fates: Vec<&str> = made.fields.iter().map(|f| f.fate).collect();
+    let order = ["dropped", "cut", "filled", "mapped", "moved", "copied"];
+    let place = |fate: &str| order.iter().position(|o| *o == fate);
+    assert!(
+        fates.windows(2).all(|w| place(w[0]) <= place(w[1])),
+        "{fates:?}"
+    );
+    assert!(fates.contains(&"copied") && fates.contains(&"moved"));
+    let losing = made.fields.iter().filter(|f| f.changed > 0).count();
+    assert_eq!(losing, 1, "only the listed field loses a value");
     assert!(made.written.is_empty());
     assert_eq!(
         std::fs::read_dir(&out).unwrap().count(),

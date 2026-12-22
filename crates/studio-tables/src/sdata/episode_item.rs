@@ -23,7 +23,8 @@
 
 use std::collections::HashMap;
 
-use super::episode::{Change, Episode, Form, Lost, SHSTUDIO, Target, promised};
+use super::episode::{Change, Episode, Fared, Form, Lost, SHSTUDIO, Target, promised};
+use super::episode_fields::{Forms, as_columns, fared};
 use super::fields::{Slot, count};
 use super::item::{EP54_RECORD, EP64_RECORD, EP64_SLOTS, ItemFile, ItemRecord};
 use super::{Kind, Output, envelope, ep8_tables, episode_db, file, item_ep5, plain};
@@ -334,6 +335,26 @@ fn filled(file: &ItemFile, from: Shape, to: Shape) -> Vec<String> {
     )]
 }
 
+/// What becomes of each field of an item's record from `from` to `to` (`columns`: into Episode 8's column files), in
+/// `file`'s items; `lost`: the change's list, whose counts these are.
+fn fields(file: &ItemFile, from: Shape, to: Shape, columns: bool, lost: &[Lost]) -> Vec<Fared> {
+    let places = |shape: Shape| shape.places().map(Some).collect::<Vec<_>>();
+    let forms = Forms {
+        from: &places(from),
+        to: &places(to),
+        columns,
+    };
+    let game = ep8_tables::item_fields();
+    let rows = file.groups.iter().map(Vec::len).sum();
+    fared(
+        &forms,
+        EP64_RECORD,
+        |at| named(at, &game),
+        (rows, "item"),
+        lost,
+    )
+}
+
 /// Refuses `written` when the studio, opening it and `source` as tables, finds another value anywhere but `lost`'s
 /// fields of `lost`'s items (as `file::nothing_lost` compares).
 fn promised_tables(source: &[u8], written: &[u8], lost: &[Lost]) -> Result<()> {
@@ -408,6 +429,8 @@ pub(super) fn change(
         let mut made = changed(&file.write(), target, sealed, base)?;
         lost.append(&mut made.lost);
         made.lost = lost;
+        // The source's values were columns, whatever the record they were read into.
+        as_columns(&mut made.fields);
         return Ok(made);
     }
     let [(_, bytes)] = source else {
@@ -437,6 +460,7 @@ fn changed(
         filled.extend(made.filled);
         return Ok(Change {
             outputs: made.outputs,
+            fields: fields(&file, from, to, true, &lost),
             lost,
             filled,
             same: false,
@@ -469,6 +493,7 @@ fn changed(
             bytes: written,
         }],
         filled: filled(&file, from, to),
+        fields: fields(&file, from, to, false, &lost),
         lost,
         same,
     })

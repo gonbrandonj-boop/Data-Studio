@@ -517,5 +517,6 @@ pub(super) fn to_db(file: &MonsterFile, rest: &[u8], base: &[(String, Vec<u8>)])
         lost,
         filled,
         same: false,
+        fields: Vec::new(),
     })
 }

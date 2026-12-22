@@ -393,5 +393,6 @@ pub(super) fn into_ep8(file: &NpcQuestFile, base: &[(String, Vec<u8>)]) -> Resul
         lost,
         filled,
         same: false,
+        fields: Vec::new(),
     })
 }

@@ -357,6 +357,7 @@ impl Table {
             lost,
             filled,
             same: false,
+            fields: Vec::new(),
         })
     }
 

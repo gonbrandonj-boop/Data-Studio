@@ -191,6 +191,7 @@ pub(super) fn change(
         return Ok(Change {
             lost,
             same: false,
+            fields: Vec::new(),
             ..made
         });
     }
@@ -275,6 +276,7 @@ fn changed(
         lost,
         filled: filled(&file, wide),
         same,
+        fields: Vec::new(),
     })
 }
 

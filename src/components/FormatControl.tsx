@@ -8,6 +8,8 @@ import { useApp } from "../stores/app";
 import { Modal } from "./Modal";
 import { menuEntries, menuRefused, type FormatWords, type MenuEntry, type MenuItem } from "../features/table/formatWords";
 import { Popover } from "../features/table/Popover";
+import { FieldsFared } from "../features/table/FieldsFared";
+import type { FieldFared } from "../features/table/faredWords";
 import { formatPick } from "./formatPick";
 import { Button } from "./ui/primitives";
 
@@ -27,7 +29,7 @@ type Props<D> = {
   onClose: () => void;
 };
 
-export default function FormatControl<D extends { lost: string[]; filled: string[] }>({ button, words, load, change, copy, onClose }: Props<D>) {
+export default function FormatControl<D extends { lost: string[]; filled: string[]; fields?: FieldFared[] }>({ button, words, load, change, copy, onClose }: Props<D>) {
   const toast = useApp((s) => s.toast);
   const [menu, setMenu] = useState<{ items: MenuItem[]; note: string | null } | null>(null);
   const [picks] = useState(formatPick);
@@ -101,6 +103,7 @@ export default function FormatControl<D extends { lost: string[]; filled: string
               </ul>
             </>
           )}
+          <FieldsFared fields={asking.dry.fields ?? []} />
         </div>
       </Modal>
     );

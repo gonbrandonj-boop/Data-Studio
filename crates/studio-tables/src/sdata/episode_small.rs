@@ -378,6 +378,7 @@ pub(super) fn change(
             lost,
             filled,
             same: false,
+            fields: Vec::new(),
             ..made
         });
     }
@@ -420,6 +421,7 @@ fn same_body(kind: Kind, bytes: &[u8], target: &Target, sealed: bool) -> Result<
         lost: Vec::new(),
         filled: Vec::new(),
         same: true,
+        fields: Vec::new(),
     })
 }
 

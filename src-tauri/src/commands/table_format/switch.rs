@@ -70,6 +70,8 @@ pub struct Switched {
     /// What the format cannot hold, a line each (33a's list).
     pub lost: Vec<String>,
     pub filled: Vec<String>,
+    /// What becomes of each field of a record, the worst first; none where the table has no such account.
+    pub fields: Vec<super::FieldFared>,
     /// The table is in that form already: nothing changes.
     pub same: bool,
     /// The table's revision the check saw: the change is taken only while it is the same.
@@ -301,6 +303,7 @@ pub(crate) fn switch_format(
     let mut shown = Switched {
         lost: change.lost.iter().map(episode::Lost::line).collect(),
         filled: change.filled.clone(),
+        fields: super::fared(&change.fields),
         same: change.same,
         revision,
         state: None,

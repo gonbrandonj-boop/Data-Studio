@@ -10,7 +10,8 @@
 //! Levels are named as the files number them, an NPC skill's first as 1 too; the game and the table show that one as
 //! 100 (`skill.rs`), and a list naming one says so once.
 
-use super::episode::{Change, Episode, Form, Lost, Target, promised};
+use super::episode::{Change, Episode, Fared, Form, Lost, Target, promised};
+use super::episode_fields::{Forms, as_columns, fared};
 use super::fields::{Slot, tables_of};
 use super::skill::{LEVELS, SLOTS, SkillFile, SkillRecord, TAIL, read_text};
 use super::skill_old::{self, MAP, OLD_TAIL, OldRecord, OldSkillFile, RAW};
@@ -411,6 +412,24 @@ fn lost(file: &Skills, to: Shape) -> Vec<Lost> {
     lost
 }
 
+/// What becomes of each field of a level's record from `file`'s form to `to` (`columns`: into Episode 8's column
+/// files), in the levels `file` has; `lost`: the change's list, whose counts these are. The levels a form has no room
+/// for, or lacks, are that list's and "Filled in"'s own lines.
+fn fields(file: &Skills, to: Shape, columns: bool, lost: &[Lost]) -> Vec<Fared> {
+    let places = |shape: Shape| {
+        (0..shape.record())
+            .map(|at| shape.wide(at))
+            .collect::<Vec<_>>()
+    };
+    let forms = Forms {
+        from: &places(file.shape),
+        to: &places(to),
+        columns,
+    };
+    let rows = file.skills.iter().map(Vec::len).sum();
+    fared(&forms, TAIL, named, (rows, "skill level"), lost)
+}
+
 /// `6-8, 97-117`.
 fn ranges(places: &[usize]) -> String {
     let mut out: Vec<String> = Vec::new();
@@ -544,8 +563,9 @@ pub(super) fn change(
         let mut made = changed(npc, &body, target, sealed, base)?;
         lost.append(&mut made.lost);
         made.lost = lost;
-        // Episode 8's BinarySData is never the target's own format.
+        // Episode 8's BinarySData is never the target's own format, and its values were columns.
         made.same = false;
+        as_columns(&mut made.fields);
         made
     } else {
         let [(_, bytes)] = source else {
@@ -584,6 +604,7 @@ fn changed(
         filled.extend(into.filled);
         return Ok(Change {
             outputs: into.outputs,
+            fields: fields(&file, to, true, &lost),
             lost,
             filled,
             same: false,
@@ -613,6 +634,7 @@ fn changed(
             name: target.file.to_owned(),
             bytes: written,
         }],
+        fields: fields(&file, to, false, &lost),
         lost,
         filled,
         same,

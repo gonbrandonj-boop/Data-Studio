@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use super::{Change, change, targets};
+use super::{Change, Fate, change, targets};
 use crate::sdata::item::{EP54_RECORD, EP64_RECORD, ItemFile, ItemRecord};
 use crate::sdata::{Kind, envelope, file};
 use crate::tables::legacy_layout::{LAYOUT, store};
@@ -100,6 +100,60 @@ fn a_134_table_into_81_lists_what_it_cannot_hold_by_field_and_item() {
     let back = back.unwrap();
     assert_eq!(back.groups[0][0].fixed, fits_81(1, 1));
     assert_eq!(back.groups[1][0].fixed, fits_81(2, 1));
+}
+
+/// The fields of `change` with `fate`, by name.
+fn with(change: &Change, fate: Fate) -> Vec<&str> {
+    let fields = change.fields.iter().filter(|f| f.fate == fate);
+    fields.map(|f| f.what.as_str()).collect()
+}
+
+#[test]
+fn every_field_of_a_record_is_accounted_for_with_the_lists_own_counts() {
+    let ep6 = items(EP64_RECORD, |t, id| match (t, id) {
+        (1, 2) => record(EP64_RECORD, t, id),
+        _ => fits_81(t, id),
+    });
+    let old = to(&ep6, "ep5");
+    // Each line of "Not kept" that names a field is that field's count, and no other field loses a value.
+    for f in &old.fields {
+        let listed = old.lost.iter().find(|l| l.what == f.what);
+        assert_eq!(f.changed, listed.map_or(0, |l| l.count), "{}", f.what);
+        assert_eq!((f.rows, f.unit), (3, "item"), "{}", f.what);
+        let loses = matches!(f.fate, Fate::Dropped | Fate::Cut);
+        assert!(loses || f.changed == 0, "{} keeps every value", f.what);
+    }
+    let dropped = with(&old, Fate::Dropped);
+    assert!(dropped.contains(&"record5c") && dropped.contains(&"record69"));
+    // 81 holds one byte of the reach and of record20, which are words in 134: cut short, and only the item that
+    // needs both bytes is counted.
+    assert_eq!(with(&old, Fate::Cut), ["record20", "attack_range"]);
+    assert!(with(&old, Fate::Filled).is_empty() && with(&old, Fate::Mapped).is_empty());
+    // The first fields are at the same places in both records; those after the bytes 81 lacks are not.
+    let copied = with(&old, Fate::Copied);
+    assert!(copied.contains(&"model") && copied.contains(&"required_level"));
+    assert!(with(&old, Fate::Moved).contains(&"stack_maximum"));
+    let all = old.fields.len();
+    let mut names: Vec<&str> = old.fields.iter().map(|f| f.what.as_str()).collect();
+    names.dedup();
+    assert_eq!(names.len(), all, "a field is listed once");
+
+    // The other way nothing is lost: what 81 lacks is filled in, the rest is moved or copied.
+    let ep4 = items(EP54_RECORD, |t, id| record(EP54_RECORD, t, id));
+    let wide = to(&ep4, "ep6");
+    assert!(wide.fields.iter().all(|f| f.changed == 0));
+    let filled = with(&wide, Fate::Filled);
+    assert!(
+        filled.contains(&"record5c") && filled.contains(&"record69"),
+        "{filled:?}"
+    );
+    assert!(with(&wide, Fate::Dropped).is_empty() && with(&wide, Fate::Cut).is_empty());
+    // 81's one byte of the reach is 134's low byte: nothing of the source's is cut.
+    let reach = wide.fields.iter().find(|f| f.what == "attack_range");
+    assert!(matches!(reach.unwrap().fate, Fate::Moved | Fate::Copied));
+    // The same form in another episode: every field copied where it is.
+    let same = to(&ep4, "ep5");
+    assert!(same.fields.iter().all(|f| f.fate == Fate::Copied) && !same.fields.is_empty());
 }
 
 #[test]

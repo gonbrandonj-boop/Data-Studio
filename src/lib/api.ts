@@ -768,7 +768,7 @@ export type FormatTarget = { id: string; label: string; file: string; note: stri
 type FormatTo = { kind: "newFile"; dir: string | null; base: string | null } | { kind: "client" } | { kind: "clientOver"; base: string };
 export type WrittenFile = { path: string; sha256: string };
 /** `added`: a change was added to the client's change list; when not, `staged.warnings` say why. */
-type FormatResult = { lost: string[]; filled: string[]; same: boolean; written: WrittenFile[]; staged: StageResult | null; added: boolean; taken: boolean; ownKept: boolean };
+type FormatResult = { lost: string[]; filled: string[]; fields: import("../features/table/faredWords").FieldFared[]; same: boolean; written: WrittenFile[]; staged: StageResult | null; added: boolean; taken: boolean; ownKept: boolean };
 
 interface WaveInfo {
   formatTag: number;

@@ -90,5 +90,6 @@ pub(super) fn change(source: &[(String, Vec<u8>)], target: &Target) -> Result<Ch
         lost,
         filled,
         same,
+        fields: Vec::new(),
     })
 }

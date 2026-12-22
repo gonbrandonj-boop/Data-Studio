@@ -4,7 +4,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use crate::sdata::episode::{Change, change, targets};
+use crate::sdata::episode::{Change, Fate, change, targets};
 use crate::sdata::episode_skill::NPC_FIRST;
 use crate::sdata::fields::{int_of, tables_of};
 use crate::sdata::file;
@@ -165,6 +165,24 @@ fn fifteen_to_nine_lists_levels_10_to_15_and_abilities_4_to_10_and_writes_nothin
     assert_eq!(line("unknown06").line(), "unknown06: 1 skill level (1:2)");
     let file = skill_old::read(&made.outputs[0].bytes).unwrap();
     assert_eq!((file.levels, file.skills.len()), (9, 2));
+    // Every field of a level's record, with the list's own counts: 30 levels, of which the list names the losers.
+    for f in &made.fields {
+        let listed = made.lost.iter().find(|l| l.what == f.what);
+        assert_eq!(f.changed, listed.map_or(0, |l| l.count), "{}", f.what);
+        assert_eq!((f.rows, f.unit), (30, "skill level"), "{}", f.what);
+    }
+    let fared = |what: &str| {
+        let field = made.fields.iter().find(|f| f.what == what);
+        field.map(|f| (f.fate, f.changed))
+    };
+    assert_eq!(fared("unknown06"), Some((Fate::Dropped, 1)));
+    assert_eq!(
+        fared("unknown07"),
+        Some((Fate::Dropped, 0)),
+        "no level has one"
+    );
+    assert_eq!(fared("ability_types"), Some((Fate::Cut, 1)), "3 of the 10");
+    assert_eq!(fared("heal1 (bytes 118-119)"), Some((Fate::Moved, 0)));
 }
 
 #[test]

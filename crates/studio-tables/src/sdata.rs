@@ -14,6 +14,7 @@ pub(crate) mod ep8_texts;
 pub mod ep8_translations;
 pub mod episode;
 mod episode_db;
+mod episode_fields;
 mod episode_item;
 mod episode_monster;
 mod episode_monster_ex;

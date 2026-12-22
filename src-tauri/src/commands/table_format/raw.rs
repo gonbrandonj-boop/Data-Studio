@@ -279,6 +279,7 @@ pub(super) fn change(
         lost: notes.into_iter().map(lost).collect(),
         filled: filled(&raw, signature),
         same: false,
+        fields: Vec::new(),
     };
     if let FormatTo::NewFile { dir, .. } = to {
         let Some(dir) = dir.as_deref().filter(|_| !dry) else {
@@ -330,6 +331,7 @@ pub(super) fn switch(
     let mut shown = Switched {
         lost,
         filled: filled(&raw, signature),
+        fields: Vec::new(),
         same: false,
         revision,
         state: None,

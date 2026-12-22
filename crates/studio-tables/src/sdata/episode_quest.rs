@@ -390,6 +390,7 @@ fn same_form(from: &Source, sealed: bool) -> Result<Change> {
             bytes,
         }],
         same: true,
+        fields: Vec::new(),
         ..Change::default()
     })
 }
@@ -514,6 +515,7 @@ pub(super) fn change(
         lost,
         filled,
         same: false,
+        fields: Vec::new(),
     })
 }
 

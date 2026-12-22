@@ -9,6 +9,7 @@
 //! replaced entry's envelope; a new file takes the one that table has in the target episode's client
 //! ([`sealed`]).
 
+pub use super::episode_fields::{Fared, Fate};
 use super::{
     Kind, Output, episode_item, episode_monster, episode_monster_ex, episode_quest, episode_skill,
     episode_small,
@@ -166,6 +167,9 @@ pub struct Change {
     pub filled: Vec<String>,
     /// The target is the source's own format: only the envelope may change.
     pub same: bool,
+    /// What becomes of each field of a record ([`Fared`]), where the change is between record forms whose places are
+    /// known (items, skills); none for the other tables, whose lists above are all that is said.
+    pub fields: Vec<Fared>,
 }
 
 /// The formats a table of `kind` can be changed into; none yet for a table kind that has no form here.
