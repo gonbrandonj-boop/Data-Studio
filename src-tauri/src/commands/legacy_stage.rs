@@ -33,6 +33,8 @@ use crate::legacy::row_files::entry_now;
 use crate::state::on_state;
 use crate::state::{AppState, OpenArchive};
 
+#[cfg(test)]
+mod costume_row_tests;
 pub(crate) mod kept;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -299,11 +301,14 @@ pub(crate) fn looked_at(
         foreign = !bodies.contains(&body);
         *on = body;
     }
-    // A body part list's own row is drawn from the list as the record editor has it, draft and all.
+    // A body part list's own row is drawn from the list as the record editor has it, draft and all; a costume
+    // table's own row from that table, whichever of the two costume tables the game of this client reads.
+    let costumes = |path: &str| [looks::COSTUMES, looks::EP8_COSTUMES].contains(&path);
     let mut tables = |path: &str| match &own {
         Some((title, doc)) if path.eq_ignore_ascii_case(looks::in_client(title)) => {
             Ok(Some(doc.clone()))
         }
+        Some((_, doc)) if doc.schema_id == *b"DLCL" && costumes(path) => Ok(Some(doc.clone())),
         _ => client_table(state, &archive, archive_id, path),
     };
     let drawn =
@@ -312,6 +317,9 @@ pub(crate) fn looked_at(
             target
                 .notes
                 .extend(foreign.then(|| NOT_A_WEARER.to_owned()));
+            target
+                .notes
+                .extend(costume_notes(state, &archive, &own, row));
             Ok(target)
         });
     // An item worn on a body keeps its look and the bodies that may wear it when this body refuses it, so the page's
@@ -324,23 +332,27 @@ pub(crate) fn looked_at(
                 body,
                 bodies: Some(bodies),
             },
-        ) => Ok(ClientTarget {
-            archive_id,
-            entry: 0,
-            title: String::new(),
-            alpha: None,
-            kind: kind_of(&look),
-            parts: Vec::new(),
-            notes: Vec::new(),
-            clips: Vec::new(),
-            worn: true,
-            look: Some((look, body)),
-            bodies,
-            refused: Some(match foreign {
-                true => format!("{} {NOT_A_WEARER}", e.message),
-                false => e.message,
-            }),
-        }),
+        ) => {
+            // With nothing drawn the page shows the refusal alone: what explains it is said in it.
+            let mut why = vec![e.message];
+            why.extend(foreign.then(|| NOT_A_WEARER.to_owned()));
+            why.extend(looks::costume_gaps(&look, &body, &mut tables));
+            why.extend(costume_notes(state, &archive, &own, row));
+            Ok(ClientTarget {
+                archive_id,
+                entry: 0,
+                title: String::new(),
+                alpha: None,
+                kind: kind_of(&look),
+                parts: Vec::new(),
+                notes: Vec::new(),
+                clips: Vec::new(),
+                worn: true,
+                look: Some((look, body)),
+                bodies,
+                refused: Some(why.join(" ")),
+            })
+        }
         (drawn, _) => drawn,
     }
 }
@@ -435,6 +447,30 @@ fn bones_of(
 /// The table's own path and document, the draft in it.
 type Own = Option<(String, Arc<TableDocument>)>;
 
+/// What a costume table's own row `row` is drawn with that the game would not draw so: an earlier record with its
+/// costume model, which the game takes instead, and Episode 8's own costume table beside this one.
+fn costume_notes(state: &AppState, archive: &OpenArchive, own: &Own, row: usize) -> Vec<String> {
+    let Some((title, doc)) = own.as_ref().filter(|(_, doc)| doc.schema_id == *b"DLCL") else {
+        return Vec::new();
+    };
+    let mut notes = Vec::new();
+    if let Some(first) = looks::costume_taken(&doc.schema, &doc.root, row) {
+        notes.push(format!(
+            "Row {first} of this table has the same costume model before this one: the game takes that row, and it \
+             is the one drawn."
+        ));
+    }
+    let newer = looks::EP8_COSTUMES;
+    if !looks::in_client(title).eq_ignore_ascii_case(newer)
+        && entry_now(state, archive, newer).is_some()
+    {
+        notes.push(format!(
+            "This client's game reads {newer} for its costumes, not this file: the row is drawn as this file has it."
+        ));
+    }
+    notes
+}
+
 /// What row `row` of the list `list` of the open table `table_id` asks for, the draft in it, and the archive the table
 /// was opened from; and a body part list's own document, which the row is drawn from.
 pub(crate) fn wanted(
@@ -451,7 +487,8 @@ pub(crate) fn wanted(
             let schema_id = s.rules.map_or("", |r| r.schema_id);
             let wanted =
                 looks::wanted(schema_id, &doc.title, &s.doc.schema, &s.doc.root, list, row);
-            let own = (schema_id == "MLT_").then(|| (doc.title.clone(), Arc::new(s.doc.clone())));
+            let own = matches!(schema_id, "MLT_" | "DLCL")
+                .then(|| (doc.title.clone(), Arc::new(s.doc.clone())));
             (wanted, own)
         };
         let (wanted, own) = doc.session.with_draft(&at, draft, ask).0;

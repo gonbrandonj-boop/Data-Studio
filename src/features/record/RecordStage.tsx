@@ -20,7 +20,7 @@ const drop = (id: number) => void api.modelClose(id).catch(() => undefined);
 
 /** Rows gone past with a held arrow key open nothing: a look comes at once, and another this soon after waits. */
 const REST = 80;
-const NO_MODEL = "Only the items, monsters and NPCs of an open client have a model here.";
+const NO_MODEL = "Only the items, monsters, NPCs and costumes of an open client have a model here.";
 /** A blade's broad side, a body from the front, a cape's wearer from behind; each a little turned. */
 const WEAPON = Math.PI / 2 - 0.35, BODY = -0.5, CAPE = Math.PI + BODY;
 
@@ -39,8 +39,8 @@ export default function RecordStage(p: { tableId: number; list: Step[]; index: n
   const doc = useRef<number | null>(null);
   /** When the stage last asked for its model. */
   const asked = useRef(0);
-  // An item, monster or NPC table, or a .MON, .ITM or .MLT, draws from the client it is of.
-  const client = useApp((s) => { const t = s.tables[tableId]; return Boolean(t && /^(ITEM|MONS|NPCQ|MON_|ITM_|MLT_)$/.test(t.schemaId) && s.archives[t.archiveId]?.client); });
+  // An item, monster, NPC or costume table, or a .MON, .ITM or .MLT, draws from the client it is of.
+  const client = useApp((s) => { const t = s.tables[tableId]; return Boolean(t && /^(ITEM|MONS|NPCQ|MON_|ITM_|MLT_|DLCL)$/.test(t.schemaId) && s.archives[t.archiveId]?.client); });
 
   useEffect(() => setBody(null), [index]); // another row opens on its own character
   const pick = (b: LookBody) => (setBody(b), client && pickBody(tableId, list, index, b)); // F6 opens it there too

@@ -463,7 +463,7 @@ fn a_row_the_client_draws_nothing_for_says_why() {
 fn only_an_item_or_monster_row_is_drawn() {
     let doc = items(&[(1, 1, 0, 6, 0)], |_| vec![0; 134]);
     let other = wanted_of(&doc, &[Step::Field("other".to_owned())], 0).unwrap_err();
-    assert!(other.contains("item, monster and NPC"), "{other}");
+    assert!(other.contains("item, monster, NPC and costume"), "{other}");
     let past = wanted_of(&doc, &items_list(), 5).unwrap_err();
     assert!(past.contains("row 5"), "{past}");
 }

@@ -22,10 +22,10 @@ const RowDrops = lazy(() => import("../legacy/RowDrops"));
 const LOADING = createElement("div", { role: "dialog", "aria-busy": true, "aria-label": "Loading the dialog" });
 
 /** The lists with models, by schema id (`item_row_model`, `creature_row_look`, `char_row_look`, `npc_row`); an action (ALT_) is a clip, shown in the viewer only. */
-const MODEL_LISTS: Record<string, string> = { ITEM: "items", MONS: "monsters", NPCQ: "npcs", MLT_: "entries", ITM_: "entries", MON_: "records", ALT_: "actions" };
+const MODEL_LISTS: Record<string, string> = { ITEM: "items", MONS: "monsters", NPCQ: "npcs", MLT_: "entries", ITM_: "entries", MON_: "records", ALT_: "actions", DLCL: "records" };
 
 /** The lists of an old client whose rows draw from that client (`legacy::looks::wanted`). */
-const CLIENT_ROWS = /^(ITEM|MONS|NPCQ|MON_|ITM_|MLT_|ALT_)$/;
+const CLIENT_ROWS = /^(ITEM|MONS|NPCQ|MON_|ITM_|MLT_|ALT_|DLCL)$/;
 
 type Open = { row: RowView; field: string; count: number; list: Step[]; column?: ColumnView; anchor?: DOMRect };
 

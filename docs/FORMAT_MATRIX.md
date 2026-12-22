@@ -83,7 +83,7 @@ The SData envelope (40-byte signature, CRC32, SEED body) is T1 (`studio-base/src
 | NpcQuest | T1 | S, R | EP5/6 six-result, EP4/5 three-result (165 B quests), EP8 pair with `NpcQuestTrans` | `npc_quest_old.rs`, `episode_quest` |
 | PriestTalk | T1 | S | the studio's own layout (no client reads it) | `priest_talk.rs` |
 | monsterEx | T1 | S | 168 or 173 B records, never encrypted; ANSI CSV + `monster.sql` (SQL Server) | `monster_ex/*` |
-| Other EP1–EP6 tables | U | — | not enumerated in this audit; to inventory in Phase 2 | — |
+| Other EP1–EP6 tables | none found | R (2026-12-22: every `.SData` of an Episode 4, 5, 6 and 8 client was opened in the app: each is one of the tables above) | a file by another name is refused with the names the studio knows; no layout can be given to it yet | `sdata/file.rs:65` |
 | Regional struct variants (e.g. Chinese Monster) | T5 | — | only the 31/36 trial parse exists; a different length is refused | — |
 
 ## EP8 tables
@@ -108,12 +108,13 @@ named editor is a view built for that table on top of the form. Every value stay
 | Item | item form by kind, game tooltip, worn preview, compare | |
 | Monster, monsterEx | form, model with clips, the server's values and drops | |
 | Skill, NpcSkill | form, all levels beside each other | |
-| NpcQuest (NPCs, merchants, quests) | form, portrait, merchant's goods from the item list, quest form | a branching view of the dialogue |
+| NpcQuest (NPCs, merchants, quests) | form, portrait, merchant's goods from the item list, quest form with the quest's flow: its stages, each text where the game shows it, each reward beside the others, and the links that do not meet (`questFlow.ts`, `session/quest_flow.rs`) | a text's colour codes are marked, not drawn in the game's colours (which colour each number is was not read from the game); an NPC's greeting is not part of a flow |
 | Cash | storefront card, items with counts from the item list, code and goods id checked against the other products (`Storefront.tsx`, `cashProduct.ts`) | discount and duration: the file has neither. The server's collation is not read: a code that differs only in capitals is always said |
 | SetItem | set builder: pieces with icons from the item list, a bonus for each count of pieces, a server's numbers in boxes (`SetBuilder.tsx`, `setItem.ts`) | which stat each of a server's numbers is, and whether a server adds the places up: no code was read for either, so no number is named. Place n as "n pieces worn" is from the sets' own texts, not from the game's code |
 | KillStatus | ladder of the levels over the table of all values, the other faction beside it (`BlessingLadder.tsx`, `killStatus.ts`) | |
-| DualLayerClothes, TransformModel | form: the six parts by their names | no 3D preview of the parts together |
-| Sigil, SigilEffect, WeaponSkin, TransformWeaponModel (Episode 8) | form by the client's own loader's rules; a sigil effect by its kind (`forms8.ts`) | no 3D preview of a skin's model |
+| DualLayerClothes | form: the six parts by their names, drawn together on any character, draft and all (`legacy/looks.rs` `wanted`); a part row past the end of that character's list is said | a costume has no name here: it is named after its item only in the item table |
+| TransformModel | form: the six parts by their names | no 3D preview: which character's lists the game takes a transformation's rows from was not read from the game |
+| Sigil, SigilEffect, WeaponSkin, TransformWeaponModel (Episode 8) | form by the client's own loader's rules; a sigil effect by its kind (`forms8.ts`) | a skin's model is drawn from its item's row (the item form's Model), not from its own table's row |
 | PriestTalk | form: both factions' texts | no reader of the file is known; the names are the studio's |
 | GuildHouse | form for each of its three lists: prices, the 36 service levels, the 24 NPCs (`guildHouse.ts`) | the names are the public Parsec library's; the game's own reader (ps0032 0x57A500) was not read for them, so what a rate does is not said. Only merchants (type 1) and gate keepers (type 2) are named, from the server's GuildHouse.ini |
 

@@ -32,9 +32,9 @@ test("the stage's commands send the keys the Rust side takes, and are registered
   assert.deepEqual(fields("Part", crateSource("art", "src/legacy/looks.rs")), ["mesh", "reader", "texture", "alpha"]);
 });
 
-test("only an old client's item, monster or NPC table draws a model", () => {
+test("only an old client's item, monster, NPC or costume table draws a model", () => {
   const stage = read("src/features/record/RecordStage.tsx");
-  assert.match(stage, /\/\^\(ITEM\|MONS\|NPCQ\|MON_\|ITM_\|MLT_\)\$\/\.test\(t\.schemaId\) && s\.archives\[t\.archiveId\]\?\.client/);
+  assert.match(stage, /\/\^\(ITEM\|MONS\|NPCQ\|MON_\|ITM_\|MLT_\|DLCL\)\$\/\.test\(t\.schemaId\) && s\.archives\[t\.archiveId\]\?\.client/);
   assert.match(stage, /stageApi\.target\(tableId, list, index, edits, body \?\? undefined, skin\)/);
   assert.match(stage, /await stageApi\.open\(target\)/);
 });
@@ -64,7 +64,10 @@ test("an old client's NPC shows and picks faces of that client", () => {
 
 test("F6 on an old client's item or monster row opens what its record page draws, in a model tab", () => {
   const pick = read("src/features/table/usePick.ts");
-  assert.match(pick, /const CLIENT_ROWS = \/\^\(ITEM\|MONS\|NPCQ\|MON_\|ITM_\|MLT_\|ALT_\)\$\/;/);
+  assert.match(pick, /const CLIENT_ROWS = \/\^\(ITEM\|MONS\|NPCQ\|MON_\|ITM_\|MLT_\|ALT_\|DLCL\)\$\/;/);
+  // A costume table's own row is drawn too: on the stage of its record page, which gets half of the window.
+  assert.match(pick, /const MODEL_LISTS[^\n]*DLCL: "records"/);
+  assert.match(read("src/features/record/RecordEditor.tsx"), /const STAGED = \["Item", "Monster", "DualLayerClothes"\];/);
   assert.match(pick, /CLIENT_ROWS\.test\(info\.schemaId\) && useApp\.getState\(\)\.archives\[info\.archiveId\]\?\.client\)\s+return void import\("\.\.\/\.\.\/lib\/legacy\/stageApi"\)\.then\(\(m\) => m\.openClientModel\(/);
   assert.match(read("src/lib/legacy/stageApi.ts"), /openAsset\("model", t\.archiveId, t\.entry, title, \{ parts: t\.parts, alpha: t\.alpha \?\? undefined, \.\.\.\(t\.look && \{ look: t\.look \}\), client: \{/);
   // The tab keeps the parts and its key tells two rows apart; the viewer opens them from the client.

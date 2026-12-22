@@ -56,6 +56,11 @@ lines, and may start with a `**short name**`.
   one Undo takes all of it back, in every table, and if any table refuses its part nothing is changed anywhere. The
   other tables are changed but not saved: Save or Review changes writes them. A set, a quest that asks for the item
   and a quest link are counted and left alone.
+- **A costume table's row is drawn:** a row of `DualLayerClothes.SData` (Episode 8: `DBDualLayerClothesData`) shows
+  its six parts together on a character, in the row's own window and with F6 in the grid. Any class, man or woman,
+  can be picked, with that character's clips. The picture follows what you type before it is applied. A part row
+  past the end of that character's list is said (the game draws nothing there), as is an earlier row with the same
+  costume model (the game takes that one), and, in an Episode 8 client, that the game reads the other costume file.
 - **A quest is shown as it is played:** the quest form has a **Flow** section under the quest's own lines. It reads
   the quest in five stages: who can take it, where it is offered, what is said while it runs, where it is handed
   in with each reward beside the others, and what comes after. Every text stands where the game shows it and as

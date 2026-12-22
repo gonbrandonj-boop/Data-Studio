@@ -43,7 +43,7 @@ pub const COSTUMES: &str = r"Item\DualLayerClothes.SData";
 pub const EP8_COSTUMES: &str = r"BinarySData\DBDualLayerClothesData.SData";
 
 /// Why a list other than an item's or a monster's, or a character file's own, draws nothing here.
-pub const ONLY_ITEMS_AND_MONSTERS: &str = "only the item, monster and NPC lists of an old client, and the rows of its \
+pub const ONLY_ITEMS_AND_MONSTERS: &str = "only the item, monster, NPC and costume lists of an old client, and the rows of its \
      .MON, .ITM, .MLT and .ALT files, draw a model here";
 
 /// One mesh a row draws: its file in the client, the reader the client reads it with, the texture it is drawn with
@@ -147,6 +147,17 @@ pub fn wanted(
             bodies: None,
         });
     }
+    // A costume table's own row: the six rows it names, on a whole body. The record says nothing of who wears it (the
+    // costume's item does), so every character is offered.
+    if schema_id == "DLCL" && matches!(list, [Step::Field(f)] if f == "records") {
+        let model = costume_model(schema, root, row).map_err(|e| e.to_string())?;
+        let bodies = wearing(ANY_FAMILY, &[true; 6], 0);
+        return Ok(Wanted::Look {
+            look: ItemLook::Costume { model },
+            body: bodies.first().copied().unwrap_or_default(),
+            bodies: Some(bodies),
+        });
+    }
     let items = schema_id == "ITEM" && matches!(list, [Step::Field(f)] if f == "items");
     if !items {
         return match creature_row_look(schema_id, schema, root, list, row) {
@@ -221,19 +232,45 @@ fn wearers(schema: &Schema, root: &Table, row: usize, first: Body) -> crate::Res
     for (job, value) in jobs.iter_mut().zip(bytes_of(schema, item, "jobs")?) {
         *job = value != 0;
     }
-    let wear = |jobs: &[bool; 6]| -> Vec<Body> {
-        let all = (0..4u8).flat_map(|race| {
-            (0..6u8).flat_map(move |job| (0..2u8).map(move |sex| Body { race, job, sex }))
-        });
-        all.filter(|b| b.may_wear(family, jobs, special)).collect()
-    };
-    let mut out = wear(&jobs);
+    let mut out = wearing(family, &jobs, special);
     if out.is_empty() {
-        out = wear(&[true; 6]);
+        out = wearing(family, &[true; 6], special);
     }
     out.retain(|b| *b != first);
     out.insert(0, first);
     Ok(out)
+}
+
+/// A family every race passes ([`Body::may_wear`]).
+const ANY_FAMILY: u8 = u8::MAX;
+
+/// The characters there are (a race with a class it has, man and woman) that may wear an item of this family rule,
+/// these jobs and this `special`.
+fn wearing(family: u8, jobs: &[bool; 6], special: u8) -> Vec<Body> {
+    let all = (0..4u8).flat_map(|race| {
+        (0..6u8).flat_map(move |job| (0..2u8).map(move |sex| Body { race, job, sex }))
+    });
+    all.filter(|b| b.may_wear(family, jobs, special)).collect()
+}
+
+/// The costume model (`index`) of record `row` of a costume table.
+fn costume_model(schema: &Schema, root: &Table, row: usize) -> crate::Result<usize> {
+    let records = tables_of(schema, root, "records")?;
+    let record = records.get(row).ok_or_else(|| {
+        crate::error::FormatError::invalid(format!("the costume table has no row {row}"))
+    })?;
+    Ok(usize::try_from(int_of(schema, record, "index")?).unwrap_or(usize::MAX))
+}
+
+/// Of a costume table, the row the game takes for the costume model of row `row`: the first that has it
+/// ([`costume_rows`]). `None`: `row` itself, or no such row.
+pub fn costume_taken(schema: &Schema, root: &Table, row: usize) -> Option<usize> {
+    let records = tables_of(schema, root, "records").ok()?;
+    let model = int_of(schema, records.get(row)?, "index").ok()?;
+    let first = records
+        .iter()
+        .position(|r| int_of(schema, r, "index").ok() == Some(model))?;
+    (first != row).then_some(first)
 }
 
 /// A pack path without Episode 8's leading `data\`: the paths the client's lookup takes.
@@ -536,6 +573,9 @@ fn worn(
         worn: true,
         ..Drawn::default()
     };
+    if let Some(rows) = costume {
+        drawn.notes.extend(past_the_end(stem, &docs, rows));
+    }
     for found in found? {
         if !found.own {
             drawn.optional.push(drawn.parts.len());
@@ -550,6 +590,43 @@ fn worn(
         drawn.notes.extend(note);
     }
     Ok(drawn)
+}
+
+/// The rows of a costume (`rows`, in [`PARTS`] order) that are past the end of the lists `docs` of the body whose files
+/// start with `stem`: the game draws nothing there, and no file is missing to say so. A list the client lacks says
+/// nothing.
+fn past_the_end(stem: &str, docs: &[Option<Arc<TableDocument>>], rows: [usize; 6]) -> Vec<String> {
+    let mut out = Vec::new();
+    for ((name, doc), row) in PARTS.iter().zip(docs).zip(rows) {
+        let entries = doc
+            .as_deref()
+            .and_then(|d| tables_of(&d.schema, &d.root, "entries").ok());
+        if let Some(count) = entries.map(|e| e.len()).filter(|count| row >= *count) {
+            out.push(format!(
+                "{stem}_{name}.MLT has {count} rows: its row {row} draws nothing on this character."
+            ));
+        }
+    }
+    out
+}
+
+/// What [`worn`] says of a costume look's rows past the end of `body`'s lists, for a body that draws nothing of it and
+/// so is refused. None for another look, or when the costume's record or the body cannot be read.
+pub fn costume_gaps(look: &ItemLook, body: &Body, tables: &mut Tables<'_>) -> Vec<String> {
+    let ItemLook::Costume { model } = *look else {
+        return Vec::new();
+    };
+    let (Ok((race, stem)), Ok(rows)) = (body.profile(), costume(model, tables)) else {
+        return Vec::new();
+    };
+    let docs: Vec<_> = (PARTS.iter())
+        .map(|name| {
+            tables(&format!(r"Character\{race}\{stem}_{name}.MLT"))
+                .ok()
+                .flatten()
+        })
+        .collect();
+    past_the_end(stem, &docs, rows)
 }
 
 /// The six body rows of costume `model` in the table the client reads (Episode 8's [`EP8_COSTUMES`], else

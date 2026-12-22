@@ -82,7 +82,7 @@ const NESTED = 100, BYTES = 200;
 /** The lists inside a row whose values are fields of its form, by its type. */
 const FORM_LISTS: Record<string, string[]> = { Item: ["fixed_record"], ModelRecord: ["animations", "sounds"] };
 /** The types whose model gets nearly half of the window, beside their form. */
-const STAGED = ["Item", "Monster"];
+const STAGED = ["Item", "Monster", "DualLayerClothes"];
 /** The types with another way to edit their lists, and the button that opens it. */
 const ASIDE: Record<string, string> = { SkillGroup: "All levels beside each other", KillStatusCountry: "Copy the other faction…" };
 const PLAYERS_SEE = "What players see";
