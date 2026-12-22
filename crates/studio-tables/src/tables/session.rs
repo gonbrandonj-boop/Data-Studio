@@ -41,6 +41,9 @@ mod npcs;
 mod numbers;
 #[cfg(test)]
 mod numbers_tests;
+mod quest_flow;
+#[cfg(test)]
+mod quest_flow_tests;
 mod records;
 mod records_json;
 #[cfg(test)]
@@ -75,6 +78,7 @@ pub use npc_numbers::{NpcFault, NpcWrong, npc_faults, npc_number};
 pub use numbers::NextNumber;
 pub(in crate::tables) use numbers::free;
 use numbers::{Chosen, Numbers};
+pub use quest_flow::{NpcRef, QuestLinks, QuestRef, QuestSide, Required, Unlock};
 pub use records::RecordTarget;
 pub use rows_edit::{RowsEdit, StepsNow};
 pub use scale::{ColumnScale, Rounding, Scale, ScalePreview, Within};

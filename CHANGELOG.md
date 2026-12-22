@@ -56,6 +56,17 @@ lines, and may start with a `**short name**`.
   one Undo takes all of it back, in every table, and if any table refuses its part nothing is changed anywhere. The
   other tables are changed but not saved: Save or Review changes writes them. A set, a quest that asks for the item
   and a quest link are counted and left alone.
+- **A quest is shown as it is played:** the quest form has a **Flow** section under the quest's own lines. It reads
+  the quest in five stages: who can take it, where it is offered, what is said while it runs, where it is handed
+  in with each reward beside the others, and what comes after. Every text stands where the game shows it and as
+  the player reads it: cut at its first `<`, the colour codes not drawn but their stretch marked, and the choices a
+  completion text names listed. It follows what you type at once, and writes nothing itself: the pencil beside a
+  text puts the cursor in that text's own box under Texts. What does not meet in the table is said where it breaks,
+  with the way to mend it: an NPC number no NPC has, an NPC whose list of quests does not hold this one (it will
+  not offer or take it), another NPC that lists it too, a reward that opens a quest the table has not, a choice of
+  rewards that does not match the choices the text names. A quest's name opens that quest. Official files hold
+  quests that are switched off by requiring a quest number past the table (9999) and hundreds of empty rows: the
+  flow calls them that, not broken.
 - **A cloned costume can get files of its own:** "Give the copy files of its own" in the clone form now works for
   costumes too. A costume is a record of the costume table (`DualLayerClothes.SData`) that names a row in the list
   of every part of every body that wears it. The copy gets a record of its own under a costume number no record

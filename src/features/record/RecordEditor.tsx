@@ -37,7 +37,7 @@ import { pickFace } from "./npcPick.ts";
 import { portraitText } from "./portrait.ts";
 import { PAIRED } from "../legacy/pairedTables.ts";
 import QuestForm from "./QuestForm";
-import { questGroups } from "./quest.ts";
+import { FLOW, QUEST, questGroups } from "./quest.ts";
 import { useDbRow } from "./useDbRow.ts";
 import { placed, SERVER_GROUPS } from "./monsterGroups.ts";
 import { useMonsterSource } from "./useMonsterSource.ts";
@@ -358,6 +358,7 @@ export default function RecordEditor(p: RecordEditorProps) {
     pickIcon: (path) => pick(path),
     pickRef: (path, anchor) => pick(path, anchor),
     openList: (path) => request(() => (p.onClose(), p.navigate([...rowPath, ...path], scroller.current?.scrollTop))),
+    showRow: (row) => void show(row),
     copyToAll: (at, from, skip) => {
       if (changing(keyOf([...at, from]))) return;
       const under = [...draft.values()].filter((w) => keyOf(w.path.slice(0, at.length + 1)) === keyOf([...at, from]));
@@ -593,7 +594,7 @@ export default function RecordEditor(p: RecordEditorProps) {
                       }}
                     >
                       <option value="" disabled>Jump to group</option>
-                      {[...groups.map((g) => g.name), ...(seeBelow ? [PLAYERS_SEE] : [])].map((group) => (
+                      {[...groups.flatMap((g) => (rec?.head.typeName === "Quest" && g.name === QUEST && form?.query === "" ? [g.name, FLOW] : [g.name])), ...(seeBelow ? [PLAYERS_SEE] : [])].map((group) => (
                         <option key={group} value={group}>{group}</option>
                       ))}
                     </select>

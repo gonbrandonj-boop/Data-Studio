@@ -368,6 +368,7 @@ pub fn run() {
             tables::table_ref_values,
             tables::table_ref_target,
             tables::table_row_named,
+            tables::table_quest_links,
             tables::table_set_fields,
             tables::table_draft,
             tables::table_insert_row,

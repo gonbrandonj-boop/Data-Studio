@@ -76,6 +76,8 @@ export interface Form {
   rows: { add: (list: Step[]) => void; remove: (list: Step[], step: Step) => void; grows: (list: Step[]) => boolean } | null;
   /** The picker of the row's model field (`control: "model"`), when the row has one. */
   models?: ModelPick;
+  /** Shows another row of the same list in the editor, asking first about changes not applied. */
+  showRow?: (row: number) => void;
 }
 
 // A field's id, worked out once per place (a render asks for it many times).

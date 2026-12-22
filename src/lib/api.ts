@@ -1007,6 +1007,44 @@ export interface MapView {
   bounds: { minX: number; minZ: number; maxX: number; maxZ: number } | null;
 }
 
+/** A quest by its number (its place plus one); `row` null: the table has no such quest. */
+export interface QuestRef {
+  id: number;
+  row: number | null;
+  name: string | null;
+}
+export interface QuestNpc {
+  row: number;
+  /** `1:538`: its type and its id in the type. */
+  number: string;
+  name: string | null;
+}
+/** One end of a quest: the NPC it names there, and everything whose list of quests holds it. */
+export interface QuestSide {
+  kind: number;
+  id: number;
+  npc: QuestNpc | null;
+  listed: boolean;
+  others: QuestNpc[];
+  othersFound: number;
+  /** Item keys (type * 256 + id). */
+  items: number[];
+  itemsFound: number;
+}
+/** What a quest is tied to (src-tauri `table_quest_links`). */
+export interface QuestLinks {
+  id: number;
+  storedId: number;
+  quests: number;
+  start: QuestSide;
+  end: QuestSide;
+  requires: { slot: number; quest: QuestRef }[];
+  unlocks: { reward: number; quest: QuestRef }[];
+  requiredBy: QuestRef[];
+  requiredByFound: number;
+  unlockedBy: QuestRef[];
+  unlockedByFound: number;
+}
 export type LabelTarget = "item" | "monster" | "npc" | "quest" | "playerSkill" | "npcSkill" | "set" | "costume" | "map" | "message" | "meshFile" | "textureFile" | "action" | "grade";
 
 export interface MapTerrain {
@@ -1176,6 +1214,8 @@ export const api = {
   tableRefTarget: (tableId: number, row: Step[], column: string) => invoke<{ target: LabelTarget; key: number } | null>("table_ref_target", { tableId, row, column }),
   /** The first row of the table that `key` of `target` names: its list and its place there. Null: no such row here. */
   tableRowNamed: (tableId: number, target: LabelTarget, key: number) => invoke<{ list: string; row: number } | null>("table_row_named", { tableId, target, key }),
+  /** What the quest in row `row` of NpcQuest's quests is tied to, as the table is now: read only. */
+  tableQuestLinks: (tableId: number, row: number) => invoke<QuestLinks>("table_quest_links", { tableId, row }),
   /** Reads the names an old client's table showed without (`GridView.namesLate`); `readNames` asks. */
   tableReadNames: (tableId: number) => invoke<void>("table_read_names", { tableId }),
   tableFileNames: (tableId: number, target: LabelTarget, query: string, category?: number) => invoke<FileHit[]>("table_file_names", { tableId, target, query, category }),

@@ -9,6 +9,7 @@ import { cx, IconButton } from "../../components/ui/primitives";
 import RefPicker from "../table/RefPicker";
 import { columnAt, fieldMatches, keyOf, typeAt, type Field, type Group } from "./form.ts";
 import { FieldView, FlagSet, Groups, idOf, lockReason, picksByName, type Form } from "./FormFields";
+import QuestFlow from "./QuestFlowView";
 import { countsOf, found, ITEM_COLUMNS, ITEMS, partName, QUEST, questLayout, REWARD_COLUMNS, REWARD_SAY, REWARDS, rewardOthers, TEXTS, TEXTS_SAY, type Line, type Named, type Part, type Text } from "./quest.ts";
 
 const LISTS = ["start_items", "required_items", "results", "npc_texts"];
@@ -103,7 +104,9 @@ export default function QuestForm({ form, groups, opened }: { form: Form; groups
     <>
       {groups.map((g) => {
         if (!OWN.includes(g.name)) return <Groups key={g.name} form={form} groups={[g]} opened={opened} />;
-        if (g.name === QUEST) return lines.length > 0 && section(QUEST, <LineGrid view={view} lines={lines} />);
+        // The flow follows the quest's own lines; a search narrows the form to its fields, which the flow has none of.
+        if (g.name === QUEST)
+          return [lines.length > 0 && section(QUEST, <LineGrid view={view} lines={lines} />), form.query === "" && <QuestFlow key="flow" form={form} texts={layout.texts} />];
         if (g.name === ITEMS)
           return items && section(
             ITEMS,
@@ -263,7 +266,7 @@ function RewardActions({ form, row, count }: { form: Form; row: Line; count: num
 /** A text with shStudio's name and what it is for, and what the client does otherwise. */
 function TextView({ form, quiet, t }: { form: Form; quiet: Form; t: Text }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1">
+    <div data-text={t.label} tabIndex={-1} className="flex min-w-0 flex-col gap-1 rounded-sm focus-visible:outline focus-visible:outline-gold/70">
       <div className="flex flex-wrap items-baseline gap-x-1.5 text-xs">
         <span className={form.changed(t.field) ? "text-gold-strong" : "text-text-1"}>{t.label}</span>
         {t.for && <span className="text-text-2">({t.for})</span>}

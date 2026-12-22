@@ -1267,6 +1267,20 @@ pub async fn table_row_named(
     .await
 }
 
+/// What the quest in row `row` of NpcQuest's quests is tied to, as the table is now (the quest form's flow): read
+/// only.
+#[tauri::command]
+pub async fn table_quest_links(
+    app: AppHandle,
+    table_id: u64,
+    row: usize,
+) -> CommandResult<studio_formats::tables::session::QuestLinks> {
+    crate::state::on_state(&app, move |state| {
+        with_doc(state, table_id, |doc| Ok(doc.session.quest_links(row)?))
+    })
+    .await
+}
+
 /// The fields [`table_set_ref`] would write and their text, for a draft.
 #[tauri::command]
 pub async fn table_ref_values(
