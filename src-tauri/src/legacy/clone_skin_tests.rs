@@ -17,7 +17,7 @@ use crate::commands::tables::{redo, seen_of, undo};
 
 thread_local! {
     /// Makes the read of the change list after the new files went in fail, for this test's thread.
-    pub(super) static FAIL_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(in crate::legacy) static FAIL_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 const ITEMS: &str = r"Item\Item.SData";
@@ -308,9 +308,12 @@ fn a_look_is_looked_at_and_nothing_is_changed() {
     let s = Shop::new();
     let items = list("items");
     let skin = s.skin(Some("sword_2.dds"), Some("sword_2.3DO"));
-    let plan = ready(&s.o.state, (s.items, &items, 0), &skin, false)
+    let held = super::super::clone_own::hold(&s.o.state, s.items, &skin.seen).unwrap();
+    let plan = ready(&s.o.state, &held, (s.items, &items, 0), &skin, false)
         .unwrap()
         .plan;
+    // The list is held for the look only.
+    drop(held);
     assert_eq!((&plan.lists[..], plan.entry), (&[LIST.to_owned()][..], 2));
     assert_eq!(plan.lines.len(), 3);
     assert!(

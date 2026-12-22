@@ -9,8 +9,8 @@
 //! is filled up to it with empty rows (mesh -1, as real lists have them). A costume is drawn from its own table and a
 //! weapon skin from its own, and neither is copied here.
 //!
-//! Everything is looked at before anything changes ([`ready`]): the client's change list is held first, as everywhere,
-//! then the tables are read, then the files. [`Ready::still`] is asked again once the tables are locked for the copy.
+//! Everything is looked at before anything changes ([`ready`]): the client's change list is held first, as everywhere
+//! ([`super::clone_own::hold`]), then the tables are read, then the files. [`Ready::still`] is asked again once the tables are locked for the copy.
 //! A preview looks the same way, and so holds the list for that moment; it reads no file's bytes and writes nothing.
 //!
 //! Undo takes the new files out of the change list with the tables' steps. Two cases leave it to the user, who sees
@@ -21,22 +21,19 @@ mod files;
 mod lists;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use studio_formats::tables::Step;
 use studio_formats::tables::session::{FieldEdit, RowsEdit};
 
 use super::ani6;
-use super::changes::{self, ChangeList, ClientChanges, ListStep};
-use super::glb_replace::{self, Made};
-use super::hold::Held;
+use super::changes::{self, ChangeList};
+use super::clone_own::{HeldClient, OwnFile};
 use super::rebase::added_copy;
 use super::row_files::{change_list, entry_now};
 use crate::commands::tables::with_doc;
 use crate::error::{CommandError, CommandResult};
-use crate::state::{AppState, OpenArchive, TableDoc};
+use crate::state::{AppState, TableDoc};
 
 use files::{
     Client, Gathered, MOST_TRIED, file_of, folder_of, free_name, named, there, with_ending,
@@ -115,7 +112,7 @@ fn refuse(message: impl Into<String>) -> CommandError {
     CommandError::new("invalid_input", message.into())
 }
 
-/// A copy's own look, looked at and ready to be made: the client's change list is held until it is dropped.
+/// A copy's own look, looked at and ready to be made while the client's change list is held.
 pub(crate) struct Ready {
     shape: Shape,
     pub plan: SkinPlan,
@@ -125,10 +122,6 @@ pub(crate) struct Ready {
     /// The new files: each one's path as the lists name it, its path in the index, and its bytes (none read: a
     /// preview).
     files: Vec<(String, Vec<u8>, Vec<u8>)>,
-    archive: Arc<OpenArchive>,
-    work: PathBuf,
-    before: ChangeList,
-    _held: Held,
 }
 
 /// Whether `path` is a file the change list of the client `id` adds: one that waits for the client's save.
@@ -263,13 +256,13 @@ pub(crate) fn refuse_typed_model(edits: &[FieldEdit]) -> CommandResult<()> {
 
 /// The client's change list as it is after the new files went in.
 #[cfg(not(test))]
-fn read_list(work: &std::path::Path) -> CommandResult<ChangeList> {
+pub(super) fn read_list(work: &std::path::Path) -> CommandResult<ChangeList> {
     changes::read(work)
 }
 
 /// [`read_list`] for the tests, which can make it fail: the one step after the files are in the list.
 #[cfg(test)]
-fn read_list(work: &std::path::Path) -> CommandResult<ChangeList> {
+pub(super) fn read_list(work: &std::path::Path) -> CommandResult<ChangeList> {
     match tests::FAIL_READ.with(std::cell::Cell::get) {
         true => Err(CommandError::new("io", "the list could not be read")),
         false => changes::read(work),
@@ -364,10 +357,11 @@ fn list_parts(
     Ok(parts)
 }
 
-/// Looks at the look `skin` asks for the copy of row `row` of `list` of table `main_id`; `read`: the files' bytes are
-/// read too, for the copy itself. Refused, nothing is held.
+/// Looks at the look `skin` asks for the copy of row `row` of `list` of table `main_id`, whose client's change list
+/// is `held`; `read`: the files' bytes are read too, for the copy itself.
 pub(crate) fn ready(
     state: &AppState,
+    held: &HeldClient,
     (main_id, list, row): (u64, &[Step], usize),
     skin: &Skin,
     read: bool,
@@ -375,22 +369,16 @@ pub(crate) fn ready(
     if skin.texture.is_none() && skin.mesh.is_none() {
         return Err(refuse("Choose which file the copy gets of its own"));
     }
-    let (archive_id, part) = with_doc(state, main_id, |main| {
-        Ok((main.archive_id, asked(main, list, row)?.part))
-    })?;
-    let archive = changes::client_seen(state, archive_id, &skin.seen)?;
-    let work = changes::work_of(state, &archive)?;
-    // The list first, then the documents: the order the list's save and Undo take them in.
-    let held = super::hold::hold(&work)?;
-    let before = changes::current(&archive, &work)?;
+    let part = with_doc(state, main_id, |main| Ok(asked(main, list, row)?.part))?;
+    let (archive, archive_id, before) = (&held.archive, held.id, &held.before);
     // An armour's model is past every body's list of its part, the bodies that do not wear it too.
     let most = match part {
-        Some(part) => longest(state, &archive, archive_id, part)?,
+        Some(part) => longest(state, archive, archive_id, part)?,
         None => 0,
     };
     let shape = shape(state, &state.tables(), (main_id, list, row), &skin.tables)?;
     for l in &shape.lists {
-        if entry_now(state, &archive, &l.list) != Some(l.entry) {
+        if entry_now(state, archive, &l.list) != Some(l.entry) {
             return Err(refuse(format!(
                 "{} is another file in the client now: look at the copy again",
                 l.list
@@ -407,9 +395,9 @@ pub(crate) fn ready(
     }
     let client = Client {
         state,
-        archive: &archive,
+        archive,
         id: archive_id,
-        before: &before,
+        before,
     };
     let mut made = Gathered::default();
     let mut lists = Vec::new();
@@ -481,10 +469,6 @@ pub(crate) fn ready(
         tables: skin.tables.clone(),
         lists,
         files,
-        archive,
-        work,
-        before,
-        _held: held,
     })
 }
 
@@ -531,47 +515,23 @@ impl Ready {
         }
     }
 
-    /// Puts the new files into the client's change list as one change. What the list shows then, and the step that
-    /// takes them out again with the tables' steps.
-    pub(crate) fn stage(&self) -> CommandResult<(ClientChanges, u64, ListStep)> {
-        let id = self.shape.archive_id;
-        let made: Vec<Made> = (self.files.iter())
-            .map(|(path, _, bytes)| Made {
+    /// The new files, for the client's change list ([`super::clone_own::stage`]).
+    pub(crate) fn files(&self) -> Vec<OwnFile> {
+        (self.files.iter())
+            .map(|(path, index_path, bytes)| OwnFile {
                 path: path.clone(),
+                index_path: index_path.clone(),
                 entry: None,
                 bytes: bytes.clone(),
+                earlier: None,
             })
-            .collect();
-        let view = glb_replace::stage(&self.work, &self.archive, id, &made)?;
-        let now = match read_list(&self.work) {
-            Ok(now) => now,
-            // The files are in the list and the tables are about to be taken back: the list goes back with them.
-            Err(why) => {
-                let copies: Vec<String> = (self.before.next..)
-                    .take(made.len())
-                    .map(|n| format!("{n}.copy"))
-                    .collect();
-                return Err(match changes::put_back(&self.work, &self.before, &copies) {
-                    Ok(()) => why,
-                    Err(e) => refuse(format!(
-                        "The copy was not made ({}), and its new files stayed in the client's change list ({}): \
-                         undo them there",
-                        why.message, e.message
-                    )),
-                });
-            }
-        };
-        let files: Vec<(Vec<u8>, Vec<u8>)> = (self.files.iter())
-            .map(|(_, path, bytes)| (path.clone(), bytes.clone()))
-            .collect();
-        let step = ListStep::of_added(id, (&self.before, &now), &files);
-        Ok((view, id, step))
+            .collect()
     }
 }
 
 #[cfg(test)]
 #[path = "clone_skin_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 #[path = "clone_skin_armour_tests.rs"]

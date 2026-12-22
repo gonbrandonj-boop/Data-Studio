@@ -51,15 +51,19 @@ pub struct IconReplaced {
 const MAX_PICTURE: u64 = 96 << 20;
 
 /// A sheet of the client: its entry, its name as the client shows it, its bytes now and its size in pixels.
-struct Sheet {
-    entry: usize,
-    name: String,
-    bytes: Vec<u8>,
-    size: (u32, u32),
+pub(super) struct Sheet {
+    pub(super) entry: usize,
+    pub(super) name: String,
+    pub(super) bytes: Vec<u8>,
+    pub(super) size: (u32, u32),
 }
 
 /// The sheet the game draws `cell` from, in its order (the file, then its fallback): the first that reads.
-fn sheet_of(state: &AppState, archive_id: u64, cell: &SheetCell) -> CommandResult<Sheet> {
+pub(super) fn sheet_of(
+    state: &AppState,
+    archive_id: u64,
+    cell: &SheetCell,
+) -> CommandResult<Sheet> {
     let archive = state.archive(archive_id)?;
     let paths = atlas_paths(&cell.file, cell.fallback.as_deref())?;
     if let Some(problem) = paths.iter().find_map(|p| asset_ref(p.as_bytes()).problem) {

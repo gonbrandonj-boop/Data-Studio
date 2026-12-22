@@ -300,7 +300,7 @@ export interface NewRowCheck { id: number; at: number; sameName: NewRowSample[];
 export interface ValueChange { column: string; inside: string | null; before: string; after: string }
 /** A copy before it is made: its key or id and place, every value that differs, how many are taken as they are, and
  *  the other rows named as it is (the first few, and how many). */
-export interface ClonePreview { id: number; at: number; changes: ValueChange[]; copied: number; sameName: NewRowSample[]; namedSo: number; /** For a copy written over a row: how many of that row's values go. */ replaced: number | null; /** What a look of its own would add (`Previewed`), when one is asked for. */ skin?: SkinPlan | null }
+export interface ClonePreview { id: number; at: number; changes: ValueChange[]; copied: number; sameName: NewRowSample[]; namedSo: number; /** For a copy written over a row: how many of that row's values go. */ replaced: number | null; /** What a look of its own would add (`Previewed`), when one is asked for. */ skin?: SkinPlan | null; /** What an icon of its own would do, when one is asked for. */ icon?: IconPlan | null }
 /** The copy asked for: of row `copy`, with `edits` typed for it; `over`: written over that row (which must still have
  *  that key) instead of made as a new one. */
 export interface CloneForm { like?: number; key?: number; copy: number; name: string; edits: FieldEdit[]; over?: { row: number; key: number } }
@@ -320,6 +320,15 @@ export interface SkinPlan { lists: string[]; entry: number; files: number; lines
  *  ending typed); the original's first files and how many there are; a name or an ending not taken yet; and what
  *  the copy will not get, in words. */
 export interface SkinOffer { archiveId: number; lists: { entry: number; list: string }[]; record: number; naming: "name" | "ending"; mesh: string; texture: string | null; meshes: number; textures: number; meshNew: string; textureNew: string | null; notes: string[] }
+/** An icon of its own for an item's copy (legacy/clone_icon.rs `OwnIcon`): the client's index as the page saw it, and
+ *  what the preview showed: the icon value, and whether that icon held no picture. */
+export interface CloneIcon { seen: string; expect?: number; blank?: boolean }
+/** What the clone form is offered as an icon of its own (`IconOffer`): the original's icon value and cell, the free
+ *  icon the copy would get with its cell and sheet, whether that icon holds no picture now, and how many are free. */
+export interface IconOffer { archiveId: number; current: number; from: IconCell; value: number; cell: IconCell; sheet: string; blank: boolean; free: number }
+/** What an icon of its own does, in words (`IconPlan`): `value` is what the copy's Icon becomes, `blank` whether
+ *  that icon holds no picture now. */
+export interface IconPlan { value: number; blank: boolean; sheet: string; lines: string[] }
 /** `newer`: Episode 6 or later, so pets, wings and costumes may be made (Episode 4's and 5's 81-byte items: false). */
 /** An item type with how many items it has, and the uses (`special`, none aside) its items have, each with a count. */
 export interface NewRowKind { kind: number; count: number; specials?: [number, number][] }
@@ -1068,13 +1077,15 @@ export const api = {
   tableNewRowCheck: (tableId: number, list: Step[], form: NewRowForm, seen: Seen) =>
     invoke<NewRowCheck>("table_new_row_check", { tableId, list, like: form.like, key: form.key, copy: form.copy, template: form.template, name: form.name, edits: form.edits, seen }),
   /** What `tableClone` would make, value for value; changes nothing, and is refused as the copy would be. */
-  tableClonePreview: (tableId: number, list: Step[], form: CloneForm, seen: Seen, skin?: CloneSkin | null) =>
-    invoke<ClonePreview>("table_clone_preview", { tableId, list, like: form.like, key: form.key, copy: form.copy, name: form.name, edits: form.edits, over: form.over, seen, skin }),
+  tableClonePreview: (tableId: number, list: Step[], form: CloneForm, seen: Seen, skin?: CloneSkin | null, icon?: CloneIcon | null) =>
+    invoke<ClonePreview>("table_clone_preview", { tableId, list, like: form.like, key: form.key, copy: form.copy, name: form.name, edits: form.edits, over: form.over, seen, skin, icon }),
+  /** What the clone form offers as an icon of its own for a row; refused, with the reason, where the row can get none. */
+  tableCloneIconOffer: (tableId: number, list: Step[], row: number) => invoke<IconOffer>("table_clone_icon_offer", { tableId, list, row }),
   /** What the clone form offers as a look of its own for a row; refused, with the reason, where the row has none. */
   tableCloneSkinOffer: (tableId: number, list: Step[], row: number) => invoke<SkinOffer>("table_clone_skin_offer", { tableId, list, row }),
   /** A copy of a row with the values typed for it, and its parts in other tables: one action, or nothing. */
-  tableClone: (tableId: number, list: Step[], form: CloneForm, seen: Seen, linked: CloneLinked[], skin?: CloneSkin | null) =>
-    invoke<Cloned>("table_clone", { tableId, list, like: form.like, key: form.key, copy: form.copy, name: form.name, edits: form.edits, over: form.over, seen, linked, skin }),
+  tableClone: (tableId: number, list: Step[], form: CloneForm, seen: Seen, linked: CloneLinked[], skin?: CloneSkin | null, icon?: CloneIcon | null) =>
+    invoke<Cloned>("table_clone", { tableId, list, like: form.like, key: form.key, copy: form.copy, name: form.name, edits: form.edits, over: form.over, seen, linked, skin, icon }),
   tableTemplate: (tableId: number, list: Step[], row: number) => invoke<RowTemplate>("table_template", { tableId, list, row }),
   tableRemoveRows: (tableId: number, list: Step[], rows: number[], seen?: Seen) => invoke<EditResult>("table_remove_rows", { tableId, list, rows, seen }),
   /** `over`: the token of the question the user said yes to (`outsideQuestion`). */

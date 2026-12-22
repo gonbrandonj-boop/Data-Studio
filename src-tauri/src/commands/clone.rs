@@ -23,6 +23,8 @@ use tauri::AppHandle;
 use crate::commands::tables::{Named, Seen, TableState, rows_still, state_of, with_edit};
 use crate::error::{CommandError, CommandResult};
 use crate::legacy::changes::ClientChanges;
+use crate::legacy::clone_icon::{self, IconOffer, IconPlan, OwnIcon};
+use crate::legacy::clone_own::{self, HeldClient, OwnFile};
 use crate::legacy::clone_skin::{self, Skin, SkinOffer, SkinPlan};
 use crate::state::AppState;
 use crate::undo_group::{tie_tables, tie_tables_and_files};
@@ -52,16 +54,109 @@ pub struct Cloned {
     /// The copy's place in its list.
     pub value: usize,
     pub linked: Vec<LinkedDone>,
-    /// The client's change list with the copy's new files in it: only a copy with a look of its own has it.
+    /// The client's change list with the copy's files in it: only a copy with a look or an icon of its own has it.
     pub changes: Option<ClientChanges>,
 }
 
-/// What a copy would be, and what its own look would add.
+/// What a copy would be, and what its own look and its own icon would add.
 #[derive(Debug, Serialize)]
 pub struct Previewed {
     #[serde(flatten)]
     pub preview: ClonePreview,
     pub skin: Option<SkinPlan>,
+    pub icon: Option<IconPlan>,
+}
+
+/// What a copy gets of its own in its client beside its values.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Own<'a> {
+    pub skin: Option<&'a Skin>,
+    pub icon: Option<&'a OwnIcon>,
+}
+
+/// What a copy gets of its own, looked at with the client's change list held: until this is dropped.
+struct Looked {
+    held: HeldClient,
+    skin: Option<clone_skin::Ready>,
+    icon: Option<clone_icon::Ready>,
+}
+
+impl Looked {
+    /// Looks at what `own` asks for the copy of `row` with `edits` typed; `write`: the files are read and made too,
+    /// for the copy itself. `None`: nothing is asked, and nothing is held.
+    fn of(
+        state: &AppState,
+        row: (u64, &[Step], usize),
+        own: Own,
+        edits: &[FieldEdit],
+        write: bool,
+    ) -> CommandResult<Option<Self>> {
+        let seen = (own.skin.map(|s| &s.seen)).or(own.icon.map(|i| &i.seen));
+        let Some(seen) = seen else {
+            return Ok(None);
+        };
+        if own.skin.is_some() {
+            clone_skin::refuse_typed_model(edits)?;
+        }
+        if own.icon.is_some() {
+            clone_icon::refuse_typed_icon(edits)?;
+        }
+        // The client's change list is held before the tables are locked, and until the copy is made or refused.
+        let held = clone_own::hold(state, row.0, seen)?;
+        let skin = (own.skin)
+            .map(|s| clone_skin::ready(state, &held, row, s, write))
+            .transpose()?;
+        if let Some(skin) = &skin {
+            skin.refuse_typed(edits)?;
+        }
+        let icon = (own.icon)
+            .map(|i| clone_icon::ready(state, &held, row, i, write))
+            .transpose()?;
+        Ok(Some(Self { held, skin, icon }))
+    }
+
+    /// The values of the copy's row that name its own model and icon.
+    fn edits(&self) -> impl Iterator<Item = FieldEdit> {
+        (self.skin.iter().map(clone_skin::Ready::model))
+            .chain(self.icon.iter().map(clone_icon::Ready::icon))
+    }
+
+    /// Refuses when the tables, now locked for the copy, are not as they were looked at.
+    fn still(
+        &self,
+        state: &AppState,
+        tables: &std::collections::HashMap<u64, crate::state::TableDoc>,
+        row: (u64, &[Step], usize),
+    ) -> CommandResult<()> {
+        if let Some(skin) = &self.skin {
+            skin.still(state, tables, row)?;
+        }
+        match &self.icon {
+            Some(icon) => icon.still(state, &self.held, tables, row),
+            None => Ok(()),
+        }
+    }
+
+    fn files(&self) -> Vec<OwnFile> {
+        let skin = self.skin.iter().flat_map(clone_skin::Ready::files);
+        skin.chain(self.icon.iter().flat_map(clone_icon::Ready::files))
+            .collect()
+    }
+}
+
+/// What the clone form offers as an icon of its own for row `row` of `list`: refused, with the reason, where the row
+/// can get none.
+#[tauri::command]
+pub async fn table_clone_icon_offer(
+    app: AppHandle,
+    table_id: u64,
+    list: Vec<Step>,
+    row: usize,
+) -> CommandResult<IconOffer> {
+    crate::state::on_state(&app, move |state| {
+        clone_icon::offer(state, table_id, &list, row)
+    })
+    .await
 }
 
 /// What the clone form offers as a look of its own for row `row` of `list`: refused, with the reason, where the row
@@ -106,20 +201,18 @@ pub async fn table_clone_preview(
     over: Option<Over>,
     seen: Seen,
     skin: Option<Skin>,
+    icon: Option<OwnIcon>,
 ) -> CommandResult<Previewed> {
     crate::state::on_state(&app, move |state| {
-        // The look is looked at as the copy would make it, the change list held meanwhile; no file is read or written.
-        if skin.is_some() {
-            clone_skin::refuse_typed_model(&edits)?;
-        }
-        let ready = (skin.as_ref())
-            .map(|s| clone_skin::ready(state, (table_id, &list, copy), s, false))
-            .transpose()?;
-        if let Some(ready) = &ready {
-            ready.refuse_typed(&edits)?;
-        }
+        // What it gets of its own is looked at as the copy would make it, the change list held meanwhile; no file is
+        // read or written.
+        let own = Own {
+            skin: skin.as_ref(),
+            icon: icon.as_ref(),
+        };
+        let looked = Looked::of(state, (table_id, &list, copy), own, &edits, false)?;
         let mut edits = edits;
-        edits.extend(ready.as_ref().map(clone_skin::Ready::model));
+        edits.extend(looked.iter().flat_map(Looked::edits));
         let preview = with_edit(state, table_id, |doc| {
             rows_still(doc, Some(&seen), Named::Rows)?;
             let s = &mut doc.session;
@@ -130,7 +223,8 @@ pub async fn table_clone_preview(
         })?;
         Ok(Previewed {
             preview,
-            skin: ready.map(|r| r.plan.clone()),
+            skin: (looked.as_ref()).and_then(|l| Some(l.skin.as_ref()?.plan.clone())),
+            icon: (looked.as_ref()).and_then(|l| Some(l.icon.as_ref()?.plan.clone())),
         })
     })
     .await
@@ -153,6 +247,7 @@ pub async fn table_clone(
     seen: Seen,
     linked: Vec<Linked>,
     skin: Option<Skin>,
+    icon: Option<OwnIcon>,
 ) -> CommandResult<Cloned> {
     crate::state::on_state(&app, move |state| {
         let of = Copy {
@@ -165,7 +260,11 @@ pub async fn table_clone(
             edits: &edits,
             over,
         };
-        clone(state, &of, &seen, &linked, skin.as_ref())
+        let own = Own {
+            skin: skin.as_ref(),
+            icon: icon.as_ref(),
+        };
+        clone_with(state, &of, &seen, &linked, own)
     })
     .await
 }
@@ -183,7 +282,8 @@ pub(crate) struct Copy<'a> {
     pub over: Option<Over>,
 }
 
-/// [`table_clone`] on the app state.
+/// [`table_clone`] on the app state, for a copy with no icon of its own.
+#[cfg(test)]
 pub(crate) fn clone(
     state: &AppState,
     of: &Copy,
@@ -191,17 +291,20 @@ pub(crate) fn clone(
     linked: &[Linked],
     skin: Option<&Skin>,
 ) -> CommandResult<Cloned> {
+    clone_with(state, of, seen, linked, Own { skin, icon: None })
+}
+
+/// [`table_clone`] on the app state.
+pub(crate) fn clone_with(
+    state: &AppState,
+    of: &Copy,
+    seen: &Seen,
+    linked: &[Linked],
+    own: Own,
+) -> CommandResult<Cloned> {
     let row = (of.table_id, of.list, of.copy);
-    if skin.is_some() {
-        clone_skin::refuse_typed_model(of.edits)?;
-    }
-    // The client's change list is held before the tables are locked, and until the copy is made or refused.
-    let ready = skin
-        .map(|s| clone_skin::ready(state, row, s, true))
-        .transpose()?;
-    if let Some(ready) = &ready {
-        ready.refuse_typed(of.edits)?;
-    }
+    let looked = Looked::of(state, row, own, of.edits, true)?;
+    let ready = looked.as_ref().and_then(|l| l.skin.as_ref());
     let mut tables = state.tables();
     // Every table is looked at before the first one changes.
     for (at, l) in linked.iter().enumerate() {
@@ -211,7 +314,7 @@ pub(crate) fn clone(
         if l.table_id == of.table_id {
             return Err(no("the copy is made in this table, so its rows move"));
         }
-        let listed = ready.as_ref().is_some_and(|r| r.lists(l.table_id));
+        let listed = ready.is_some_and(|r| r.lists(l.table_id));
         if listed || linked[..at].iter().any(|b| b.table_id == l.table_id) {
             return Err(no("it is there twice"));
         }
@@ -231,12 +334,12 @@ pub(crate) fn clone(
         return Err(refuse(why.clone()));
     }
     rows_still(main, Some(seen), Named::Rows)?;
-    if let Some(ready) = &ready {
-        ready.still(state, &tables, row)?;
+    if let Some(looked) = &looked {
+        looked.still(state, &tables, row)?;
     }
-    // The copy's own model, which its list is about to get, is one more typed value.
+    // The copy's own model, which its list is about to get, and its own icon are typed values more.
     let edits: Vec<FieldEdit> = (of.edits.iter().cloned())
-        .chain(ready.as_ref().map(clone_skin::Ready::model))
+        .chain(looked.iter().flat_map(Looked::edits))
         .collect();
     let others = (linked.iter().map(|l| (l.table_id, &l.parts[..])))
         .chain((ready.iter()).flat_map(|r| r.lists.iter().map(|(id, parts)| (*id, &parts[..]))));
@@ -262,7 +365,7 @@ pub(crate) fn clone(
             let before = main.revision();
             // With files to come, the copy's own table is one that may have to be taken back.
             // A copy over a row is two steps before they are joined.
-            let then = ready.as_ref().map(|_| main.steps_now(2));
+            let then = looked.as_ref().map(|_| main.steps_now(2));
             let at = match of.over {
                 Some(to) => {
                     main.copy_over_with(of.list, of.copy, to.row, to.key, of.name, &edits)?;
@@ -280,7 +383,9 @@ pub(crate) fn clone(
         };
     // The files last: every table took its part, so only the disk can still refuse.
     let made = make(&mut changed, &mut stepped).and_then(|value| {
-        let files = ready.as_ref().map(clone_skin::Ready::stage).transpose()?;
+        let files = (looked.as_ref())
+            .map(|l| clone_own::stage(&l.held, &l.files()))
+            .transpose()?;
         Ok((value, files))
     });
     let (value, files) = match made {

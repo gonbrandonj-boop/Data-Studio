@@ -7,6 +7,8 @@ use studio_formats::tables::models::{int, tables};
 
 use super::super::changes::{self, Change};
 use super::super::changes_tests::{kept, seen};
+use super::super::clone_own::hold;
+use super::super::glb_replace::{self, Made};
 use super::lists::names_of;
 use super::*;
 use crate::commands::clone::{Cloned, Copy, clone};
@@ -284,9 +286,17 @@ fn a_shorter_list_is_filled_with_empty_rows_so_the_model_is_one_number_on_every_
     let skin = w.skin(Some("b"), Some("b"));
     // Looked at first: the model is the number after the longest list, and nothing is changed by looking.
     let before = w.all();
-    let plan = ready(&w.o.state, (w.items, &list("items"), ARMOUR), &skin, false)
-        .unwrap()
-        .plan;
+    let held = hold(&w.o.state, w.items, &skin.seen).unwrap();
+    let plan = ready(
+        &w.o.state,
+        &held,
+        (w.items, &list("items"), ARMOUR),
+        &skin,
+        false,
+    )
+    .unwrap()
+    .plan;
+    drop(held);
     assert_eq!(plan.entry, 3);
     assert!(
         plan.lines[0].starts_with("2 lists get model 3"),
@@ -411,13 +421,9 @@ fn the_model_is_past_the_list_of_a_body_that_does_not_wear_the_armour_too() {
 fn a_list_changed_after_the_look_was_looked_at_refuses_the_copy() {
     let w = Wardrobe::new();
     let main = list("items");
-    let looked = ready(
-        &w.o.state,
-        (w.items, &main, ARMOUR),
-        &w.skin(None, Some("2")),
-        true,
-    )
-    .unwrap();
+    let skin = w.skin(None, Some("2"));
+    let held = hold(&w.o.state, w.items, &skin.seen).unwrap();
+    let looked = ready(&w.o.state, &held, (w.items, &main, ARMOUR), &skin, true).unwrap();
     assert!(
         looked
             .still(&w.o.state, &w.o.state.tables(), (w.items, &main, ARMOUR))

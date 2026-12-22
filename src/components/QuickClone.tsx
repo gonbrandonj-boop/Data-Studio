@@ -16,11 +16,14 @@ import { keepChanges, useChanges } from "../lib/legacy/editApi";
 import { openTableBehind, useApp } from "../stores/app";
 import { seenOf } from "../features/legacy/OwnFormat";
 import { idText, type Thing } from "../features/table/newRowWords";
+import { useIconChanges } from "../features/table/iconSource";
 import { runningChange, track } from "../features/table/pending";
 import { seenAt } from "../features/table/seen";
 import CloneFollow from "./CloneFollow";
 import { follows, othersLine } from "./cloneLinks";
 import { planFollows, sameLines, type FollowLine } from "./cloneLinksRead";
+import CloneIcon from "./CloneIcon";
+import { iconBlocked, iconMade, iconOf, type Offered as IconOffered } from "./cloneIconRules";
 import CloneLook from "./CloneLook";
 import { followOffer, listsKey, lookMade, lookWanted, noLook, openLists, shutList, skinOf, type Look, type LookOffer } from "./cloneLookRules";
 import { cloneName, cloneOf, cloneWhere, extraEdits, extraFields, OVER_WORDS, overWords, SERVER_WORDS, type Extra } from "./cloneRules";
@@ -158,6 +161,36 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
   /** A box is ticked and its lists are not open yet: what the copy would be cannot be asked. */
   const lookWaits = wanted && !skin;
 
+  // An item's copy: an icon of its own, a free one of the original's sheet. Read again when the table changes (the
+  // icons its rows draw may be others by then) or a change of the client's icon files does (a sheet may hold other
+  // pictures: the client's index stays the same for those).
+  const [iconOffer, setIconOffer] = useState<IconOffered>(null);
+  const [ownIcon, setOwnIcon] = useState(false);
+  /** Counts the copies refused with the box ticked: the icon is read again after each, as what was shown is stale. */
+  const [iconAgain, setIconAgain] = useState(0);
+  const iconFiles = useIconChanges((s) => (archiveId === undefined ? "" : (s[archiveId] ?? "")));
+  useEffect(() => {
+    if (!looked) return;
+    let live = true;
+    api.tableCloneIconOffer(tableId, [list], row.index).then(
+      (o) => live && setIconOffer(o),
+      (e: unknown) => live && setIconOffer({ why: errorMessage(e) }),
+    );
+    return () => void (live = false);
+  }, [looked, tableId, list, row.index, view.tableRevision, listSha, iconFiles, iconAgain]);
+  const icon = useMemo(
+    () => iconOf(ownIcon, iconOffer, archiveId === undefined ? null : seenOf(archiveId)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `seenOf` reads the index that `listSha` names
+    [ownIcon, iconOffer, archiveId, listSha],
+  );
+  /** Unticked where the row gets no icon of its own, the box goes: the keyboard goes on from the name. */
+  const tickIcon = (on: boolean) => {
+    setOwnIcon(on);
+    if (!on && iconOffer && "why" in iconOffer) window.setTimeout(() => nameBox.current?.focus(), 0);
+  };
+  /** The box is ticked and this row gets no icon of its own: no copy is made that would share one unasked. */
+  const iconStops = iconBlocked(ownIcon, iconOffer, icon);
+
   useEffect(() => {
     setPreview(null);
     setRefusal("why" in typedFor ? typedFor.why : null);
@@ -168,7 +201,7 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
     let live = true;
     setReading(true);
     const timer = window.setTimeout(() => {
-      api.tableClonePreview(tableId, [list], form(typed.trim(), typedFor.edits), seenAt(view), skin).then(
+      api.tableClonePreview(tableId, [list], form(typed.trim(), typedFor.edits), seenAt(view), skin, icon).then(
         (p) => live && (setPreview(p), setReading(false)),
         (e: unknown) => live && (setRefusal(errorMessage(e)), setReading(false)),
       );
@@ -179,7 +212,7 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
       setReading(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the view is named by its revision
-  }, [can, overRow, overKey, tableId, list, like, row.index, typed, typedFor, view.tableRevision, skin, lookWaits, lookRevision]);
+  }, [can, overRow, overKey, tableId, list, like, row.index, typed, typedFor, view.tableRevision, skin, icon, iconFiles, iconAgain, lookWaits, lookRevision]);
 
   // An item: where the original is, and where in each ticked place the copy would go.
   const [used, setUsed] = useState<Used | null>(null);
@@ -253,7 +286,12 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
     // The look is made as the preview showed it: another entry of the list by now refuses the copy.
     const own = wanted ? skinOf(look, lookTables, archiveId === undefined ? null : seenOf(archiveId), preview.skin?.entry) : null;
     if (wanted && (!own || !preview.skin)) throw new Error("What the copy's own files would be is still being read: try again in a moment.");
-    const all = api.tableClone(tableId, [list], form(typed.trim(), typedFor.edits, preview.id), seen, planned.linked, own);
+    // So is the icon: another one free by now refuses the copy.
+    const ownedIcon = iconOf(ownIcon, iconOffer, archiveId === undefined ? null : seenOf(archiveId), preview.icon);
+    const stops = iconBlocked(ownIcon, iconOffer, ownedIcon);
+    if (stops) throw new Error(`${stops} Nothing was changed.`);
+    if (ownedIcon && !preview.icon) throw new Error("What the copy's own icon would be is still being read: try again in a moment.");
+    const all = api.tableClone(tableId, [list], form(typed.trim(), typedFor.edits, preview.id), seen, planned.linked, own, ownedIcon);
     planned.linked.forEach((l) => void track(l.tableId, all).catch(() => undefined));
     own?.tables.forEach((t) => void track(t, all).catch(() => undefined));
     const made = await track(tableId, all);
@@ -265,7 +303,8 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
     const also = picked.length ? ` and put into ${picked.length === 1 ? "1 place" : `${picked.length} places`} of ${tables.join(" and ")}, not saved yet` : "";
     const where = target ? `${target.key >> 8}:${target.key & 255}, over ${(target.name ?? "").trim() || "a row with no name"}` : idText(thing, preview.id);
     const files = own && preview.skin ? lookMade(look, preview.skin) : "";
-    toast("ok", `${typed.trim()} was made as ${where}${also}. One Undo takes ${picked.length || own ? "all of it" : "it"} back.${files}`);
+    const drawn = ownedIcon && preview.icon ? iconMade(preview.icon) : "";
+    toast("ok", `${typed.trim()} was made as ${where}${also}. One Undo takes ${picked.length || own || ownedIcon ? "all of it" : "it"} back.${files}${drawn}`);
     // The form was closed after the copy was sent: it is made and said, and the record shown stays the one shown.
     return closed() ? null : made.value;
   };
@@ -281,6 +320,7 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
       if (closed()) return useApp.getState().toast("error", `The copy was not made: ${errorMessage(e)}`, "message");
       setError(errorMessage(e));
       setBusy(false);
+      if (ownIcon) setIconAgain((n) => n + 1);
       // The boxes were off while it ran, and the keyboard with them: it comes back to the name.
       window.setTimeout(() => nameBox.current?.focus(), 0);
     }
@@ -323,6 +363,7 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
                 <CloneExtras fields={fields} extras={extras} onChange={setExtras} />
                 <ClonePreviewTable thing={thing} columns={view.columns} preview={preview} reading={reading} over={target ? overWords(target) : undefined} />
                 {looked && <CloneLook offer={offer} look={look} plan={wanted ? (preview?.skin ?? null) : null} opening={lookWaits && !lookProblem} problem={lookProblem} onChange={setLook} />}
+                {looked && <CloneIcon offer={iconOffer} ticked={ownIcon} plan={icon ? (preview?.icon ?? null) : null} blocked={iconStops} stamp={`${listSha ?? ""}|${iconFiles}`} onChange={tickIcon} />}
                 {refusal && <p role="alert" className="break-words text-err">The copy would be refused: {refusal}</p>}
                 {followed && (
                   <CloneFollow
@@ -346,7 +387,7 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
       <div className="flex justify-end gap-1.5">
         <Button tone="ghost" onClick={onClose}>Cancel</Button>
         {/* The form's own button, so Enter in any of its boxes creates the copy. */}
-        <Button type="submit" tone="primary" disabled={busy || !can || !!refusal || !preview || lookWaits || (wanted && !preview.skin) || picked.some((f) => !lines[f.at])}>{target ? `Copy over ${target.key >> 8}:${target.key & 255}` : "Create the copy"}</Button>
+        <Button type="submit" tone="primary" disabled={busy || !can || !!refusal || !preview || lookWaits || (wanted && !preview.skin) || (!!icon && !preview.icon) || !!iconStops || picked.some((f) => !lines[f.at])}>{target ? `Copy over ${target.key >> 8}:${target.key & 255}` : "Create the copy"}</Button>
       </div>
     </form>
   );

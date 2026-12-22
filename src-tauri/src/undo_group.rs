@@ -225,6 +225,14 @@ const FILES_STAY: &str = "Its new files stay in the client's change list, becaus
 const FILES_SAVED: &str =
     "The client was saved or changed since, so its new files stay as they are.";
 
+/// What a step says of a file of the client that was changed again since the action.
+const FILES_LEFT: &str = "A file of it was changed again in the client's change list since, so that file stays as it \
+     is now.";
+/// The same of Redo, where the file then lacks what the action put into it.
+const FILES_LEFT_REDO: &str = "A file of it was changed again in the client's change list since, so that file stays as \
+     it is now and does not get what this action put into it: a copy's own icon may be without its picture. Look at \
+     it in the icon picker.";
+
 /// Steps the tables of `group` and what it did to the files. Answers what is to be said of files it left alone.
 fn step_list(
     state: &AppState,
@@ -250,21 +258,30 @@ fn step_list(
             (way == Way::Undo && group.tables.iter().any(saved)).then_some(FILES_STAY)
         }
     };
+    if stays.is_none() {
+        list.refuse_open(state)?;
+    }
+    let left = std::cell::Cell::new(false);
     with_tables(state, group, way, |tables| {
         if let Some(why) = stays {
             tracing::info!("{}: stepped in its tables only. {why}", group.name);
             return Ok(());
         }
-        let (on_disk, staged) = list.put(state, &held, way)?;
+        let put = list.put(state, &held, way)?;
+        left.set(put.left);
         for doc in group.tables.iter().map(|t| t.id) {
             if let Some(doc) = tables.get_mut(&doc).filter(|d| Some(d.entry) == list.entry) {
                 doc.session.mark_saved();
-                (doc.on_disk, doc.from_staged) = (on_disk, staged);
+                (doc.on_disk, doc.from_staged) = (put.on_disk, put.staged);
             }
         }
         Ok(())
     })?;
-    Ok(stays)
+    let left = left.get().then_some(match way {
+        Way::Undo => FILES_LEFT,
+        Way::Redo => FILES_LEFT_REDO,
+    });
+    Ok(stays.or(left))
 }
 
 /// The group of an action `name` that changed the table `doc` and did `list` to the files of `archives`.
