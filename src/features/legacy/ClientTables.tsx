@@ -3,7 +3,7 @@
 // runs. An Episode 8 table with text files also has its languages compared (Translations.tsx). Part of LegacyHome's chunk.
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronRight, Languages, RefreshCw, Search, Table2, X } from "lucide-react";
+import { ChevronRight, Languages, RefreshCw, Save, Search, Table2, X } from "lucide-react";
 import { api, errorMessage } from "../../lib/api";
 import { LANGUAGE_KEY, LANGUAGES, SETS, entryFor, matchTables, missingLanguages, quickLabels, quickTables, savedLanguage, setTitle, shortPath, type ClientTable, type ClientTables } from "../../lib/legacy/quick";
 import { useApp } from "../../stores/app";
@@ -11,6 +11,7 @@ import { Badge, Button, EmptyState, IconButton, TextInput } from "../../componen
 import { Banner } from "../../components/ui/Banner";
 
 const Translations = lazy(() => import("./Translations"));
+const SpkCopy = lazy(() => import("./SpkCopy"));
 
 function stored(): string | null {
   try {
@@ -67,6 +68,10 @@ export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
   const [query, setQuery] = useState("");
   const [translating, setTranslating] = useState<{ table: ClientTable; label?: string } | null>(null);
   const translations = (table: ClientTable, label?: string) => setTranslating({ table, label });
+  // A data.spk is never written: its tables open to read, and a change goes into a copy of it.
+  const archive = useApp((s) => s.archives[archiveId]);
+  const spk = !!archive && /\.spk$/i.test(archive.path);
+  const [copying, setCopying] = useState(false);
 
   const load = useCallback(() => {
     let live = true;
@@ -103,6 +108,19 @@ export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
   const damaged = list.tables.filter((t) => t.damaged);
   return (
     <div className="flex max-w-6xl flex-col gap-4">
+      {spk && (
+        <div className="flex flex-wrap items-center gap-3 rounded-sm border border-line bg-bg-1 px-3 py-2">
+          <p className="min-w-0 flex-1 text-xs text-text-1">
+            A data.spk is read only here. To change it: extract its files (Client folder), open that folder and change them there, then save a changed copy of this data.spk.
+          </p>
+          <Button icon={Save} onClick={() => setCopying(true)}>Save a changed copy…</Button>
+        </div>
+      )}
+      {copying && archive && (
+        <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading Save a changed copy" />}>
+          <SpkCopy archive={archive} onClose={() => setCopying(false)} />
+        </Suspense>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex min-w-44 flex-1 items-center">
           <Search aria-hidden size={14} className="pointer-events-none absolute left-2 text-text-2" />

@@ -36,6 +36,10 @@ fs4 = "0.13"
 miniz_oxide = "0.8.9"
 md-5 = "0.11.0"
 
+[features]
+# A data.spk made in a real one's layout (`archive::spk::test_support`), for the tests of the crates that open one.
+test-support = []
+
 [dev-dependencies]
 proptest = "1.12.0"
 

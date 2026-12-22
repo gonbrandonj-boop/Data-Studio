@@ -4,7 +4,7 @@
 // inspector beside it shows the selected file as for any archive. Loads in its own chunk.
 import { Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { AppWindow, ArrowLeft, ArrowRight, Archive, AudioLines, Binary, Box, ChevronDown, ChevronRight, CornerLeftUp, Download, ExternalLink, EyeOff, File, FileCog, FileText, Film, Folder, FolderOpen, Image, Info, LayoutGrid, List, Map as MapIcon, PanelLeft, Sparkles, Table2, type LucideIcon } from "lucide-react";
+import { AppWindow, ArrowLeft, ArrowRight, Archive, AudioLines, Binary, Box, ChevronDown, ChevronRight, CornerLeftUp, Download, ExternalLink, EyeOff, File, FileCog, FileText, Film, Folder, FolderOpen, Image, Info, LayoutGrid, List, Map as MapIcon, PanelLeft, Save, Sparkles, Table2, type LucideIcon } from "lucide-react";
 import { api, errorMessage, type ArchiveView, type FormatCategory } from "../../lib/api";
 import { legacyApi, type ClientRow, type FolderNode } from "../../lib/legacy/openApi";
 import { formatBytes, formatCount } from "../../lib/format";
@@ -22,7 +22,7 @@ import { perRowFor } from "../table/tiles";
 import { chosenOf, type Chosen } from "./extract";
 import { findFolder, namesTo, treeEdits } from "./changes";
 import { useClientEdits } from "./ClientChanges";
-import { ExtractDialog } from "./route";
+import { ExtractDialog, SpkCopyDialog } from "./route";
 import { FolderHeader } from "./ExtractedHeader";
 import { openClientFile, openLegacyFile } from "./openFile";
 import { openOutside } from "./openOutside";
@@ -46,7 +46,7 @@ export const HELD =
 
 /** What opening a data.spk means: the studio reads it and never writes it. */
 export const SPK_HELD =
-  "A data.spk is read only here: nothing is changed or saved in it. While it is open here, other programs can read it but not change, move or delete it. Extract its files to change them, or to build a data.sah and data.saf from them.";
+  "A data.spk is read only here: nothing is changed or saved in it. While it is open here, other programs can read it but not change, move or delete it. To change it, extract its files, change them, and save a changed copy of it; or build a data.sah and data.saf from them.";
 
 /** A folder's own folders and files, in words. */
 const counts = (n: FolderNode) => `${formatCount(n.folders)} folder${n.folders === 1 ? "" : "s"}, ${formatCount(n.files)} file${n.files === 1 ? "" : "s"}`;
@@ -71,6 +71,7 @@ function Header({ archive }: { archive: ArchiveView }) {
   const c = archive.client!;
   if (c.folder) return <FolderHeader archive={archive} />;
   const spk = /\.spk$/i.test(archive.path);
+  const [copying, setCopying] = useState(false);
   return (
     <div className="studio-heading shrink-0 border-b border-line px-4 py-3">
       <div className="flex items-center gap-3">
@@ -79,6 +80,7 @@ function Header({ archive }: { archive: ArchiveView }) {
         {/* A data.spk has no version of its own: the one the studio gives it only routes its tables. */}
         {!spk && <span className="shrink-0 font-mono text-2xs text-text-2">Version {c.version}{c.keyed ? ` · keyed ${c.keyed}` : ""}</span>}
         <span className="min-w-0 flex-1 truncate text-right font-mono text-2xs text-text-2" data-selectable title={archive.path}>{archive.path}</span>
+        {spk && <Button icon={Save} className="shrink-0" title="Writes a new data.spk that holds the files you changed in a folder. This one is never changed." onClick={() => setCopying(true)}>Save a changed copy…</Button>}
         {spk ? (
           <Badge title={SPK_HELD}>Read only</Badge>
         ) : (
@@ -89,6 +91,11 @@ function Header({ archive }: { archive: ArchiveView }) {
       </div>
       {/* The hold on data.sah and data.saf, in the words the user needs before using an old tool beside it. */}
       <p className="mt-1.5 flex gap-2 text-2xs text-text-2"><Info size={13} className="mt-px shrink-0" aria-hidden />{spk ? SPK_HELD : HELD}</p>
+      {copying && (
+        <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading Save a changed copy" />}>
+          <SpkCopyDialog archive={archive} onClose={() => setCopying(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }

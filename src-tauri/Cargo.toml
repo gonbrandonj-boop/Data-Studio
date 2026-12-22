@@ -68,3 +68,5 @@ workspace = true
 tempfile = "3.27.0"
 # W7 S2: the real picture sink is tested in a hidden window on WARP.
 studio-view = { version = "0.1.0", path = "../crates/studio-view", features = ["test-support"] }
+# The tests of "Save a changed copy" open a data.spk made in a real one's layout.
+studio-sah = { version = "0.1.0", path = "../crates/studio-sah", features = ["test-support"] }

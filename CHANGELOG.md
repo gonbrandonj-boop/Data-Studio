@@ -155,6 +155,15 @@ lines, and may start with a `**short name**`.
   gives it to the first item: one change of the table, checked like a typed one and taken back with Undo. A value
   that says which item it is, or that the first item's table cannot hold, is refused with the reason. Nothing else
   of the item, and nothing of the other items, is written.
+- **Save a changed copy of a data.spk:** a `data.spk` is still never changed in place, but its view now has
+  "Save a changed copy…". Extract its files, change them in the folder, and choose that folder: the studio
+  compares the folder with the `data.spk`, shows which files differ, and writes a new `data.spk` elsewhere that
+  holds your changed files and every other file exactly as it was. The copy is read back before it gets its name.
+  Files that the folder lacks stay; files the `data.spk` does not have go in only when you tick the box. A changed
+  file that packs above 256 KiB is kept in one piece (the game's own packer cuts it in pieces, and how the game
+  unlocks a piece is not known), only when you agree. **A copy saved by the studio has not been tried in the game
+  yet**: the dialog and the result say so. What a real `data.spk` holds is written down in
+  `docs/FORMAT_MATRIX.md`.
 - **Translations of an Episode 8 table:** on a client's Tables page, each table with text files has a Translations
   button. It compares the table's languages with the one you choose: how many records a language has no row for,
   where a text is empty that the other language has, and how many rows still hold the other language's texts

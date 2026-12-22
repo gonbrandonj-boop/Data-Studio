@@ -1059,6 +1059,7 @@ dependencies = [
  "serde_json",
  "studio-drag",
  "studio-formats",
+ "studio-sah",
  "studio-script",
  "studio-view",
  "studio-world",

@@ -86,6 +86,7 @@ pub(crate) mod sdata_tool;
 // The old server's Data folder under a client's Server root.
 pub(crate) mod server;
 pub(crate) mod setup;
+pub(crate) mod spk_copy;
 pub(crate) mod tables;
 pub(crate) mod translations;
 // The text editor and hex view of a client's files.
@@ -210,6 +211,8 @@ mod server_more_tests;
 mod server_tests;
 #[cfg(test)]
 mod setup_tests;
+#[cfg(test)]
+mod spk_copy_tests;
 #[cfg(test)]
 mod spk_tests;
 #[cfg(test)]

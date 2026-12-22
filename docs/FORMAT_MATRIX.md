@@ -25,17 +25,43 @@ its own output before anything is written), **—** = none.
 | `update.sah` / `update.saf` | T1 inside a patch | S | written by `studio-patch` | `studio-patch/src/patch` |
 | `psNNNN.patch` (ZIP) | T2 | S | reads Stored and Deflate, writes Stored only; no deletions; ZIP64 refused | `studio-patch/src/patch/mod.rs` |
 | `UpdateVersion.ini` | T5 | — | not implemented | — |
-| `data.spk` v3 | T3 | S (synthetic `data.spk` files made with the built-in and with made-up keys open with the first set that fits; other keys refused), R (`#[ignore]`, `STUDIO_SPK`, optional `STUDIO_SPK_KEY`) | AES-GCM + zstd, hashed names; opens with the official client's built-in keys, or a private server's key file set under Keys (80 bytes, hex or raw; tried first) | `studio-sah/src/archive/spk.rs` |
+| `data.spk` v3 | T3 for reading; the changed copy is experimental (no copy has run in the game) | S (synthetic `data.spk` files in a real one's layout, made with the built-in and with made-up keys: open with the first set that fits, other keys refused; a changed copy reads back, keeps every other byte, and is refused when it would be a guess), R (`#[ignore]`, `STUDIO_SPK`, optional `STUDIO_SPK_KEY`: every file reads; the layout facts below hold; a changed copy reads back file for file) | AES-GCM + zstd, hashed names; opens with the official client's built-in keys, or a private server's key file set under Keys (80 bytes, hex or raw; tried first). Never written in place: "Save a changed copy" writes a new file | `studio-sah/src/archive/spk.rs`, `spk/write.rs` |
 | `data.spk`, other versions | T5 | — | refused | — |
 
-**Why `data.spk` has no writer (ruling, 2026-12-21).** The reader uses these fields and no others: of the header,
-bytes 0 to 84 and 108 to 112; of each 96-byte record, bytes 0 to 24 and 32 to 80. What bytes 84 to 108 and
-112 to 128 of the header and bytes 24 to 32 and 80 to 96 of a record hold is not known: a size, a time, or a hash of
-the file's bytes would each have to be written differently for a changed file, and a wrong one is a client that does
-not start. No `data.spk` is on the build PC (`STUDIO_SPK` is unset), so nothing can be read back from a real one, and
-no program that consumes one is run here. Until both exist the format stays read only, as `SPK_READ_ONLY` says in the
-app. Evidence needed to write it: a real `data.spk` of version 3 (to see what those bytes hold for whole, split and
-empty files), and one run of a copy saved by the studio in the client it belongs to.
+**What a real `data.spk` holds (read on 2026-12-21: 51,975 records, 7,267 pieces, 3.6 GB; test
+`a_real_spk_is_laid_out_as_a_copy_writes_it`).** Beside what the reader uses:
+
+- Header: bytes 100 to 108 are the piece table's place, 112 to 128 are zero. Bytes 84 to 100 are **not explained**
+  (see below).
+- Record (96 bytes): bytes 24 to 32 repeat the packed size; 80 to 96 are zero. A whole file has first piece
+  `0xFFFFFFFF` and no pieces; a file in pieces has no nonce and no tag of its own. Records are in the order of
+  their name hashes.
+- Piece (32 bytes): place, size, the size again, tag.
+- A file is kept whole when it packs to the piece size (262,144 bytes) or less, and in pieces above it: every piece
+  but the last is full. The files lie one after another from byte 128 to the piece table, with nothing between.
+- The file ends with 64 bytes after the index: a magic (`21 8E A5 47`), the version, eight zero bytes,
+  HMAC-SHA256(header key, every byte before these 64), sixteen zero bytes.
+- The packer is zstd: level 3 for a file, level 19 for the index. The studio's zstd gives the packed bytes back
+  byte for byte (1,258 of 1,258 whole files sampled, 67 of 67 files in pieces, and the index).
+
+**Not known, and what was tried.** (1) The header's bytes 84 to 100. Not a digest the studio can make: SHA-256,
+SHA-512, HMAC-SHA256 and HMAC-SHA512 under each of the four keys, and AES-GCM tags, over the header's parts in
+every order, the piece table, the index (sealed, packed, plain), the records' hashes, nonces and tags, the whole
+file and every file's bytes: about 37,000 digests, none fits. (2) How the game finds the nonce of a piece: it is
+not stored (the studio finds it back from the piece's tag, which only works for reading). Not a digest of the
+header's 16 bytes, the file's name hash, the piece's number in the file or in the table, its place or its size,
+under any of the keys: about 86,000 tried, none fits.
+
+**Ruling (2026-12-21, replaces the one that kept `data.spk` read only).** A `data.spk` is never written in place.
+"Save a changed copy" writes a new file that keeps the source's sealed bytes where they lie (so every record of a
+file left alone, the piece table and the header's unexplained bytes are the source's own), appends each changed or
+new file as a whole file packed as the packer packs it, and writes the index, the header's places and MAC and the
+trailer again. It never makes pieces, because of (2): a changed file that packs above the piece size is kept
+whole, only when the user agrees, and that is the part no real file shows. Refused, with nothing written: a source
+whose own MAC does not fit its bytes, one not laid out as above, a copy onto its source. A copy is read back before
+it gets its name (its MAC from the disk, its index, every changed file). **Not verified:** that the game accepts a
+copy: no program that consumes one is run here. Until a copy has run in the client it belongs to, the app says so
+on the dialog and in the result.
 
 ## `.SData` tables (classic)
 

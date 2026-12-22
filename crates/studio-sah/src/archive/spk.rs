@@ -1,4 +1,4 @@
-//! A client's `data.spk` (version 3), read only as the client it packs, so it opens in the same view as a `data.sah`
+//! A client's `data.spk` (version 3), read as the client it packs and never changed in place, so it opens in the same view as a `data.sah`
 //! does ([`super::client`]), with the keys the official client holds ([`SpkKeys::built_in`]), or with the four keys of
 //! a key file the user gives for a private server's `data.spk` ([`SpkKeys::read_file`]), which the studio never holds.
 //!
@@ -10,6 +10,8 @@
 //! of HMAC-SHA256(path key, its lower-case path with `/` and no leading `data/`). A file is AES-128-GCM, then zstd
 //! when it starts with zstd's magic. A split file is its zstd stream in pieces, each sealed alone; a piece's nonce is
 //! not stored but found back from its tag (J0 = AES⁻¹(tag xor GHASH), which must end 00 00 00 01).
+//!
+//! What else a real file holds, and the changed copy the studio can write of one (never in place): [`write`].
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
@@ -30,6 +32,11 @@ use crate::sah::{Folder, Sah, SahFile};
 
 use super::client::{OpenedClient, Source};
 use super::pack::{ClientArchive, Entry, folder_path};
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
+mod write;
+pub use write::{SpkChange, SpkCopy, SpkPut, SpkSaved, SpkStep, save_spk_copy, spk_piece_size};
 
 const MAGIC: [u8; 4] = [0x4c, 0xd3, 0x7b, 0x9e];
 const VERSION: u32 = 3;
@@ -119,22 +126,40 @@ impl SpkKeys {
 
     /// The hash a `data.spk` files a name under (`name` as an index names it, `\` between its parts).
     fn hash(&self, name: &[u8]) -> u64 {
-        let mut path: Vec<u8> = name
-            .iter()
-            .map(|&b| {
-                if b == b'\\' {
-                    b'/'
-                } else {
-                    b.to_ascii_lowercase()
-                }
-            })
-            .collect();
-        if path.starts_with(b"data/") {
-            path.drain(..5);
-        }
-        let digest = mac16(&self.path[..], &path);
-        u64::from_le_bytes(arr(&digest, 0))
+        name_hash(&self.path[..], name)
     }
+}
+
+/// [`SpkKeys::hash`] with the path key `key`.
+fn name_hash(key: &[u8], name: &[u8]) -> u64 {
+    let mut path: Vec<u8> = name
+        .iter()
+        .map(|&b| {
+            if b == b'\\' {
+                b'/'
+            } else {
+                b.to_ascii_lowercase()
+            }
+        })
+        .collect();
+    if path.starts_with(b"data/") {
+        path.drain(..5);
+    }
+    let digest = mac16(key, &path);
+    u64::from_le_bytes(arr(&digest, 0))
+}
+
+/// The hash the file listed as `name` is filed under. A name the reader made up for a file no name is known of
+/// (`unnamed\<its hash, 16 hex digits>`, with or without `data\` before it) is that hash again.
+fn listed_hash(key: &[u8], name: &[u8]) -> u64 {
+    let lower = name.to_ascii_lowercase();
+    let below = lower.strip_prefix(br"data\").unwrap_or(&lower);
+    below
+        .strip_prefix(br"unnamed\")
+        .filter(|hex| hex.len() == 16)
+        .and_then(|hex| std::str::from_utf8(hex).ok())
+        .and_then(|hex| u64::from_str_radix(hex, 16).ok())
+        .unwrap_or_else(|| name_hash(key, name))
 }
 
 /// The names of the files in a client's `data.spk`, each one found by its hash in the client's own archive: lower case,
@@ -202,6 +227,8 @@ struct Record {
 pub(super) struct Spk {
     file: File,
     content: Zeroizing<[u8; 16]>,
+    /// The key names are hashed with: a file of a folder is found here by its name, known to the studio or not.
+    path: Zeroizing<[u8; 32]>,
     records: Vec<Record>,
     pieces: Vec<(u64, u32, [u8; 16])>,
     /// A record by its entry's stand-in offset.
@@ -346,6 +373,7 @@ impl Spk {
         Ok(Self {
             file: held,
             content: Zeroizing::new(*keys.content),
+            path: Zeroizing::new(*keys.path),
             records,
             pieces,
             by_offset: HashMap::new(),
@@ -391,6 +419,11 @@ impl Spk {
             .get(&offset)
             .map(|&i| self.records[i])
             .ok_or_else(|| FormatError::invalid("no such file in data.spk"))?;
+        self.read_record(&r)
+    }
+
+    /// The bytes of the file of record `r`, opened and unpacked.
+    fn read_record(&self, r: &Record) -> Result<Vec<u8>> {
         let mut data = match r.flags {
             WHOLE => {
                 let mut sealed = self.bytes(r.offset, r.packed)?;
@@ -451,6 +484,16 @@ impl Spk {
 const OFFSETS: u64 = 1 << 62;
 
 impl ClientArchive {
+    /// Where the file named `name` would be listed in this `data.spk` (an entry's `offset`), whatever the studio lists
+    /// it as: by its name's hash, so a file the studio knows no name for is found by its real name too. `None` for a
+    /// client that is no `data.spk`.
+    pub fn spk_place_of(&self, name: &[u8]) -> Option<u64> {
+        match &self.client.source {
+            Source::Spk { spk, .. } => Some(listed_hash(&spk.path[..], name) & (OFFSETS - 1)),
+            _ => None,
+        }
+    }
+
     /// The client packed in `path`, a `data.spk`, read only with the user's `keys`. Its files are named from `known`,
     /// the names (and index version) of other clients' indexes: a file whose name hash none of them gives is listed in
     /// `unnamed` by its hash. The index version is the one most named files came from (Episode 8's when none).
@@ -663,6 +706,7 @@ mod tests {
         let spk = Spk {
             file: File::open(&path).unwrap(),
             content: Zeroizing::new(key),
+            path: Zeroizing::new([0; 32]),
             records: Vec::new(),
             pieces: vec![(0, sealed.len() as u32, tag.into())],
             by_offset: HashMap::new(),

@@ -4,6 +4,8 @@ import { lazy } from "react";
 // A client's tab is the legacy main view: its Client, Server and Databases roots, the client's tree under the first.
 export const LegacyHome = lazy(() => import("./LegacyHome"));
 export const ExtractDialog = lazy(() => import("./ExtractDialog"));
+// A data.spk is never written: its changed files go into a new copy of it.
+export const SpkCopyDialog = lazy(() => import("./SpkCopy"));
 // Encrypt or decrypt one .SData into a new file beside it; needs no client and no project.
 export const SDataTool = lazy(() => import("./SDataTool"));
 // The switch that opens .sah and .patch from Windows, on Home without a project.
