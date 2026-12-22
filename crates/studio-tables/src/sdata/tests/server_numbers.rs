@@ -123,6 +123,109 @@ fn episode_8s_own_columns_are_edited_in_place() {
     assert!(made == edited && notes.is_empty(), "{notes:?}");
 }
 
+/// The account of the server's numbers in a client's files: the lists that each say something of them (the old
+/// record's places, Episode 8's record and its wider cells, the note of what a table without them lacks, the server
+/// file's widths and the pairing with a database) say the same of every one. A value added to one list and not to
+/// the others fails here.
+#[test]
+fn every_list_says_the_same_of_each_server_number() {
+    use crate::sdata::ep8_tables::{
+        MONSTER_UNKEPT, MONSTER_WIDE, SKILL_UNKEPT, monster_fields, skill_fields,
+    };
+    use crate::sdata::monster_ex::{COLUMNS, COPIES};
+    use crate::sdata::{MONS, SKIL, skill};
+    use crate::server_link::Link;
+
+    // Episode 8's name of each, in the old record's order.
+    let monster = [
+        "ai",
+        "hp",
+        "attacktype1",
+        "attacktype2",
+        "attacktype3",
+        "attackplus3",
+        "questitem",
+    ];
+    let skill_names = [
+        "damagetype",
+        "damage1",
+        "damage2",
+        "damage3",
+        "timedamagetype",
+        "timedamage1",
+        "timedamage2",
+        "timedamage3",
+        "adddamage1",
+        "adddamage2",
+        "adddamage3",
+        "heal1",
+        "heal2",
+        "heal3",
+        "timeheal1",
+        "timeheal2",
+        "timeheal3",
+        "defencetype",
+        "defencevalue",
+        "limithp",
+    ];
+    for (slots, fields, unkept, names, id) in [
+        (
+            monster::SERVER_SLOTS,
+            monster_fields(),
+            MONSTER_UNKEPT,
+            &monster[..],
+            MONS,
+        ),
+        (
+            skill::SERVER_SLOTS,
+            skill_fields(),
+            SKILL_UNKEPT,
+            &skill_names[..],
+            SKIL,
+        ),
+    ] {
+        // Each is one field of Episode 8's record, the same bytes.
+        let in_ep8: Vec<&str> = slots
+            .iter()
+            .map(|&(name, slot)| {
+                let field = fields.iter().find(|f| (f.1, f.2) == place(slot));
+                let field = field.unwrap_or_else(|| panic!("{name} is no field of the record"));
+                field.0.as_str()
+            })
+            .collect();
+        assert_eq!(in_ep8, names);
+        // Those are the columns a table without them is told its new rows have 0 in.
+        assert_eq!(in_ep8, unkept);
+        // A database's side: each has a column of its own, and a value of one byte may be the low byte of a wider one.
+        let link = Link::of_old_client(&id).unwrap();
+        for &(name, slot) in slots {
+            let column = link.columns.iter().find(|c| c.grid == name);
+            let column = column.unwrap_or_else(|| panic!("{name} has no column of the server"));
+            assert_eq!(link.low(column), place(slot).1 == 1, "{name}");
+        }
+    }
+    // A monster's in the server's own file (monsterEx.SData): never narrower than the client's, and the client's is
+    // said to be the low byte exactly where the server's is wider.
+    for &(name, slot) in monster::SERVER_SLOTS {
+        let &(server, _, low) = (COPIES.iter().find(|c| c.1 == name)).unwrap();
+        let &(_, _, width, _) = COLUMNS.iter().find(|c| c.0 == server).unwrap();
+        let ours = place(slot).1;
+        assert!(width >= ours, "{name}");
+        assert_eq!(
+            low,
+            width > ours,
+            "{name}: {width} bytes there, {ours} here"
+        );
+    }
+    assert_eq!(COPIES.len(), monster::SERVER_SLOTS.len());
+    // Episode 8's list holds whole what the record holds in one byte.
+    let one_byte = |s: &&(&str, Slot)| place(s.1).1 == 1;
+    let narrow: Vec<&str> = (monster::SERVER_SLOTS.iter().filter(one_byte))
+        .map(|s| s.0)
+        .collect();
+    assert_eq!(narrow, MONSTER_WIDE);
+}
+
 /// The four real clients: each client's monsters and skills hold HP and damage where these columns read them, and
 /// come back byte for byte from the table alone.
 #[test]

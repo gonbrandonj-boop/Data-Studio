@@ -157,7 +157,7 @@ pub fn client_columns() -> impl Iterator<Item = (&'static str, &'static str)> {
 
 /// The server's numbers an old client's list carries beside [`CLIENT`] (`monster::SERVER_SLOTS`): this table's column, the
 /// client's, and whether that is only the low byte of this one's two.
-const COPIES: [(&str, &str, bool); 7] = [
+pub(crate) const COPIES: [(&str, &str, bool); 7] = [
     ("hp", "hp", false),
     ("ai", "ai", false),
     ("questitemid", "questitem", false),

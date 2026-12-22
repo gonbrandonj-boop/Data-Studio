@@ -98,6 +98,10 @@ lines, and may start with a `**short name**`.
   folder shows the next time the window opens; files that do not read are listed with the reason, and the others
   still work. A profile holds no key, no path and nothing that runs. A client kept as a project whose episode was
   already set reads as that episode's profile until one is chosen here.
+- **A new monster's attack skills are named among what a table does not keep:** saving Episode 8's monsters from a
+  table without the server's numbers said that new rows have 0 for HP, AI, the obelisk mark and the quest item, and
+  left out the three attack skills, which are 0 there too. The save counts all seven now, and one test holds every
+  list of these numbers together (`docs/FORMAT_MATRIX.md`, "The server's numbers in a client's files").
 - **A set builder, a storefront and a blessing ladder:** three tables open in an editor of their own (double-click a
   row). A **set** shows its 13 pieces slot by slot with their icons, names and levels beside the items of the same
   client: double-click or drag an item in. A piece after an empty place is marked as not read (the game stops at the

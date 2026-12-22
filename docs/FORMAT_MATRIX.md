@@ -186,6 +186,42 @@ still draw from 64-pixel cells; which icon numbers its client maps there is not 
 | Server `Data` folder (2011 layout) | T2 | linked to a client; saves refused while `live_game_pc` is on |
 | Server CSVs (`Items.csv`, `ProductList.csv`, …) | T2 (I) | `server_tables.rs` with a `ps_gamedefs` migration |
 
+### The server's numbers in a client's files
+
+A monster's and a skill's record carry numbers the old server takes from its own database. What a value is to each
+file, in the words the editor uses:
+
+- **The server's own (authoritative):** the old server loads its monsters and skills from its database, never from a
+  client's file. A change in a client's file changes nothing on a server.
+- **A copy (mirrored):** the client's record holds the same number at its full width.
+- **Low byte:** the client's record holds one byte of a number the server keeps in two. Beside a database the editor
+  says so where the two differ and their low bytes agree, and never offers to type the wider number into the file.
+- **Whole in Episode 8's list:** `DBMonsterData.SData` keeps the number whole in its own cell; the 31-byte record
+  made from it still holds one byte.
+- **Not there (absent):** a table in a layout without these fields does not keep them: a row made new has 0 in each,
+  and the save says so (the first five by name, the rest counted). A server's other values (experience, money, drops, resistances) are in no old
+  client's file: the editor shows them from a database or a `monsterEx.SData`.
+- **Not known:** what the game does with its copy. Only a monster's HP has a known reader (the Episode 4 client
+  draws it); for the others nothing here proves a use, and the editor says that.
+
+| Value (Episode 8's column) | Old record: byte, width | Server's file (`monsterEx`) width | What the client's is |
+|---|---|---|---|
+| Monster `ai` | 4, 1 | 1 | copy; whole in Episode 8's list (official files reach 288) |
+| Monster `hp` | 5, 4 | 4 | copy |
+| Monster `attacktype1` to `3` | 22, 24, 26; 1 each | 2 | low byte; whole in Episode 8's list |
+| Monster `attackplus3` | 28, 1 | 2 | low byte; whole in Episode 8's list |
+| Monster `questitem` (the server's `QuestItemID`) | 29, 2 | 2 | copy |
+| Skill `damagetype`, `timedamagetype` | 68, 75; 1 each | read from the database's column | copy |
+| Skill `damage1` to `3`, `timedamage1` to `3`, `adddamage1` to `3` (the server's `DamageHP`, `SP`, `MP` and so on) | 69 to 74, 76 to 81, 82 to 87; 2 each | read from the database's column | copy |
+| Skill `heal1` to `3`, `timeheal1` to `3` | 118 to 129, 2 each | read from the database's column | copy |
+| Skill `defencetype`, `defencevalue`, `limithp` | 130, 131, 132; 1 each | read from the database's column | copy |
+
+One test holds these lists together (`sdata/tests/server_numbers.rs`
+`every_list_says_the_same_of_each_server_number`): the old record's places (`monster.rs` and `skill.rs`
+`SERVER_SLOTS`), Episode 8's record and its wider cells (`ep8_tables.rs`), the columns a save says a table lacks, the
+server file's widths (`monster_ex.rs`) and the pairing with a database (`server_link/old.rs`). The names in the editor
+are in `record/clientCopies.ts`.
+
 ## Databases
 
 | Engine | Tier | Notes |

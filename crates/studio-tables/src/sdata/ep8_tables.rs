@@ -61,10 +61,19 @@ pub(crate) const MONSTER_WIDE: &[&str] = &[
     "attackplus3",
 ];
 
-/// The monsters' and skills' columns the table document does not keep. The game loads them; whether it uses them is not
-/// known.
-const MONSTER_UNKEPT: &[&str] = &["hp", "ai", "attackplus3", "questitem"];
-const SKILL_UNKEPT: &[&str] = &[
+/// The monsters' and skills' columns the table document does not keep: the record's fields at the places of
+/// `monster::SERVER_SLOTS` and `skill::SERVER_SLOTS`, in the record's order (`server_numbers.rs` holds the two
+/// together). The game loads them; whether it uses them is not known.
+pub(crate) const MONSTER_UNKEPT: &[&str] = &[
+    "ai",
+    "hp",
+    "attacktype1",
+    "attacktype2",
+    "attacktype3",
+    "attackplus3",
+    "questitem",
+];
+pub(crate) const SKILL_UNKEPT: &[&str] = &[
     "damagetype",
     "damage1",
     "damage2",
