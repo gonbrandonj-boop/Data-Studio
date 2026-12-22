@@ -493,7 +493,7 @@ pub(super) fn stage(
 }
 
 /// The path in `index` of a new file the client's lists name `path`; refused when the client cannot hold it.
-fn new_path(index: &Sah, path: &str) -> CommandResult<Vec<u8>> {
+pub(super) fn new_path(index: &Sah, path: &str) -> CommandResult<Vec<u8>> {
     let (folder, name) = path.rsplit_once('\\').unwrap_or(("", path));
     let folder = encode_ansi(folder)
         .ok_or_else(|| refuse(format!("{folder} is no folder of an old client")))?;

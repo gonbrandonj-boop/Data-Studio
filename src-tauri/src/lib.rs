@@ -356,6 +356,7 @@ pub fn run() {
             commands::scale::scale_map_monsters,
             commands::scale::scale_first_monster,
             commands::clone::table_clone_preview,
+            commands::clone::table_clone_skin_offer,
             commands::clone::table_clone,
             npc_numbers::npc_numbers_plan,
             npc_numbers::npc_numbers_apply,

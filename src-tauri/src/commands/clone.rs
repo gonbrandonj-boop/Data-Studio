@@ -9,6 +9,11 @@
 //! page read of it is still good and the form can be sent again; the one exception is a new row whose typed value is
 //! refused, which counts as a change of its table as any refused new row does (`session/draft.rs` `insert_then`).
 //! The form shows such a refusal first, from the preview.
+//!
+//! An item's copy can get a look of its own ([`Skin`], `legacy/clone_skin.rs`): an entry of its own in the item
+//! type's model list, and copies of the original's files in the client's change list. The list's table is one more
+//! table of the action; the files go in last, when every table took its part, and Undo takes them out with the
+//! tables' steps.
 
 use serde::{Deserialize, Serialize};
 use studio_formats::tables::Step;
@@ -17,8 +22,10 @@ use tauri::AppHandle;
 
 use crate::commands::tables::{Named, Seen, TableState, rows_still, state_of, with_edit};
 use crate::error::{CommandError, CommandResult};
+use crate::legacy::changes::ClientChanges;
+use crate::legacy::clone_skin::{self, Skin, SkinOffer, SkinPlan};
 use crate::state::AppState;
-use crate::undo_group::tie_tables;
+use crate::undo_group::{tie_tables, tie_tables_and_files};
 
 /// The parts of the copy made in another open table: `revision` is the table's as the page read the places it
 /// writes ([`studio_formats::tables::GridView::table_revision`]).
@@ -45,6 +52,31 @@ pub struct Cloned {
     /// The copy's place in its list.
     pub value: usize,
     pub linked: Vec<LinkedDone>,
+    /// The client's change list with the copy's new files in it: only a copy with a look of its own has it.
+    pub changes: Option<ClientChanges>,
+}
+
+/// What a copy would be, and what its own look would add.
+#[derive(Debug, Serialize)]
+pub struct Previewed {
+    #[serde(flatten)]
+    pub preview: ClonePreview,
+    pub skin: Option<SkinPlan>,
+}
+
+/// What the clone form offers as a look of its own for row `row` of `list`: refused, with the reason, where the row
+/// has no entry of a model list.
+#[tauri::command]
+pub async fn table_clone_skin_offer(
+    app: AppHandle,
+    table_id: u64,
+    list: Vec<Step>,
+    row: usize,
+) -> CommandResult<SkinOffer> {
+    crate::state::on_state(&app, move |state| {
+        clone_skin::offer(state, table_id, &list, row)
+    })
+    .await
 }
 
 /// The row a copy is written over: its place, and the key it must still have.
@@ -73,15 +105,29 @@ pub async fn table_clone_preview(
     edits: Vec<FieldEdit>,
     over: Option<Over>,
     seen: Seen,
-) -> CommandResult<ClonePreview> {
+    skin: Option<Skin>,
+) -> CommandResult<Previewed> {
     crate::state::on_state(&app, move |state| {
-        with_edit(state, table_id, |doc| {
+        // The look is looked at as the copy would make it, the change list held meanwhile; no file is read or written.
+        if skin.is_some() {
+            clone_skin::refuse_typed_model(&edits)?;
+        }
+        let ready = (skin.as_ref())
+            .map(|s| clone_skin::ready(state, (table_id, &list, copy), s, false))
+            .transpose()?;
+        let mut edits = edits;
+        edits.extend(ready.as_ref().map(clone_skin::Ready::model));
+        let preview = with_edit(state, table_id, |doc| {
             rows_still(doc, Some(&seen), Named::Rows)?;
             let s = &mut doc.session;
             Ok(match over {
                 Some(to) => s.clone_over_preview(&list, copy, (to.row, to.key), &name, &edits)?,
                 None => s.clone_preview(&list, like, key, copy, &name, &edits)?,
             })
+        })?;
+        Ok(Previewed {
+            preview,
+            skin: ready.map(|r| r.plan.clone()),
         })
     })
     .await
@@ -103,6 +149,7 @@ pub async fn table_clone(
     over: Option<Over>,
     seen: Seen,
     linked: Vec<Linked>,
+    skin: Option<Skin>,
 ) -> CommandResult<Cloned> {
     crate::state::on_state(&app, move |state| {
         let of = Copy {
@@ -115,7 +162,7 @@ pub async fn table_clone(
             edits: &edits,
             over,
         };
-        clone(state, &of, &seen, &linked)
+        clone(state, &of, &seen, &linked, skin.as_ref())
     })
     .await
 }
@@ -139,7 +186,16 @@ pub(crate) fn clone(
     of: &Copy,
     seen: &Seen,
     linked: &[Linked],
+    skin: Option<&Skin>,
 ) -> CommandResult<Cloned> {
+    let row = (of.table_id, of.list, of.copy);
+    if skin.is_some() {
+        clone_skin::refuse_typed_model(of.edits)?;
+    }
+    // The client's change list is held before the tables are locked, and until the copy is made or refused.
+    let ready = skin
+        .map(|s| clone_skin::ready(state, row, s, true))
+        .transpose()?;
     let mut tables = state.tables();
     // Every table is looked at before the first one changes.
     for (at, l) in linked.iter().enumerate() {
@@ -149,7 +205,8 @@ pub(crate) fn clone(
         if l.table_id == of.table_id {
             return Err(no("the copy is made in this table, so its rows move"));
         }
-        if linked[..at].iter().any(|b| b.table_id == l.table_id) {
+        let listed = ready.as_ref().is_some_and(|r| r.table_id == l.table_id);
+        if listed || linked[..at].iter().any(|b| b.table_id == l.table_id) {
             return Err(no("it is there twice"));
         }
         if let Some(why) = &doc.older {
@@ -168,43 +225,60 @@ pub(crate) fn clone(
         return Err(refuse(why.clone()));
     }
     rows_still(main, Some(seen), Named::Rows)?;
+    if let Some(ready) = &ready {
+        ready.still(state, &tables, row)?;
+    }
+    // The copy's own model, which its list is about to get, is one more typed value.
+    let edits: Vec<FieldEdit> = (of.edits.iter().cloned())
+        .chain(ready.as_ref().map(clone_skin::Ready::model))
+        .collect();
+    let others = (linked.iter().map(|l| (l.table_id, &l.parts[..])))
+        .chain(ready.as_ref().map(|r| (r.table_id, &r.parts[..])));
     // The other tables first, the copy last: each is taken back if one after it refuses. Only a table that got a
     // step is a part of the action: tying one that recorded nothing would tie an older step of its own.
-    let mut changed = Vec::with_capacity(linked.len());
-    let mut stepped = Vec::with_capacity(linked.len() + 1);
-    let mut make = |changed: &mut Vec<(u64, StepsNow)>,
-                    stepped: &mut Vec<u64>|
-     -> CommandResult<usize> {
-        let gone = || refuse("a table was closed meanwhile");
-        for l in linked {
-            let doc = tables.get_mut(&l.table_id).ok_or_else(gone)?;
-            let title = doc.title.clone();
-            let before = doc.session.revision();
-            changed.push((l.table_id, doc.session.steps_now(l.parts.len())));
-            (doc.session.edit_rows(&l.parts))
-                .map_err(|e| refuse(format!("{title}: {e}. Nothing was changed")))?;
-            if doc.session.revision() != before {
-                stepped.push(l.table_id);
+    let mut changed = Vec::with_capacity(linked.len() + 2);
+    let mut stepped = Vec::with_capacity(linked.len() + 2);
+    let make =
+        |changed: &mut Vec<(u64, StepsNow)>, stepped: &mut Vec<u64>| -> CommandResult<usize> {
+            let gone = || refuse("a table was closed meanwhile");
+            for (id, parts) in others {
+                let doc = tables.get_mut(&id).ok_or_else(gone)?;
+                let title = doc.title.clone();
+                let before = doc.session.revision();
+                changed.push((id, doc.session.steps_now(parts.len())));
+                (doc.session.edit_rows(parts))
+                    .map_err(|e| refuse(format!("{title}: {e}. Nothing was changed")))?;
+                if doc.session.revision() != before {
+                    stepped.push(id);
+                }
             }
-        }
-        let main = &mut tables.get_mut(&of.table_id).ok_or_else(gone)?.session;
-        let before = main.revision();
-        let at = match of.over {
-            Some(to) => {
-                main.copy_over_with(of.list, of.copy, to.row, to.key, of.name, of.edits)?;
-                to.row
+            let main = &mut tables.get_mut(&of.table_id).ok_or_else(gone)?.session;
+            let before = main.revision();
+            // With files to come, the copy's own table is one that may have to be taken back.
+            // A copy over a row is two steps before they are joined.
+            let then = ready.as_ref().map(|_| main.steps_now(2));
+            let at = match of.over {
+                Some(to) => {
+                    main.copy_over_with(of.list, of.copy, to.row, to.key, of.name, &edits)?;
+                    to.row
+                }
+                None => {
+                    main.create_row_with(of.list, of.like, of.key, Some(of.copy), of.name, &edits)?
+                }
+            };
+            changed.extend(then.map(|then| (of.table_id, then)));
+            if main.revision() != before {
+                stepped.push(of.table_id);
             }
-            None => {
-                main.create_row_with(of.list, of.like, of.key, Some(of.copy), of.name, of.edits)?
-            }
+            Ok(at)
         };
-        if main.revision() != before {
-            stepped.push(of.table_id);
-        }
-        Ok(at)
-    };
-    let value = match make(&mut changed, &mut stepped) {
-        Ok(value) => value,
+    // The files last: every table took its part, so only the disk can still refuse.
+    let made = make(&mut changed, &mut stepped).and_then(|value| {
+        let files = ready.as_ref().map(clone_skin::Ready::stage).transpose()?;
+        Ok((value, files))
+    });
+    let (value, files) = match made {
+        Ok(made) => made,
         Err(why) => {
             for (id, then) in changed.into_iter().rev() {
                 if let Some(doc) = tables.get_mut(&id) {
@@ -214,10 +288,19 @@ pub(crate) fn clone(
             return Err(why);
         }
     };
-    if stepped.len() > 1 {
-        let name = format!("Clone as {}", of.name.trim());
-        tie_tables(state, &mut tables, &name, &stepped);
-    }
+    let name = format!("Clone as {}", of.name.trim());
+    let changes = match files {
+        Some((view, archive, step)) => {
+            tie_tables_and_files(state, &mut tables, &name, &stepped, (archive, step));
+            Some(view)
+        }
+        None => {
+            if stepped.len() > 1 {
+                tie_tables(state, &mut tables, &name, &stepped);
+            }
+            None
+        }
+    };
     tracing::info!(
         "a row was cloned, with parts in {} other table(s)",
         linked.len()
@@ -227,14 +310,16 @@ pub(crate) fn clone(
         state: state_now(&of.table_id)
             .ok_or_else(|| CommandError::not_found("the table was closed meanwhile"))?,
         value,
-        linked: (linked.iter())
-            .filter_map(|l| {
+        linked: (linked.iter().map(|l| l.table_id))
+            .chain(ready.as_ref().map(|r| r.table_id))
+            .filter_map(|table_id| {
                 Some(LinkedDone {
-                    table_id: l.table_id,
-                    state: state_now(&l.table_id)?,
+                    table_id,
+                    state: state_now(&table_id)?,
                 })
             })
             .collect(),
+        changes,
     })
 }
 

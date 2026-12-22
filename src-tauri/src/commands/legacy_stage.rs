@@ -476,7 +476,16 @@ pub(crate) fn resolve(
         let first = drawn.clips.first();
         notes.extend(first.and_then(|path| ani6::words(state, archive, path)));
     }
-    let missing = |path: &str| not_drawn(format!("{path} is not in this client"));
+    // A file the change list adds is drawn once the client is saved: files are read by their place in the client.
+    let waits = |path: &str| crate::legacy::clone_skin::waits(state, archive_id, path);
+    let missing = |path: &str| {
+        not_drawn(match waits(path) {
+            true => format!(
+                "{path} is a new file in the change list: it is drawn once the client is saved"
+            ),
+            false => format!("{path} is not in this client"),
+        })
+    };
     let mut entry = None;
     let mut parts = Vec::with_capacity(drawn.parts.len());
     for (i, mut part) in drawn.parts.into_iter().enumerate() {
@@ -501,10 +510,16 @@ pub(crate) fn resolve(
             if drawn.textures_needed {
                 return Err(missing(&texture));
             }
-            notes.push(format!(
-                "{texture} is not in this client, so {} is drawn white.",
-                part.mesh
-            ));
+            notes.push(match waits(&texture) {
+                true => format!(
+                    "{texture} is a new file in the change list: {} is drawn white until the client is saved.",
+                    part.mesh
+                ),
+                false => format!(
+                    "{texture} is not in this client, so {} is drawn white.",
+                    part.mesh
+                ),
+            });
         }
         parts.push(part);
     }

@@ -188,6 +188,9 @@ pub struct TableState {
     /// ([`crate::npc_numbers`]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub npc_moved: Vec<(u64, u64)>,
+    /// What the step just taken has to say of files of its action that it left alone ([`crate::undo_group`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files_note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -300,6 +303,7 @@ pub(crate) fn state_of(s: &Session) -> TableState {
         undo_group: s.undo_group().cloned(),
         redo_group: s.redo_group().cloned(),
         npc_moved: s.npc_moved().to_vec(),
+        files_note: None,
     }
 }
 

@@ -55,8 +55,18 @@ lines, and may start with a `**short name**`.
   empty slot, or a new one at a merchant with fewer than 100 goods. The copy and every ticked place are one action:
   one Undo takes all of it back, in every table, and if any table refuses its part nothing is changed anywhere. The
   other tables are changed but not saved: Save or Review changes writes them. A set, a quest that asks for the item
-  and a quest link are counted and left alone. The copy shares the original's icon and model, which are values of
-  the row; model and texture files of its own are not made here yet.
+  and a quest link are counted and left alone.
+- **A cloned weapon or shield can get files of its own:** in the clone form, tick "Its own texture file" or "Its
+  own model file" and name the file (a free name is suggested). The copy then gets a new model in the type's model
+  list (`Item\NN.ITM`) that names the new file, and a copy of the original's file under that name goes into the
+  client's change list. The form says all of it before Create, and it is part of the same single Undo as the copy:
+  the row, the list's new model and the new files go together. Once a table was saved with the copy in it, Undo
+  leaves the new files in the change list, because the saved table names them; they can be taken out there. The
+  game finds the new model once the item table, the model list and then the client are saved, and the message
+  after Create says so. Unticked, the copy shares the original's files. A
+  new file waits in the change list, so the 3D view draws it only once the client is saved, and says so. Armour and
+  costumes, which are drawn from a body's own lists, and a weapon skin, which has its own table, are not copied
+  this way yet; neither is an icon of its own.
 - **Edit an item model in the studio:** a `.3DO` file of an old client can be moved, turned and have its UVs
   flipped, scaled or moved without any other program. Open the file itself, or a weapon or item row's model (F6):
   both show the same boxes, and both edit the same model, so a step made in one is drawn in the other. What you

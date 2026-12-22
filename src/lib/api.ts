@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { MapOp } from "./legacy/mapEditApi";
+import type { ClientChanges } from "./legacy/editApi";
 import type { ClientFacts } from "./legacy/openApi";
 import type { Seen } from "../features/table/seen";
 
@@ -293,14 +294,21 @@ export interface NewRowForm { like?: number; key?: number; copy?: number; templa
 export interface ValueChange { column: string; inside: string | null; before: string; after: string }
 /** A copy before it is made: its key or id and place, every value that differs, how many are taken as they are, and
  *  the other rows named as it is (the first few, and how many). */
-export interface ClonePreview { id: number; at: number; changes: ValueChange[]; copied: number; sameName: NewRowSample[]; namedSo: number; /** For a copy written over a row: how many of that row's values go. */ replaced: number | null }
+export interface ClonePreview { id: number; at: number; changes: ValueChange[]; copied: number; sameName: NewRowSample[]; namedSo: number; /** For a copy written over a row: how many of that row's values go. */ replaced: number | null; /** What a look of its own would add (`Previewed`), when one is asked for. */ skin?: SkinPlan | null }
 /** The copy asked for: of row `copy`, with `edits` typed for it; `over`: written over that row (which must still have
  *  that key) instead of made as a new one. */
 export interface CloneForm { like?: number; key?: number; copy: number; name: string; edits: FieldEdit[]; over?: { row: number; key: number } }
 /** The parts of a copy made in another open table (commands/clone.rs `Linked`): `revision` is that table's as its
  *  places were read. A part is a `RowsEdit` (session/rows_edit.rs). */
 export interface CloneLinked { tableId: number; revision: number; parts: unknown[] }
-export interface Cloned { state: TableState; value: number; linked: { tableId: number; state: TableState }[] }
+export interface Cloned { state: TableState; value: number; linked: { tableId: number; state: TableState }[]; /** The client's change list with the copy's new files, for a copy with a look of its own. */ changes?: ClientChanges | null }
+/** A look of its own for an item's copy (legacy/clone_skin.rs `Skin`): the model list's open table, the client's index
+ *  as the page saw it, the new files' names (null: the original's file is shared) and the entry the preview showed. */
+export interface CloneSkin { tableId: number; seen: string; texture: string | null; mesh: string | null; expect?: number }
+/** What such a look adds, in words (`SkinPlan`): `entry` is the model the list gets. */
+export interface SkinPlan { list: string; entry: number; lines: string[] }
+/** What the clone form is offered for a row (`SkinOffer`): where its model is listed, and names not taken yet. */
+export interface SkinOffer { archiveId: number; entry: number; list: string; record: number; mesh: string; texture: string | null; meshNew: string; textureNew: string | null }
 /** `newer`: Episode 6 or later, so pets, wings and costumes may be made (Episode 4's and 5's 81-byte items: false). */
 export interface NewRowPlan { id: number; at: number; free: number; samples: NewRowSample[]; kinds: { kind: number; count: number }[]; newer: boolean; of: string }
 
@@ -370,6 +378,8 @@ export interface TableState {
   redoName?: string;
   /** The NPCs that the last edit gave another Key, from and to; absent when none. */
   npcMoved?: [number, number][];
+  /** What the step just taken says of files of its action that it left alone; absent when it moved them all. */
+  filesNote?: string;
   /** Undo steps since the last save. */
   unsaved: number;
   /** Counts the table's edits: of two states the higher one is newer (`newestState`). */
@@ -1042,11 +1052,13 @@ export const api = {
   tableCreateRow: (tableId: number, list: Step[], form: NewRowForm, seen: Seen) =>
     invoke<EditResult>("table_create_row", { tableId, list, like: form.like, key: form.key, copy: form.copy, template: form.template, name: form.name, seen }),
   /** What `tableClone` would make, value for value; changes nothing, and is refused as the copy would be. */
-  tableClonePreview: (tableId: number, list: Step[], form: CloneForm, seen: Seen) =>
-    invoke<ClonePreview>("table_clone_preview", { tableId, list, like: form.like, key: form.key, copy: form.copy, name: form.name, edits: form.edits, over: form.over, seen }),
+  tableClonePreview: (tableId: number, list: Step[], form: CloneForm, seen: Seen, skin?: CloneSkin | null) =>
+    invoke<ClonePreview>("table_clone_preview", { tableId, list, like: form.like, key: form.key, copy: form.copy, name: form.name, edits: form.edits, over: form.over, seen, skin }),
+  /** What the clone form offers as a look of its own for a row; refused, with the reason, where the row has none. */
+  tableCloneSkinOffer: (tableId: number, list: Step[], row: number) => invoke<SkinOffer>("table_clone_skin_offer", { tableId, list, row }),
   /** A copy of a row with the values typed for it, and its parts in other tables: one action, or nothing. */
-  tableClone: (tableId: number, list: Step[], form: CloneForm, seen: Seen, linked: CloneLinked[]) =>
-    invoke<Cloned>("table_clone", { tableId, list, like: form.like, key: form.key, copy: form.copy, name: form.name, edits: form.edits, over: form.over, seen, linked }),
+  tableClone: (tableId: number, list: Step[], form: CloneForm, seen: Seen, linked: CloneLinked[], skin?: CloneSkin | null) =>
+    invoke<Cloned>("table_clone", { tableId, list, like: form.like, key: form.key, copy: form.copy, name: form.name, edits: form.edits, over: form.over, seen, linked, skin }),
   tableTemplate: (tableId: number, list: Step[], row: number) => invoke<RowTemplate>("table_template", { tableId, list, row }),
   tableRemoveRows: (tableId: number, list: Step[], rows: number[], seen?: Seen) => invoke<EditResult>("table_remove_rows", { tableId, list, rows, seen }),
   /** `over`: the token of the question the user said yes to (`outsideQuestion`). */

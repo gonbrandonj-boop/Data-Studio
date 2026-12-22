@@ -667,6 +667,12 @@ impl Session {
         self.lost() || self.saved.at != self.undo.len()
     }
 
+    /// Whether what is saved may have the newest undo step in it: it was saved at this depth or a deeper one, or
+    /// where it was saved is no longer known. Errs towards yes.
+    pub fn saved_may_hold_last_step(&self) -> bool {
+        self.lost() || self.saved.at >= self.undo.len()
+    }
+
     /// No number of Undo and Redo steps leads to what is saved.
     fn lost(&self) -> bool {
         self.saved.gone || !self.saved.since.is_empty()

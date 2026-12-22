@@ -104,7 +104,7 @@ fn a_copy_and_its_part_in_another_table_are_one_action() {
     let (list, edits) = (list(), level("50"));
     let seen = with_doc(&state, a, |doc| Ok(seen_of(doc, None))).unwrap();
     let linked = [part(&state, b, "77")];
-    let made = clone(&state, &copy_of(a, &list, &edits), &seen, &linked).unwrap();
+    let made = clone(&state, &copy_of(a, &list, &edits), &seen, &linked, None).unwrap();
 
     assert_eq!(made.value, 3);
     assert_eq!(
@@ -154,7 +154,7 @@ fn a_part_that_is_refused_leaves_every_table_as_it_was() {
 
     // The other table refuses its part (no number) after the copy was made: the copy is taken out again.
     let linked = [part(&state, b, "many")];
-    let refused = clone(&state, &copy_of(a, &list, &none), &seen, &linked).unwrap_err();
+    let refused = clone(&state, &copy_of(a, &list, &none), &seen, &linked, None).unwrap_err();
     assert!(
         refused.message.contains("Nothing was changed"),
         "{}",
@@ -185,7 +185,7 @@ fn a_part_that_is_refused_leaves_every_table_as_it_was() {
     let counted = with_doc(&state, b, |doc| {
         Ok((doc.session.revision(), doc.session.shape()))
     });
-    assert!(clone(&state, &copy_of(a, &list, &key), &seen, &linked).is_err());
+    assert!(clone(&state, &copy_of(a, &list, &key), &seen, &linked, None).is_err());
     assert_eq!(shown(&state, a, "name_text"), ["Sword", "Axe", "Bow"]);
     // The other table counts as it did: what the page read of it is still good.
     let now = with_doc(&state, b, |doc| {
@@ -224,7 +224,7 @@ fn a_part_that_is_refused_leaves_every_table_as_it_was() {
     ];
     for (linked, why) in cases {
         let seen = with_doc(&state, a, |doc| Ok(seen_of(doc, None))).unwrap();
-        let refused = clone(&state, &copy_of(a, &list, &none), &seen, &linked).unwrap_err();
+        let refused = clone(&state, &copy_of(a, &list, &none), &seen, &linked, None).unwrap_err();
         assert!(refused.message.contains(why), "{why}: {}", refused.message);
         assert_eq!(shown(&state, a, "name_text"), ["Sword", "Axe", "Bow"]);
         assert_eq!(shown(&state, b, "required_level"), ["5", "12", "13"]);
@@ -254,7 +254,7 @@ fn a_copy_written_over_a_row_and_its_part_in_another_table_are_one_action() {
     let was = counted(a);
     let seen = with_doc(&state, a, |doc| Ok(seen_of(doc, None))).unwrap();
     let linked = [part(&state, b, "77")];
-    let refused = clone(&state, &over(1 << 8 | 9), &seen, &linked).unwrap_err();
+    let refused = clone(&state, &over(1 << 8 | 9), &seen, &linked, None).unwrap_err();
     assert!(
         refused.message.contains("nothing was written"),
         "{}",
@@ -268,7 +268,7 @@ fn a_copy_written_over_a_row_and_its_part_in_another_table_are_one_action() {
     assert!(untouched.unwrap());
 
     let linked = [part(&state, b, "77")];
-    let made = clone(&state, &over(1 << 8 | 3), &seen, &linked).unwrap();
+    let made = clone(&state, &over(1 << 8 | 3), &seen, &linked, None).unwrap();
     assert_eq!(made.value, 2);
     assert_eq!(
         shown(&state, a, "name_text"),
@@ -310,7 +310,7 @@ fn a_table_whose_part_changes_nothing_is_no_part_of_the_action() {
         edits: Vec::new(),
     }];
     let linked = [nothing];
-    let made = clone(&state, &copy_of(a, &list, &none), &seen, &linked).unwrap();
+    let made = clone(&state, &copy_of(a, &list, &none), &seen, &linked, None).unwrap();
 
     assert!(
         made.state.undo_group.is_none(),

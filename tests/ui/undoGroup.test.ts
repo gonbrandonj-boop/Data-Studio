@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { TableInfo, TableState } from "../../src/lib/api.ts";
 import { alike, anyCaseOf, ready, replaceIn, replaceOp, replaceStart, sameRows, wordsOf, type Part } from "../../src/features/table/batchMany.ts";
-import { stepped, stepWords } from "../../src/features/table/undoGroup.ts";
+import { stepped, steppedWords, stepWords } from "../../src/features/table/undoGroup.ts";
 
 const tables = [{ id: 1, title: "a" }, { id: 2, title: "b" }];
 const group = { id: 7, name: "Batch edit", tables, archives: [] };
@@ -14,6 +14,14 @@ test("Undo and Redo name the action they take back, and what goes with it", () =
   assert.equal(stepWords("Redo", undefined), "Redo (Ctrl+Y)");
   assert.equal(stepWords("Undo", group), "Undo “Batch edit” in 2 tables (Ctrl+Z)");
   assert.equal(stepWords("Redo", { ...group, name: "Rename", tables: tables.slice(1), archives: [3] }), "Redo “Rename” with its files (Ctrl+Y)");
+});
+
+test("a stepped action says where it went, and what it left alone in place of its files", () => {
+  const files = { ...group, name: "Clone as Blue Blade", archives: [3] };
+  assert.equal(steppedWords("Undo", group), "“Batch edit” undone in 2 tables.");
+  assert.equal(steppedWords("Redo", files), "“Clone as Blue Blade” redone in 2 tables with its files.");
+  assert.equal(steppedWords("Undo", files, "Its new files stay."), "“Clone as Blue Blade” undone in 2 tables. Its new files stay.");
+  assert.equal(steppedWords("Undo", { ...files, tables: tables.slice(1) }, "Its new files stay."), "“Clone as Blue Blade” undone. Its new files stay.");
 });
 
 test("an undone action is the next Redo, a redone one the next Undo", () => {

@@ -37,7 +37,7 @@ mod step;
 mod swap;
 mod undo;
 mod view;
-pub(crate) use step::{ListStep, copy_of};
+pub(crate) use step::{ListStep, copy_of, put_back};
 pub(crate) use swap::{Before, Swap};
 #[cfg(test)]
 pub(crate) use undo::undo;

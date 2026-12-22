@@ -27,6 +27,7 @@ mod check_world;
 pub(crate) mod client_map;
 pub(crate) mod map_names;
 // Connections to the old server's databases.
+pub(crate) mod clone_skin;
 pub(crate) mod compare;
 pub(crate) mod db;
 pub(crate) mod evidence;
