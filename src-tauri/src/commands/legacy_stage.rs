@@ -202,8 +202,9 @@ pub(crate) fn client_table(
         .map_err(|e| format!("{path} does not read: {e}"))
 }
 
-/// The client tables kept once read: a body's lists, a costume table and a monster table, for a few clients.
-static TABLES: kept::Kept<TableDocument> = kept::Kept::new(32);
+/// The client tables kept once read: the bodies' lists (a costume is drawn from a list per part of each body that
+/// wears it, about 80 for one faction), a costume table and a monster table, for a few clients.
+static TABLES: kept::Kept<TableDocument> = kept::Kept::new(128);
 /// The meshes kept once read: a few bodies' parts.
 static MESHES: kept::Kept<legacy::Opened> = kept::Kept::new(64);
 

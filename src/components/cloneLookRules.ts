@@ -1,8 +1,10 @@
 // "Clone" in Quick edit, for an item whose model is a row of the client's lists: the copy can get files of its own,
 // copies of the original's texture and model files under new names (legacy/clone_skin.rs makes them with the copy,
 // as one action). A weapon or a shield has one list and a file of each kind, named as typed; an armour piece has a
-// list per body that wears it and a file or more per body, each named as it is with one ending typed. This is what
-// the form asks for and the words it says; nothing is written here.
+// list per body that wears it and a file or more per body, each named as it is with one ending typed. A costume is
+// a record of the costume table that names a row in the list of each part of each body: its copy gets a record and
+// rows of its own, written into the client's change list with the new files, and no list is opened as a table. This
+// is what the form asks for and the words it says; nothing is written here.
 
 import type { CloneSkin, SkinOffer as LookOffer, SkinPlan as LookPlan } from "../lib/api";
 
@@ -30,21 +32,27 @@ export function followOffer(was: Look, now: LookOffer, before?: LookOffer | null
 /** Whether the copy is asked to get a file of its own. */
 export const lookWanted = (look: Look): boolean => look.texture || look.mesh;
 
+/** Whether the offer is a costume's: its lists are changed in the client's change list, and none is opened. */
+export const isCostume = (o: LookOffer | { why: string } | null): boolean => !!o && !("why" in o) && !!o.costume;
+
 /** What is sent for the look, once every list's table is open (`tables`) and the client's index known (`seen`);
- *  null: nothing is ticked, or one of the two is still missing. */
-export function skinOf(look: Look, tables: readonly number[] | null, seen: string | null, expect?: number): CloneSkin | null {
-  if (!lookWanted(look) || tables === null || tables.length === 0 || seen === null) return null;
+ *  null: nothing is ticked, or one of the two is still missing. A `costume` has no table to wait for. */
+export function skinOf(look: Look, tables: readonly number[] | null, seen: string | null, expect?: number, costume = false): CloneSkin | null {
+  if (costume) tables = [];
+  if (!lookWanted(look) || tables === null || (tables.length === 0 && !costume) || seen === null) return null;
   return { tables: [...tables], seen, texture: look.texture ? look.textureName : null, mesh: look.mesh ? look.meshName : null, expect };
 }
 
 const fileOf = (path: string) => path.slice(path.lastIndexOf("\\") + 1);
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-/** "model 3 of 01.ITM: sword.3DO with sword.dds"; an armour's: its lists, and how many files they name. */
+/** "model 3 of 01.ITM: sword.3DO with sword.dds"; an armour's: its lists, and how many files they name; a costume's:
+ *  its table, how many lists draw it, and how many costume numbers the client still has. */
 export function offerLine(o: LookOffer): string {
   const [first] = o.lists;
   if (o.naming === "name" && first) return `The original is model ${o.record} of ${fileOf(first.list)}: ${o.mesh} ${o.texture ? `with ${o.texture}` : "with no texture"}.`;
   const files = `${count(o.meshes, "model file")} and ${o.textures ? count(o.textures, "texture file") : "no texture"}`;
+  if (o.costume) return `The original is costume ${o.record} of ${fileOf(o.costume.table)}, drawn from ${count(o.costume.lists, "list")} of the bodies that wear it: ${files}. A copy with its own files takes ${o.costume.left === 1 ? "the last free costume number" : `one of the ${o.costume.left} costume numbers still free`}.`;
   if (o.lists.length === 1 && first) return `The original is model ${o.record} of ${fileOf(first.list)}, the list of the one body that wears it: ${files}.`;
   return `The original is model ${o.record} of ${count(o.lists.length, "list")}, one per body that wears it (${o.lists.map((l) => fileOf(l.list)).join(", ")}): ${files}.`;
 }
@@ -65,12 +73,14 @@ export function withEnding(name: string, ending: string): string {
 }
 
 /** What the message says of the look once the copy is made: the lists' tables are changed and not saved, and the game
- *  finds the new model only once they and then the client are saved. */
+ *  finds the new model only once they and then the client are saved. A costume's lists are in the change list. */
 export function lookMade(look: Look, plan: LookPlan): string {
   const kinds = [look.texture && "texture", look.mesh && "model"].filter(Boolean).join(" and ");
   const lists = plan.lists.map(fileOf);
   const [one] = lists;
   const many = plan.files !== 1;
+  // A costume's tables are in the client's change list already, with its files: only this table is still to be saved.
+  if (plan.costume) return ` It has its own ${kinds} file${many ? "s" : ""}: costume ${plan.entry} was added to ${fileOf(plan.costume.table)} and its rows to ${count(plan.costume.lists, "list")}, in the client's change list with the new file${many ? "s" : ""}. Save this table, then the client.`;
   const where = lists.length === 1 && one ? `${one}, which is not saved yet. Save this table and ${one}` : `${lists.length} lists (${lists.join(", ")}), which are not saved yet. Save this table and those lists`;
   return ` It has its own ${kinds} file${many ? "s" : ""}: model ${plan.entry} was added to ${where}, then the client: the new file${many ? "s wait" : " waits"} in its change list.`;
 }

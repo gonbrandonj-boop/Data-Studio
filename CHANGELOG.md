@@ -56,6 +56,20 @@ lines, and may start with a `**short name**`.
   one Undo takes all of it back, in every table, and if any table refuses its part nothing is changed anywhere. The
   other tables are changed but not saved: Save or Review changes writes them. A set, a quest that asks for the item
   and a quest link are counted and left alone.
+- **A cloned costume can get files of its own:** "Give the copy files of its own" in the clone form now works for
+  costumes too. A costume is a record of the costume table (`DualLayerClothes.SData`) that names a row in the list
+  of every part of every body that wears it. The copy gets a record of its own under a costume number no record
+  has, and for each part the original covers one new row number, the same on every body, that names copies of that
+  body's model and texture files under their own names with the ending you type. The form says before Create which
+  number the copy gets, how many lists get a row, how many files are copied and how many costume numbers are left
+  after it: an item's Model counts to 255, so a client has only so many. A costume is drawn from dozens of lists,
+  so none is opened as a table: the costume table and the lists are changed in the client's change list, beside the
+  new files, and one Undo takes the copy, the record, every row and every file back. A list or the costume table
+  that is open in a tab is refused, with its name: save and close it first. A number that a costume item already
+  names is not handed out, though no record has it. The costume table and the lists name each other's rows, so
+  Undo and Redo move them together or not at all: when one of them was changed again since, the step is refused
+  and says which file; when a saved table names the files, Undo leaves them all in the list and Redo finds them
+  there; when they were taken out in the change list itself, Undo takes the row back alone.
 - **A cloned item can get an icon of its own:** the clone form shows the original's icon and a free icon of the same
   sheet, one that no item draws (an empty one where there is one). Tick "Its own icon" and the copy's Icon value
   points to that icon, which gets a copy of the original's picture; "Replace picture…" in the icon picker then gives
@@ -69,7 +83,7 @@ lines, and may start with a `**short name**`.
   texture file is copied under its own name with the ending you type (plate.dds becomes plate_2.dds). The form says
   which lists get the model, which files are copied, and which bodies draw nothing of the item. An Episode 8
   texture's colour mask is copied with it. It is one action: one Undo takes the row, every list's rows and the new
-  files back. A costume, which is drawn from its own table, is not yet covered.
+  files back. A costume, which is drawn from its own table, has its own entry above.
 - **Create new looks at the row before it makes it, and makes random boxes:** "Create new Item / Skill / Monster"
   now shows, before Create, what the studio finds of the row it would make: a problem by the table's own rules, an
   id it names that no row of another table has, and a file its model draws that this client does not have. That is
@@ -86,9 +100,8 @@ lines, and may start with a `**short name**`.
   leaves the new files in the change list, because the saved table names them; they can be taken out there. The
   game finds the new model once the item table, the model list and then the client are saved, and the message
   after Create says so. Unticked, the copy shares the original's files. A
-  new file waits in the change list, so the 3D view draws it only once the client is saved, and says so. Armour and
-  costumes, which are drawn from a body's own lists, and a weapon skin, which has its own table, are not copied
-  this way yet; neither is an icon of its own.
+  new file waits in the change list, so the 3D view draws it only once the client is saved, and says so. A weapon skin, which has its own table, is not copied
+  this way yet; armour, costumes and an icon of its own have their entries above.
 - **Edit an item model in the studio:** a `.3DO` file of an old client can be moved, turned and have its UVs
   flipped, scaled or moved without any other program. Open the file itself, or a weapon or item row's model (F6):
   both show the same boxes, and both edit the same model, so a step made in one is drawn in the other. What you

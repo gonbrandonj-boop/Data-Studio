@@ -309,17 +309,21 @@ export interface CloneForm { like?: number; key?: number; copy: number; name: st
 export interface CloneLinked { tableId: number; revision: number; parts: unknown[] }
 export interface Cloned { state: TableState; value: number; linked: { tableId: number; state: TableState }[]; /** The client's change list with the copy's new files, for a copy with a look of its own. */ changes?: ClientChanges | null }
 /** A look of its own for an item's copy (legacy/clone_skin.rs `Skin`): the open tables of the lists its model goes
- *  into (a weapon's one, an armour's one per body), the client's index as the page saw it, the new files' names or
+ *  into (a weapon's one, an armour's one per body, a costume's none), the client's index as the page saw it, the new files' names or
  *  the ending of their names (null: the original's files are shared) and the model the preview showed. */
 export interface CloneSkin { tables: number[]; seen: string; texture: string | null; mesh: string | null; expect?: number }
 /** What such a look adds, in words (`SkinPlan`): the lists that get model `entry`, and how many new files the
  *  client's change list gets. */
-export interface SkinPlan { lists: string[]; entry: number; files: number; lines: string[] }
+export interface SkinPlan { lists: string[]; entry: number; files: number; lines: string[]; costume?: CostumeWords | null }
+/** A costume's look (`CostumeWords`): the costume table its record is in, how many lists get a row for the copy (none
+ *  is opened as a table: they are changed in the client's change list), and how many numbers an item's Model can
+ *  still name for a costume (in a plan: after the copy). */
+export interface CostumeWords { table: string; lists: number; left: number }
 /** What the clone form is offered for a row (`SkinOffer`): the lists its model is in, each with its entry in the
  *  client; how the new files are named (`name`: each by the name typed, `ending`: each by its own name with the
  *  ending typed); the original's first files and how many there are; a name or an ending not taken yet; and what
  *  the copy will not get, in words. */
-export interface SkinOffer { archiveId: number; lists: { entry: number; list: string }[]; record: number; naming: "name" | "ending"; mesh: string; texture: string | null; meshes: number; textures: number; meshNew: string; textureNew: string | null; notes: string[] }
+export interface SkinOffer { archiveId: number; lists: { entry: number; list: string }[]; record: number; naming: "name" | "ending"; mesh: string; texture: string | null; meshes: number; textures: number; meshNew: string; textureNew: string | null; notes: string[]; costume?: CostumeWords | null }
 /** An icon of its own for an item's copy (legacy/clone_icon.rs `OwnIcon`): the client's index as the page saw it, and
  *  what the preview showed: the icon value, and whether that icon held no picture. */
 export interface CloneIcon { seen: string; expect?: number; blank?: boolean }

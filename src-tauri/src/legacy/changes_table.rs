@@ -96,6 +96,24 @@ fn own_bytes(
     Ok((bytes, notes))
 }
 
+/// The file of the client's table at `entry`, which is open in no tab, after `edit`: what its save would write, from
+/// the bytes the change list has for it now (else the client's). Nothing is staged here. A table kept in two files,
+/// or read only, refuses in its own words ([`route::Form::write`]).
+pub(crate) fn edited(
+    state: &AppState,
+    id: u64,
+    archive: &std::sync::Arc<OpenArchive>,
+    entry: usize,
+    edit: impl FnOnce(&mut Session) -> studio_formats::error::Result<()>,
+) -> CommandResult<Vec<u8>> {
+    let was = route::bytes_now(state, id, entry)?;
+    let name = archive.pack.display_name(entry);
+    let (mut session, form) = route::Entry::of(state, id, archive, entry)?.open(was.clone())?;
+    edit(&mut session).map_err(|e| refuse(format!("{name}: {e}")))?;
+    let store = legacy_layout::store()?;
+    Ok(own_bytes(&session, &was, &form, &store)?.0)
+}
+
 /// An old client's table, its file as the change list shows it (`Item\Item.SData`), the entry's bytes and the
 /// table's own with its edits (as its save would write them).
 pub(crate) struct ClientBytes {

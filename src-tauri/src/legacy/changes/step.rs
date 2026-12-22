@@ -2,6 +2,7 @@
 //! (B17): the changes it took out, the ones it put in, and the bytes of their copies.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use studio_formats::archive::extract::write_atomically;
 use studio_formats::crypto::sha256;
@@ -33,6 +34,12 @@ pub(crate) struct ListStep {
     after: Vec<Row>,
     /// What the table's file holds before and after ([`crate::state::TableDoc::on_disk`]).
     on_disk: [Option<[u8; 32]>; 2],
+    /// The files of the client this step's files take the place of that name each other's rows (a costume's table
+    /// and its lists): one of them changed again since refuses the step whole ([`StepFile::tied`]).
+    tied: Vec<usize>,
+    /// An Undo left this step's tied files in the list, because a saved table names them: its Redo finds them
+    /// there, under whatever a later action made of them, and steps the tables alone ([`ListStep::in_place`]).
+    in_place: AtomicBool,
 }
 
 /// A file an action put into the list: the entry it takes the place of (none: a new file, at `path` of the index)
@@ -41,6 +48,9 @@ pub(crate) struct StepFile {
     pub entry: Option<usize>,
     pub path: Vec<u8>,
     pub bytes: Vec<u8>,
+    /// Its rows name, or are named by, other files of the action: it goes with them or not at all. An icon sheet is
+    /// not: it only loses or gets a picture.
+    pub tied: bool,
 }
 
 /// What [`ListStep::put`] did: the SHA-256 of the table's file then, whether it is a staged one, and whether a file
@@ -83,6 +93,8 @@ impl ListStep {
             before: rows(was, now, old),
             after: rows(now, was, new),
             on_disk,
+            tied: Vec::new(),
+            in_place: AtomicBool::new(false),
         }
     }
 
@@ -127,6 +139,10 @@ impl ListStep {
             before: rows(was, now, &taken),
             after: rows(now, was, &made),
             on_disk: [None, None],
+            tied: (files.iter())
+                .filter_map(|f| f.entry.filter(|_| f.tied))
+                .collect(),
+            in_place: AtomicBool::new(false),
         }
     }
 
@@ -134,9 +150,36 @@ impl ListStep {
     /// when Undo finds a table of the action saved with them (`undo_group::step_list`), and may have been taken out
     /// of it by hand or changed again since (an icon sheet that got another icon); so either side of the step goes as
     /// far as it still can, and a file that is no longer as the step left it stays as it is. Only a file deleted in
-    /// the list since refuses the step, with nothing changed, until that is undone there.
+    /// the list since refuses the step, with nothing changed, until that is undone there; and so does a file tied to
+    /// the others ([`StepFile::tied`]) that was changed again since.
     pub(crate) fn only_files(&self) -> bool {
         self.entry.is_none()
+    }
+
+    /// Whether the last Undo left this step's files where they were ([`ListStep::left_in_place`]): asked of a step
+    /// whose files are tied to each other, any other answers no. A later copy of the same costume writes the same
+    /// tables again, so files left in place are no longer this step's alone to look for.
+    pub(crate) fn in_place(&self) -> bool {
+        !self.tied.is_empty() && self.in_place.load(Ordering::Relaxed)
+    }
+
+    /// Whether the files this step put into the held list are all still there: each new file as the step added it,
+    /// and a change of every file tied to the others, its own or a later action's on top of it. Files an Undo left
+    /// in place may have been taken out of the list since, as that Undo's note says they can be.
+    pub(crate) fn files_there(&self, state: &AppState, held: &HeldList) -> CommandResult<bool> {
+        let archive = state.archive(self.archive)?;
+        let list = current(&archive, &held.work)?;
+        let own = |r: &Row| {
+            (list.changes.iter()).any(|s| s.id == r.staged.id && s.change == r.staged.change)
+        };
+        let added = |r: &&Row| matches!(r.staged.change, Change::Add { .. });
+        let changed = |entry: &usize| list.changes.iter().any(|s| live(s, *entry));
+        Ok(self.after.iter().filter(added).all(own) && self.tied.iter().all(changed))
+    }
+
+    /// Notes, once a step is done, whether it left this step's files where they were.
+    pub(crate) fn left_in_place(&self, left: bool) {
+        self.in_place.store(left, Ordering::Relaxed);
     }
 
     /// Whether the client's index is another one than the step was made against: the client was saved since, the
@@ -192,9 +235,52 @@ impl ListStep {
                 "the client's data.sah was saved or changed since, so its change list is another one",
             ));
         }
+        // Files that name each other's rows go together or not at all: one that has a change by now which is neither
+        // side's own was changed again since, and nothing is taken out or put in around it.
+        let either = |s: &Staged| {
+            (from.iter().chain(to)).any(|r| s.id == r.staged.id && s.change == r.staged.change)
+        };
+        let again = |s: &&Staged| self.tied.iter().any(|&entry| live(s, entry)) && !either(s);
+        if let Some(changed) = list.changes.iter().find(again) {
+            return Err(refuse(format!(
+                "{} was changed again in the client's change list since (saved from its tab, or by a later action), \
+                 and the files of this action name each other's rows, so it is not stepped here. Undoing that change \
+                 in the change list takes back every file staged with it, this action's too. Nothing was changed.",
+                decode_ansi(changed.change.path())
+            )));
+        }
+        // Its own tied files are all where this side left them, or all taken out of the list since (the change
+        // list's own Undo takes them as one). Taken out, an Undo has nothing of them to take back and puts nothing
+        // in their place: what was there before was built on by them and went with them. A Redo was built on
+        // them, and is refused. A part of them alone is no state either side made.
+        let tied = |staged: &Staged| replaced(staged).is_some_and(|e| self.tied.contains(&e));
+        let there = |r: &&Row| {
+            (list.changes.iter()).any(|s| s.id == r.staged.id && s.change == r.staged.change)
+        };
+        let expected = from.iter().filter(|r| tied(&r.staged)).count();
+        let found = (from.iter().filter(|r| tied(&r.staged)).filter(there)).count();
+        let taken_out = match (found, way) {
+            _ if found == expected => false,
+            (0, Way::Undo) => true,
+            (0, Way::Redo) => {
+                return Err(refuse(
+                    "the files this was built on were taken out of the client's change list since, so it cannot be \
+                     put back here: make the copy again. Nothing was changed.",
+                ));
+            }
+            _ => {
+                return Err(refuse(
+                    "some of this action's files were taken out of the client's change list since, and they name \
+                     each other's rows: undo the rest of them there too. Nothing was changed.",
+                ));
+            }
+        };
         let mut gone = Vec::new();
         // Files of the client this side expected a change of and found none: taken out by hand, or changed again.
         let mut missing: Vec<usize> = Vec::new();
+        // Changes this side expected and found none of. One that is on the other side too is not this step's own: the
+        // action only grouped it with its files. It went with its copy, and is not put back without one.
+        let mut absent: Vec<&Staged> = Vec::new();
         let mut any_left = false;
         // A change that gives a file of the client its bytes now and is neither side's own was made since: it
         // stays as it is. A lost change gives none, and is nothing a side has to make way for.
@@ -219,6 +305,7 @@ impl ListStep {
                 // client's file has another change by now is asked where the other side's change would go in.
                 if self.only_files() {
                     missing.extend(replaced(&row.staged));
+                    absent.push(&row.staged);
                     continue;
                 }
                 return Err(refuse(format!(
@@ -245,6 +332,12 @@ impl ListStep {
                 {
                     made.push((of.file.clone(), bytes));
                 }
+                continue;
+            }
+            if taken_out && tied(staged) {
+                continue;
+            }
+            if (absent.iter()).any(|s| s.id == staged.id && s.change == staged.change) {
                 continue;
             }
             // A file of the client that was changed again since stays as it is: this side's change of it is not

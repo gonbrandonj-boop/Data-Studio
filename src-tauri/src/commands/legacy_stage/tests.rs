@@ -164,6 +164,24 @@ fn mlt_of(meshes: &[&str]) -> Vec<u8> {
     w.0
 }
 
+/// A body part list (ML2) with the mesh names, the texture names and the rows given: each row's mesh and texture, by
+/// their place in the names (`u32::MAX`: none).
+pub(crate) fn mlt_rows(meshes: &[&str], textures: &[&str], rows: &[(u32, u32)]) -> Vec<u8> {
+    let mut w = W::default();
+    w.0.extend(b"ML2");
+    for names in [meshes, textures] {
+        w.u(u32::try_from(names.len()).unwrap());
+        for name in names {
+            w.text(name);
+        }
+    }
+    w.u(u32::try_from(rows.len()).unwrap());
+    for (mesh, texture) in rows {
+        w.u(*mesh).u(*texture).u(0);
+    }
+    w.0
+}
+
 /// `Character\Human\humf_action.alt` (AL3): action 0 idles, action 1 is empty, action 2 walks with a clip the client
 /// lacks.
 pub(crate) fn alt() -> Vec<u8> {
@@ -180,12 +198,13 @@ pub(crate) fn alt() -> Vec<u8> {
 }
 
 /// `Item\Item.SData` (Episode 6.4, enveloped): type 1, the sword (model 1, icon 6), then a sword of model 7; then type 17,
-/// an upper armour of model 0 for Humans and Elves (family 2), worn by Fighters and Archers (jobs 0 and 3).
-fn items() -> Vec<u8> {
+/// an upper armour of model 0 for Humans and Elves (family 2), worn by Fighters and Archers (jobs 0 and 3). With
+/// `costume`, type 150 too: a costume of that model, worn by the same bodies.
+fn items(costume: Option<u8>) -> Vec<u8> {
     let record = |kind: u8, id: u8, model: u8| {
         let mut fixed = vec![0u8; EP64_RECORD];
         (fixed[0], fixed[1], fixed[2], fixed[3], fixed[4]) = (kind, id, model, 6, 5);
-        if kind == 17 {
+        if kind == 17 || kind == 150 {
             (fixed[6], fixed[7], fixed[10]) = (2, 1, 1);
         }
         ItemRecord {
@@ -194,9 +213,14 @@ fn items() -> Vec<u8> {
         }
     };
     // A record's type is its group's place (`ItemFile::keyed`).
-    let mut groups: Vec<_> = (0..17).map(|_| Vec::new()).collect();
+    let mut groups: Vec<_> = (0..costume.map_or(17, |_| 150))
+        .map(|_| Vec::new())
+        .collect();
     groups[0] = vec![record(1, 1, 1), record(1, 2, 7)];
     groups[16] = vec![record(17, 1, 0)];
+    if let Some(model) = costume {
+        groups[149] = vec![record(150, 1, model)];
+    }
     let file = ItemFile {
         record: EP64_RECORD,
         groups,
@@ -249,6 +273,25 @@ pub(crate) fn tga(w: u16, h: u16) -> Vec<u8> {
 
 struct Tree<'a>(&'a str, Vec<(&'a str, Vec<u8>)>, Vec<Tree<'a>>);
 
+impl<'a> Tree<'a> {
+    /// The file at `path` of the tree more, its folders made where there are none.
+    fn put(&mut self, path: &'a str, bytes: Vec<u8>) {
+        match path.split_once('\\') {
+            None => self.1.push((path, bytes)),
+            Some((folder, rest)) => {
+                let at = match self.2.iter().position(|t| t.0.eq_ignore_ascii_case(folder)) {
+                    Some(at) => at,
+                    None => {
+                        self.2.push(Tree(folder, Vec::new(), Vec::new()));
+                        self.2.len() - 1
+                    }
+                };
+                self.2[at].put(rest, bytes);
+            }
+        }
+    }
+}
+
 fn folder(saf: &mut Vec<u8>, Tree(name, files, folders): Tree<'_>) -> Folder {
     let files = files
         .into_iter()
@@ -273,14 +316,19 @@ fn folder(saf: &mut Vec<u8>, Tree(name, files, folders): Tree<'_>) -> Folder {
 /// An Episode 4 client in `dir`: the item and monster tables, every file they name but `gone.ANI`, the first weapon
 /// icon atlas, and a body's upper part list and action list with every file they name but `walk.ANI`.
 fn client(dir: &Path) -> PathBuf {
+    client_with(dir, None, Vec::new())
+}
+
+/// [`client`] with a costume item of model `costume` in its item table and the files `more`, each at its path.
+fn client_with(dir: &Path, costume: Option<u8>, more: Vec<(&str, Vec<u8>)>) -> PathBuf {
     let leaf = |name, files| Tree(name, files, Vec::new());
-    let tree = Tree(
+    let mut tree = Tree(
         "",
         Vec::new(),
         vec![
             Tree(
                 "Item",
-                vec![("Item.SData", items()), ("01.ITM", itm())],
+                vec![("Item.SData", items(costume)), ("01.ITM", itm())],
                 vec![
                     leaf("3DO", vec![("sword.3DO", item_mesh())]),
                     leaf("DDS", vec![("sword.dds", b"DDS ".to_vec())]),
@@ -366,6 +414,9 @@ fn client(dir: &Path) -> PathBuf {
             ),
         ],
     );
+    for (path, bytes) in more {
+        tree.put(path, bytes);
+    }
     let mut saf = Vec::new();
     let index = Sah {
         version: 0,
@@ -402,10 +453,15 @@ pub(crate) struct Opened {
 
 impl Opened {
     pub(crate) fn new() -> Self {
+        Self::with(None, Vec::new())
+    }
+
+    /// The small client with a costume item (type 150) of model `costume` and the files `more`, each at its path.
+    pub(crate) fn with(costume: Option<u8>, more: Vec<(&str, Vec<u8>)>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut state = AppState::default();
         state.profile = Some(dir.path().join("profile"));
-        let sah = client(&dir.path().join("EP4"));
+        let sah = client_with(&dir.path().join("EP4"), costume, more);
         let id = crate::commands::legacy_open::open(&state, &sah).unwrap().id;
         Self {
             state,

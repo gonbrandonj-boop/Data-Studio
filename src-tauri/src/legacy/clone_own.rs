@@ -33,6 +33,8 @@ pub(crate) struct OwnFile {
     pub entry: Option<usize>,
     pub bytes: Vec<u8>,
     pub earlier: Option<Vec<u8>>,
+    /// It names, or is named by, rows of other files of the copy ([`StepFile::tied`]).
+    pub tied: bool,
 }
 
 fn refuse(message: impl Into<String>) -> CommandError {
@@ -85,6 +87,7 @@ pub(crate) fn stage(
             entry: f.entry,
             path: f.index_path.clone(),
             bytes: f.bytes.clone(),
+            tied: f.tied,
         })
         .collect();
     let earlier: Vec<(usize, Vec<u8>)> = (files.iter())

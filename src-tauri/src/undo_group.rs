@@ -258,13 +258,24 @@ fn step_list(
             (way == Way::Undo && group.tables.iter().any(saved)).then_some(FILES_STAY)
         }
     };
-    if stays.is_none() {
+    // Files that name each other's rows (a costume's) which an Undo left in the list are found there by its Redo,
+    // which then steps the tables alone, as that Undo did.
+    let in_place =
+        way == Way::Redo && stays.is_none() && list.in_place() && list.files_there(state, &held)?;
+    if stays.is_none() && !in_place {
         list.refuse_open(state)?;
     }
     let left = std::cell::Cell::new(false);
     with_tables(state, group, way, |tables| {
         if let Some(why) = stays {
             tracing::info!("{}: stepped in its tables only. {why}", group.name);
+            return Ok(());
+        }
+        if in_place {
+            tracing::info!(
+                "{}: stepped in its tables only: its files stayed in the list",
+                group.name
+            );
             return Ok(());
         }
         let put = list.put(state, &held, way)?;
@@ -277,6 +288,11 @@ fn step_list(
         }
         Ok(())
     })?;
+    // Noted only for a step that was made: a refused one leaves what the last one noted. A client saved since has
+    // the files for good, whatever was noted.
+    if stays != Some(FILES_SAVED) {
+        list.left_in_place(stays == Some(FILES_STAY));
+    }
     let left = left.get().then_some(match way {
         Way::Undo => FILES_LEFT,
         Way::Redo => FILES_LEFT_REDO,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
-import { boxWords, followOffer, listsKey, lookMade, lookWanted, noLook, offerLine, openLists, shutList, skinOf, withEnding, type Look, type LookOffer } from "../../src/components/cloneLookRules.ts";
+import { boxWords, followOffer, isCostume, listsKey, lookMade, lookWanted, noLook, offerLine, openLists, shutList, skinOf, withEnding, type Look, type LookOffer } from "../../src/components/cloneLookRules.ts";
 
 const OFFER: LookOffer = { archiveId: 1, lists: [{ entry: 40, list: "Item\\01.ITM" }], record: 3, naming: "name", mesh: "sword.3DO", texture: "sword.dds", meshes: 1, textures: 1, meshNew: "sword_2.3DO", textureNew: "sword_2.dds", notes: [] };
 /** An upper armour worn by two bodies: a mesh each, and one texture. */
@@ -113,4 +113,46 @@ test("every list is opened, and a table opened for the form is kept for its clos
   // A list that takes no row: said by its file name with the reason, and no table is sent.
   assert.equal(shutList([table(14, true), table(22, true, false)]), "l22.MLT is read only: the client is read only, so it takes no model for the copy.");
   assert.equal(shutList([{ info: { title: "Item\\01.ITM", editable: false } }]), "01.ITM is read only, so it takes no model for the copy.");
+});
+
+/** A costume worn by eight bodies: a record of the costume table, drawn from 32 lists, none opened as a table. */
+const COSTUME: LookOffer = { archiveId: 1, lists: [], record: 12, naming: "ending", mesh: "robe.3DC", texture: "robe.dds", meshes: 30, textures: 9, meshNew: "2", textureNew: "2", notes: [], costume: { table: "Item\\DualLayerClothes.SData", lists: 32, left: 7 } };
+
+test("a costume's look waits for no table: its lists are changed in the client's change list", () => {
+  assert.equal(isCostume(COSTUME), true);
+  assert.equal(isCostume(ARMOUR), false);
+  assert.equal(isCostume({ why: "no model" }), false);
+  assert.equal(isCostume(null), false);
+  assert.equal(listsKey(COSTUME), "", "no list is opened for it");
+  const look: Look = { ...noLook(COSTUME), mesh: true };
+  // Any other look with no table open is still not asked for.
+  assert.equal(skinOf(look, null, SEEN), null);
+  assert.deepEqual(skinOf(look, null, SEEN, undefined, true), { tables: [], seen: SEEN, texture: null, mesh: "2", expect: undefined });
+  assert.deepEqual(skinOf({ ...look, texture: true }, null, SEEN, 59, true), { tables: [], seen: SEEN, texture: "2", mesh: "2", expect: 59 });
+  assert.equal(skinOf(look, null, null, undefined, true), null, "the client's index is not known");
+  assert.equal(skinOf(noLook(COSTUME), null, SEEN, undefined, true), null, "nothing ticked asks for no look");
+});
+
+test("a costume's words name its table, how many lists draw it and how many numbers are left", () => {
+  assert.equal(
+    offerLine(COSTUME),
+    "The original is costume 12 of DualLayerClothes.SData, drawn from 32 lists of the bodies that wear it: 30 model files and 9 texture files. A copy with its own files takes one of the 7 costume numbers still free.",
+  );
+  assert.match(offerLine({ ...COSTUME, costume: { ...COSTUME.costume!, lists: 1, left: 1 } }), /drawn from 1 list of .* takes the last free costume number\.$/);
+  // The boxes hold one ending for every file, as an armour's.
+  assert.equal(boxWords(COSTUME, "mesh").hint, "Each of the 30 files is copied under its own name with this ending: robe.3DC with 2 becomes robe_2.3DC");
+  const made = lookMade({ ...noLook(COSTUME), texture: true, mesh: true }, { lists: [], entry: 59, files: 39, lines: [], costume: { table: "Item\\DualLayerClothes.SData", lists: 32, left: 6 } });
+  assert.equal(made, " It has its own texture and model files: costume 59 was added to DualLayerClothes.SData and its rows to 32 lists, in the client's change list with the new files. Save this table, then the client.");
+});
+
+test("what a refused copy said stays until the form is changed, though the files are read again", () => {
+  const form = readFileSync("src/components/QuickClone.tsx", "utf8");
+  // The preview is read again after a refusal: that read must not take the refusal's words away.
+  const preview = form.slice(form.indexOf("setPreview(null);"), form.indexOf("api.tableClonePreview("));
+  assert.ok(preview.length > 0 && !preview.includes("setError(null)"), "the preview's read does not clear what Create said");
+  assert.ok(form.includes("const edited = JSON.stringify([typed, extras, overRow ?? null, [...chosen].sort(), look, ownIcon]);"), "what was typed and ticked, by value");
+  assert.ok(form.includes("}, [edited, can]);"), "only a change of that clears it");
+  // A costume's numbers and a free ending are the change list's too, so the offer follows the client's files.
+  assert.ok(form.includes("view.tableRevision, listSha, again]);"), "the look's offer is read again with the client's files and after a refused copy");
+  assert.ok(form.includes("preview.skin?.entry, costume) : null;"), "a costume's copy is asked for with no table");
 });

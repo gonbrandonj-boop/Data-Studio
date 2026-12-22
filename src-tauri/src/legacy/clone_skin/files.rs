@@ -61,13 +61,13 @@ pub(super) fn with_ending(name: &str, ending: &str) -> String {
     }
 }
 
-/// The name of a copy of the file at `old`, as `typed` asks: a weapon's is the name typed, an armour's its own with
-/// the ending typed.
+/// The name of a copy of the file at `old`, as `typed` asks: a weapon's is the name typed, an armour's or a costume's its
+/// own with the ending typed.
 pub(super) fn named(kind: Kind, old: &str, typed: &str) -> String {
     match kind {
         Kind::Weapon => typed.trim().to_owned(),
-        Kind::Armour if typed.trim().is_empty() => String::new(),
-        Kind::Armour => with_ending(file_of(old), typed.trim()),
+        Kind::Armour | Kind::Costume if typed.trim().is_empty() => String::new(),
+        Kind::Armour | Kind::Costume => with_ending(file_of(old), typed.trim()),
     }
 }
 

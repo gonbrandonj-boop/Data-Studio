@@ -6,8 +6,9 @@
 //! A weapon or a shield has one list, its type's (`Item\NN.ITM`, `looks::Wanted::Weapon`). An armour piece has one per
 //! body that wears it (`Character\<race>\<stem>_<part>.MLT`), and one `model` for them all: the copy's model is the
 //! number after the longest of the part's lists of every body, so that it is this armour on each, and a shorter list
-//! is filled up to it with empty rows (mesh -1, as real lists have them). A costume is drawn from its own table and a
-//! weapon skin from its own, and neither is copied here.
+//! is filled up to it with empty rows (mesh -1, as real lists have them). A costume is a record of the costume table
+//! that names a row in the list of each part of each body that wears it ([`costume`]). A weapon skin is drawn from
+//! its own table, and is not copied here.
 //!
 //! Everything is looked at before anything changes ([`ready`]): the client's change list is held first, as everywhere
 //! ([`super::clone_own::hold`]), then the tables are read, then the files. [`Ready::still`] is asked again once the tables are locked for the copy.
@@ -17,6 +18,7 @@
 //! the files in the list: a table of the action saved since names them in its saved file, so they stay; and a file
 //! taken out of the list by hand is out already (`changes/step.rs`, `undo_group::step_list`).
 
+mod costume;
 mod files;
 mod lists;
 
@@ -33,7 +35,7 @@ use super::rebase::added_copy;
 use super::row_files::{change_list, entry_now};
 use crate::commands::tables::with_doc;
 use crate::error::{CommandError, CommandResult};
-use crate::state::{AppState, TableDoc};
+use crate::state::{AppState, OpenArchive, TableDoc};
 
 use files::{
     Client, Gathered, MOST_TRIED, file_of, folder_of, free_name, named, there, with_ending,
@@ -87,6 +89,18 @@ pub struct SkinOffer {
     pub texture_new: Option<String>,
     /// What the copy will not get, in words: a body that draws nothing of the item.
     pub notes: Vec<String>,
+    /// A costume's: its table and how many lists it is drawn from, none of which is opened as a table.
+    pub costume: Option<CostumeWords>,
+}
+
+/// What the form says of a costume: the table its record is in, how many lists get a row for the copy, and how many
+/// numbers an item's Model can still name for a costume (after the copy, in a plan).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CostumeWords {
+    pub table: String,
+    pub lists: usize,
+    pub left: usize,
 }
 
 /// What a copy with its own look adds, in words for the form.
@@ -100,6 +114,8 @@ pub struct SkinPlan {
     /// How many new files the client's change list gets.
     pub files: usize,
     pub lines: Vec<String>,
+    /// A costume's: `entry` is its record in this table, and `lists` here stays empty.
+    pub costume: Option<CostumeWords>,
 }
 
 /// The highest model an item's row can name: its `model` is one byte (`legacy_layout.rs`, `table Item`).
@@ -122,6 +138,8 @@ pub(crate) struct Ready {
     /// The new files: each one's path as the lists name it, its path in the index, and its bytes (none read: a
     /// preview).
     files: Vec<(String, Vec<u8>, Vec<u8>)>,
+    /// A costume's: the costume table and the lists with their new rows, each in place of the client's file.
+    replaced: Vec<OwnFile>,
 }
 
 /// Whether `path` is a file the change list of the client `id` adds: one that waits for the client's save.
@@ -141,6 +159,9 @@ pub(crate) fn offer(
         Ok((main.archive_id, asked(main, list, row)?))
     })?;
     let archive = state.archive(archive_id)?;
+    if asked.kind == Kind::Costume {
+        return costume::offer(state, archive_id, &archive, &asked);
+    }
     let mut lists = Vec::new();
     let mut notes = Vec::new();
     // The original's files, each once, and every name the lists have.
@@ -189,38 +210,8 @@ pub(crate) fn offer(
             free(mesh, &taken[0]),
             textures.first().map(|t| free(t, &taken[1])),
         ),
-        Kind::Armour => {
-            // An ending is free when the copy itself would take every name it makes, a colour mask's too.
-            let before = change_list(state, &archive);
-            let masked = ani6::episode8(&archive);
-            let fits = |ending: &String| {
-                let mut tried = Gathered::default();
-                let kinds = [
-                    ("model", &meshes, &taken[0]),
-                    ("texture", &textures, &taken[1]),
-                ];
-                kinds.into_iter().all(|(kind, files, names)| {
-                    files.iter().all(|old| {
-                        let new = with_ending(file_of(old), ending);
-                        let Some(before) = &before else {
-                            let to = format!("{}\\{new}", folder_of(old));
-                            return !has(names, &new) && !there(state, &archive, archive_id, &to);
-                        };
-                        let client = Client {
-                            state,
-                            archive: &archive,
-                            id: archive_id,
-                            before,
-                        };
-                        let masked = masked && kind == "texture";
-                        (tried.copy(&client, (kind, masked), (old, &new), names, false)).is_ok()
-                    })
-                })
-            };
-            let ending = (2..=MOST_TRIED)
-                .map(|n| n.to_string())
-                .find(fits)
-                .unwrap_or_else(|| "copy".to_owned());
+        Kind::Armour | Kind::Costume => {
+            let ending = free_ending(state, &archive, archive_id, [&meshes, &textures], &taken);
             (ending.clone(), textures.first().map(|_| ending))
         }
     };
@@ -230,7 +221,7 @@ pub(crate) fn offer(
         record: asked.record,
         naming: match asked.kind {
             Kind::Weapon => "name",
-            Kind::Armour => "ending",
+            Kind::Armour | Kind::Costume => "ending",
         },
         mesh: file_of(mesh).to_owned(),
         texture: textures.first().map(|t| file_of(t).to_owned()),
@@ -239,7 +230,49 @@ pub(crate) fn offer(
         mesh_new,
         texture_new,
         notes,
+        costume: None,
     })
+}
+
+/// An ending not taken yet for the copies of `meshes` and `textures`, whose lists have the names `taken`: one with
+/// which the copy itself would take every name it makes, a colour mask's too.
+fn free_ending(
+    state: &AppState,
+    archive: &OpenArchive,
+    archive_id: u64,
+    [meshes, textures]: [&Vec<String>; 2],
+    taken: &[Vec<String>; 2],
+) -> String {
+    let before = change_list(state, archive);
+    let masked = ani6::episode8(archive);
+    let fits = |ending: &String| {
+        let mut tried = Gathered::default();
+        let kinds = [
+            ("model", meshes, &taken[0]),
+            ("texture", textures, &taken[1]),
+        ];
+        kinds.into_iter().all(|(kind, files, names)| {
+            files.iter().all(|old| {
+                let new = with_ending(file_of(old), ending);
+                let Some(before) = &before else {
+                    let to = format!("{}\\{new}", folder_of(old));
+                    return !has(names, &new) && !there(state, archive, archive_id, &to);
+                };
+                let client = Client {
+                    state,
+                    archive,
+                    id: archive_id,
+                    before,
+                };
+                let masked = masked && kind == "texture";
+                (tried.copy(&client, (kind, masked), (old, &new), names, false)).is_ok()
+            })
+        })
+    };
+    (2..=MOST_TRIED)
+        .map(|n| n.to_string())
+        .find(fits)
+        .unwrap_or_else(|| "copy".to_owned())
 }
 
 /// Refuses a model typed for a copy whose own look gives it one.
@@ -369,7 +402,11 @@ pub(crate) fn ready(
     if skin.texture.is_none() && skin.mesh.is_none() {
         return Err(refuse("Choose which file the copy gets of its own"));
     }
-    let part = with_doc(state, main_id, |main| Ok(asked(main, list, row)?.part))?;
+    let asked = with_doc(state, main_id, |main| asked(main, list, row))?;
+    if asked.kind == Kind::Costume {
+        return costume::ready(state, held, skin, read, &asked);
+    }
+    let part = asked.part;
     let (archive, archive_id, before) = (&held.archive, held.id, &held.before);
     // An armour's model is past every body's list of its part, the bodies that do not wear it too.
     let most = match part {
@@ -464,11 +501,13 @@ pub(crate) fn ready(
             entry,
             files: files.len(),
             lines,
+            costume: None,
         },
         shape,
         tables: skin.tables.clone(),
         lists,
         files,
+        replaced: Vec::new(),
     })
 }
 
@@ -485,7 +524,7 @@ impl Ready {
             (edits.iter()).any(|e| matches!(e.path.first(), Some(Step::Field(f)) if f == field))
         };
         match WEARER_FIELDS.iter().find(|(field, _)| typed(field)) {
-            Some((_, title)) if self.shape.kind == Kind::Armour => Err(refuse(format!(
+            Some((_, title)) if self.shape.kind != Kind::Weapon => Err(refuse(format!(
                 "The copy's own files are made for the bodies that wear the original: take {title} out of the values \
                  typed for it, or untick its own files"
             ))),
@@ -506,12 +545,28 @@ impl Ready {
         main: (u64, &[Step], usize),
     ) -> CommandResult<()> {
         match shape(state, tables, main, &self.tables) {
-            Ok(now) if now == self.shape => Ok(()),
+            Ok(now) if now == self.shape => self.still_closed(tables),
             Ok(_) => Err(refuse(format!(
                 "{} changed meanwhile: look at the copy again. Nothing was changed",
                 self.shape.said()
             ))),
             Err(why) => Err(why),
+        }
+    }
+
+    /// Refuses a costume's table or list that was opened in a tab since it was looked at: it is about to be written
+    /// in the change list, and its tab would hold other rows than its file.
+    fn still_closed(&self, tables: &HashMap<u64, TableDoc>) -> CommandResult<()> {
+        let id = self.shape.archive_id;
+        let open = |f: &&OwnFile| {
+            (f.entry).is_some_and(|e| tables.values().any(|d| d.archive_id == id && d.entry == e))
+        };
+        match self.replaced.iter().find(open) {
+            None => Ok(()),
+            Some(file) => Err(refuse(format!(
+                "{} was opened in the studio meanwhile: close it, then make the copy. Nothing was changed",
+                file.path
+            ))),
         }
     }
 
@@ -524,7 +579,9 @@ impl Ready {
                 entry: None,
                 bytes: bytes.clone(),
                 earlier: None,
+                tied: false,
             })
+            .chain(self.replaced.iter().cloned())
             .collect()
     }
 }
@@ -536,3 +593,7 @@ pub(super) mod tests;
 #[cfg(test)]
 #[path = "clone_skin_armour_tests.rs"]
 mod armour_tests;
+
+#[cfg(test)]
+#[path = "clone_skin_costume_tests.rs"]
+mod costume_tests;

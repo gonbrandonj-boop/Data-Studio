@@ -25,7 +25,7 @@ import { planFollows, sameLines, type FollowLine } from "./cloneLinksRead";
 import CloneIcon from "./CloneIcon";
 import { iconBlocked, iconMade, iconOf, type Offered as IconOffered } from "./cloneIconRules";
 import CloneLook from "./CloneLook";
-import { followOffer, listsKey, lookMade, lookWanted, noLook, openLists, shutList, skinOf, type Look, type LookOffer } from "./cloneLookRules";
+import { followOffer, isCostume, listsKey, lookMade, lookWanted, noLook, openLists, shutList, skinOf, type Look, type LookOffer } from "./cloneLookRules";
 import { cloneName, cloneOf, cloneWhere, extraEdits, extraFields, OVER_WORDS, overWords, SERVER_WORDS, type Extra } from "./cloneRules";
 import { CloneExtras, ClonePreviewTable } from "./CloneValues";
 import { quickFields, rowKey } from "./quickFields";
@@ -97,7 +97,8 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
   const typedFor = useMemo(() => extraEdits(extras, fields), [extras, fields]);
 
   // A weapon's, a shield's or an armour's copy: files of its own, as a model of its own in the lists the game reads
-  // (the type's one, or one per body that wears the armour), whose tables are opened behind once a box is ticked.
+  // (the type's one, or one per body that wears the armour), whose tables are opened behind once a box is ticked. A
+  // costume's rows go into the client's change list, so no table is opened for one.
   const looked = thing === "item" && archiveId !== undefined && can;
   const [offer, setOffer] = useState<LookOffer | { why: string } | null>(null);
   const [look, setLook] = useState<Look>(() => noLook(null));
@@ -105,7 +106,13 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
   const [lookTables, setLookTables] = useState<number[] | null>(null);
   const [lookProblem, setLookProblem] = useState<string | null>(null);
   const lastOffer = useRef<LookOffer | null>(null);
-  // Read again when the table changes: the original's model may be another one by then. The ticks stay, and so does
+  // The client's index as the change list has it now, else as it was opened: a look is asked for against it.
+  const listSha = useChanges((s) => (archiveId === undefined ? undefined : s[archiveId]?.indexSha256));
+  /** Counts the copies refused with a box ticked: the files and the icon are read again after each, as what was
+   *  shown is stale. */
+  const [again, setAgain] = useState(0);
+  // Read again when the table changes (the original's model may be another one by then), when the client's files do
+  // (a costume's numbers and a free ending are the change list's too) and after a refused copy. The ticks stay, and so does
   // a name that was typed; a name still as it was suggested follows the new suggestion.
   useEffect(() => {
     if (!looked) return;
@@ -121,10 +128,11 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
       (e: unknown) => live && setOffer({ why: errorMessage(e) }),
     );
     return () => void (live = false);
-  }, [looked, tableId, list, row.index, view.tableRevision]);
+  }, [looked, tableId, list, row.index, view.tableRevision, listSha, again]);
   // A row whose model is in no list any more (its type or model was changed meanwhile) gets no files of its own:
   // the form says why in place of the boxes, and the copy shares the original's files.
   const wanted = lookWanted(look) && !(offer && "why" in offer);
+  const costume = isCostume(offer);
   const listEntries = listsKey(offer);
   // The lists' tables as the store has them: one closed in its tab, they are opened again; one changed there, the
   // copy is asked anew.
@@ -151,12 +159,10 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
     return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the tabs opened are kept by a ref
   }, [wanted, listEntries, archiveId, lookTables]);
-  // The client's index as the change list has it now, else as it was opened: a look is asked for against it.
-  const listSha = useChanges((s) => (archiveId === undefined ? undefined : s[archiveId]?.indexSha256));
   const skin = useMemo(
-    () => skinOf(look, lookTables, archiveId === undefined ? null : seenOf(archiveId)),
+    () => skinOf(look, lookTables, archiveId === undefined ? null : seenOf(archiveId), undefined, costume),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `seenOf` reads the index that `listSha` names
-    [look, lookTables, archiveId, listSha],
+    [look, lookTables, archiveId, listSha, costume],
   );
   /** A box is ticked and its lists are not open yet: what the copy would be cannot be asked. */
   const lookWaits = wanted && !skin;
@@ -166,8 +172,6 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
   // pictures: the client's index stays the same for those).
   const [iconOffer, setIconOffer] = useState<IconOffered>(null);
   const [ownIcon, setOwnIcon] = useState(false);
-  /** Counts the copies refused with the box ticked: the icon is read again after each, as what was shown is stale. */
-  const [iconAgain, setIconAgain] = useState(0);
   const iconFiles = useIconChanges((s) => (archiveId === undefined ? "" : (s[archiveId] ?? "")));
   useEffect(() => {
     if (!looked) return;
@@ -177,7 +181,7 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
       (e: unknown) => live && setIconOffer({ why: errorMessage(e) }),
     );
     return () => void (live = false);
-  }, [looked, tableId, list, row.index, view.tableRevision, listSha, iconFiles, iconAgain]);
+  }, [looked, tableId, list, row.index, view.tableRevision, listSha, iconFiles, again]);
   const icon = useMemo(
     () => iconOf(ownIcon, iconOffer, archiveId === undefined ? null : seenOf(archiveId)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `seenOf` reads the index that `listSha` names
@@ -194,8 +198,6 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
   useEffect(() => {
     setPreview(null);
     setRefusal("why" in typedFor ? typedFor.why : null);
-    // What a Create said of the form as it was is not said of what it is now.
-    if (can) setError(null);
     if (can && !typed.trim() && !("why" in typedFor)) setRefusal("give the copy a name");
     if (!can || !typed.trim() || "why" in typedFor || lookWaits) return;
     let live = true;
@@ -212,7 +214,7 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
       setReading(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the view is named by its revision
-  }, [can, overRow, overKey, tableId, list, like, row.index, typed, typedFor, view.tableRevision, skin, icon, iconFiles, iconAgain, lookWaits, lookRevision]);
+  }, [can, overRow, overKey, tableId, list, like, row.index, typed, typedFor, view.tableRevision, skin, icon, iconFiles, again, lookWaits, lookRevision]);
 
   // An item: where the original is, and where in each ticked place the copy would go.
   const [used, setUsed] = useState<Used | null>(null);
@@ -255,6 +257,12 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
   // The form as it is (false once it is gone): a Create that waited for a read goes on only for the form it began with.
   const asked = JSON.stringify([typed, extras, overRow ?? null, [...chosen].sort(), row.index, view.tableRevision, look.texture && look.textureName, look.mesh && look.meshName, lookRevision]);
   const shownNow = useRef<string | false>(asked);
+  // What a Create said of the form as it was is not said of what was typed or ticked since. A read that only follows
+  // a refusal (the files and the icon are read again after one) leaves the message where it is.
+  const edited = JSON.stringify([typed, extras, overRow ?? null, [...chosen].sort(), look, ownIcon]);
+  useEffect(() => {
+    if (can) setError(null);
+  }, [edited, can]);
   useEffect(() => {
     shownNow.current = asked;
   });
@@ -284,7 +292,7 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
     if (cannot) throw new Error(`${cannot === 1 ? "A ticked place" : `${cannot} ticked places`} cannot take the copy, as said there: untick ${cannot === 1 ? "it" : "them"} or make room first. Nothing was changed.`);
     if (moved) throw new Error("The places changed since they were shown: where the copy goes is said again above. Nothing was made yet: create it once that is right.");
     // The look is made as the preview showed it: another entry of the list by now refuses the copy.
-    const own = wanted ? skinOf(look, lookTables, archiveId === undefined ? null : seenOf(archiveId), preview.skin?.entry) : null;
+    const own = wanted ? skinOf(look, lookTables, archiveId === undefined ? null : seenOf(archiveId), preview.skin?.entry, costume) : null;
     if (wanted && (!own || !preview.skin)) throw new Error("What the copy's own files would be is still being read: try again in a moment.");
     // So is the icon: another one free by now refuses the copy.
     const ownedIcon = iconOf(ownIcon, iconOffer, archiveId === undefined ? null : seenOf(archiveId), preview.icon);
@@ -320,7 +328,7 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
       if (closed()) return useApp.getState().toast("error", `The copy was not made: ${errorMessage(e)}`, "message");
       setError(errorMessage(e));
       setBusy(false);
-      if (ownIcon) setIconAgain((n) => n + 1);
+      if (ownIcon || wanted) setAgain((n) => n + 1);
       // The boxes were off while it ran, and the keyboard with them: it comes back to the name.
       window.setTimeout(() => nameBox.current?.focus(), 0);
     }
@@ -362,7 +370,7 @@ export default function QuickClone({ archiveId, tableId, list, thing, view, row,
               <>
                 <CloneExtras fields={fields} extras={extras} onChange={setExtras} />
                 <ClonePreviewTable thing={thing} columns={view.columns} preview={preview} reading={reading} over={target ? overWords(target) : undefined} />
-                {looked && <CloneLook offer={offer} look={look} plan={wanted ? (preview?.skin ?? null) : null} opening={lookWaits && !lookProblem} problem={lookProblem} onChange={setLook} />}
+                {looked && <CloneLook offer={offer} look={look} plan={wanted ? (preview?.skin ?? null) : null} opening={lookWaits && !lookProblem && !costume} problem={lookProblem} onChange={setLook} />}
                 {looked && <CloneIcon offer={iconOffer} ticked={ownIcon} plan={icon ? (preview?.icon ?? null) : null} blocked={iconStops} stamp={`${listSha ?? ""}|${iconFiles}`} onChange={tickIcon} />}
                 {refusal && <p role="alert" className="break-words text-err">The copy would be refused: {refusal}</p>}
                 {followed && (

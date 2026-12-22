@@ -364,6 +364,7 @@ pub(crate) fn ready(
             entry: Some(taken.entry),
             bytes: fitted.bytes,
             earlier: changes::copy_of(&held.work, &held.before, taken.entry)?,
+            tied: false,
         });
     }
     Ok(Ready {

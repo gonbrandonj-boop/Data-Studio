@@ -63,8 +63,8 @@ test("the form sends the icon with the look, and waits for what the table says o
   assert.ok(form.includes("seenOf(archiveId), preview.icon);"), "the copy names the icon its preview showed");
   assert.ok(form.includes("(!!icon && !preview.icon) || !!iconStops"), "Create waits for the icon's plan, and for a box that cannot be met to be unticked");
   assert.ok(form.includes("planned.linked, own, ownedIcon);"), "the copy is made with the icon");
-  assert.ok(form.includes("view.tableRevision, listSha, iconFiles, iconAgain]);"), "the offer is read again when the table or the client's icon files change, and after a refused copy");
-  assert.ok(form.includes("skin, icon, iconFiles, iconAgain, lookWaits"), "and so is what the copy would be");
-  assert.ok(form.includes("if (ownIcon) setIconAgain((n) => n + 1);"), "a refused copy reads the icon again");
+  assert.ok(form.includes("view.tableRevision, listSha, iconFiles, again]);"), "the offer is read again when the table or the client's icon files change, and after a refused copy");
+  assert.ok(form.includes("skin, icon, iconFiles, again, lookWaits"), "and so is what the copy would be");
+  assert.ok(form.includes("if (ownIcon || wanted) setAgain((n) => n + 1);"), "a refused copy reads the icon and the files again");
   assert.ok(form.includes("picked.length || own || ownedIcon"), "one Undo is said to take all of it");
 });
