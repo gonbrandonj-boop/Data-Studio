@@ -85,6 +85,19 @@ lines, and may start with a `**short name**`.
   more. Its Properties now reads each table's own form (the bytes a row, the levels a skill, whether the file is
   sealed) and says which episodes every table fits, with each table's evidence under it. An episode is named only
   when the tables name one; tables of several episodes are said to be so, and none is chosen.
+- **Episode profiles:** a client's Properties has "Episode profile", with "Choose…". A profile says which form each
+  table of a client is expected in: Episode 4, 5, 6 and 8 are built in, each made of the forms the studio itself
+  reads and writes, and a form not yet proven on a real file says so. Give a client one and the studio lists the
+  tables that are in another form, each with the form it is in and the forms expected. It changes how nothing is
+  read or saved, and nothing is written into the client's folder; "None" takes it away again. A server that mixes
+  episodes gets a profile of its own: a small JSON or TOML file that stands on a built-in profile (or on another
+  of yours) and names the one form of the tables that differ. "Add a profile file…" shows what the file would add
+  or change before anything is written, and refuses it whole when it does not resolve: an unknown key, table or
+  form, a profile standing on itself or on one that is not there, a file for a later version. "Save as JSON…" and
+  "Save as TOML…" write a profile out, "Take out…" removes it. A file put right by hand in the studio's profiles
+  folder shows the next time the window opens; files that do not read are listed with the reason, and the others
+  still work. A profile holds no key, no path and nothing that runs. A client kept as a project whose episode was
+  already set reads as that episode's profile until one is chosen here.
 - **Check tables, and one Problems list for a client:** "Check tables…" in a client's menu looks in every table the
   game reads for what the game would refuse (an error) and for what it would read in another way than the table
   looks (a warning: a number two rows have, a row it can never find), an open table with its unsaved changes. The

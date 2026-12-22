@@ -27,6 +27,7 @@ tauri = { version = "2.13.0", features = [] }
 tracing = "0.1.44"
 thiserror = "2.0.21"
 rfd = "0.18"
+toml = "1.2"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "registry"] }
 studio-formats = { version = "0.1.0", path = "../crates/studio-formats" }
 # The jailed script host: this exe started with `--script-host` (studio-script, docs/script-abi.md Isolation).

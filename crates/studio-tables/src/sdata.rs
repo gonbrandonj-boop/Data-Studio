@@ -476,5 +476,6 @@ fn body_of(
 mod ep8_numbers_tests;
 #[cfg(test)]
 mod open_real_tests;
+pub mod profiles;
 #[cfg(test)]
 mod tests;
