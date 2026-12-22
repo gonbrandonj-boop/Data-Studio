@@ -3,6 +3,7 @@
 //! is the only place a copy can go. Which row is unused is the user's choice; nothing here guesses it.
 
 use super::create::Thing;
+use super::draft::FieldEdit;
 use super::records::RecordTarget;
 use super::{Result, Session, Span, Step, refuse};
 use crate::tables::clipboard::{format_tsv, parse_tsv};
@@ -11,6 +12,35 @@ use crate::tables::clipboard::{format_tsv, parse_tsv};
 const NAMES: [&str; 2] = ["name_text", "name"];
 
 impl Session {
+    /// [`Session::copy_over`], then the values of `edits` written into the copy: one undo step, or nothing. A value
+    /// that is refused leaves the table as it was, counted as it was.
+    pub fn copy_over_with(
+        &mut self,
+        list: &[Step],
+        from: usize,
+        to: usize,
+        key: u64,
+        name: &str,
+        edits: &[FieldEdit],
+    ) -> Result<()> {
+        if edits.is_empty() {
+            return self.copy_over(list, from, to, key, name);
+        }
+        self.require_editable()?;
+        let then = self.steps_now(2);
+        let row = [list, &[Step::Index(to)]].concat();
+        let made =
+            (self.copy_over(list, from, to, key, name)).and_then(|()| self.set_fields(&row, edits));
+        match made {
+            Ok(()) => self.join_since(&then),
+            Err(why) => {
+                self.back_to(then);
+                return Err(why);
+            }
+        }
+        Ok(())
+    }
+
     /// Writes every value of the item at row `from` over the item at row `to`, whose key must be `key`, and names it
     /// `name`: one undo step, or nothing. Row `to` keeps what says which item it is (its type and id), so no number
     /// moves; it must be of the same type.
@@ -53,7 +83,9 @@ impl Session {
                 target & 255
             )));
         }
-        if name.trim().is_empty() {
+        // As a new row is named (`create.rs`): without the spaces around it.
+        let name = name.trim();
+        if name.is_empty() {
             return Err(refuse("give the copy a name"));
         }
         let one = |row| vec![Span { top: row, rows: 1 }];

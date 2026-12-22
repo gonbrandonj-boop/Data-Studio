@@ -44,6 +44,19 @@ lines, and may start with a `**short name**`.
   other record's number moves, and Undo takes the copy back. Where every id of an item's type has a row already (the
   official clients fill each type with 255), the copy is written over a row of that type that you choose from those
   that look unused; that row keeps its number.
+- **A clone is shown before it is made:** Clone now lists every value the copy would have that is not the
+  original's, before and after: its number, its name, and for a skill every level's name. Other values can be typed
+  for the copy in the same form (its level, its icon, its model…), and the list follows as you type. A value the
+  table would refuse is said there, before Create. A name another record has already is told, not refused: the game
+  tells records apart by number. The values that say which record it is cannot be typed. A copy written over an
+  unused row (an item type with no number left) is shown the same way, with how many of that row's values go.
+- **A cloned item can go where the original is:** the form lists the merchants that sell the original, the quests
+  that give it and the cash shop products that hold it. Tick one and the form says where the copy goes there: an
+  empty slot, or a new one at a merchant with fewer than 100 goods. The copy and every ticked place are one action:
+  one Undo takes all of it back, in every table, and if any table refuses its part nothing is changed anywhere. The
+  other tables are changed but not saved: Save or Review changes writes them. A set, a quest that asks for the item
+  and a quest link are counted and left alone. The copy shares the original's icon and model, which are values of
+  the row; model and texture files of its own are not made here yet.
 - **Edit an item model in the studio:** a `.3DO` file of an old client can be moved, turned and have its UVs
   flipped, scaled or moved without any other program. Open the file itself, or a weapon or item row's model (F6):
   both show the same boxes, and both edit the same model, so a step made in one is drawn in the other. What you

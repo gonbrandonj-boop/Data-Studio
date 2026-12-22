@@ -288,6 +288,19 @@ export interface TakenNumber { row: number; key: string | number; name: string |
 /** A row kept for new ones, without its key or id (session/template.rs): the table it is of, an item's type (else 0), its values. */
 export interface RowTemplate { of: string; kind: number; bytes: string }
 export interface NewRowForm { like?: number; key?: number; copy?: number; template?: RowTemplate; name: string }
+/** A value of a copy that is not the copied row's (session/clone_preview.rs): `inside` names the row of a list inside
+ *  the row it is in (a skill's level), null for the row's own. */
+export interface ValueChange { column: string; inside: string | null; before: string; after: string }
+/** A copy before it is made: its key or id and place, every value that differs, how many are taken as they are, and
+ *  the other rows named as it is (the first few, and how many). */
+export interface ClonePreview { id: number; at: number; changes: ValueChange[]; copied: number; sameName: NewRowSample[]; namedSo: number; /** For a copy written over a row: how many of that row's values go. */ replaced: number | null }
+/** The copy asked for: of row `copy`, with `edits` typed for it; `over`: written over that row (which must still have
+ *  that key) instead of made as a new one. */
+export interface CloneForm { like?: number; key?: number; copy: number; name: string; edits: FieldEdit[]; over?: { row: number; key: number } }
+/** The parts of a copy made in another open table (commands/clone.rs `Linked`): `revision` is that table's as its
+ *  places were read. A part is a `RowsEdit` (session/rows_edit.rs). */
+export interface CloneLinked { tableId: number; revision: number; parts: unknown[] }
+export interface Cloned { state: TableState; value: number; linked: { tableId: number; state: TableState }[] }
 /** `newer`: Episode 6 or later, so pets, wings and costumes may be made (Episode 4's and 5's 81-byte items: false). */
 export interface NewRowPlan { id: number; at: number; free: number; samples: NewRowSample[]; kinds: { kind: number; count: number }[]; newer: boolean; of: string }
 
@@ -1028,6 +1041,12 @@ export const api = {
   /** "Create new Item / Skill / Monster": a copy of row `copy` (or an empty row) keyed `key`, named `name`; one undo step. */
   tableCreateRow: (tableId: number, list: Step[], form: NewRowForm, seen: Seen) =>
     invoke<EditResult>("table_create_row", { tableId, list, like: form.like, key: form.key, copy: form.copy, template: form.template, name: form.name, seen }),
+  /** What `tableClone` would make, value for value; changes nothing, and is refused as the copy would be. */
+  tableClonePreview: (tableId: number, list: Step[], form: CloneForm, seen: Seen) =>
+    invoke<ClonePreview>("table_clone_preview", { tableId, list, like: form.like, key: form.key, copy: form.copy, name: form.name, edits: form.edits, over: form.over, seen }),
+  /** A copy of a row with the values typed for it, and its parts in other tables: one action, or nothing. */
+  tableClone: (tableId: number, list: Step[], form: CloneForm, seen: Seen, linked: CloneLinked[]) =>
+    invoke<Cloned>("table_clone", { tableId, list, like: form.like, key: form.key, copy: form.copy, name: form.name, edits: form.edits, over: form.over, seen, linked }),
   tableTemplate: (tableId: number, list: Step[], row: number) => invoke<RowTemplate>("table_template", { tableId, list, row }),
   tableRemoveRows: (tableId: number, list: Step[], rows: number[], seen?: Seen) => invoke<EditResult>("table_remove_rows", { tableId, list, rows, seen }),
   /** `over`: the token of the question the user said yes to (`outsideQuestion`). */

@@ -14,6 +14,9 @@ mod block;
 mod changes;
 #[cfg(test)]
 mod changes_tests;
+mod clone_preview;
+#[cfg(test)]
+mod clone_preview_tests;
 mod copy_over;
 #[cfg(test)]
 mod copy_over_tests;
@@ -62,7 +65,8 @@ pub use super::issue::Issue;
 pub use batch::{BatchChange, BatchPreview};
 pub use block::{Block, Cleared, Span};
 pub use changes::{Change, ChangeKind, Changes, Differences};
-pub use create::NewRowPlan;
+pub use clone_preview::{ClonePreview, ValueChange};
+pub use create::{NewRowPlan, Sample};
 pub use draft::FieldEdit;
 pub use group::{GroupTable, StepGroup};
 pub use name_text::NamePlan;
@@ -72,7 +76,7 @@ pub use numbers::NextNumber;
 pub(in crate::tables) use numbers::free;
 use numbers::{Chosen, Numbers};
 pub use records::RecordTarget;
-pub use rows_edit::RowsEdit;
+pub use rows_edit::{RowsEdit, StepsNow};
 pub use scale::{ColumnScale, Rounding, Scale, ScalePreview, Within};
 pub use step_words::StepsHeld;
 pub use template::Template;
@@ -438,6 +442,8 @@ pub struct Session {
     pub note: Option<String>,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
+    /// How many of the oldest undo steps fell off the list once it was full ([`MAX_UNDO`]).
+    fallen: u64,
     /// What was saved last (or opened).
     saved: Saved,
     /// Counts the changes made to the document ([`Session::revision`]).
@@ -642,6 +648,7 @@ impl Session {
             note: None,
             undo: Vec::new(),
             redo: Vec::new(),
+            fallen: 0,
             saved: Saved::default(),
             revision: 0,
             shape: 0,
@@ -2250,6 +2257,7 @@ impl Session {
         self.undo.push(edit);
         if self.undo.len() > MAX_UNDO {
             let first = self.undo.remove(0);
+            self.fallen += 1;
             match self.saved.at.checked_sub(1) {
                 Some(at) => self.saved.at = at,
                 None => self.saved.since.push(first),

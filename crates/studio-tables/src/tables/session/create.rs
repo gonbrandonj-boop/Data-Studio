@@ -99,10 +99,18 @@ impl Thing {
 }
 
 /// Where a new row's values come from.
-enum Source {
+pub(super) enum Source {
     Empty,
     Row(usize),
     Kept(Box<Table>),
+}
+
+/// A new row before it is made ([`Session::drafted`]).
+pub(super) struct Drafted {
+    pub id: u64,
+    pub at: usize,
+    pub insert: Edit,
+    pub edits: Vec<FieldEdit>,
 }
 
 impl Session {
@@ -220,8 +228,23 @@ impl Session {
         copy: Option<usize>,
         name: &str,
     ) -> Result<usize> {
+        self.create_row_with(list, like, key, copy, name, &[])
+    }
+
+    /// [`Session::create_row`] with `edits`, values typed for the new row, written in the same undo step as
+    /// [`Session::set_fields`] writes them: a value that identifies the row, or is given twice (the name is given
+    /// already), is refused and nothing is added.
+    pub fn create_row_with(
+        &mut self,
+        list: &[Step],
+        like: Option<u64>,
+        key: Option<u64>,
+        copy: Option<usize>,
+        name: &str,
+        edits: &[FieldEdit],
+    ) -> Result<usize> {
         let source = copy.map_or(Source::Empty, Source::Row);
-        self.create(list, like, key, source, name)
+        self.create(list, like, key, source, name, edits)
     }
 
     /// [`Session::create_row`] with the values of a template (`Session::template`) of this table and item type.
@@ -239,7 +262,7 @@ impl Session {
             _ => 0,
         };
         let row = self.kept_row(list, kind, template, older)?;
-        self.create(list, like, key, Source::Kept(Box::new(row)), name)
+        self.create(list, like, key, Source::Kept(Box::new(row)), name, &[])
     }
 
     fn create(
@@ -249,8 +272,31 @@ impl Session {
         key: Option<u64>,
         source: Source,
         name: &str,
+        extra: &[FieldEdit],
     ) -> Result<usize> {
         self.require_editable()?;
+        let Drafted {
+            at, insert, edits, ..
+        } = self.drafted(list, like, key, source, name, extra)?;
+        self.keep_keys(&insert)?;
+        let row = [list, &[Step::Index(at)]].concat();
+        self.insert_then(at, insert, |s| {
+            let group = (0..edits.len()).map(|i| s.draft_edit(&row, &edits, i));
+            Ok(Edit::Group(group.collect::<Result<_>>()?))
+        })
+    }
+
+    /// What making a new row comes to, with nothing changed yet: its key or id, its place, the insert, and the values
+    /// written into it after (its name, then `extra`).
+    pub(super) fn drafted(
+        &self,
+        list: &[Step],
+        like: Option<u64>,
+        key: Option<u64>,
+        source: Source,
+        name: &str,
+        extra: &[FieldEdit],
+    ) -> Result<Drafted> {
         let name = name.trim();
         if name.is_empty() {
             return Err(refuse("give it a name"));
@@ -263,13 +309,14 @@ impl Session {
             Source::Row(row) => self.rows_of(list)?.get(*row),
             Source::Kept(t) => Some(&**t),
         };
-        let edits = self.name_edits(list, thing, from, name)?;
+        let mut edits = self.name_edits(list, thing, from, name)?;
+        edits.extend(extra.iter().cloned());
         let (at, insert) = self.new_row(list, thing, &plan, like, key, source)?;
-        self.keep_keys(&insert)?;
-        let row = [list, &[Step::Index(at)]].concat();
-        self.insert_then(at, insert, |s| {
-            let group = (0..edits.len()).map(|i| s.draft_edit(&row, &edits, i));
-            Ok(Edit::Group(group.collect::<Result<_>>()?))
+        Ok(Drafted {
+            id: key.unwrap_or(plan.id),
+            at,
+            insert,
+            edits,
         })
     }
 

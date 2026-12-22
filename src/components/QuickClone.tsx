@@ -2,20 +2,46 @@
 // where the list has one; an item whose type is full (the official clients' types are) is written over a row of the
 // type that looks unused, which the user chooses. The table decides and checks everything (session/create.rs,
 // session/copy_over.rs); the copy is then the record shown.
-import { useEffect, useState } from "react";
+//
+// Either copy is shown before it is made: other values can be typed for it, every value that is not
+// the original's is listed before and after (CloneValues.tsx; the table makes the copy as a draft and takes it back),
+// and an item's copy can be put where the original is (CloneFollow.tsx). The copy, its typed values and those places
+// are one action (commands/clone.rs): one Undo takes all of it back, and a refusal changes nothing.
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { api, errorMessage, type GridView, type NewRowPlan, type RowView, type TableState } from "../lib/api";
+import { api, errorMessage, type CloneForm, type ClonePreview, type GridView, type NewRowPlan, type RowView } from "../lib/api";
 import { useApp } from "../stores/app";
-import type { Thing } from "../features/table/newRowWords";
-import { track } from "../features/table/pending";
+import { idText, type Thing } from "../features/table/newRowWords";
+import { runningChange, track } from "../features/table/pending";
 import { seenAt } from "../features/table/seen";
-import { cloneName, cloneOf, cloneWhere, OVER_WORDS, overWords, SERVER_WORDS } from "./cloneRules";
-import { rowKey } from "./quickFields";
+import CloneFollow from "./CloneFollow";
+import { follows, othersLine } from "./cloneLinks";
+import { planFollows, sameLines, type FollowLine } from "./cloneLinksRead";
+import { cloneName, cloneOf, cloneWhere, extraEdits, extraFields, OVER_WORDS, overWords, SERVER_WORDS, type Extra } from "./cloneRules";
+import { CloneExtras, ClonePreviewTable } from "./CloneValues";
+import { quickFields, rowKey } from "./quickFields";
+import { tableName, type Used } from "./usedRules";
 import { Button } from "./ui/primitives";
+
+/** Closes the tab of a table that was opened behind for a read, once nothing of it is on its way, if it is unchanged
+ *  and not the tab in front: a change still running (a copy just sent) says first whether the table changed. */
+function closeUnchanged(id: number): void {
+  const settled = Promise.resolve(runningChange(id)).catch(() => undefined);
+  void settled.then(() => {
+    const s = useApp.getState();
+    const table = s.tables[id];
+    if (table && !table.state.dirty && !table.fromStaged && s.activeTab !== `table:${id}`) s.closeTab(`table:${id}`);
+  });
+}
+
+/** How long the form waits after a key before it asks what the copy would be. */
+const PREVIEW_WAIT_MS = 250;
 
 const BOX = "h-7 min-w-0 flex-1 rounded-sm border border-line-strong bg-bg-0 px-2 font-mono text-text-0 focus:border-gold/70 focus:outline-none";
 
-export default function QuickClone({ tableId, list, thing, view, row, name, onDone, onClose }: {
+export default function QuickClone({ archiveId, tableId, list, thing, view, row, name, onDone, onClose }: {
+  /** The client the table is of: an item's copy can follow the original into its other tables. */
+  archiveId?: number;
   tableId: number;
   list: string;
   thing: Thing;
@@ -32,6 +58,7 @@ export default function QuickClone({ tableId, list, thing, view, row, name, onDo
   const [typed, setTyped] = useState(() => cloneName(name));
   const [over, setOver] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const nameBox = useRef<HTMLInputElement>(null);
   // An item's copy is of its own type: the type is in its key.
   const like = thing === "item" ? (rowKey(view, row) ?? undefined) : undefined;
   useEffect(() => {
@@ -44,25 +71,140 @@ export default function QuickClone({ tableId, list, thing, view, row, name, onDo
   }, [tableId, list, like, view.tableRevision]);
   const said = plan ? cloneOf(thing, plan, row.index, like) : null;
   const target = said?.way === "over" ? (said.rows.find((s) => s.row === over) ?? said.rows[0]!) : null;
+  /** A copy can be made: as a new row, or over the row chosen. */
+  const can = said?.way === "new" || !!target;
+  const overRow = target?.row;
+  const overKey = target?.key;
+  /** The copy asked for, as both the preview and Create send it. */
+  const form = (name: string, edits: CloneForm["edits"], key?: number): CloneForm =>
+    overRow !== undefined && overKey !== undefined ? { copy: row.index, name, edits, over: { row: overRow, key: overKey } } : { like, key, copy: row.index, name, edits };
+
+  // The values typed for the copy, and the copy as the table would make it.
+  const [extras, setExtras] = useState<Extra[]>([]);
+  const [preview, setPreview] = useState<ClonePreview | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  const fields = useMemo(() => extraFields(quickFields(view, row)), [view, row]);
+  const typedFor = useMemo(() => extraEdits(extras, fields), [extras, fields]);
+  useEffect(() => {
+    setPreview(null);
+    setRefusal("why" in typedFor ? typedFor.why : null);
+    // What a Create said of the form as it was is not said of what it is now.
+    if (can) setError(null);
+    if (can && !typed.trim() && !("why" in typedFor)) setRefusal("give the copy a name");
+    if (!can || !typed.trim() || "why" in typedFor) return;
+    let live = true;
+    setReading(true);
+    const timer = window.setTimeout(() => {
+      api.tableClonePreview(tableId, [list], form(typed.trim(), typedFor.edits), seenAt(view)).then(
+        (p) => live && (setPreview(p), setReading(false)),
+        (e: unknown) => live && (setRefusal(errorMessage(e)), setReading(false)),
+      );
+    }, PREVIEW_WAIT_MS);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+      setReading(false);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the view is named by its revision
+  }, [can, overRow, overKey, tableId, list, like, row.index, typed, typedFor, view.tableRevision]);
+
+  // An item: where the original is, and where in each ticked place the copy would go.
+  const [used, setUsed] = useState<Used | null>(null);
+  const [usedProblem, setUsedProblem] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<ReadonlySet<number>>(new Set());
+  const [lines, setLines] = useState<Record<number, FollowLine>>({});
+  const [planning, setPlanning] = useState(false);
+  // The tables that got a tab for the places' reads: one this form leaves unchanged is closed with it, or at once
+  // when its read answers a form that is gone already.
+  const opened = useRef(new Set<number>());
+  const keepOpened = (ids: number[]) => ids.forEach((id) => (shownNow.current === false ? closeUnchanged(id) : opened.current.add(id)));
+  const followed = thing === "item" && archiveId !== undefined && like !== undefined && can;
+  useEffect(() => {
+    if (!followed) return;
+    let live = true;
+    invoke<Used>("legacy_item_used", { id: archiveId, key: like }).then(
+      (u) => live && setUsed(u),
+      (e: unknown) => live && setUsedProblem(errorMessage(e)),
+    );
+    return () => void (live = false);
+  }, [followed, archiveId, like]);
+  const places = useMemo(() => (used ? follows(used) : null), [used]);
+  const picked = useMemo(() => (places ?? []).filter((f) => chosen.has(f.at)), [places, chosen]);
+  const copyKey = preview?.id;
+  useEffect(() => {
+    setLines({});
+    if (!picked.length || copyKey === undefined || archiveId === undefined || like === undefined) return;
+    let live = true;
+    setPlanning(true);
+    void planFollows(archiveId, picked, like, copyKey).then((p) => {
+      keepOpened(p.opened);
+      if (live) (setLines(p.lines), setPlanning(false));
+    });
+    return () => {
+      live = false;
+      setPlanning(false);
+    };
+  }, [picked, copyKey, archiveId, like]);
+
+  // The form as it is (false once it is gone): a Create that waited for a read goes on only for the form it began with.
+  const asked = JSON.stringify([typed, extras, overRow ?? null, [...chosen].sort(), row.index, view.tableRevision]);
+  const shownNow = useRef<string | false>(asked);
+  useEffect(() => {
+    shownNow.current = asked;
+  });
+  const closed = () => shownNow.current === false;
+  useEffect(
+    () => () => {
+      shownNow.current = false;
+      for (const id of opened.current) closeUnchanged(id);
+    },
+    [],
+  );
+
+  /** The copy with its typed values and its ticked places, read once more as they are now: all of it, or nothing.
+   *  Null: the form was closed while the places were read, and nothing was made. */
+  const clone = async (): Promise<number | null> => {
+    if ("why" in typedFor) throw new Error(typedFor.why);
+    if (!preview) throw new Error(refusal ?? "What the copy would be is still being read: try again in a moment.");
+    const seen = seenAt(view);
+    const planned = picked.length && archiveId !== undefined && like !== undefined ? await planFollows(archiveId, picked, like, preview.id) : { linked: [], lines: {}, opened: [] };
+    keepOpened(planned.opened);
+    // Nothing is written for a form that was closed or changed meanwhile.
+    if (closed()) return null;
+    if (shownNow.current !== asked) throw new Error("The form changed while its places were read: nothing was made. Create it again.");
+    const cannot = picked.filter((f) => !planned.lines[f.at] || "why" in planned.lines[f.at]!).length;
+    const moved = !sameLines(planned.lines, lines, picked);
+    setLines(planned.lines);
+    if (cannot) throw new Error(`${cannot === 1 ? "A ticked place" : `${cannot} ticked places`} cannot take the copy, as said there: untick ${cannot === 1 ? "it" : "them"} or make room first. Nothing was changed.`);
+    if (moved) throw new Error("The places changed since they were shown: where the copy goes is said again above. Nothing was made yet: create it once that is right.");
+    const all = api.tableClone(tableId, [list], form(typed.trim(), typedFor.edits, preview.id), seen, planned.linked);
+    planned.linked.forEach((l) => void track(l.tableId, all).catch(() => undefined));
+    const made = await track(tableId, all);
+    const { setTableState, toast } = useApp.getState();
+    setTableState(tableId, made.state);
+    made.linked.forEach((l) => setTableState(l.tableId, l.state));
+    const tables = [...new Set(picked.map((f) => tableName(f.table.title)))];
+    const also = picked.length ? ` and put into ${picked.length === 1 ? "1 place" : `${picked.length} places`} of ${tables.join(" and ")}, not saved yet` : "";
+    const where = target ? `${target.key >> 8}:${target.key & 255}, over ${(target.name ?? "").trim() || "a row with no name"}` : idText(thing, preview.id);
+    toast("ok", `${typed.trim()} was made as ${where}${also}. One Undo takes ${picked.length ? "all of it" : "it"} back.`);
+    // The form was closed after the copy was sent: it is made and said, and the record shown stays the one shown.
+    return closed() ? null : made.value;
+  };
   const create = async () => {
     if (!said || said.way === "none" || busy) return;
     if (!typed.trim()) return setError("Give the copy a name.");
     setBusy(true);
     setError(null);
     try {
-      const seen = seenAt(view);
-      const made = await track(
-        tableId,
-        target
-          ? invoke<{ state: TableState; value: number }>("table_copy_over", { tableId, list: [list], from: row.index, to: target.row, key: target.key, name: typed.trim(), seen })
-          : api.tableCreateRow(tableId, [list], { like, copy: row.index, name: typed.trim() }, seen),
-      );
-      useApp.getState().setTableState(tableId, made.state);
-      useApp.getState().toast("ok", `${typed.trim()} was made as ${target ? `${target.key >> 8}:${target.key & 255}, over ${(target.name ?? "").trim() || "a row with no name"}` : said.way === "new" ? said.id : ""}. Undo takes it back.`);
-      onDone(made.value);
+      const at = await clone();
+      if (at !== null) onDone(at);
     } catch (e) {
+      if (closed()) return useApp.getState().toast("error", `The copy was not made: ${errorMessage(e)}`, "message");
       setError(errorMessage(e));
       setBusy(false);
+      // The boxes were off while it ran, and the keyboard with them: it comes back to the name.
+      window.setTimeout(() => nameBox.current?.focus(), 0);
     }
   };
   return (
@@ -76,33 +218,56 @@ export default function QuickClone({ tableId, list, thing, view, row, name, onDo
         if (e.key === "Escape") onClose();
       }}
     >
-      {!said && !error && <p className="text-text-1">Reading the next free number…</p>}
-      {said?.way === "none" && <p className="text-text-1">{said.why}</p>}
-      {said?.way === "new" && <p className="text-text-1">A copy of every value of this {thing}, as <span className="font-mono text-text-0">{said.id}</span>. {cloneWhere(thing)}</p>}
-      {said?.way === "over" && target && (
-        <>
-          <p className="text-text-1">{OVER_WORDS}</p>
-          <label className="flex items-center gap-2">
-            <span className="w-36 shrink-0 text-text-1">Write it over</span>
-            <select aria-label="The row the copy is written over" value={target.row} onChange={(e) => setOver(Number(e.target.value))} className={BOX}>
-              {said.rows.map((s) => <option key={s.row} value={s.row}>{overWords(s)}</option>)}
-            </select>
-          </label>
-        </>
-      )}
-      {said && said.way !== "none" && (
-        <>
-          <label className="flex items-center gap-2">
-            <span className="w-36 shrink-0 text-text-1">The copy's name</span>
-            <input autoFocus aria-label="The copy's name" value={typed} spellCheck={false} onChange={(e) => setTyped(e.target.value)} className={BOX} />
-          </label>
-          <p className="text-text-2">{SERVER_WORDS}</p>
-        </>
-      )}
+      {/* While a Create runs, what it was asked for is not changed under it. */}
+      <fieldset disabled={busy} className="contents">
+        {!said && !error && <p className="text-text-1">Reading the next free number…</p>}
+        {said?.way === "none" && <p className="text-text-1">{said.why}</p>}
+        {said?.way === "new" && <p className="text-text-1">A copy of every value of this {thing}, as <span className="font-mono text-text-0">{said.id}</span>. {cloneWhere(thing)}</p>}
+        {said?.way === "over" && target && (
+          <>
+            <p className="text-text-1">{OVER_WORDS}</p>
+            <label className="flex items-center gap-2">
+              <span className="w-36 shrink-0 text-text-1">Write it over</span>
+              <select aria-label="The row the copy is written over" value={target.row} onChange={(e) => setOver(Number(e.target.value))} className={BOX}>
+                {said.rows.map((s) => <option key={s.row} value={s.row}>{overWords(s)}</option>)}
+              </select>
+            </label>
+          </>
+        )}
+        {said && said.way !== "none" && (
+          <>
+            <label className="flex items-center gap-2">
+              <span className="w-36 shrink-0 text-text-1">The copy's name</span>
+              <input ref={nameBox} autoFocus aria-label="The copy's name" value={typed} spellCheck={false} onChange={(e) => setTyped(e.target.value)} className={BOX} />
+            </label>
+            {can && (
+              <>
+                <CloneExtras fields={fields} extras={extras} onChange={setExtras} />
+                <ClonePreviewTable thing={thing} columns={view.columns} preview={preview} reading={reading} over={target ? overWords(target) : undefined} />
+                {refusal && <p role="alert" className="break-words text-err">The copy would be refused: {refusal}</p>}
+                {followed && (
+                  <CloneFollow
+                    places={places}
+                    chosen={chosen}
+                    lines={lines}
+                    others={used ? othersLine(used) : null}
+                    unread={used?.unread.length ? `Not read, so what they hold is not known: ${used.unread.map((u) => `${tableName(u.title)} (${u.why})`).join("; ")}` : null}
+                    problem={usedProblem}
+                    reading={planning}
+                    onChoose={(at, on) => setChosen((now) => new Set(on ? [...now, at] : [...now].filter((x) => x !== at)))}
+                  />
+                )}
+              </>
+            )}
+            <p className="text-text-2">{SERVER_WORDS}</p>
+          </>
+        )}
+      </fieldset>
       {error && <p role="alert" className="break-words text-err">{error}</p>}
       <div className="flex justify-end gap-1.5">
         <Button tone="ghost" onClick={onClose}>Cancel</Button>
-        <Button tone="primary" disabled={busy || !said || said.way === "none"} onClick={() => void create()}>{target ? `Copy over ${target.key >> 8}:${target.key & 255}` : "Create the copy"}</Button>
+        {/* The form's own button, so Enter in any of its boxes creates the copy. */}
+        <Button type="submit" tone="primary" disabled={busy || !can || !!refusal || !preview || picked.some((f) => !lines[f.at])}>{target ? `Copy over ${target.key >> 8}:${target.key & 255}` : "Create the copy"}</Button>
       </div>
     </form>
   );

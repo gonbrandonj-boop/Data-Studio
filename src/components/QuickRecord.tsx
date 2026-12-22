@@ -11,7 +11,7 @@ import { tableTitle, useApp } from "../stores/app";
 import { recordId, type RecordKind } from "../features/findRules";
 import { useReviewAsk } from "../features/review/ask";
 import { nameView } from "../features/record/names";
-import { track } from "../features/table/pending";
+import { runningChange, track } from "../features/table/pending";
 import { seenAt } from "../features/table/seen";
 import { findFields, FIRST_SHOWN, kindFilter, quickFields, rowKey, type QuickField } from "./quickFields";
 import QuickClone from "./QuickClone";
@@ -123,7 +123,10 @@ export default function QuickRecord({ at, onBack, run, review, onGo }: { at: Qui
       if (ready && place) for (const f of fields) if (typed[f.key] !== undefined && typed[f.key] !== f.text) void write(ready, place.tableId, place.list, f, typed[f.key]!);
       const id = added.current;
       if (id === null) return;
-      void queue.current.then(() => {
+      // A change of the table still on its way (a clone just sent) is waited for: its tab is not closed unasked, and
+      // not asked about, before the table says whether it changed.
+      const settled = queue.current.then(() => runningChange(id)).catch(() => undefined);
+      void settled.then(() => {
         const s = useApp.getState();
         const table = s.tables[id];
         // Its tab stays while values typed for the server wait: their review is this table's.
@@ -272,7 +275,7 @@ export default function QuickRecord({ at, onBack, run, review, onGo }: { at: Qui
               onReview={(tableId) => void settle().then((kept) => kept && review(tableId, { ...at, row: place.row }))}
             />
           )}
-          {cloning && thing && place && <QuickClone tableId={place.tableId} list={place.list} thing={thing} view={ready.view} row={ready.row} name={name} onDone={cloned} onClose={() => setCloning(false)} />}
+          {cloning && thing && place && <QuickClone key={`${place.tableId}/${ready.row.index}/${rowKey(ready.view, ready.row) ?? name}`} archiveId={at.archiveId} tableId={place.tableId} list={place.list} thing={thing} view={ready.view} row={ready.row} name={name} onDone={cloned} onClose={() => setCloning(false)} />}
           <div className="mt-2 flex items-center gap-1.5 border-t border-line pt-2">
             <IconButton icon={Undo2} label={info?.state.undoWhy ?? "Undo the last change of this table"} disabled={!info?.state.canUndo} onClick={() => void undo()} />
             {thing && <IconButton icon={CopyPlus} label={`Clone this ${thing}: a copy with the next free number`} disabled={!info?.editable || cloning} onClick={clone} />}

@@ -28,6 +28,20 @@ pub enum RowsEdit {
     Remove { list: Path, rows: Vec<usize> },
 }
 
+/// A table's undo and redo steps at one moment ([`Session::steps_now`]).
+pub struct StepsNow {
+    undo: usize,
+    fallen: u64,
+    /// The undo steps themselves, kept only where the list is so full that the steps to come would push its oldest
+    /// ones off.
+    kept: Option<Vec<Edit>>,
+    redo: Vec<Edit>,
+    saved: super::Saved,
+    moved: (u64, Vec<(u64, u64)>),
+    counted: (u64, u64),
+    note: Option<String>,
+}
+
 impl Session {
     /// How many rows the list at `list` has.
     fn rows_in(&self, list: &[Step]) -> Result<usize> {
@@ -66,8 +80,12 @@ impl Session {
                 Ok(()) if self.revision > before => steps += 1,
                 Ok(()) => {}
                 Err(why) => {
-                    self.take_back(steps);
+                    let clean = self.take_back(steps);
                     (self.redo, self.saved, self.moved) = (redo, saved, moved);
+                    if !clean {
+                        // A part is still in the table: an unsaved change, whatever was saved before.
+                        self.mark_unsaved();
+                    }
                     return Err(why);
                 }
             }
@@ -82,16 +100,77 @@ impl Session {
         Ok(added)
     }
 
-    /// Takes the last `steps` undo steps back, last first, without keeping them to redo.
-    fn take_back(&mut self, steps: usize) {
+    /// The table's steps as they stand, for [`Session::back_to`]: an action over several tables keeps one of each table
+    /// before it changes the first. `most`: how many steps the action may record before it is done or taken back.
+    pub fn steps_now(&self, most: usize) -> StepsNow {
+        StepsNow {
+            undo: self.undo.len(),
+            fallen: self.fallen,
+            kept: (self.undo.len() + most > super::MAX_UNDO).then(|| self.undo.clone()),
+            redo: self.redo.clone(),
+            saved: self.saved.clone(),
+            moved: self.moved.clone(),
+            counted: (self.revision, self.shape),
+            note: self.note.clone(),
+        }
+    }
+
+    /// How many undo steps were recorded since `then`, those that pushed older ones off a full list included.
+    fn steps_since(&self, then: &StepsNow) -> usize {
+        let fell = usize::try_from(self.fallen - then.fallen).unwrap_or(usize::MAX);
+        (self.undo.len().saturating_add(fell)).saturating_sub(then.undo)
+    }
+
+    /// Takes back every step made since `then` ([`Session::steps_now`]) for good: the table is as it was before an
+    /// action that was refused, or only shown. For steps made and taken back within one hold of the table, which
+    /// nothing read in between: the table also counts as it did (its revision, and the revision its rows last moved
+    /// at), so what the page read before is still good; what a view kept meanwhile is dropped. The redo steps, the
+    /// saved state, the NPCs last moved and the last paste's note are as they were.
+    pub fn back_to(&mut self, then: StepsNow) {
+        let fell = self.fallen != then.fallen;
+        let clean = self.take_back(self.steps_since(&then));
+        (self.redo, self.saved, self.moved) = (then.redo, then.saved, then.moved);
+        self.note = then.note;
+        self.views = super::ViewCache::default();
+        match then.kept {
+            Some(kept) => (self.undo, self.fallen) = (kept, then.fallen),
+            // More steps were made than `steps_now` was told: the oldest undo steps are gone, and with them the way
+            // back to what was saved. Said as unsaved, never as a table that looks saved.
+            None if fell => self.mark_unsaved(),
+            None => {}
+        }
+        if clean {
+            (self.revision, self.shape) = then.counted;
+        } else {
+            // A step is still in the table: a change, counted, and unsaved whatever was saved before.
+            self.mark_unsaved();
+        }
+    }
+
+    /// Joins the steps made since `then` into one undo step.
+    pub(super) fn join_since(&mut self, then: &StepsNow) {
+        let steps = self.steps_since(then).min(self.undo.len());
+        if steps > 1 {
+            let joined = self.undo.split_off(self.undo.len() - steps);
+            self.undo.push(Edit::Group(joined));
+        }
+    }
+
+    /// Takes the last `steps` undo steps back, last first, without keeping them to redo. False: one could not be
+    /// taken back and is still in the table, which is marked unsaved; a caller that puts the saved state back marks
+    /// it again.
+    fn take_back(&mut self, steps: usize) -> bool {
+        let mut clean = true;
         for _ in 0..steps {
             let Some(edit) = self.undo.pop() else { break };
             self.count(edit.moves_rows());
             if let Err(why) = self.apply(&edit.inverse()) {
                 tracing::error!("a gesture's part could not be taken back: {why}");
                 self.mark_unsaved();
+                clean = false;
             }
         }
+        clean
     }
 }
 

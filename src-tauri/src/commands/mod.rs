@@ -1,7 +1,7 @@
 pub mod archive;
 pub mod batch_preview;
+pub mod clone;
 pub mod compare;
-pub mod copy_over;
 pub mod effect_edit;
 pub mod extract_job;
 pub mod extract_words;
