@@ -15,8 +15,11 @@ use crate::error::{CommandError, CommandResult};
 use crate::legacy::build_record::file_id;
 use crate::state::AppState;
 
-/// No SData is larger: the client refuses a legacy one over 16 MiB, and Episode 8's largest table is about that.
-const LARGEST: u64 = 32 * 1024 * 1024;
+/// The most the tool reads. The studio's own limit, not a client's: the tool holds the file, its other form and, to
+/// say what would not come back, that form sealed again, all in memory at once. The game's legacy reader takes 16 MiB
+/// (`envelope::MAX_FILE`), which the legacy envelope itself refuses past in both directions; Episode 8's reader of
+/// its own tables has no bound, so one of those is limited by this alone.
+const MOST_HELD: u64 = 256 * 1024 * 1024;
 /// What the refusals call the file the tool would write.
 const WHAT: &str = "The new file";
 const NOTHING: &str = "Nothing was written.";
@@ -39,7 +42,7 @@ pub struct Written {
 
 /// Encrypts or decrypts the `.SData` file `input` into a new file beside it. Refused before it is read: a file that is no
 /// `.SData`, a new file the studio never writes (an open client's folder, a key folder: `refuse_export_into`) or one in
-/// any old client's folder, a file there already. Refused after: a file over [`LARGEST`], one already in that state,
+/// any old client's folder, a file there already. Refused after: a file over [`MOST_HELD`], one already in that state,
 /// one that does not decrypt or encrypt. A refusal writes nothing.
 pub(crate) fn run(state: &AppState, input: &Path, way: Way) -> CommandResult<Written> {
     let input = std::path::absolute(input).unwrap_or_else(|_| input.to_path_buf());
@@ -109,14 +112,29 @@ pub(crate) fn run(state: &AppState, input: &Path, way: Way) -> CommandResult<Wri
     if crate::guard::key_material(&real).is_some() || !same().map_err(unread)? {
         return Err(key_material());
     }
+    let too_large = || {
+        refuse(format!(
+            "{shown} is larger than 256 MiB, the most this tool holds in memory at once. That is the studio's limit, \
+             not the game's. {NOTHING}"
+        ))
+    };
+    // Refused by its size before a byte is read; the bound on the read is for a file that grows meanwhile.
+    let size = file.metadata().map_err(unread)?.len();
+    if size > MOST_HELD {
+        return Err(too_large());
+    }
     let mut bytes = Vec::new();
-    file.take(LARGEST + 1)
+    let room = usize::try_from(size).ok();
+    if room.is_none_or(|n| bytes.try_reserve_exact(n).is_err()) {
+        return Err(refuse(format!(
+            "{shown} is {size} bytes, and this PC has not that much memory free. {NOTHING}"
+        )));
+    }
+    file.take(MOST_HELD + 1)
         .read_to_end(&mut bytes)
         .map_err(unread)?;
-    if bytes.len() as u64 > LARGEST {
-        return Err(refuse(format!(
-            "{shown} is larger than 32 MiB, and no SData is. {NOTHING}"
-        )));
+    if bytes.len() as u64 > MOST_HELD {
+        return Err(too_large());
     }
     let sealed = envelope::is_enveloped(&bytes);
     let (out, note) = match way {
@@ -395,8 +413,8 @@ mod tests {
         }
     }
 
-    /// A file already in the state asked for, a file that is no SData, a damaged envelope, a file over 32 MiB: refused
-    /// in words, nothing written.
+    /// A file already in the state asked for, a file that is no SData, a damaged envelope, a file over the tool's own
+    /// limit: refused in words, nothing written.
     #[test]
     fn what_cannot_be_done_is_refused_and_nothing_is_written() {
         let dir = tempfile::tempdir().unwrap();
@@ -415,7 +433,7 @@ mod tests {
         let big = dir.path().join("Skill.SData");
         std::fs::File::create(&big)
             .unwrap()
-            .set_len(32 * 1024 * 1024 + 1)
+            .set_len(super::MOST_HELD + 1)
             .unwrap();
         let before = files(dir.path());
         let cases = [
@@ -424,7 +442,7 @@ mod tests {
             (&damaged, Way::Decrypt, "CRC32"),
             (&key, Way::Encrypt, "A file holding key material was chosen"),
             (&text, Way::Encrypt, "Only .SData files"),
-            (&big, Way::Encrypt, "32 MiB"),
+            (&big, Way::Encrypt, "larger than 256 MiB"),
         ];
         for (input, way, words) in cases {
             let why = refusal(run(&state, input, way));
@@ -432,6 +450,67 @@ mod tests {
             assert!(why.contains("Nothing was written"), "{why}");
         }
         assert_eq!(files(dir.path()), before);
+    }
+
+    /// The game's 16 MiB is the legacy envelope's, kept at its boundary in both directions: the longest body it takes
+    /// is encrypted and comes back, one byte more is refused as the game's limit, and so is a sealed file one byte
+    /// over 16 MiB. Nothing is written by a refusal.
+    #[test]
+    fn the_legacy_envelopes_16_mib_is_the_games_and_is_kept_at_its_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = free(dir.path());
+        let fits = put(dir.path(), "Item.SData", &body(envelope::MAX_BODY));
+        let written = run(&state, &fits, Way::Encrypt).unwrap();
+        let sealed = std::fs::read(&written.path).unwrap();
+        assert!(sealed.len() <= envelope::MAX_FILE);
+        assert!(envelope::open(&sealed).unwrap() == body(envelope::MAX_BODY));
+
+        let over = put(dir.path(), "Monster.SData", &body(envelope::MAX_BODY + 1));
+        let mut grown = envelope::seal(&body(64)).unwrap();
+        grown.resize(envelope::MAX_FILE + 1, 0);
+        let grown = put(dir.path(), "Cash.SData", &grown);
+        let before = files(dir.path());
+        for (input, way) in [(&over, Way::Encrypt), (&grown, Way::Decrypt)] {
+            let why = refusal(run(&state, input, way));
+            assert!(
+                why.contains("16 MiB") && why.contains("game's legacy reader"),
+                "{why}"
+            );
+            assert!(why.contains("Nothing was written"), "{why}");
+        }
+        assert_eq!(files(dir.path()), before);
+    }
+
+    /// An Episode 8 table in its own envelope has no 16 MiB and no 32 MiB: one of 33 MiB is encrypted and decrypted
+    /// back to its bytes. The tool's own limit is said to be the studio's: a file of exactly that size is read (and
+    /// refused for what it is), one byte more is refused for its size before it is read.
+    #[test]
+    fn an_episode_8_table_is_limited_by_the_studios_memory_limit_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = free(dir.path());
+        let plain = body(33 * 1024 * 1024 + 3);
+        let input = put(dir.path(), "DBItemData.SData", &plain);
+        let sealed = run(&state, &input, Way::Encrypt).unwrap().path;
+        assert!(std::fs::metadata(&sealed).unwrap().len() > 33 * 1024 * 1024);
+        std::fs::remove_file(&input).unwrap();
+        let back = run(&state, &sealed, Way::Decrypt).unwrap();
+        assert_eq!(back.note, None);
+        assert!(std::fs::read(&back.path).unwrap() == plain);
+
+        let sized = |name: &str, len: u64| {
+            let path = dir.path().join(name);
+            std::fs::File::create(&path).unwrap().set_len(len).unwrap();
+            path
+        };
+        let at = sized("DBSkillData.SData", super::MOST_HELD);
+        let why = refusal(run(&state, &at, Way::Decrypt));
+        assert!(why.contains("is not encrypted"), "{why}");
+        let over = sized("DBMonsterData.SData", super::MOST_HELD + 1);
+        let why = refusal(run(&state, &over, Way::Decrypt));
+        assert!(
+            why.contains("larger than 256 MiB") && why.contains("studio's limit"),
+            "{why}"
+        );
     }
 
     /// The new file never takes the place of one: one there already is refused and kept as it was.

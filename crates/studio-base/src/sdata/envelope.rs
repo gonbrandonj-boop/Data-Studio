@@ -8,8 +8,12 @@ use crate::error::{FormatError, Result};
 pub const SIGNATURE: &[u8; 40] = b"0001CBCEBC5B2784D3FC9A2A9DB84D1C3FEB6E99";
 /// The envelope's header: what follows it is the encrypted body.
 pub const HEADER: usize = 64;
-/// `DecodeLegacySData` refuses a larger file.
+/// `DecodeLegacySData` refuses a larger file. This is the game's limit, not the studio's: a file over it is one
+/// the client would not read, so [`open`] does not read it and [`seal`] does not make it. Episode 8's reader of its
+/// own tables ([`open_db`]) has no such bound.
 pub const MAX_FILE: usize = 16 * 1024 * 1024;
+/// The longest body [`seal`] puts in the envelope: the header and one block short of [`MAX_FILE`].
+pub const MAX_BODY: usize = MAX_FILE - HEADER - 16;
 
 pub fn is_enveloped(bytes: &[u8]) -> bool {
     bytes.starts_with(SIGNATURE)
@@ -75,7 +79,9 @@ fn decrypt_blocks(body: &mut [u8]) {
 /// checked. Refused: a file over 16 MiB, a header shorter than 64 bytes, a size past the body, a wrong CRC32.
 pub fn open(bytes: &[u8]) -> Result<Vec<u8>> {
     if bytes.len() > MAX_FILE {
-        return Err(FormatError::invalid("SData exceeds 16 MiB"));
+        return Err(FormatError::invalid(
+            "SData is larger than 16 MiB: the game's legacy reader refuses such a file",
+        ));
     }
     if !is_enveloped(bytes) {
         return Ok(bytes.to_vec());
@@ -122,8 +128,12 @@ pub fn decrypt(body: &mut [u8]) {
 pub fn seal(plain: &[u8]) -> Result<Vec<u8>> {
     let size = u32::try_from(plain.len())
         .ok()
-        .filter(|_| plain.len() <= MAX_FILE - HEADER - 16)
-        .ok_or_else(|| FormatError::invalid("SData body exceeds 16 MiB"))?;
+        .filter(|_| plain.len() <= MAX_BODY)
+        .ok_or_else(|| {
+            FormatError::invalid(
+                "SData body is too long for a file of 16 MiB, the most the game's legacy reader takes",
+            )
+        })?;
     let mut out = Vec::with_capacity(HEADER + plain.len().div_ceil(16) * 16);
     out.extend_from_slice(SIGNATURE);
     out.extend_from_slice(&crc32(plain).to_le_bytes());
@@ -198,6 +208,49 @@ fn table_end(plain: &[u8]) -> Option<usize> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// The game's 16 MiB, just below it, at it and above it: a file of exactly 16 MiB is read (plain or sealed), one
+    /// byte more is refused; the longest body [`seal`] takes makes a file the reader takes, and one byte more none.
+    #[test]
+    fn the_games_16_mib_is_kept_at_its_boundary_on_reading_and_on_sealing() {
+        let plain = |len: usize| vec![0x5Au8; len];
+        for len in [MAX_FILE - 1, MAX_FILE] {
+            assert_eq!(open(&plain(len)).unwrap().len(), len, "{len}");
+        }
+        let over = open(&plain(MAX_FILE + 1)).unwrap_err().to_string();
+        assert!(over.contains("16 MiB") && over.contains("game"), "{over}");
+
+        for len in [MAX_BODY - 1, MAX_BODY] {
+            let sealed = seal(&plain(len)).unwrap();
+            assert!(sealed.len() <= MAX_FILE, "{len}: {}", sealed.len());
+            assert!(open(&sealed).unwrap() == plain(len), "{len}");
+        }
+        let over = seal(&plain(MAX_BODY + 1)).unwrap_err().to_string();
+        assert!(over.contains("16 MiB") && over.contains("game"), "{over}");
+        // A sealed file grown past 16 MiB by bytes after its body is refused as the client refuses it.
+        let mut grown = seal(&plain(MAX_BODY)).unwrap();
+        grown.resize(MAX_FILE + 1, 0);
+        assert!(open(&grown).is_err());
+    }
+
+    /// Episode 8's own envelope has no 16 MiB: a table of 17 MiB opens by it, and the legacy reader refuses the
+    /// same file for its size.
+    #[test]
+    fn an_episode_8_table_over_16_mib_opens_by_its_own_envelope() {
+        let body: Vec<u8> = (0..MAX_FILE + (1 << 20) + 5)
+            .map(|i| (i * 7 + i / 251) as u8)
+            .collect();
+        let mut padded = body.clone();
+        padded.resize(body.len().next_multiple_of(16), 0);
+        let mut file = SIGNATURE.to_vec();
+        file.resize(HEADER, 0);
+        file[44..48].copy_from_slice(&crc32(&body).to_le_bytes());
+        file[48..52].copy_from_slice(&(padded.len() as u32).to_le_bytes());
+        encrypt(&mut padded);
+        file.extend_from_slice(&padded);
+        assert!(open_db(&file).unwrap() == body);
+        assert!(open(&file).unwrap_err().to_string().contains("16 MiB"));
+    }
 
     /// The CRC32 a byte at a time is the one a bit at a time; a body big enough for several threads decrypts as one
     /// block after another does.

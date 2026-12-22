@@ -66,7 +66,7 @@ on the dialog and in the result.
 ## `.SData` tables (classic)
 
 The SData envelope (40-byte signature, CRC32, SEED body) is T1 (`studio-base/src/sdata/envelope.rs`). The cap is
-16 MiB per file. Trailing bytes are re-appended on write.
+16 MiB per file, and it is the game's (see "Size limits" at the end). Trailing bytes are re-appended on write.
 
 | Table | Tier | Proof | Variants recognised | Where |
 |---|---|---|---|---|
@@ -176,3 +176,25 @@ still draw from 64-pixel cells; which icon numbers its client maps there is not 
 | SQLite | T2 for the same shape | `SQLITE_OPEN_READ_ONLY` + `query_only`; full-copy export to a SQLite file |
 | Custom schema mapping | T5 | |
 | `PS_GameData` / `PS_UserData` / `PS_Billing` | refused (the catalog check requires game-defs tables) | no explicit player-data unlock (by design today) |
+
+## Size limits: the game's and the studio's
+
+A limit of the game is kept on everything written for it: a file past it is one the client would not read. A limit
+of the studio is only how much it holds in memory at once, and its refusal says so. Each is tested just below, at
+and above its boundary where a test is named.
+
+| Limit | Whose | Where | Boundary test |
+|---|---|---|---|
+| Legacy `.SData` file: 16 MiB (`MAX_FILE`); the longest body sealed is 80 bytes less (`MAX_BODY`) | the game's: `DecodeLegacySData` refuses a larger file, plain or sealed | `studio-base/src/sdata/envelope.rs:14` | `the_games_16_mib_is_kept_at_its_boundary_on_reading_and_on_sealing` |
+| Episode 8's own envelope (`DBItemData`, `DBMonsterData`, `DBSkillData`, `DBNpcSkillData`) and its tables read raw | none of the game's: `DecodeEnvelope` has no bound (the sample `DBItemData` is 16,227,760 bytes); the header's length is a u32, so 4 GiB | `envelope.rs` `open_db`, `sdata/file.rs` `sealed_as` | `an_episode_8_table_over_16_mib_opens_by_its_own_envelope` |
+| Import of an `.SData` into a client | legacy names: the game's 16 MiB; Episode 8's own and raw names: the studio's 2 GiB held at once | `src-tauri/src/legacy/import.rs:59`, `:316` | `mb_the_size_bound_follows_the_episode_s_reader` |
+| The SData tool (encrypt, decrypt): 256 MiB | the studio's: file, other form and the re-sealed copy are in memory together; a legacy file is still refused past the game's 16 MiB by its envelope. Until 2026-12-21 this was 32 MiB with the words "no SData is larger", which Episode 8's tables can be | `src-tauri/src/legacy/sdata_tool.rs:22` | `an_episode_8_table_is_limited_by_the_studios_memory_limit_alone`, `the_legacy_envelopes_16_mib_is_the_games_and_is_kept_at_its_boundary` |
+| Character lists (`.ITM .MLT .ALT`): 32 MiB | the studio's: the lists are kilobytes; every count is checked against the bytes left | `studio-tables/src/tables/raw_file.rs:18` | `a_character_file_is_refused_for_its_size_only_past_the_studios_32_mib` |
+| A file a command reads whole from disk, and a table import file: 64 MiB | the studio's | `src-tauri/src/file_io.rs:12`, `commands/tables.rs:2071` | none at the boundary |
+| Text and hex view of a file in a client, and naming a file by reading it whole: 16 MiB | the studio's | `src-tauri/src/legacy/text.rs:35`, `legacy/exact.rs:30` | `exact_tests.rs` (above only) |
+| `data.sah` index: 32 MiB, 100,000 files on a rebuild | the game's, as `sah/build.rs:229` records it | `studio-sah/src/sah/read.rs:16`, `sah/build.rs:26` | not re-checked here |
+| `.ANI` and mesh files: 32 MiB | not established: the code says "Character asset exceeds 32 MiB" without naming a reader | `studio-art/src/legacy/ani.rs:22`, `legacy/mesh.rs:11` | not re-checked here |
+
+Not built: a table is still read and parsed whole. There is no streaming or chunked parse, no on-disk index and no
+cancel of a table read, so a table past the studio's limits is refused, not paged. For the legacy tables the game's
+own 16 MiB makes that moot; for Episode 8's tables the largest sample is 16 MiB against a limit of 2 GiB.

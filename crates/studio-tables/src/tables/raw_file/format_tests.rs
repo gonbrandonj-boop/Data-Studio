@@ -185,3 +185,29 @@ fn an_mo3_model_list_becomes_mo2_and_mo4() {
         assert!(changed(*b"MON_", &mo3, to, None).is_err());
     }
 }
+
+/// The studio's own 32 MiB for a character file, just below it, at it and above it: a file of that size is read
+/// (and opened or refused for what it holds, never for its size), one byte more is refused for its size, in words
+/// that say the limit is the studio's.
+#[test]
+fn a_character_file_is_refused_for_its_size_only_past_the_studios_32_mib() {
+    let store = store().unwrap();
+    for (name, signature) in [("a.itm", &b"IT2"[..]), ("a.mlt", b"ML2"), ("a.alt", b"AL3")] {
+        let schema_id = super::schema_of_path(name).unwrap();
+        let mut file = signature.to_vec();
+        for len in [super::MAX_FILE - 1, super::MAX_FILE] {
+            file.resize(len, 0);
+            let why = open(schema_id, &file, LAYOUT, &store)
+                .map_or_else(|e| e.to_string(), |_| String::new());
+            assert!(!why.contains("32 MiB"), "{name} of {len} bytes: {why}");
+        }
+        file.resize(super::MAX_FILE + 1, 0);
+        let why = open(schema_id, &file, LAYOUT, &store)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            why.contains("larger than 32 MiB") && why.contains("the studio"),
+            "{name}: {why}"
+        );
+    }
+}

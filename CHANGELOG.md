@@ -98,6 +98,10 @@ lines, and may start with a `**short name**`.
   folder shows the next time the window opens; files that do not read are listed with the reason, and the others
   still work. A profile holds no key, no path and nothing that runs. A client kept as a project whose episode was
   already set reads as that episode's profile until one is chosen here.
+- **The SData tool takes Episode 8's large tables:** Encrypt and Decrypt refused any file over 32 MiB with the
+  words "no SData is larger". Episode 8's own tables have no such limit in the game, so the tool now takes them up
+  to 256 MiB, and says that this limit is the studio's own memory limit, not the game's. A legacy table is still
+  refused past 16 MiB, in both directions, in words that name the game's reader as the one that refuses it.
 - **Check tables, and one Problems list for a client:** "Check tables…" in a client's menu looks in every table the
   game reads for what the game would refuse (an error) and for what it would read in another way than the table
   looks (a warning: a number two rows have, a row it can never find), an open table with its unsaved changes. The

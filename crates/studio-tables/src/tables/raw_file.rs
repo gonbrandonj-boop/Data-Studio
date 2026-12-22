@@ -12,7 +12,9 @@ use crate::sdata::fields::{
     tables_of, take_text,
 };
 
-/// The largest file the client reads.
+/// The largest character file the studio opens. The studio's own limit, not the game's: these lists are a few
+/// kilobytes, each count in them is checked against the bytes that are left before anything is made of it, and a
+/// file this long is no such list.
 const MAX_FILE: usize = 32 * 1024 * 1024;
 /// The largest number its `Reader::Float` takes.
 const MAX_FLOAT: f32 = 1e8;
