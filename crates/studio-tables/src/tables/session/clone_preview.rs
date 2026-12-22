@@ -5,7 +5,7 @@
 
 use serde::Serialize;
 
-use super::create::{Drafted, Sample, Source, Thing};
+use super::create::{Drafted, NewRowFrom, Sample, Source, Thing};
 use super::draft::{FieldEdit, Restore};
 use super::{Edit, Result, Session, Step, refuse};
 
@@ -42,6 +42,18 @@ pub struct ClonePreview {
     pub named_so: usize,
     /// For a copy written over a row: how many values that row loses for the copy's. None: a new row.
     pub replaced: Option<usize>,
+}
+
+/// A new row before it is made ([`Session::new_row_trial`]).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewRowTrial {
+    /// Its key or id, and the place it goes to.
+    pub id: u64,
+    pub at: usize,
+    /// Other rows of the list that have its name already (the first few), and how many there are.
+    pub same_name: Vec<Sample>,
+    pub named_so: usize,
 }
 
 /// One value of a row as the table shows it.
@@ -83,36 +95,10 @@ impl Session {
         self.require_editable()?;
         let before = self.held(list, copy)?;
         let (same_name, named_so) = self.named_so(list, name.trim(), None);
-        let Drafted {
-            id,
-            at,
-            insert,
-            edits,
-        } = self.drafted(list, like, key, Source::Row(copy), name, edits)?;
-        self.keep_keys(&insert)?;
-        self.apply(&insert)?;
-        let row = [list, &[Step::Index(at)]].concat();
-        let set = (0..edits.len())
-            .map(|i| self.draft_edit(&row, &edits, i))
-            .collect::<Result<Vec<_>>>()
-            .and_then(|group| self.keep_numbers(Edit::Group(group)))
-            .and_then(|set| self.apply(&set).map(|()| set));
-        let set = match set {
-            Ok(set) => set,
-            Err(why) => {
-                // As `insert_then` takes a refused row out again.
-                self.apply(&insert.inverse())?;
-                return Err(why);
-            }
-        };
-        let step = Edit::Group(vec![insert, set]);
-        let gap = self.refuse_new_gap(&step);
-        let draft = Restore {
-            undo: step.inverse(),
-            session: self,
-        };
-        gap?;
-        let after = draft.session.held(list, at)?;
+        let source = Source::Row(copy);
+        let (id, at, after) = self.trial(list, (like, key), source, name, edits, |s, at| {
+            s.held(list, at)
+        })?;
         let (changes, copied) = told(before, after)?;
         Ok(ClonePreview {
             id,
@@ -123,6 +109,72 @@ impl Session {
             named_so,
             replaced: None,
         })
+    }
+
+    /// What a new row from `from` would be ("Create new"): it is made as [`Session::create_new`] makes it, `read`
+    /// looks at the table with the row at its place, and it is taken out again. Nothing is changed: no undo step, no
+    /// revision. A row that would be refused is refused here with the same words.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_row_trial<T>(
+        &mut self,
+        list: &[Step],
+        like: Option<u64>,
+        key: Option<u64>,
+        from: NewRowFrom<'_>,
+        name: &str,
+        edits: &[FieldEdit],
+        read: impl FnOnce(&Session, usize) -> T,
+    ) -> Result<(NewRowTrial, T)> {
+        self.require_editable()?;
+        let source = self.source(list, like, from)?;
+        let (same_name, named_so) = self.named_so(list, name.trim(), None);
+        let (id, at, read) = self.trial(list, (like, key), source, name, edits, |s, at| {
+            Ok(read(s, at))
+        })?;
+        let trial = NewRowTrial {
+            id,
+            at,
+            same_name,
+            named_so,
+        };
+        Ok((trial, read))
+    }
+
+    /// Makes the new row, lets `read` look at the table with it at its place, and takes it out again however that
+    /// ends. Answers its key or id, its place and what was read.
+    fn trial<T>(
+        &mut self,
+        list: &[Step],
+        (like, key): (Option<u64>, Option<u64>),
+        source: Source,
+        name: &str,
+        edits: &[FieldEdit],
+        read: impl FnOnce(&Session, usize) -> Result<T>,
+    ) -> Result<(u64, usize, T)> {
+        let Drafted {
+            id,
+            at,
+            insert,
+            edits,
+        } = self.drafted(list, like, key, source, name, edits)?;
+        self.keep_keys(&insert)?;
+        self.apply(&insert)?;
+        // From here the row is in the table: whatever ends this, a refusal or a panic, takes it out again.
+        let mut draft = Restore {
+            undo: insert.inverse(),
+            session: self,
+        };
+        let row = [list, &[Step::Index(at)]].concat();
+        let group = (0..edits.len())
+            .map(|i| draft.session.draft_edit(&row, &edits, i))
+            .collect::<Result<Vec<_>>>()?;
+        let set = draft.session.keep_numbers(Edit::Group(group))?;
+        draft.session.apply(&set)?;
+        let step = Edit::Group(vec![insert, set]);
+        draft.undo = step.inverse();
+        draft.session.refuse_new_gap(&step)?;
+        let read = read(draft.session, at)?;
+        Ok((id, at, read))
     }
 
     /// What [`Session::copy_over_with`] would make of row `to`: nothing is changed, and the table counts as it did.
@@ -220,6 +272,7 @@ impl Session {
                 .and_then(|k| k.get(*row).copied())
                 .unwrap_or(*row as u64 + first),
             name: Some(name.clone()),
+            special: None,
         };
         (all.iter().take(MOST_NAMED).map(sample).collect(), all.len())
     }

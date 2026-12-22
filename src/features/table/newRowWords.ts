@@ -1,6 +1,7 @@
 // "Create new Item / Skill / Monster" (NewThing.tsx): the words of its choices. Pure; loaded with the form.
 
-import type { NewRowSample, NextNumber, TakenNumber } from "../../lib/api";
+import type { NewRowKind, NewRowSample, NextNumber, TakenNumber } from "../../lib/api";
+import { BOX_SPECIAL } from "./newRowCheck.ts";
 import { itemCategory, typeWords } from "../record/item.ts";
 import { NO_OWN, type OwnNames } from "./ownShown.ts";
 import { KINDS } from "./quick.ts";
@@ -10,8 +11,10 @@ export type Thing = "item" | "skill" | "monster";
 /** The kind of item a type is: its weapon kind (categories 1 to 15), else its slot's name (item.ts). */
 export const typeName = typeWords;
 
-/** A kind a new item is chosen by: the item grid's Kind tabs (quick.ts), and the item types that count as it. */
-export type ItemKind = { id: string; name: string; types: number[] };
+/** A kind a new item is chosen by: the item grid's Kind tabs (quick.ts), and the item types that count as it.
+ *  `special`: a kind made by what its items do when used (a random box), not by their type: of its types only the
+ *  items with this use count and are copied, and a new one gets the use. */
+export type ItemKind = { id: string; name: string; types: number[]; special?: number };
 
 /** Kinds Episode 4's and 5's 81-byte items do not have (episode_item.rs): pets, wings, costumes, and the newer Episode 8 sigils and weapon skins. */
 const NEWER = ["pets", "wings", "costumes", "sigils", "skins"];
@@ -28,18 +31,37 @@ export function itemKinds(newer: boolean, own = NO_OWN): ItemKind[] {
   return [...kinds.filter((k) => newer || !NEWER.includes(k.id)), other, ...ownKinds(own)];
 }
 
+const uses = (c: NewRowKind, special: number): number => c.specials?.find(([s]) => s === special)?.[1] ?? 0;
+
+/** Random boxes: the types that hold one in this list first, then the consumables' other types, where a first one
+ *  can be made. */
+export function boxKind(counts: NewRowKind[]): ItemKind {
+  const holding = counts.filter((c) => uses(c, BOX_SPECIAL) > 0).map((c) => c.kind);
+  const consumables = KINDS.find(([id]) => id === "consumables")?.[2].flatMap(([, of]) => of) ?? [];
+  return { id: "boxes", name: "Random boxes", types: [...holding, ...typesOf(consumables).filter((t) => !holding.includes(t))], special: BOX_SPECIAL };
+}
+
+/** The kinds the form lists: [`itemKinds`], with the random boxes after the consumables they are. */
+export function kindsShown(newer: boolean, own: OwnNames, counts: NewRowKind[]): ItemKind[] {
+  const kinds = itemKinds(newer, own);
+  const after = kinds.findIndex((k) => k.id === "consumables") + 1;
+  return [...kinds.slice(0, after), boxKind(counts), ...kinds.slice(after)];
+}
+
 /** The user's categories that have whole types. */
 const ownKinds = (own: OwnNames): ItemKind[] => own.categories.filter((c) => c.types.length).map(({ id, name, types }) => ({ id: `own-${id}`, name, types }));
 
 /** How many items of the list are of the kind (`counts`: the plan's items by type). */
-export const kindCount = (kind: ItemKind, counts: { kind: number; count: number }[]): number =>
-  counts.reduce((n, c) => n + (kind.types.includes(c.kind) ? c.count : 0), 0);
+export const kindCount = (kind: ItemKind, counts: NewRowKind[]): number =>
+  counts.reduce((n, c) => n + (kind.types.includes(c.kind) ? (kind.special === undefined ? c.count : uses(c, kind.special)) : 0), 0);
 
 /** The types of the kind to choose from, with how many items each has. */
-export const typeChoices = (kind: ItemKind, counts: { kind: number; count: number }[], own = NO_OWN): { type: number; text: string }[] =>
+export const typeChoices = (kind: ItemKind, counts: NewRowKind[], own = NO_OWN): { type: number; text: string }[] =>
   kind.types.map((type) => {
-    const count = counts.find((k) => k.kind === type)?.count ?? 0;
-    return { type, text: `${type} · ${typeName(type, own)} (${count ? `${count} items` : "none yet"})` };
+    const of = counts.find((k) => k.kind === type);
+    const count = of?.count ?? 0;
+    const said = kind.special === undefined || !of ? (count ? `${count} items` : "none yet") : `${uses(of, kind.special)} of its ${count} items`;
+    return { type, text: `${type} · ${typeName(type, own)} (${said})` };
   });
 
 /** An item type has the ids 1 to 255. */

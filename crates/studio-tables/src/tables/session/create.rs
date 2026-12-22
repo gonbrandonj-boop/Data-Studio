@@ -65,6 +65,20 @@ pub struct Sample {
     pub row: usize,
     pub key: u64,
     pub name: Option<String>,
+    /// An item's `special`: what it does when used. The form offers the rows of one use (a random box) by it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub special: Option<u64>,
+}
+
+/// Where a new row's values come from, as its form names it.
+#[derive(Debug, Clone, Copy)]
+pub enum NewRowFrom<'a> {
+    /// An empty row.
+    Empty,
+    /// A copy of the row at this place of the list.
+    Row(usize),
+    /// A kept template (`Session::template`); `older`: of Episode 4's and 5's items.
+    Kept { template: &'a Template, older: bool },
 }
 
 /// An item type and how many items it has.
@@ -73,6 +87,10 @@ pub struct Sample {
 pub struct Kind {
     pub kind: u64,
     pub count: usize,
+    /// The uses (`special`) its items have other than none, each with how many items: the form lists the types that
+    /// hold a use it creates by (a random box).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub specials: Vec<(u64, usize)>,
 }
 
 /// The lists that have a creation form.
@@ -166,6 +184,7 @@ impl Session {
                 row,
                 key: (ids.as_ref()).map_or(row as u64 + first, |ids| ids[row]),
                 name: self.name_of(list, t),
+                special: None,
             };
             return Ok(NewRowPlan {
                 id: next.unwrap_or(len as u64 + first),
@@ -179,11 +198,18 @@ impl Session {
         }
         let kind = item_type(like)?;
         let keys = self.scalars_of(list, "key")?;
-        let mut kinds = BTreeMap::new();
-        for k in &keys {
-            *kinds.entry(k >> 8).or_insert(0) += 1;
+        // A list without the column (none of the game's) has no uses to tell.
+        let specials = self.scalars_of(list, "special").ok();
+        let special = |row: usize| specials.as_ref().and_then(|s| s.get(row).copied());
+        let mut kinds: BTreeMap<u64, (usize, BTreeMap<u64, usize>)> = BTreeMap::new();
+        for (row, k) in keys.iter().enumerate() {
+            let of = kinds.entry(k >> 8).or_default();
+            of.0 += 1;
+            if let Some(use_) = special(row).filter(|s| *s != 0) {
+                *of.1.entry(use_).or_default() += 1;
+            }
         }
-        let taken = kinds.get(&kind).copied().unwrap_or(0);
+        let taken = kinds.get(&kind).map_or(0, |k| k.0);
         let free = ITEM_IDS.count().saturating_sub(taken);
         let id = match free {
             0 => kind << 8,
@@ -199,6 +225,7 @@ impl Session {
                     row,
                     key,
                     name: self.name_of(list, t),
+                    special: special(row),
                 })
         };
         Ok(NewRowPlan {
@@ -210,7 +237,11 @@ impl Session {
                 .collect(),
             kinds: kinds
                 .into_iter()
-                .map(|(kind, count)| Kind { kind, count })
+                .map(|(kind, (count, specials))| Kind {
+                    kind,
+                    count,
+                    specials: specials.into_iter().collect(),
+                })
                 .collect(),
             newer: true,
             of: String::new(),
@@ -263,6 +294,40 @@ impl Session {
         };
         let row = self.kept_row(list, kind, template, older)?;
         self.create(list, like, key, Source::Kept(Box::new(row)), name, &[])
+    }
+
+    /// [`Session::create_row_with`] from any start a form names (`from`): a row, a kept template or an empty row.
+    pub fn create_new(
+        &mut self,
+        list: &[Step],
+        like: Option<u64>,
+        key: Option<u64>,
+        from: NewRowFrom<'_>,
+        name: &str,
+        edits: &[FieldEdit],
+    ) -> Result<usize> {
+        let source = self.source(list, like, from)?;
+        self.create(list, like, key, source, name, edits)
+    }
+
+    /// The start `from` names, read: a template is refused here when it is of another table or item type.
+    pub(super) fn source(
+        &self,
+        list: &[Step],
+        like: Option<u64>,
+        from: NewRowFrom<'_>,
+    ) -> Result<Source> {
+        Ok(match from {
+            NewRowFrom::Empty => Source::Empty,
+            NewRowFrom::Row(row) => Source::Row(row),
+            NewRowFrom::Kept { template, older } => {
+                let kind = match self.thing(list)? {
+                    Thing::Item => item_type(like)?,
+                    _ => 0,
+                };
+                Source::Kept(Box::new(self.kept_row(list, kind, template, older)?))
+            }
+        })
     }
 
     fn create(

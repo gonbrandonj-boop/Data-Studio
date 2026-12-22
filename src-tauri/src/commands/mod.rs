@@ -33,6 +33,7 @@ pub mod model_choices;
 pub mod models;
 pub mod monster_ex;
 pub mod name_text;
+pub mod new_row_check;
 pub mod prefs;
 pub mod project;
 pub mod sah_owner;

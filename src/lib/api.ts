@@ -262,7 +262,7 @@ export interface RowView {
 /** A typed value of a row: its path from the row (a field, or one number of a list in it) and its text. */
 export interface FieldEdit { path: Step[]; text: string }
 /** A row "Create new" may copy (session/create.rs `Sample`): its place, key or id, and name. */
-export interface NewRowSample { row: number; key: number; name: string | null }
+export interface NewRowSample { row: number; key: number; name: string | null; /** An item's use (`special`); absent for other rows. */ special?: number }
 /** What "Create new Item / Skill / Monster" may make: its key or id, its place, how many are free, the rows of its kind
  *  to copy, and the item types in the list with their counts. */
 /** The number a new row gets, and the ones that may be chosen instead (session/numbers.rs): its column, the lowest and
@@ -288,7 +288,13 @@ export interface TakenNumber { row: number; key: string | number; name: string |
 /** What the "Create new" form asks for: an item's type (a key of it), the key when it was chosen, the row copied, the name. */
 /** A row kept for new ones, without its key or id (session/template.rs): the table it is of, an item's type (else 0), its values. */
 export interface RowTemplate { of: string; kind: number; bytes: string }
-export interface NewRowForm { like?: number; key?: number; copy?: number; template?: RowTemplate; name: string }
+export interface NewRowForm { like?: number; key?: number; copy?: number; template?: RowTemplate; name: string; /** Values typed for the new row, written in the same undo step. */ edits?: FieldEdit[] }
+/** Something a new row would have that is worth a look (commands/new_row_check.rs): of the table's `rule`s, a `link`
+ *  that finds no row, a `file` the client does not have. `field`: its column's key. */
+export interface NewRowFound { kind: "rule" | "link" | "file"; severity: "error" | "warning"; field: string | null; text: string }
+/** A new row before it is made: its key or id and place, the rows named as it is, what was found of it (`more`: past
+ *  those told), what was looked at and what could not be. */
+export interface NewRowCheck { id: number; at: number; sameName: NewRowSample[]; namedSo: number; found: NewRowFound[]; more: number; looked: string[]; notLooked: string[] }
 /** A value of a copy that is not the copied row's (session/clone_preview.rs): `inside` names the row of a list inside
  *  the row it is in (a skill's level), null for the row's own. */
 export interface ValueChange { column: string; inside: string | null; before: string; after: string }
@@ -310,7 +316,9 @@ export interface SkinPlan { list: string; entry: number; lines: string[] }
 /** What the clone form is offered for a row (`SkinOffer`): where its model is listed, and names not taken yet. */
 export interface SkinOffer { archiveId: number; entry: number; list: string; record: number; mesh: string; texture: string | null; meshNew: string; textureNew: string | null }
 /** `newer`: Episode 6 or later, so pets, wings and costumes may be made (Episode 4's and 5's 81-byte items: false). */
-export interface NewRowPlan { id: number; at: number; free: number; samples: NewRowSample[]; kinds: { kind: number; count: number }[]; newer: boolean; of: string }
+/** An item type with how many items it has, and the uses (`special`, none aside) its items have, each with a count. */
+export interface NewRowKind { kind: number; count: number; specials?: [number, number][] }
+export interface NewRowPlan { id: number; at: number; free: number; samples: NewRowSample[]; kinds: NewRowKind[]; newer: boolean; of: string }
 
 export interface GridView {
   path: Step[];
@@ -1050,7 +1058,10 @@ export const api = {
   tableNewRowPlan: (tableId: number, list: Step[], like?: number) => invoke<NewRowPlan>("table_new_row_plan", { tableId, list, like }),
   /** "Create new Item / Skill / Monster": a copy of row `copy` (or an empty row) keyed `key`, named `name`; one undo step. */
   tableCreateRow: (tableId: number, list: Step[], form: NewRowForm, seen: Seen) =>
-    invoke<EditResult>("table_create_row", { tableId, list, like: form.like, key: form.key, copy: form.copy, template: form.template, name: form.name, seen }),
+    invoke<EditResult>("table_create_row", { tableId, list, like: form.like, key: form.key, copy: form.copy, template: form.template, name: form.name, edits: form.edits, seen }),
+  /** What `tableCreateRow` would make and what is found of it (rules, links, the model's files); changes nothing. */
+  tableNewRowCheck: (tableId: number, list: Step[], form: NewRowForm, seen: Seen) =>
+    invoke<NewRowCheck>("table_new_row_check", { tableId, list, like: form.like, key: form.key, copy: form.copy, template: form.template, name: form.name, edits: form.edits, seen }),
   /** What `tableClone` would make, value for value; changes nothing, and is refused as the copy would be. */
   tableClonePreview: (tableId: number, list: Step[], form: CloneForm, seen: Seen, skin?: CloneSkin | null) =>
     invoke<ClonePreview>("table_clone_preview", { tableId, list, like: form.like, key: form.key, copy: form.copy, name: form.name, edits: form.edits, over: form.over, seen, skin }),

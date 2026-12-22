@@ -56,6 +56,14 @@ lines, and may start with a `**short name**`.
   one Undo takes all of it back, in every table, and if any table refuses its part nothing is changed anywhere. The
   other tables are changed but not saved: Save or Review changes writes them. A set, a quest that asks for the item
   and a quest link are counted and left alone.
+- **Create new looks at the row before it makes it, and makes random boxes:** "Create new Item / Skill / Monster"
+  now shows, before Create, what the studio finds of the row it would make: a problem by the table's own rules, an
+  id it names that no row of another table has, and a file its model draws that this client does not have. That is
+  where a kept template from another client shows what this client lacks. What is found never stops Create, and
+  what could not be looked at is said. Nothing is changed by looking. A new kind, "Random boxes", lists the item
+  types that hold a box, copies only boxes, and asks for the box's contents (the number of the server's list); with
+  no box to copy, an empty item is made a random box. A box made from nothing or from a kept template must be given
+  its contents; only a copy of another box may keep that box's. The values typed go in with the row as one undo step.
 - **A cloned weapon or shield can get files of its own:** in the clone form, tick "Its own texture file" or "Its
   own model file" and name the file (a free name is suggested). The copy then gets a new model in the type's model
   list (`Item\NN.ITM`) that names the new file, and a copy of the original's file under that name goes into the

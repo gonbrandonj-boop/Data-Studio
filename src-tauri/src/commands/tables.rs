@@ -1621,7 +1621,7 @@ pub async fn table_new_row_plan(
 }
 
 /// Episode 4's and 5's 81-byte items (episode_item.rs): no pets, wings or costumes.
-fn older_items(doc: &TableDoc) -> bool {
+pub(crate) fn older_items(doc: &TableDoc) -> bool {
     let format = doc.file.as_ref().map(|f| f.now(&doc.session).0);
     matches!(format, Some(FileFormat::SData(f)) if f.ep54)
 }
@@ -1643,7 +1643,7 @@ pub async fn table_template(
 }
 
 /// "Create new Item / Skill / Monster": a copy of row `copy` or of `template` (or an empty row) with key `key` and name
-/// `name`, as one undo step; its place in `value`.
+/// `name`, and the values typed for it (`edits`), as one undo step; its place in `value`.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn table_create_row(
@@ -1655,23 +1655,20 @@ pub async fn table_create_row(
     copy: Option<usize>,
     template: Option<Template>,
     name: String,
+    edits: Option<Vec<FieldEdit>>,
     seen: Seen,
 ) -> CommandResult<EditResult> {
     crate::state::on_state(&app, move |state| {
-        with_edit(state, table_id, |doc| {
-            // `copy` names a row by its place in the list.
-            rows_still(doc, Some(&seen), Named::Rows)?;
-            let older = older_items(doc);
-            let value = match &template {
-                Some(t) => doc.session.create_kept(&list, like, key, t, older, &name)?,
-                None => doc.session.create_row(&list, like, key, copy, &name)?,
-            };
-            Ok(EditResult {
-                state: state_of(&doc.session),
-                value,
-                note: None,
-            })
-        })
+        let form = super::new_row_check::Form {
+            list: &list,
+            like,
+            key,
+            copy,
+            template: template.as_ref(),
+            name: &name,
+            edits: edits.as_deref().unwrap_or_default(),
+        };
+        super::new_row_check::create(state, table_id, &form, &seen)
     })
     .await
 }

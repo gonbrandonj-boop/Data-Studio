@@ -372,6 +372,7 @@ pub fn run() {
             tables::table_insert_row,
             tables::table_next_number,
             tables::table_new_row_plan,
+            commands::new_row_check::table_new_row_check,
             tables::table_create_row,
             tables::table_template,
             tables::table_remove_rows,

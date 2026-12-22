@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::create_tests::{item_file, monster_file, open, skill_file};
-use super::{FieldEdit, RowsEdit};
+use super::{FieldEdit, NewRowFrom, RowsEdit};
 use crate::tables::{GridView, Session, Step};
 
 fn f(name: &str) -> Step {
@@ -302,4 +302,183 @@ fn a_full_undo_list_is_put_back_whole_when_an_action_is_taken_back() {
     }
     assert_eq!(steps, super::MAX_UNDO);
     assert_eq!(cell(&all(&s, &items), 0, "required_level"), "3");
+}
+
+/// What a trial reads of the new row: its name and two of its values.
+fn read_new(list: &[Step]) -> impl Fn(&Session, usize) -> (String, String, String) + '_ {
+    move |s, at| {
+        let v = all(s, list);
+        (
+            cell(&v, at, "name"),
+            cell(&v, at, "special"),
+            cell(&v, at, "word24"),
+        )
+    }
+}
+
+#[test]
+fn a_new_row_is_tried_from_a_row_a_template_or_nothing_and_trying_changes_nothing() {
+    let (mut s, _, _) = open("Item.SData", &item_file());
+    let items = [f("items")];
+    let kept = s.template(&items, 1, false).unwrap(); // 1:3 Axe
+    let before = (cells(&s, &items), s.revision());
+    let like = Some(1 << 8);
+    // A random box from nothing: its use and its contents are typed.
+    let typed = [typed("special", "42"), typed("word24", "7")];
+    let (trial, read) = s
+        .new_row_trial(
+            &items,
+            like,
+            None,
+            NewRowFrom::Empty,
+            "Box",
+            &typed,
+            read_new(&items),
+        )
+        .unwrap();
+    assert_eq!((trial.id, trial.at), (1 << 8 | 4, 2));
+    assert_eq!(read, ("Box".to_owned(), "42".to_owned(), "7".to_owned()));
+    // From a row and from a kept template: the row is there while it is read, with its new name.
+    let from = [
+        NewRowFrom::Row(0),
+        NewRowFrom::Kept {
+            template: &kept,
+            older: false,
+        },
+    ];
+    for from in from {
+        let (trial, read) = s
+            .new_row_trial(
+                &items,
+                like,
+                Some(1 << 8 | 9),
+                from,
+                "Axe",
+                &[],
+                read_new(&items),
+            )
+            .unwrap();
+        assert_eq!((trial.id, read.0.as_str()), (1 << 8 | 9, "Axe"));
+        // The Axe of the table has this name already.
+        assert_eq!((trial.named_so, trial.same_name[0].key), (1, 1 << 8 | 3));
+    }
+    assert_eq!((cells(&s, &items), s.revision()), before);
+    assert!(!s.can_undo() && !s.dirty());
+}
+
+#[test]
+fn a_new_row_that_create_would_refuse_is_refused_by_its_trial_with_the_same_words() {
+    let (mut s, _, _) = open("Item.SData", &item_file());
+    let items = [f("items")];
+    let kept = s.template(&items, 2, false).unwrap(); // 3:1 Bow
+    let before = (cells(&s, &items), s.revision());
+    let nothing = |_: &Session, _: usize| ();
+    // A template of another item type, a key that is taken, a value that identifies the row.
+    let other = NewRowFrom::Kept {
+        template: &kept,
+        older: false,
+    };
+    let tried = s.new_row_trial(&items, Some(1 << 8), None, other, "Bow 2", &[], nothing);
+    let made = s.create_kept(&items, Some(1 << 8), None, &kept, false, "Bow 2");
+    assert_eq!(
+        tried.unwrap_err().to_string(),
+        made.unwrap_err().to_string()
+    );
+    let taken = Some(1 << 8 | 3);
+    let tried = s.new_row_trial(
+        &items,
+        Some(1 << 8),
+        taken,
+        NewRowFrom::Row(0),
+        "X",
+        &[],
+        nothing,
+    );
+    let made = s.create_row(&items, Some(1 << 8), taken, Some(0), "X");
+    assert_eq!(
+        tried.unwrap_err().to_string(),
+        made.unwrap_err().to_string()
+    );
+    let id = [typed("key", "9")];
+    assert!(
+        s.new_row_trial(
+            &items,
+            Some(1 << 8),
+            None,
+            NewRowFrom::Empty,
+            "X",
+            &id,
+            nothing
+        )
+        .is_err()
+    );
+    assert_eq!((cells(&s, &items), s.revision()), before);
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn a_new_row_from_nothing_with_typed_values_is_one_undo_step_and_the_plan_tells_its_use() {
+    let (mut s, _, _) = open("Item.SData", &item_file());
+    let items = [f("items")];
+    let typed = [typed("special", "42"), typed("word24", "7")];
+    let at = s
+        .create_new(&items, Some(1 << 8), None, NewRowFrom::Empty, "Box", &typed)
+        .unwrap();
+    assert_eq!(read_new(&items)(&s, at).1, "42");
+    // The plan tells each row's use, and each type's uses with how many items have them.
+    let plan = s.new_row_plan(&items, Some(1 << 8)).unwrap();
+    let uses: Vec<_> = plan.samples.iter().map(|x| x.special).collect();
+    assert_eq!(uses, [Some(115), Some(115), Some(42)]);
+    let kinds: Vec<_> = (plan.kinds.iter())
+        .map(|k| (k.kind, k.count, k.specials.clone()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [(1, 3, vec![(42, 1), (115, 2)]), (3, 1, vec![(115, 1)])]
+    );
+    s.undo().unwrap();
+    assert!(!s.can_undo());
+    assert_eq!(all(&s, &items).count, 3);
+}
+
+#[test]
+fn a_trial_keeps_what_can_be_undone_and_redone_even_when_its_reading_fails_hard() {
+    let (mut s, _, _) = open("Item.SData", &item_file());
+    let items = [f("items")];
+    let like = Some(1 << 8);
+    // Two rows made, the second taken back: unsaved, with a step to undo and one to redo.
+    for name in ["One", "Two"] {
+        s.create_new(&items, like, None, NewRowFrom::Empty, name, &[])
+            .unwrap();
+    }
+    assert!(s.undo().unwrap());
+    let state = |s: &Session| (s.revision(), s.dirty(), s.can_undo(), s.can_redo());
+    let before = (cells(&s, &items), state(&s));
+    assert!(before.1.1 && before.1.2 && before.1.3);
+    // Looked at, refused for a value that identifies the row, and a reading that panics with the row in place.
+    s.new_row_trial(
+        &items,
+        like,
+        None,
+        NewRowFrom::Row(0),
+        "Three",
+        &[],
+        |_, _| (),
+    )
+    .unwrap();
+    let id = [typed("key", "9")];
+    assert!(
+        s.new_row_trial(&items, like, None, NewRowFrom::Empty, "X", &id, |_, _| ())
+            .is_err()
+    );
+    let hard = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let boom = |_: &Session, _: usize| -> () { panic!("the reading failed") };
+        let _ = s.new_row_trial(&items, like, None, NewRowFrom::Empty, "Y", &[], boom);
+    }));
+    assert!(hard.is_err());
+    assert_eq!((cells(&s, &items), state(&s)), before);
+    // The step taken back is still there to redo, and gives the row it made.
+    assert!(s.redo().unwrap());
+    let v = all(&s, &items);
+    assert!((0..v.rows.len()).any(|at| cell(&v, at, "name") == "Two"));
 }

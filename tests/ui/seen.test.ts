@@ -99,7 +99,11 @@ test("an act on many rows cannot be sent without the read its rows were named on
   };
   for (const name of ["paste_labelled", "clear_labelled", "paste_records_labelled"]) assert.match(body(name), /plain: plain\(filter, sort\),\s+\};\s+with_edit\(state, table_id, \|doc\| \{\s+rows_still\(doc, seen, named\)\?;/, name);
   for (const name of ["batch", "insert_like_seen", "insert_chosen", "remove_rows_seen"]) assert.match(body(name), /with_edit\(state, table_id, \|doc\| \{\s+rows_still\(doc, seen, Named::Rows\)\?;/, name);
-  assert.match(command("table_create_row"), /with_edit\(state, table_id, \|doc\| \{[^\n]*\n[^\n]*\n\s+rows_still\(doc, Some\(&seen\), Named::Rows\)\?;/);
+  // Create new, and the look at the row before it: both check the read first, by the door of an edit.
+  assert.match(command("table_create_row"), /super::new_row_check::create\(state, table_id, &form, &seen\)/);
+  const looks = read("src-tauri/src/commands/new_row_check.rs");
+  assert.equal(looks.match(/with_edit\(state, table_id, \|doc\| \{\s+\/\/[^\n]*\n\s+rows_still\(doc, Some\(seen\), Named::Rows\)\?;/g)?.length, 2);
+  assert.ok(!looks.includes("with_doc("));
 });
 
 test("paste, clear, batch, new rows and removal send the read the grid's rows are of", () => {
@@ -123,7 +127,7 @@ test("paste, clear, batch, new rows and removal send the read the grid's rows ar
   assert.match(acts, /api\.tableCreateRow\(tableId, path, form, mustSee\(read\)\)/);
   // The form's row to copy was chosen on the table as the form opened, not as Create is pressed.
   assert.match(acts, /const createRow = \(form: NewRowForm, read = a\.seen\(\)\) => \{/);
-  assert.match(read("src/features/table/NewThing.tsx"), /const \[read\] = useState\(\(\) => seen\(\)\);[\s\S]*name: name\.trim\(\) \}, read\);/);
+  assert.match(read("src/features/table/NewThing.tsx"), /const \[read\] = useState\(\(\) => seen\(\)\);[\s\S]*api\.tableNewRowCheck\(tableId, path, form, read\)[\s\S]*onCreate\(form, read\);/);
   // A cut copies first, which can take a while: it clears on the read it copied from.
   assert.match(clip, /const names = a\.names\(\), at = a\.seen\(\);[^\n]*\n\s+try \{[\s\S]{0,400}if \(cut\) a\.clear\(names, at\);/);
   assert.match(read("src/features/table/useCellEdit.ts"), /const clear = \(names = a\.names\(\), at = a\.seen\(\)\) => \{/);
