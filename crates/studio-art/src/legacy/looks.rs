@@ -628,7 +628,10 @@ fn named_rows(look: &ItemLook, costume: Option<[usize; 6]>) -> Option<[Option<us
 /// What the game does with a transformation's rows that the picture cannot show, on `body` (its files start with
 /// `stem`). Read in the client of 2026, 0x1400750E0: with no row it empties the places of the hands, the
 /// lower part, the face and the head and leaves the upper part and the feet as they were; the head's row is taken
-/// from the helmet list for a Human always, for another race only under a condition that was not identified.
+/// from the helmet list for a Human always, for another race while a costume is on or the character wears a helmet
+/// with the game's VIDEO/HELMET setting on (read at 0x14017E800), and from the hair list otherwise. That it is the
+/// helmet's slot whose item is asked is inferred from the slot order: the costume's slot, 15 places on, is the one
+/// 0x140074940 reads.
 fn transform_notes(look: &ItemLook, body: &Body, stem: &str) -> Vec<String> {
     let ItemLook::Transform { parts } = *look else {
         return Vec::new();
@@ -647,8 +650,9 @@ fn transform_notes(look: &ItemLook, body: &Body, stem: &str) -> Vec<String> {
     }
     if body.race != 0 && parts[HELMET] != 0 {
         out.push(format!(
-            "Head is taken from {stem}_helmet.MLT here. The game does that for a Human always; for this race it does in a \
-             case that was not identified, and otherwise takes that row of {stem}_hair.MLT."
+            "Head is taken from {stem}_helmet.MLT here. The game does that for a Human always; for this race it does \
+             while the character wears a helmet and helmets are shown, or wears a costume, and otherwise takes that \
+             row of {stem}_hair.MLT."
         ));
     }
     out
