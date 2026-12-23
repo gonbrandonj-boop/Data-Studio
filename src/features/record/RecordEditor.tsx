@@ -82,7 +82,7 @@ const NESTED = 100, BYTES = 200;
 /** The lists inside a row whose values are fields of its form, by its type. */
 const FORM_LISTS: Record<string, string[]> = { Item: ["fixed_record"], ModelRecord: ["animations", "sounds"] };
 /** The types whose model gets nearly half of the window, beside their form. */
-const STAGED = ["Item", "Monster", "DualLayerClothes", "TransformModel"];
+const STAGED = ["Item", "Monster", "DualLayerClothes", "TransformModel", "TransformWeaponModel"];
 /** The types with another way to edit their lists, and the button that opens it. */
 const ASIDE: Record<string, string> = { SkillGroup: "All levels beside each other", KillStatusCountry: "Copy the other faction…" };
 const PLAYERS_SEE = "What players see";
@@ -295,6 +295,10 @@ export default function RecordEditor(p: RecordEditorProps) {
   const leaveFor = (go: () => void) => request(() => (go(), p.onClose()));
   const modelAt = rec && modelField ? { tableId, list, row: rec.row.index, model: modelField.at.flatMap(placeKeys), client: info.archiveId !== 0 } : null;
   const models = useModelPick(modelAt, edits, seen?.edits, revision, leaveFor);
+  // A transformation's weapon has a model for each faction: the stage draws the one picked, the Alliance of Light's first.
+  const [furySide, setFurySide] = useState<boolean | null>(null);
+  useEffect(() => setFurySide(null), [tableId, rec?.row.index]);
+  const skinModel = rec?.head.typeName === "TransformWeaponModel" ? { model: null, fury: furySide, both: true, side: setFurySide } : models.skinModel;
   // What a field shows besides the draft and the typed text: a new `base` draws every field again.
   const base = useMemo(() => ({}), [rec, views, failed, query, own, episode8, info.editable, source?.from, models.choices, models.reading]); // eslint-disable-line react-hooks/exhaustive-deps
   // The fields' handlers stay the same objects, so a field that is not drawn again still acts on the form as it is now.
@@ -557,7 +561,7 @@ export default function RecordEditor(p: RecordEditorProps) {
                 <aside aria-label="Preview" className={cx("flex shrink-0 flex-col border-r border-line", staged ? "w-[clamp(440px,47%,820px)]" : isCharacterFile(info.schemaId) ? "w-[52%]" : "w-[360px]")}>
                   {npc && <p className="shrink-0 border-b border-line px-4 py-2 text-xs text-text-1">{NPC_BODY}</p>}
                   <Suspense fallback={<div className="min-h-0 flex-1" />}>
-                    <RecordStage tableId={tableId} list={list} index={rec.row.index} edits={models.stage ?? seen?.edits ?? NO_EDITS} skinModel={models.skinModel} own={isCharacterFile(info.schemaId)} revision={revision} glow={glow} beside={tip && <Shop tip={tip} />} />
+                    <RecordStage tableId={tableId} list={list} index={rec.row.index} edits={models.stage ?? seen?.edits ?? NO_EDITS} skinModel={skinModel} own={isCharacterFile(info.schemaId)} revision={revision} glow={glow} beside={tip && <Shop tip={tip} />} />
                   </Suspense>
                   {npc && (
                     <NpcPortrait

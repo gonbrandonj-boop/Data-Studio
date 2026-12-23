@@ -88,6 +88,9 @@ pub enum Wanted {
     Weapon { table: String, record: u32 },
     /// A weapon skin: the record of `table` its [`WEAPON_SKINS`] row gives.
     Skin { table: String, skin: Skin },
+    /// A transformation's weapon (Episode 8's `TransformWeaponModel` row): the records of `table` that a transformed
+    /// character's weapon of the row's type is drawn with, the Alliance of Light's and then the Union of Fury's.
+    Sided { table: String, records: [u32; 2] },
     /// What any other row draws, on `body` when it is worn. `bodies`: an item's the page may draw it on instead, those
     /// that may wear it ([`wearers`]), `body` first.
     Look {
@@ -169,6 +172,9 @@ pub fn wanted(
             body: bodies.first().copied().unwrap_or_default(),
             bodies: Some(bodies),
         });
+    }
+    if schema_id == "TRWP" && matches!(list, [Step::Field(f)] if f == "records") {
+        return transform_weapon(schema, root, row);
     }
     let items = schema_id == "ITEM" && matches!(list, [Step::Field(f)] if f == "items");
     if !items {
@@ -285,6 +291,46 @@ pub fn costume_taken(schema: &Schema, root: &Table, row: usize, last: bool) -> O
         false => records.iter().position(|r| same(&r))?,
     };
     (taken != row).then_some(taken)
+}
+
+/// The types whose rows of the transformation weapon table the game asks for: a weapon's base type, or a shield's.
+const HELD_TYPES: [u8; 17] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 19, 34];
+
+/// Row `row` of a transformation weapon table. Read in the client of 2026: a transformed character's weapon is looked
+/// up by its base type (0x140074E50, the types of 0x14023F1E0), its model number becomes the row's `weapon` (Alliance
+/// of Light) or `weapon1` (Union of Fury), and the weapon is built again from the list of its own type with that
+/// number (0x14014D2E0), 0 included: a number past the list draws nothing.
+fn transform_weapon(
+    schema: &Schema,
+    root: &Table,
+    row: usize,
+) -> std::result::Result<Wanted, String> {
+    let read = || -> crate::Result<Option<[u64; 3]>> {
+        let records = tables_of(schema, root, "records")?;
+        let Some(record) = records.get(row) else {
+            return Ok(None);
+        };
+        Ok(Some([
+            int_of(schema, record, "type")?,
+            int_of(schema, record, "weapon")?,
+            int_of(schema, record, "weapon1")?,
+        ]))
+    };
+    let [kind, light, fury] = read()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("the transformation weapon table has no row {row}"))?;
+    let held = u8::try_from(kind).ok().filter(|t| HELD_TYPES.contains(t));
+    let Some(held) = held else {
+        return Err(format!(
+            "The game asks this table for a weapon's base type (1 to 15) or a shield's (19, 34): no weapon reaches the \
+             row of type {kind}, and nothing is drawn for it"
+        ));
+    };
+    let record = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+    Ok(Wanted::Sided {
+        table: item_model_table(held)?,
+        records: [record(light), record(fury)],
+    })
 }
 
 /// The face that row `row` of a costume table names, when it is not 0. Episode 8's table has the column (`empty`) and
@@ -433,6 +479,7 @@ pub fn drawn(wanted: &Wanted, tables: &mut Tables<'_>) -> std::result::Result<Dr
     let (look, body) = match wanted {
         Wanted::Weapon { table, record } => return weapon(table, *record, tables),
         Wanted::Skin { table, skin } => return skinned(table, *skin, tables),
+        Wanted::Sided { table, records } => return weapon(table, records[0], tables),
         Wanted::Look { look, body, .. } => (look, body),
         Wanted::Own { drawn, .. } => return Ok(drawn.clone()),
     };

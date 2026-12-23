@@ -40,7 +40,7 @@ export default function RecordStage(p: { tableId: number; list: Step[]; index: n
   /** When the stage last asked for its model. */
   const asked = useRef(0);
   // An item, monster, NPC or costume table, or a .MON, .ITM or .MLT, draws from the client it is of.
-  const client = useApp((s) => { const t = s.tables[tableId]; return Boolean(t && /^(ITEM|MONS|NPCQ|MON_|ITM_|MLT_|DLCL|TRMD)$/.test(t.schemaId) && s.archives[t.archiveId]?.client); });
+  const client = useApp((s) => { const t = s.tables[tableId]; return Boolean(t && /^(ITEM|MONS|NPCQ|MON_|ITM_|MLT_|DLCL|TRMD|TRWP)$/.test(t.schemaId) && s.archives[t.archiveId]?.client); });
 
   useEffect(() => setBody(null), [index]); // another row opens on its own character
   const pick = (b: LookBody) => (setBody(b), client && pickBody(tableId, list, index, b)); // F6 opens it there too

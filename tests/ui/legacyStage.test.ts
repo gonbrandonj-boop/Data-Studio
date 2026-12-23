@@ -34,7 +34,7 @@ test("the stage's commands send the keys the Rust side takes, and are registered
 
 test("only an old client's item, monster, NPC, costume or transformation table draws a model", () => {
   const stage = read("src/features/record/RecordStage.tsx");
-  assert.match(stage, /\/\^\(ITEM\|MONS\|NPCQ\|MON_\|ITM_\|MLT_\|DLCL\|TRMD\)\$\/\.test\(t\.schemaId\) && s\.archives\[t\.archiveId\]\?\.client/);
+  assert.match(stage, /\/\^\(ITEM\|MONS\|NPCQ\|MON_\|ITM_\|MLT_\|DLCL\|TRMD\|TRWP\)\$\/\.test\(t\.schemaId\) && s\.archives\[t\.archiveId\]\?\.client/);
   assert.match(stage, /stageApi\.target\(tableId, list, index, edits, body \?\? undefined, skin\)/);
   assert.match(stage, /await stageApi\.open\(target\)/);
 });
@@ -64,10 +64,13 @@ test("an old client's NPC shows and picks faces of that client", () => {
 
 test("F6 on an old client's item or monster row opens what its record page draws, in a model tab", () => {
   const pick = read("src/features/table/usePick.ts");
-  assert.match(pick, /const CLIENT_ROWS = \/\^\(ITEM\|MONS\|NPCQ\|MON_\|ITM_\|MLT_\|ALT_\|DLCL\|TRMD\)\$\/;/);
+  assert.match(pick, /const CLIENT_ROWS = \/\^\(ITEM\|MONS\|NPCQ\|MON_\|ITM_\|MLT_\|ALT_\|DLCL\|TRMD\|TRWP\)\$\/;/);
   // A costume table's own row is drawn too: on the stage of its record page, which gets half of the window.
-  assert.match(pick, /const MODEL_LISTS[^\n]*DLCL: "records", TRMD: "records"/);
-  assert.match(read("src/features/record/RecordEditor.tsx"), /const STAGED = \["Item", "Monster", "DualLayerClothes", "TransformModel"\];/);
+  assert.match(pick, /const MODEL_LISTS[^\n]*DLCL: "records", TRMD: "records", TRWP: "records"/);
+  assert.match(read("src/features/record/RecordEditor.tsx"), /const STAGED = \["Item", "Monster", "DualLayerClothes", "TransformModel", "TransformWeaponModel"\];/);
+  // A transformation's weapon has a model for each faction: its stage gets the switch a weapon skin of both has.
+  assert.match(read("src/features/record/RecordEditor.tsx"), /typeName === "TransformWeaponModel" \? \{ model: null, fury: furySide, both: true, side: setFurySide \} : models\.skinModel;/);
+  assert.match(read("src/features/record/RecordStage.tsx"), /\{skinModel\?\.both && <SideBar fury=\{skinModel\.fury === true\} onChange=\{skinModel\.side\} \/>\}/);
   // A transformation's row is drawn on a body too, and that body can be picked.
   assert.match(read("src/features/modelParts.tsx"), /\["armour", "costume", "transform", "cloak", "mount"\]\.includes\(look\.kind\)/);
   assert.match(read("src/lib/api.ts"), /\| \{ kind: "transform"; parts: number\[\] \}/);

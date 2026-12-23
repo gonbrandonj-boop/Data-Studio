@@ -60,6 +60,10 @@ lines, and may start with a `**short name**`.
   character, as typed, like a costume's row. The game's own code was read for it (the client of 2026): the parts are
   rows of the lists of whoever is transformed, and a part of 0 is not drawn at all. Where the game does something the
   picture cannot show, the preview says so: with Upper or Feet at 0 the character keeps what it wears.
+- **A transformation's weapon is drawn:** a row of `DBTransformWeaponModelData` shows the model a transformed
+  character's weapon of that type is drawn with, with a switch between the Alliance of Light's and the Union of
+  Fury's, as typed. A row whose type the game never asks for (anything but a weapon's base type or a shield's) says
+  so instead.
 - **Episode 8's costume table takes the last row of a number:** when two rows of `DBDualLayerClothesData` have the same
   costume number, the game takes the later one (the older `DualLayerClothes.SData` takes the first). The preview, the
   check for missing files and "clone with its own files" now all go by the row the game takes, and the preview says

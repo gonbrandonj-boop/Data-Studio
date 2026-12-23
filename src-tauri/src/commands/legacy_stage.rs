@@ -40,6 +40,8 @@ pub(crate) mod kept;
 pub(crate) mod tests;
 #[cfg(test)]
 mod transform_row_tests;
+#[cfg(test)]
+mod transform_weapon_tests;
 
 /// What an old client's row draws: its meshes in the client `archive_id`, the first one's entry and name, the alpha
 /// byte the stage draws by, what kind of thing it is (the stage turns a held weapon one way, a body another) and
@@ -277,6 +279,17 @@ pub(crate) fn looked_at(
         && of.both
     {
         of.fury = fury;
+    }
+    // A transformation's weapon is drawn as the faction asked for holds it: the Alliance of Light's unless told.
+    let sided = match &wanted {
+        looks::Wanted::Sided { table, records } => Some(looks::Wanted::Weapon {
+            table: table.clone(),
+            record: records[usize::from(skin.fury == Some(true))],
+        }),
+        _ => None,
+    };
+    if let Some(weapon) = sided {
+        wanted = weapon;
     }
     // A skin's model looked at in the picker, before its DBWeaponSkinData row holds it.
     if let (Some(record), looks::Wanted::Skin { table, .. }) = (skin.model, &wanted) {
@@ -604,7 +617,9 @@ pub(crate) fn resolve(
             }),
     );
     let (kind, look, bodies) = match wanted {
-        looks::Wanted::Weapon { .. } | looks::Wanted::Skin { .. } => ("held", None, Vec::new()),
+        looks::Wanted::Weapon { .. } | looks::Wanted::Skin { .. } | looks::Wanted::Sided { .. } => {
+            ("held", None, Vec::new())
+        }
         looks::Wanted::Look { look, body, bodies } => (
             kind_of(look),
             bodies.as_ref().map(|_| (*look, *body)),

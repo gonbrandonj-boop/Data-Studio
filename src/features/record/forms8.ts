@@ -123,8 +123,9 @@ export const weaponSkin = (weapons: readonly string[]) => (): Group[] => [
   { name: "Models", fields: MODELS("0 keeps the weapon's own") },
 ];
 
+// The game asks this table for a shield's type (19, 34) like a weapon's (the client of 2026, 0x140074E50).
 export const transformWeapon = (weapons: readonly string[]) => (): Group[] => [
-  { name: "Weapon", fields: [f("Weapon's item type", "type", { options: weapons.slice(0, 15).map((n, i): Option => [i + 1, n]), hint: "Of a transformed character's weapon. The last row of a type counts" })] },
+  { name: "Weapon", fields: [f("Weapon's item type", "type", { options: drawnOn(weapons), hint: "Of a transformed character's weapon or shield, by its base type. The last row of a type counts" })] },
   { name: "Models", fields: MODELS() },
 ];
 
