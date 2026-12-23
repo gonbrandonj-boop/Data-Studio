@@ -44,7 +44,7 @@ pub const COSTUMES: &str = r"Item\DualLayerClothes.SData";
 pub const EP8_COSTUMES: &str = r"BinarySData\DBDualLayerClothesData.SData";
 
 /// Why a list other than an item's or a monster's, or a character file's own, draws nothing here.
-pub const ONLY_ITEMS_AND_MONSTERS: &str = "only the item, monster, NPC, costume and transformation lists of an old client, and the rows of its \
+pub const ONLY_ITEMS_AND_MONSTERS: &str = "only the item, monster, NPC, costume, weapon skin and transformation lists of an old client, and the rows of its \
      .MON, .ITM, .MLT and .ALT files, draw a model here";
 
 /// One mesh a row draws: its file in the client, the reader the client reads it with, the texture it is drawn with
@@ -88,9 +88,10 @@ pub enum Wanted {
     Weapon { table: String, record: u32 },
     /// A weapon skin: the record of `table` its [`WEAPON_SKINS`] row gives.
     Skin { table: String, skin: Skin },
-    /// A transformation's weapon (Episode 8's `TransformWeaponModel` row): the records of `table` that a transformed
-    /// character's weapon of the row's type is drawn with, the Alliance of Light's and then the Union of Fury's.
-    Sided { table: String, records: [u32; 2] },
+    /// A row that names a model of `table` for each faction, the Alliance of Light's and then the Union of Fury's: a
+    /// transformation's weapon (Episode 8's `TransformWeaponModel`) or a weapon skin table's own row. A side is its
+    /// record, or why the row draws nothing for that faction.
+    Sided { table: String, sides: [Side; 2] },
     /// What any other row draws, on `body` when it is worn. `bodies`: an item's the page may draw it on instead, those
     /// that may wear it ([`wearers`]), `body` first.
     Look {
@@ -101,6 +102,9 @@ pub enum Wanted {
     /// A row of the client's own `.MON`, `.ITM` or `.ALT`: the files it names itself and what the stage calls it.
     Own { drawn: Drawn, kind: &'static str },
 }
+
+/// One faction's model of a [`Wanted::Sided`] row: the record, or why nothing is drawn.
+pub type Side = std::result::Result<u32, String>;
 
 /// A weapon skin item: its skin (DBItemData's `arg10`, record bytes 114-117), the weapon type it is drawn on and
 /// whether the Union of Fury's model is drawn (its faction 3 to 5).
@@ -175,6 +179,9 @@ pub fn wanted(
     }
     if schema_id == "TRWP" && matches!(list, [Step::Field(f)] if f == "records") {
         return transform_weapon(schema, root, row);
+    }
+    if schema_id == "WSKN" && matches!(list, [Step::Field(f)] if f == "records") {
+        return skin_row(schema, root, row);
     }
     let items = schema_id == "ITEM" && matches!(list, [Step::Field(f)] if f == "items");
     if !items {
@@ -322,15 +329,74 @@ fn transform_weapon(
     let held = u8::try_from(kind).ok().filter(|t| HELD_TYPES.contains(t));
     let Some(held) = held else {
         return Err(format!(
-            "The game asks this table for a weapon's base type (1 to 15) or a shield's (19, 34): no weapon reaches the \
+            "the game asks this table for a weapon's base type (1 to 15) or a shield's (19, 34): no weapon reaches the \
              row of type {kind}, and nothing is drawn for it"
         ));
     };
-    let record = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+    let record = |n: u64| Ok(u32::try_from(n).unwrap_or(u32::MAX));
     Ok(Wanted::Sided {
         table: item_model_table(held)?,
-        records: [record(light), record(fury)],
+        sides: [record(light), record(fury)],
     })
+}
+
+/// Row `row` of the weapon skin table itself ([`WEAPON_SKINS`]): the model each faction sees on a weapon of the row's
+/// type, by the rules [`skinned`] reads a skin item's row with. A model of 0 keeps the equipped weapon's own, so the
+/// skin draws nothing for that faction. A row the game's loader drops ([`dropped`]) draws nothing for either.
+fn skin_row(schema: &Schema, root: &Table, row: usize) -> std::result::Result<Wanted, String> {
+    let read = || -> crate::Result<Option<[i64; 4]>> {
+        let records = tables_of(schema, root, "records")?;
+        let Some(record) = records.get(row) else {
+            return Ok(None);
+        };
+        let cell = |name| signed_of(schema, record, name);
+        Ok(Some([
+            cell("skin")?,
+            cell("type")?,
+            cell("weapon")?,
+            cell("weapon1")?,
+        ]))
+    };
+    let [skin, kind, light, fury] = read()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("the weapon skin table has no row {row}"))?;
+    let held = u8::try_from(kind).ok().filter(|t| HELD_TYPES.contains(t));
+    let Some(held) = held else {
+        return Err(format!(
+            "a weapon skin is drawn on a weapon's item type (1 to 15) or a shield's (19, 34): no skin item reaches \
+             the row of type {kind}, and nothing is drawn for it"
+        ));
+    };
+    if !(1..=i64::from(u32::MAX)).contains(&skin) {
+        return Err(format!(
+            "this row's skin {skin} is not 1 to 4294967295: the game drops the row, and draws no skin of it"
+        ));
+    }
+    if let Some(why) = dropped([light, fury]) {
+        return Err(format!("this row's {why}"));
+    }
+    let side = |model: i64, who: &str| match u32::try_from(model) {
+        Ok(model) if model != 0 => Ok(model),
+        _ => Err(format!(
+            "this row's model for {who} is 0: the game draws the equipped weapon's own model, and the skin none"
+        )),
+    };
+    Ok(Wanted::Sided {
+        table: item_model_table(held)?,
+        sides: [
+            side(light, "the Alliance of Light"),
+            side(fury, "the Union of Fury"),
+        ],
+    })
+}
+
+/// Why the game's loader drops a weapon skin row whole, for both factions (the client of 2026, 0x140059640; the
+/// table's own check says the same of it) for its models: one of either faction that is not 0 to 65535.
+fn dropped(models: [i64; 2]) -> Option<String> {
+    let model = models.into_iter().find(|m| !(0..=0xFFFF).contains(m))?;
+    Some(format!(
+        "model {model} is not 0 to 65535: the game drops the row, and draws no skin of it for either faction"
+    ))
 }
 
 /// The face that row `row` of a costume table names, when it is not 0. Episode 8's table has the column (`empty`) and
@@ -479,7 +545,7 @@ pub fn drawn(wanted: &Wanted, tables: &mut Tables<'_>) -> std::result::Result<Dr
     let (look, body) = match wanted {
         Wanted::Weapon { table, record } => return weapon(table, *record, tables),
         Wanted::Skin { table, skin } => return skinned(table, *skin, tables),
-        Wanted::Sided { table, records } => return weapon(table, records[0], tables),
+        Wanted::Sided { table, sides } => return weapon(table, sides[0].clone()?, tables),
         Wanted::Look { look, body, .. } => (look, body),
         Wanted::Own { drawn, .. } => return Ok(drawn.clone()),
     };
@@ -555,16 +621,21 @@ fn skinned(table: &str, skin: Skin, tables: &mut Tables<'_>) -> std::result::Res
     let doc = tables(WEAPON_SKINS)?.ok_or_else(|| {
         format!("{WEAPON_SKINS} is not in this client: the game draws no weapon skin")
     })?;
-    let read = || -> crate::Result<Option<i64>> {
+    let read = || -> crate::Result<Option<[i64; 2]>> {
         for row in tables_of(&doc.schema, &doc.root, "records")? {
             let cell = |name| signed_of(&doc.schema, row, name);
             if cell("skin")? == i64::from(id) && cell("type")? == i64::from(kind) {
-                return Ok(Some(cell(if fury { "weapon1" } else { "weapon" })?));
+                return Ok(Some([cell("weapon")?, cell("weapon1")?]));
             }
         }
         Ok(None)
     };
-    let model = read().map_err(|e| e.to_string())?;
+    let models = read().map_err(|e| e.to_string())?;
+    // A model of the other faction that the loader refuses takes the row from this one too.
+    if let Some(why) = models.and_then(dropped) {
+        return Err(format!("skin {id}'s {why}"));
+    }
+    let model = models.map(|models| models[usize::from(fury)]);
     let own = "the game draws the equipped weapon's own model, and the skin none";
     let model = match model {
         None => {

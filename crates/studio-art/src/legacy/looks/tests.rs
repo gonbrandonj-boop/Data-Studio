@@ -464,7 +464,7 @@ fn only_an_item_or_monster_row_is_drawn() {
     let doc = items(&[(1, 1, 0, 6, 0)], |_| vec![0; 134]);
     let other = wanted_of(&doc, &[Step::Field("other".to_owned())], 0).unwrap_err();
     assert!(
-        other.contains("item, monster, NPC, costume and transformation"),
+        other.contains("item, monster, NPC, costume, weapon skin and transformation"),
         "{other}"
     );
     let past = wanted_of(&doc, &items_list(), 5).unwrap_err();

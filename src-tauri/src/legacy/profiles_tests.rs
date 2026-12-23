@@ -165,6 +165,48 @@ fn a_profile_another_stands_on_is_not_changed_under_it_or_taken_out() {
 }
 
 #[test]
+fn key_material_is_neither_read_as_a_profile_nor_written_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(&dir.path().join("local"));
+    let downloads = dir.path().join("downloads");
+    import(&state, &put(&downloads, "a.json", MINE), false).unwrap();
+    // A file whose name says key material, holding text that is no profile: nothing of it comes back in the words.
+    for name in ["signing.p8", "store.dpapi"] {
+        let held = put(&downloads, name, "not-a-profile-but-private");
+        for dry in [true, false] {
+            let e = import(&state, &held, dry).unwrap_err();
+            assert!(e.message.contains("key material"), "{}", e.message);
+            assert!(!e.message.contains("private"), "{}", e.message);
+            assert!(!e.message.contains(name), "{}", e.message);
+        }
+        let e = export(&state, "my-server", &held).unwrap_err();
+        assert!(e.message.contains("key material"), "{}", e.message);
+        assert_eq!(
+            std::fs::read_to_string(&held).unwrap(),
+            "not-a-profile-but-private"
+        );
+    }
+}
+
+#[test]
+fn a_profile_is_not_exported_into_an_open_clients_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(&dir.path().join("local"));
+    import(
+        &state,
+        &put(&dir.path().join("downloads"), "a.json", MINE),
+        false,
+    )
+    .unwrap();
+    let folders = [("Item", vec![("Item.SData", items(EP64_RECORD))])];
+    let client = dir.path().join("EP6");
+    open(&state, &client_of(&client, &folders)).unwrap();
+    let out = client.join("my-server.json");
+    assert!(export(&state, "my-server", &out).is_err());
+    assert!(!out.exists());
+}
+
+#[test]
 fn an_exported_profile_comes_back_the_same_as_json_and_as_toml() {
     let dir = tempfile::tempdir().unwrap();
     let state = state(&dir.path().join("local"));

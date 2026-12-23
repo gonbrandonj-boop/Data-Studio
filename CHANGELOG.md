@@ -64,6 +64,12 @@ lines, and may start with a `**short name**`.
   character's weapon of that type is drawn with, with a switch between the Alliance of Light's and the Union of
   Fury's, as typed. A row whose type the game never asks for (anything but a weapon's base type or a shield's) says
   so instead.
+- **A weapon skin table's own row is drawn:** a row of `DBWeaponSkinData` shows the model each faction sees on a
+  weapon of its type, with the same switch, as typed. Where a faction's model is 0 it says that the game keeps the
+  weapon's own model there, and a row the game drops (a model past 65535, a skin of 0) is drawn for neither. (A weapon
+  skin item's form already drew its skin; this is the table's side.)
+- **Profile files and key material:** importing or exporting an episode profile refuses a file or folder that holds
+  key material, by its name, and an export refuses a client's own folder.
 - **Episode 8's costume table takes the last row of a number:** when two rows of `DBDualLayerClothesData` have the same
   costume number, the game takes the later one (the older `DualLayerClothes.SData` takes the first). The preview, the
   check for missing files and "clone with its own files" now all go by the row the game takes, and the preview says
