@@ -553,7 +553,8 @@ pub const ROOTS: &[RootRules] = &[
                 "TransformModel",
                 "parts",
                 Fixed(6),
-                "upper, hands, lower, feet, face, head; 0 draws no part, except for the head, where it is row 0",
+                // The client of 2026: 0x140074CC0 turns each of the six 0s into "no row".
+                "upper, hands, lower, feet, face, head: rows of the lists of whoever is transformed; 0 draws no part",
             ),
         ],
         semantic: None,

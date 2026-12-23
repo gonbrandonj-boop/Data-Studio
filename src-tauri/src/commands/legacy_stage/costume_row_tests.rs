@@ -27,7 +27,7 @@ fn costumes(records: &[(u16, [u16; 6])]) -> Vec<u8> {
 }
 
 /// `BinarySData\DBDualLayerClothesData.SData` as Episode 8 keeps the same records: a table of whole numbers.
-fn db_costumes(records: &[(u16, [u16; 6])]) -> Vec<u8> {
+pub(super) fn db_costumes(records: &[(u16, [u16; 6])]) -> Vec<u8> {
     let columns = ["id", "top", "hand", "bottom", "shoe", "empty", "helmet"];
     let mut out = vec![0; 0x80];
     out.extend((columns.len() as u32).to_le_bytes());
@@ -45,7 +45,7 @@ fn db_costumes(records: &[(u16, [u16; 6])]) -> Vec<u8> {
 
 /// The small client with these costume tables. A Human man has a list for his legs (row 1: `lo.3DC`, row 2:
 /// `lo_c.3DC`) and for his head (row 1: `hat.3DC`), an Elf man one for his legs; no body has any other list.
-fn closet(tables: Vec<(&'static str, Vec<u8>)>) -> Opened {
+pub(super) fn closet(tables: Vec<(&'static str, Vec<u8>)>) -> Opened {
     let dds = || b"DDS ".to_vec();
     let mut more = vec![
         (
@@ -241,6 +241,68 @@ fn beside_episode_8s_costume_table_the_older_file_is_drawn_as_it_is_and_said_not
     let t = target(&o.state, game, &list("records"), 0, &[], None).unwrap();
     assert_eq!(meshes(&t), [r"Character\Human\3DC\lo.3DC"]);
     assert!(!said(&t), "{:?}", t.notes);
+}
+
+#[test]
+fn episode_8s_costume_table_takes_the_last_row_of_a_costume_model() {
+    // Its loader lets a later row of an id replace an earlier one (the client of 2026, 0x140057560).
+    let twice = [(3, [0, 0, 1, 0, 0, 0]), (3, [0, 0, 2, 0, 0, 1])];
+    let o = closet(vec![(EP8_COSTUMES, db_costumes(&twice))]);
+    let table = o.table(EP8_COSTUMES);
+    let first = target(&o.state, table, &list("records"), 0, &[], None).unwrap();
+    assert_eq!(
+        meshes(&first),
+        [
+            r"Character\Human\3DC\lo_c.3DC",
+            r"Character\Human\3DC\hat.3DC"
+        ]
+    );
+    let said = |t: &super::ClientTarget| {
+        (t.notes.iter())
+            .filter(|n| {
+                n.starts_with("Row 1 of this table has the same costume model after this one")
+            })
+            .count()
+    };
+    assert_eq!(said(&first), 1, "{:?}", first.notes);
+    // The last row is the one the game takes: it has nothing to say.
+    let last = target(&o.state, table, &list("records"), 1, &[], None).unwrap();
+    assert_eq!(meshes(&last), meshes(&first));
+    assert!(
+        last.notes.iter().all(|n| !n.starts_with("Row ")),
+        "{:?}",
+        last.notes
+    );
+}
+
+#[test]
+fn episode_8s_costume_table_does_not_give_the_face() {
+    // Its game keeps the character's own face in a costume (the client of 2026, 0x140074700): the fifth column is
+    // said, not drawn.
+    let o = closet(vec![(
+        EP8_COSTUMES,
+        db_costumes(&[(3, [0, 0, 2, 0, 7, 1])]),
+    )]);
+    let table = o.table(EP8_COSTUMES);
+    let t = target(&o.state, table, &list("records"), 0, &[], None).unwrap();
+    let said: Vec<_> = (t.notes.iter())
+        .filter(|n| n.starts_with("Face is 7 in the row the game takes"))
+        .collect();
+    assert_eq!(said.len(), 1, "{:?}", t.notes);
+    assert!(
+        t.notes.iter().all(|n| !n.contains("its row 7")),
+        "{:?}",
+        t.notes
+    );
+    // The older file's fifth column is left as it was read before: nothing is said of it.
+    let o = closet(vec![(COSTUMES, costumes(&[(3, [0, 0, 2, 0, 7, 1])]))]);
+    let table = o.table(COSTUMES);
+    let t = target(&o.state, table, &list("records"), 0, &[], None).unwrap();
+    assert!(
+        t.notes.iter().all(|n| !n.starts_with("Face is")),
+        "{:?}",
+        t.notes
+    );
 }
 
 #[test]

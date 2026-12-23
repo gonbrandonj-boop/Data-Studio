@@ -45,7 +45,7 @@ export function viewMeshes(info: ModelInfo, buffers: MeshBuffers[], textures: Te
 }
 
 /** Whether a look is drawn on a character (a mount on its rider's race). */
-export const isWorn = (look: ItemLook): boolean => ["armour", "costume", "cloak", "mount"].includes(look.kind);
+export const isWorn = (look: ItemLook): boolean => ["armour", "costume", "transform", "cloak", "mount"].includes(look.kind);
 
 /** Race, its name, and its classes as [job, name] (looks.rs `CLASS_RACES`). */
 const RACES: [number, string, [number, string][]][] = [

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use studio_formats::file_name::{decode_ansi, encode_ansi};
-use studio_formats::legacy::looks::in_client;
+use studio_formats::legacy::looks::{EP8_COSTUMES, in_client};
 use studio_formats::legacy::uses::{mask_of, other_ani};
 use studio_formats::tables::characters::{item_uses, stem};
 use studio_formats::tables::files::{Drawn, Uses, named, picks, sheets};
@@ -135,7 +135,10 @@ fn compare(
     // Those that only rows nothing draws name, and the first list that does.
     let mut idle: BTreeMap<String, (String, usize)> = BTreeMap::new();
     let docs: Vec<&TableDocument> = input.tables.iter().map(|t| &t.2).collect();
-    let uses = Uses::read(&docs, input.sdata)?;
+    let newer = |at: usize| {
+        (input.tables.get(at)).is_some_and(|t| in_client(&t.1).eq_ignore_ascii_case(EP8_COSTUMES))
+    };
+    let uses = Uses::read(&docs, input.sdata, &newer)?;
     let mut listed: Vec<String> = Vec::new();
     // The models that no list has, by the table that names them: the first row and how many.
     let mut unlisted: BTreeMap<(usize, String, usize), (Path, usize)> = BTreeMap::new();

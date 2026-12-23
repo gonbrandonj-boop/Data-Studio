@@ -38,6 +38,8 @@ mod costume_row_tests;
 pub(crate) mod kept;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod transform_row_tests;
 
 /// What an old client's row draws: its meshes in the client `archive_id`, the first one's entry and name, the alpha
 /// byte the stage draws by, what kind of thing it is (the stage turns a held weapon one way, a body another) and
@@ -302,13 +304,17 @@ pub(crate) fn looked_at(
         *on = body;
     }
     // A body part list's own row is drawn from the list as the record editor has it, draft and all; a costume
-    // table's own row from that table, whichever of the two costume tables the game of this client reads.
-    let costumes = |path: &str| [looks::COSTUMES, looks::EP8_COSTUMES].contains(&path);
+    // table's own row from that table, whichever of the two costume tables the game of this client reads: while a
+    // costume table that is not Episode 8's own is the one open, Episode 8's is not there for the look and the open
+    // one stands for the older file, so the row is found as that file keeps its rows.
     let mut tables = |path: &str| match &own {
         Some((title, doc)) if path.eq_ignore_ascii_case(looks::in_client(title)) => {
             Ok(Some(doc.clone()))
         }
-        Some((_, doc)) if doc.schema_id == *b"DLCL" && costumes(path) => Ok(Some(doc.clone())),
+        Some((_, doc)) if doc.schema_id == *b"DLCL" && path == looks::EP8_COSTUMES => Ok(None),
+        Some((_, doc)) if doc.schema_id == *b"DLCL" && path == looks::COSTUMES => {
+            Ok(Some(doc.clone()))
+        }
         _ => client_table(state, &archive, archive_id, path),
     };
     let drawn =
@@ -336,7 +342,7 @@ pub(crate) fn looked_at(
             // With nothing drawn the page shows the refusal alone: what explains it is said in it.
             let mut why = vec![e.message];
             why.extend(foreign.then(|| NOT_A_WEARER.to_owned()));
-            why.extend(looks::costume_gaps(&look, &body, &mut tables));
+            why.extend(looks::row_gaps(&look, &body, &mut tables));
             why.extend(costume_notes(state, &archive, &own, row));
             Ok(ClientTarget {
                 archive_id,
@@ -447,23 +453,31 @@ fn bones_of(
 /// The table's own path and document, the draft in it.
 type Own = Option<(String, Arc<TableDocument>)>;
 
-/// What a costume table's own row `row` is drawn with that the game would not draw so: an earlier record with its
-/// costume model, which the game takes instead, and Episode 8's own costume table beside this one.
+/// What a costume table's own row `row` is drawn with that the game would not draw so: another record with its
+/// costume model, which the game takes instead (an earlier one in the older file, a later one in Episode 8's table),
+/// and Episode 8's own costume table beside this one.
 fn costume_notes(state: &AppState, archive: &OpenArchive, own: &Own, row: usize) -> Vec<String> {
     let Some((title, doc)) = own.as_ref().filter(|(_, doc)| doc.schema_id == *b"DLCL") else {
         return Vec::new();
     };
+    let newer = looks::EP8_COSTUMES;
+    let is_newer = looks::in_client(title).eq_ignore_ascii_case(newer);
     let mut notes = Vec::new();
-    if let Some(first) = looks::costume_taken(&doc.schema, &doc.root, row) {
+    if let Some(taken) = looks::costume_taken(&doc.schema, &doc.root, row, is_newer) {
+        let side = if is_newer { "after" } else { "before" };
         notes.push(format!(
-            "Row {first} of this table has the same costume model before this one: the game takes that row, and it \
+            "Row {taken} of this table has the same costume model {side} this one: the game takes that row, and it \
              is the one drawn."
         ));
     }
-    let newer = looks::EP8_COSTUMES;
-    if !looks::in_client(title).eq_ignore_ascii_case(newer)
-        && entry_now(state, archive, newer).is_some()
-    {
+    let taken = looks::costume_taken(&doc.schema, &doc.root, row, is_newer).unwrap_or(row);
+    if let Some(face) = looks::costume_face(&doc.schema, &doc.root, taken).filter(|_| is_newer) {
+        notes.push(format!(
+            "Face is {face} in the row the game takes, and the game does not read that column of this table: a \
+             character in a costume keeps its own face. Face 0 is drawn here."
+        ));
+    }
+    if !is_newer && entry_now(state, archive, newer).is_some() {
         notes.push(format!(
             "This client's game reads {newer} for its costumes, not this file: the row is drawn as this file has it."
         ));
@@ -636,7 +650,7 @@ fn kind_of(look: &ItemLook) -> &'static str {
     match look {
         ItemLook::Armour { .. } => "armour",
         ItemLook::Hair { .. } => "hair",
-        ItemLook::Costume { .. } => "costume",
+        ItemLook::Costume { .. } | ItemLook::Transform { .. } => "costume",
         ItemLook::Cloak { .. } => "cloak",
         ItemLook::Pet { .. } => "pet",
         ItemLook::Mount { .. } => "mount",

@@ -450,7 +450,8 @@ export const FORMS: Record<string, (get: Get) => Group[]> = {
   ShopItem: () => slot("type", "type_id"),
   QuestItem: () => slot("type", "type_id", "count"),
   DualLayerClothes: parts(f("Costume model", "index", { hint: "The model number of the costume item" }), "A row of the MLT list; 0 is row 0, a real part"),
-  TransformModel: parts(f("Id", "id"), "A row of the MLT list; 0 draws no part, except for the head"),
+  // The client of 2026: 0x140074CC0 (0 is no part, for each of the six), 0x1400750E0 (the transformed character's own lists).
+  TransformModel: parts(f("Id", "id"), "A row of that list of whoever is transformed; 0 draws no part"),
   ...forms8(BONUS, WEAPONS),
   ...guildForms,
 };

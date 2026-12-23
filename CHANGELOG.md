@@ -56,6 +56,15 @@ lines, and may start with a `**short name**`.
   one Undo takes all of it back, in every table, and if any table refuses its part nothing is changed anywhere. The
   other tables are changed but not saved: Save or Review changes writes them. A set, a quest that asks for the item
   and a quest link are counted and left alone.
+- **A transformation's row is drawn:** a row of Episode 8's `DBTransformModelData` shows its six parts in 3D on any
+  character, as typed, like a costume's row. The game's own code was read for it (the client of 2026): the parts are
+  rows of the lists of whoever is transformed, and a part of 0 is not drawn at all. Where the game does something the
+  picture cannot show, the preview says so: with Upper or Feet at 0 the character keeps what it wears.
+- **Episode 8's costume table takes the last row of a number:** when two rows of `DBDualLayerClothesData` have the same
+  costume number, the game takes the later one (the older `DualLayerClothes.SData` takes the first). The preview, the
+  check for missing files and "clone with its own files" now all go by the row the game takes, and the preview says
+  which one that is. That table's fifth column is not read by the game either (a character in a costume keeps its own
+  face): a number there is said, not drawn.
 - **A table file the studio does not know says what it holds:** opening an `.SData` by a name the studio has no
   editor for is still refused, and the refusal now describes the file: its size, whether it is in the game's
   envelope, and what its bytes read as. An Episode 8 table names its own columns, so those and its row count are

@@ -16,9 +16,10 @@ use crate::sdata::fields::{bytes_of, int_of, signed_of, tables_of};
 use crate::tables::TableDocument;
 use crate::tables::characters::{CharFile, char_row_look, record_note};
 use crate::tables::looks::{
-    Body, FIRST_PET, ItemLook, PARTS, PartFiles, action_clip, action_clips, body_parts, clip_order,
-    cloak_of, cloak_paths, cloak_texture, costume_rows, creature_row_look, entity_files,
-    item_row_look, monster_model, sdata_npc_look, wing_catalog,
+    Body, FACE, FIRST_PET, HELMET, ItemLook, PARTS, PartFiles, action_clip, action_clips,
+    body_parts, body_rows, clip_order, cloak_of, cloak_paths, cloak_texture, costume_rows_of,
+    creature_row_look, entity_files, item_row_look, monster_model, sdata_npc_look, six_parts,
+    transform_rows, wing_catalog,
 };
 use crate::tables::models::{item_model_assets, item_model_table, item_row_model};
 use crate::tables::path::Step;
@@ -43,7 +44,7 @@ pub const COSTUMES: &str = r"Item\DualLayerClothes.SData";
 pub const EP8_COSTUMES: &str = r"BinarySData\DBDualLayerClothesData.SData";
 
 /// Why a list other than an item's or a monster's, or a character file's own, draws nothing here.
-pub const ONLY_ITEMS_AND_MONSTERS: &str = "only the item, monster, NPC and costume lists of an old client, and the rows of its \
+pub const ONLY_ITEMS_AND_MONSTERS: &str = "only the item, monster, NPC, costume and transformation lists of an old client, and the rows of its \
      .MON, .ITM, .MLT and .ALT files, draw a model here";
 
 /// One mesh a row draws: its file in the client, the reader the client reads it with, the texture it is drawn with
@@ -158,6 +159,17 @@ pub fn wanted(
             bodies: Some(bodies),
         });
     }
+    // A transformation table's own row (Episode 8): its six rows, taken from the lists of whoever is transformed
+    // ([`ItemLook::Transform`]), so every character is offered.
+    if schema_id == "TRMD" && matches!(list, [Step::Field(f)] if f == "records") {
+        let parts = transform_rows(schema, root, row).map_err(|e| e.to_string())?;
+        let bodies = wearing(ANY_FAMILY, &[true; 6], 0);
+        return Ok(Wanted::Look {
+            look: ItemLook::Transform { parts },
+            body: bodies.first().copied().unwrap_or_default(),
+            bodies: Some(bodies),
+        });
+    }
     let items = schema_id == "ITEM" && matches!(list, [Step::Field(f)] if f == "items");
     if !items {
         return match creature_row_look(schema_id, schema, root, list, row) {
@@ -262,15 +274,25 @@ fn costume_model(schema: &Schema, root: &Table, row: usize) -> crate::Result<usi
     Ok(usize::try_from(int_of(schema, record, "index")?).unwrap_or(usize::MAX))
 }
 
-/// Of a costume table, the row the game takes for the costume model of row `row`: the first that has it
-/// ([`costume_rows`]). `None`: `row` itself, or no such row.
-pub fn costume_taken(schema: &Schema, root: &Table, row: usize) -> Option<usize> {
+/// Of a costume table, the row the game takes for the costume model of row `row`: the first that has it, or the last
+/// when `last` (Episode 8's own table, [`costume_rows_of`]). `None`: `row` itself, or no such row.
+pub fn costume_taken(schema: &Schema, root: &Table, row: usize, last: bool) -> Option<usize> {
     let records = tables_of(schema, root, "records").ok()?;
     let model = int_of(schema, records.get(row)?, "index").ok()?;
-    let first = records
-        .iter()
-        .position(|r| int_of(schema, r, "index").ok() == Some(model))?;
-    (first != row).then_some(first)
+    let same = |r: &&Table| int_of(schema, r, "index").ok() == Some(model);
+    let taken = match last {
+        true => records.iter().rposition(|r| same(&r))?,
+        false => records.iter().position(|r| same(&r))?,
+    };
+    (taken != row).then_some(taken)
+}
+
+/// The face that row `row` of a costume table names, when it is not 0. Episode 8's table has the column (`empty`) and
+/// its game does not read it: wearing a costume, a character keeps its own face (the client of 2026, 0x140074700).
+pub fn costume_face(schema: &Schema, root: &Table, row: usize) -> Option<usize> {
+    let records = tables_of(schema, root, "records").ok()?;
+    let face = six_parts(schema, records.get(row)?)?[FACE];
+    (face != 0).then_some(face)
 }
 
 /// A pack path without Episode 8's leading `data\`: the paths the client's lookup takes.
@@ -418,6 +440,7 @@ pub fn drawn(wanted: &Wanted, tables: &mut Tables<'_>) -> std::result::Result<Dr
         ItemLook::Armour { .. }
         | ItemLook::Hair { .. }
         | ItemLook::Costume { .. }
+        | ItemLook::Transform { .. }
         | ItemLook::Cloak { .. } => return worn(look, body, tables),
         ItemLook::Monster { model, .. } => ("Monster", MONSTER_MODELS.to_owned(), model),
         ItemLook::WingRow { model } => wing(1000, model),
@@ -573,9 +596,10 @@ fn worn(
         worn: true,
         ..Drawn::default()
     };
-    if let Some(rows) = costume {
+    if let Some(rows) = named_rows(look, costume) {
         drawn.notes.extend(past_the_end(stem, &docs, rows));
     }
+    drawn.notes.extend(transform_notes(look, body, stem));
     for found in found? {
         if !found.own {
             drawn.optional.push(drawn.parts.len());
@@ -592,12 +616,55 @@ fn worn(
     Ok(drawn)
 }
 
-/// The rows of a costume (`rows`, in [`PARTS`] order) that are past the end of the lists `docs` of the body whose files
-/// start with `stem`: the game draws nothing there, and no file is missing to say so. A list the client lacks says
-/// nothing.
-fn past_the_end(stem: &str, docs: &[Option<Arc<TableDocument>>], rows: [usize; 6]) -> Vec<String> {
+/// The six rows a costume (its `costume` rows) or a transformation names of its own, in [`PARTS`] order; `None` for a
+/// look that names one part or none.
+fn named_rows(look: &ItemLook, costume: Option<[usize; 6]>) -> Option<[Option<usize>; 6]> {
+    match look {
+        ItemLook::Transform { .. } => Some(body_rows(look, None)),
+        _ => costume.map(|rows| rows.map(Some)),
+    }
+}
+
+/// What the game does with a transformation's rows that the picture cannot show, on `body` (its files start with
+/// `stem`). Read in the client of 2026, 0x1400750E0: with no row it empties the places of the hands, the
+/// lower part, the face and the head and leaves the upper part and the feet as they were; the head's row is taken
+/// from the helmet list for a Human always, for another race only under a condition that was not identified.
+fn transform_notes(look: &ItemLook, body: &Body, stem: &str) -> Vec<String> {
+    let ItemLook::Transform { parts } = *look else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let kept: Vec<&str> = [(0, "Upper"), (3, "Feet")]
+        .into_iter()
+        .filter_map(|(part, name)| (parts[part] == 0).then_some(name))
+        .collect();
+    if !kept.is_empty() {
+        let are = if kept.len() > 1 { "are" } else { "is" };
+        out.push(format!(
+            "{} {are} 0: the game changes nothing there, so the character keeps what it wears; nothing is drawn here.",
+            kept.join(" and ")
+        ));
+    }
+    if body.race != 0 && parts[HELMET] != 0 {
+        out.push(format!(
+            "Head is taken from {stem}_helmet.MLT here. The game does that for a Human always; for this race it does in a \
+             case that was not identified, and otherwise takes that row of {stem}_hair.MLT."
+        ));
+    }
+    out
+}
+
+/// The rows a costume or a transformation names (`rows`, in [`PARTS`] order; `None`: no part) that are past the end of
+/// the lists `docs` of the body whose files start with `stem`: the game draws nothing there, and no file is missing
+/// to say so. A list the client lacks says nothing.
+fn past_the_end(
+    stem: &str,
+    docs: &[Option<Arc<TableDocument>>],
+    rows: [Option<usize>; 6],
+) -> Vec<String> {
     let mut out = Vec::new();
     for ((name, doc), row) in PARTS.iter().zip(docs).zip(rows) {
+        let Some(row) = row else { continue };
         let entries = doc
             .as_deref()
             .and_then(|d| tables_of(&d.schema, &d.root, "entries").ok());
@@ -610,13 +677,18 @@ fn past_the_end(stem: &str, docs: &[Option<Arc<TableDocument>>], rows: [usize; 6
     out
 }
 
-/// What [`worn`] says of a costume look's rows past the end of `body`'s lists, for a body that draws nothing of it and
-/// so is refused. None for another look, or when the costume's record or the body cannot be read.
-pub fn costume_gaps(look: &ItemLook, body: &Body, tables: &mut Tables<'_>) -> Vec<String> {
-    let ItemLook::Costume { model } = *look else {
+/// What [`worn`] says of the rows a costume or a transformation names, for a body that draws nothing of it and so is
+/// refused: the rows past the end of `body`'s lists, and a transformation's notes. None for another look, or when the
+/// costume's record or the body cannot be read.
+pub fn row_gaps(look: &ItemLook, body: &Body, tables: &mut Tables<'_>) -> Vec<String> {
+    let Ok((race, stem)) = body.profile() else {
         return Vec::new();
     };
-    let (Ok((race, stem)), Ok(rows)) = (body.profile(), costume(model, tables)) else {
+    let costume = match *look {
+        ItemLook::Costume { model } => costume(model, tables).ok(),
+        _ => None,
+    };
+    let Some(rows) = named_rows(look, costume) else {
         return Vec::new();
     };
     let docs: Vec<_> = (PARTS.iter())
@@ -626,23 +698,35 @@ pub fn costume_gaps(look: &ItemLook, body: &Body, tables: &mut Tables<'_>) -> Ve
                 .flatten()
         })
         .collect();
-    past_the_end(stem, &docs, rows)
+    let mut out = past_the_end(stem, &docs, rows);
+    out.extend(transform_notes(look, body, stem));
+    out
 }
 
 /// The six body rows of costume `model` in the table the client reads (Episode 8's [`EP8_COSTUMES`], else
-/// [`COSTUMES`], none without it): without its record the game draws no body.
+/// [`COSTUMES`], none without it): without its record the game draws no body. Of two records with the model, Episode
+/// 8's table gives the last and the older file the first ([`costume_rows_of`]).
 fn costume(model: usize, tables: &mut Tables<'_>) -> std::result::Result<[usize; 6], String> {
-    let doc = match tables(EP8_COSTUMES)? {
-        Some(doc) => doc,
-        None => tables(COSTUMES)?.ok_or_else(|| {
-            format!("{COSTUMES} is not in this client, so the game finds no costume {model} and draws no body")
-        })?,
+    let (doc, last) = match tables(EP8_COSTUMES)? {
+        Some(doc) => (doc, true),
+        None => {
+            let doc = tables(COSTUMES)?.ok_or_else(|| {
+                format!("{COSTUMES} is not in this client, so the game finds no costume {model} and draws no body")
+            })?;
+            (doc, false)
+        }
     };
-    costume_rows(&doc.schema, &doc.root, model)
+    let mut rows = costume_rows_of(&doc.schema, &doc.root, model, last)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| {
             format!("the costume table has no record {model}, so the game draws no body")
-        })
+        })?;
+    if last {
+        // Episode 8's game leaves the face as the character has it, whatever the row's fifth column says (the client
+        // of 2026, 0x140074700): the body here has face 0.
+        rows[FACE] = 0;
+    }
+    Ok(rows)
 }
 
 /// Cloak `model` on `body`: control record `model` of the profile of a body without upper armour (`1_<stem>.pc`;

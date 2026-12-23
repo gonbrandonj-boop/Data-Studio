@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use studio_formats::legacy::looks::{COSTUMES, EP8_COSTUMES};
-use studio_formats::tables::looks::{Body, PARTS, costume_rows};
+use studio_formats::tables::looks::{Body, PARTS, costume_rows_of};
 use studio_formats::tables::models::{bytes, int, tables};
 use studio_formats::tables::session::FieldEdit;
 use studio_formats::tables::{Step, TableDocument};
@@ -84,7 +84,9 @@ fn record(doc: &TableDocument, table: &str, model: u32, named: &[usize]) -> Comm
             "{table} has no record {model}, so the game draws no body for this costume and there is no file to copy"
         ))
     };
-    let rows = costume_rows(&doc.schema, &doc.root, model as usize)
+    // The record the game takes: the last with the model in Episode 8's table, the first in the older file.
+    let last = table == EP8_COSTUMES;
+    let rows = costume_rows_of(&doc.schema, &doc.root, model as usize, last)
         .map_err(bad)?
         .ok_or_else(none)?;
     let free = (1..=MOST_MODEL)

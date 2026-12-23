@@ -232,6 +232,7 @@ interface IconChoice { value: number; cell: IconCell; users: string[]; moreUsers
 export type ItemLook =
   | { kind: "armour"; part: number; model: number }
   | { kind: "costume" | "cloak" | "pet" | "mount" | "wingRow" | "npc"; model: number }
+  | { kind: "transform"; parts: number[] }
   | { kind: "monster"; model: number; pet: boolean }
   | { kind: "wing"; monster: number; episode8: boolean }
   | { kind: "hair"; model: number }

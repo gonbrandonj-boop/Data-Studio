@@ -18,6 +18,8 @@ use crate::fb::{Schema, Table};
 pub const PARTS: [&str; 6] = ["upper", "hand", "lower", "foot", "face", "helmet"];
 /// The headgear, which hides the hair.
 pub const HELMET: usize = 5;
+/// The face's place in [`PARTS`].
+pub const FACE: usize = 4;
 
 /// What a row draws. The UI keeps it with the tab and sends it back with the [`Body`] the user picks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +29,10 @@ pub enum ItemLook {
     Armour { part: usize, model: usize },
     /// The `DualLayerClothes` record whose index is `model`.
     Costume { model: usize },
+    /// The six rows of a `TransformModel` record, in [`PARTS`] order (the game's own columns: top, hand, bottom, shoe,
+    /// empty, helmet): rows of the transformed character's own lists, 0 for no part. Read in the client of 2026:
+    /// 0x140074CC0 turns each 0 into -1, and 0x1400750E0 takes every list by the character's own race, sex and build.
+    Transform { parts: [usize; 6] },
     /// Control record `model` of the body's cloak profile.
     Cloak { model: usize },
     /// Monster template 4000 + `model`.
@@ -708,31 +714,69 @@ pub fn wing_catalog(level: i64, episode8: bool) -> (&'static str, &'static str) 
     }
 }
 
-/// The six body rows of costume `model` (the costume table).
+/// The six body rows of costume `model` (the costume table), the first record that has it.
 /// `None` without a record: the client then draws no body at all.
 pub fn costume_rows(schema: &Schema, root: &Table, model: usize) -> Result<Option<[usize; 6]>> {
+    costume_rows_of(schema, root, model, false)
+}
+
+/// [`costume_rows`], of the last record that has the model when `last`: Episode 8's `DBDualLayerClothesData`, whose
+/// loader lets a later row of an id replace an earlier one (the client of 2026, 0x140057560).
+pub fn costume_rows_of(
+    schema: &Schema,
+    root: &Table,
+    model: usize,
+    last: bool,
+) -> Result<Option<[usize; 6]>> {
+    let mut found = None;
     for record in tables(schema, root, "records")? {
         if usize::try_from(int(schema, record, "index")?) != Ok(model) {
             continue;
         }
-        let parts = bytes(schema, record, "parts")?;
-        let mut rows = [0; 6];
-        if parts.len() < 12 {
-            return Err(FormatError::invalid(format!(
-                "costume {model} does not name six parts"
-            )));
+        found = Some(record);
+        if !last {
+            break;
         }
-        for (row, pair) in rows.iter_mut().zip(parts.as_chunks::<2>().0) {
-            *row = usize::from(u16::from_le_bytes(*pair));
-        }
-        return Ok(Some(rows));
     }
-    Ok(None)
+    found
+        .map(|record| {
+            six_parts(schema, record).ok_or_else(|| {
+                FormatError::invalid(format!("costume {model} does not name six parts"))
+            })
+        })
+        .transpose()
+}
+
+/// The six body rows of record `row` of a transformation table ([`ItemLook::Transform`]).
+pub fn transform_rows(schema: &Schema, root: &Table, row: usize) -> Result<[usize; 6]> {
+    let records = tables(schema, root, "records")?;
+    let record = records.get(row).ok_or_else(|| {
+        FormatError::invalid(format!("the transformation table has no row {row}"))
+    })?;
+    six_parts(schema, record)
+        .ok_or_else(|| FormatError::invalid(format!("row {row} does not name six parts")))
+}
+
+/// A record's six `parts`; `None` when it has fewer.
+pub fn six_parts(schema: &Schema, record: &Table) -> Option<[usize; 6]> {
+    let parts = bytes(schema, record, "parts").ok()?;
+    let mut rows = [0; 6];
+    if parts.len() < 12 {
+        return None;
+    }
+    for (row, pair) in rows.iter_mut().zip(parts.as_chunks::<2>().0) {
+        *row = usize::from(u16::from_le_bytes(*pair));
+    }
+    Some(rows)
 }
 
 /// The rows a body draws: 0 for a bare part, face 0, with the look's own part or a
-/// costume's six in their place. `None` in the helmet's place draws the hair's row 0 alone.
+/// costume's six in their place. `None` in the helmet's place draws the hair's row 0 alone. A transformation draws
+/// its own six alone, none where it has 0 ([`ItemLook::Transform`]).
 pub fn body_rows(look: &ItemLook, costume: Option<[usize; 6]>) -> [Option<usize>; 6] {
+    if let ItemLook::Transform { parts } = *look {
+        return parts.map(|row| (row != 0).then_some(row));
+    }
     let mut rows = [Some(0), Some(0), Some(0), Some(0), Some(0), None];
     if let Some(costume) = costume {
         rows = costume.map(Some);
@@ -789,8 +833,9 @@ pub fn body_parts(
             None => {}
         }
     }
-    // Headgear hides the hair; a costume loads none.
-    if !headgear && costume.is_none() {
+    // Headgear hides the hair; a costume loads none, and a transformation empties the place it shares with the helmet
+    // (0x1400750E0).
+    if !headgear && costume.is_none() && !matches!(look, ItemLook::Transform { .. }) {
         let (row, own) = match *look {
             ItemLook::Hair { model } => (model, true),
             _ => (0, false),
@@ -1325,6 +1370,16 @@ pub(super) mod tests {
         assert_eq!(armour(HELMET), [bare, bare, bare, bare, bare, Some(9)]);
         // Only looks the studio made name a part; any other index changes nothing.
         assert_eq!(armour(99), [bare, bare, bare, bare, bare, None]);
+        // A transformation: its own six, none where it has 0.
+        assert_eq!(
+            body_rows(
+                &ItemLook::Transform {
+                    parts: [44, 43, 0, 43, 0, 54]
+                },
+                None
+            ),
+            [Some(44), Some(43), None, Some(43), None, Some(54)]
+        );
         assert_eq!(
             body_rows(&ItemLook::Costume { model: 9 }, Some([1, 2, 3, 4, 5, 6])),
             [1, 2, 3, 4, 5, 6].map(Some)
