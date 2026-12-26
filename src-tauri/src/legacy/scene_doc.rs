@@ -1094,13 +1094,8 @@ fn too_large_to_save(len: u64, most: u64) -> CommandError {
 fn opened_for_save(path: &Path) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true).write(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        // FILE_SHARE_READ alone: no sharing of writing or of deleting, which is also what a rename needs.
-        options.share_mode(1);
-    }
-    options.open(path)
+    // No sharing of writing or of deleting, which is also what a rename needs.
+    studio_formats::share::open(&mut options, path, studio_formats::share::Hold::Writer)
 }
 
 /// Everything the held file holds, read from its start.
@@ -1114,7 +1109,7 @@ fn held_bytes(file: &mut std::fs::File) -> std::io::Result<Vec<u8>> {
 
 /// A sharing violation: another program has the file open in a way that does not go with a save.
 fn held_elsewhere(e: &std::io::Error) -> bool {
-    cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33))
+    studio_formats::error::in_use(e)
 }
 
 /// The project file `file` gains `added` at its end, held against every other writer from the check to the last

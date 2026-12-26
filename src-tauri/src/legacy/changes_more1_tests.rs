@@ -2,7 +2,6 @@
 //! deletes, and the Minors of the list and its save. Imports: [`super::changes_more1_import_tests`].
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -221,11 +220,12 @@ fn m8_a_reason_the_list_cannot_keep_is_said_so() {
         &o.sah.with_file_name(format!("data.sah.before-{AT}")),
         b"older",
     );
-    let held = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(1)
-        .open(w.join("changes.json"))
-        .unwrap();
+    let held = studio_formats::share::open(
+        std::fs::OpenOptions::new().read(true),
+        &w.join("changes.json"),
+        studio_formats::share::Hold::Reader,
+    )
+    .unwrap();
     let out = save(&o.state, o.id, &s, AT).unwrap();
     drop(held);
     assert!(!out.saved);

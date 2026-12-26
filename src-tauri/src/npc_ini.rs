@@ -15,7 +15,7 @@ pub const FILES: &[(&str, Reader)] = &[("GuildHouse.ini", guild_house)];
 
 /// What the file `name` of `dir` names; `None`: there is no such file.
 pub fn named(dir: &Path, (name, read): &(&str, Reader)) -> Option<std::io::Result<Vec<Named>>> {
-    match std::fs::read(dir.join(name)) {
+    match std::fs::read(studio_formats::disk::below(dir, name)) {
         Ok(bytes) => Some(Ok(read(&bytes))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => Some(Err(e)),

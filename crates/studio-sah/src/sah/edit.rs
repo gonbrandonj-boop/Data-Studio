@@ -7,9 +7,9 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
-use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
-use studio_base::error::{DENIED, IN_USE};
+use studio_base::error::{denied, in_use};
+use studio_base::share::{self, Hold};
 
 use crate::crypto::sha256;
 use crate::error::{FormatError, Result};
@@ -213,7 +213,7 @@ pub(super) fn save_keyed(
     let _host = studio_script::host_scope();
     // One work budget for the whole save, however many entries it seals and reads back.
     let _budget = super::encryption::Operation::begin();
-    let saf_path = sah.with_extension("saf");
+    let saf_path = studio_base::disk::with_extension(sah, "saf");
     // A save before this one stopped while putting its files in place: finished before data.sah is read.
     super::saf_store::finish_reseal(&saf_path).map_err(|e| FormatError::io(&saf_path, e))?;
     // Held first and alone until the save ends: no other program reads or writes it meanwhile, and no second save runs.
@@ -367,11 +367,7 @@ fn hold(path: &Path) -> Result<File> {
 }
 
 fn hold_io(path: &Path) -> io::Result<File> {
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .share_mode(0)
-        .open(path)
+    share::open(OpenOptions::new().read(true).write(true), path, Hold::Alone)
 }
 
 fn held_err(path: &Path, e: io::Error) -> FormatError {
@@ -504,11 +500,11 @@ fn sealed_edits(
 /// Windows' refusal of `path` in plain words, when another program holds it or it cannot be written.
 fn plain(path: &Path, e: &io::Error) -> Option<String> {
     let name = shown(path);
-    match e.raw_os_error() {
-        Some(code) if IN_USE.contains(&code) => Some(format!(
+    match e {
+        e if in_use(e) => Some(format!(
             "{name} is open in another program: close it there, then save again"
         )),
-        Some(DENIED) => Some(format!(
+        e if denied(e) || e.kind() == ErrorKind::PermissionDenied => Some(format!(
             "{name} cannot be changed: it is read-only, or Windows does not let this account write it"
         )),
         _ => None,
@@ -520,8 +516,8 @@ fn plain(path: &Path, e: &io::Error) -> Option<String> {
 /// its whole path.
 fn renamed(sah: &Path, e: &io::Error) -> FormatError {
     let name = shown(sah);
-    match e.raw_os_error() {
-        Some(code) if IN_USE.contains(&code) || code == DENIED => FormatError::invalid(format!(
+    match e {
+        e if in_use(e) || denied(e) => FormatError::invalid(format!(
             "{name} is open in another program: close it there, then save again"
         )),
         _ => FormatError::invalid(format!("{name} could not be replaced ({e})")),
@@ -768,9 +764,7 @@ impl Writing<'_> {
         // Another program has data.sah open, so it cannot be held. This save's index goes first, so
         // no late rename can put it in place; then data.sah is read through that program's sharing, and the index kept
         // from before stays beside it.
-        let shared = now
-            .as_ref()
-            .is_err_and(|err| err.raw_os_error().is_some_and(|c| IN_USE.contains(&c)));
+        let shared = now.as_ref().is_err_and(in_use);
         if shared {
             let new_path = with_suffix(self.sah, ".new");
             match std::fs::remove_file(&new_path) {
@@ -824,7 +818,7 @@ impl Writing<'_> {
     fn hold_index(&mut self) -> io::Result<Vec<u8>> {
         let held = match self.index.take() {
             Some(held) => held,
-            None => OpenOptions::new().read(true).share_mode(0).open(self.sah)?,
+            None => share::open(OpenOptions::new().read(true), self.sah, Hold::Alone)?,
         };
         let mut file: &File = self.index.insert(held);
         file.seek(SeekFrom::Start(0))?;
@@ -840,7 +834,7 @@ impl Writing<'_> {
         let index = match now {
             Ok(bytes) if bytes == new => format!("{sah} is already this save's index"),
             Ok(_) => format!("{sah} was changed by another program during the save"),
-            Err(err) if err.raw_os_error().is_some_and(|c| IN_USE.contains(&c)) => {
+            Err(err) if in_use(&err) => {
                 format!("{sah} is open in another program, so it could not be read")
             }
             Err(err) => format!("{sah} could not be read ({err})"),

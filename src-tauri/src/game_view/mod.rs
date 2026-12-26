@@ -333,7 +333,7 @@ pub const CLOSED_TO_SAVE: &str =
 /// is shown; a folder source, the client's or its `Data` folder, reads its loose files, each opened for a read, so
 /// while it opens a map (up to 30 s) one may be held.
 fn holds(source: &Path, client: &Path) -> bool {
-    let index = |path: &Path| canonical(&path.with_extension("sah"));
+    let index = |path: &Path| canonical(&studio_formats::disk::with_extension(path, "sah"));
     match (is_pair(source), is_pair(client)) {
         (true, true) => index(source) == index(client),
         (false, false) => canonical(source).starts_with(canonical(client)),

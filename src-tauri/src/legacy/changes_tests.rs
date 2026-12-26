@@ -214,7 +214,12 @@ fn a_refused_save_keeps_every_change_and_its_reason() {
         std::fs::read(o.sah.with_extension("saf")).unwrap(),
     );
     // Another program reads data.saf while the save runs.
-    let other = std::fs::File::open(o.sah.with_extension("saf")).unwrap();
+    let other = studio_formats::share::open(
+        std::fs::OpenOptions::new().read(true),
+        &o.sah.with_extension("saf"),
+        studio_formats::share::Hold::Reader,
+    )
+    .unwrap();
 
     let refused = save(&o.state, o.id, &seen, AT).unwrap();
     assert!(!refused.saved);
@@ -436,7 +441,7 @@ fn an_imported_folder_merges_and_skips_what_the_user_keeps() {
     let o = Opened::new(false);
     let seen = o.seen();
     let effect = o.dir.path().join("in").join("Effect");
-    let b = write(&effect.join(r"DDS\b.dds"), b"NEW B");
+    let b = write(&effect.join("DDS").join("b.dds"), b"NEW B");
     write(&effect.join("new.txt"), b"NEW");
     let plan = import_plan(&o.state, o.id, &seen, 0, std::slice::from_ref(&effect)).unwrap();
     assert_eq!(plan.merges, [r"Data\Effect"]);

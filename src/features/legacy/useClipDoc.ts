@@ -162,7 +162,7 @@ export function useClipDoc(archiveId: number, entry: number, holder: string, mod
     });
   const saveAs = async () => {
     if (!doc) return;
-    const name = doc.title.split("\\").pop() ?? doc.title;
+    const name = doc.title.split(/[\\/]/).pop() ?? doc.title;
     try {
       const target = await api.saveFile("Save the clip as a new file", name.replace(/(\.[^.]*)?$/, "_changed$1"), ["ani"], "Clip");
       if (!target) return;

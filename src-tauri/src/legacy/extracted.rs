@@ -200,7 +200,7 @@ fn make_folder(root: &Path, path: &[u8]) -> bool {
     }
     let mut at = root.to_path_buf();
     for part in path.split(|&b| b == b'\\') {
-        at.push(decode_ansi(part));
+        at = studio_formats::disk::below(&at, decode_ansi(part));
         match at.symlink_metadata() {
             Ok(meta) if meta.is_dir() && !meta.is_symlink() => {}
             Ok(_) => return false,
@@ -216,8 +216,7 @@ fn make_folder(root: &Path, path: &[u8]) -> bool {
 
 /// The folder below `root` whose path is `path`.
 fn on_disk(root: &Path, path: &[u8]) -> PathBuf {
-    path.split(|&b| b == b'\\')
-        .fold(root.to_path_buf(), |at, part| at.join(decode_ansi(part)))
+    studio_formats::disk::below(root, decode_ansi(path))
 }
 
 /// Saves the change list `list` of the open extracted folder `archive` (`id`, its place's folder `work`) into the folder:
@@ -601,7 +600,10 @@ pub(crate) fn put_back(
     let archive = folder_of(state, id)?;
     let work = changes::work_of(state, &archive)?;
     let (from, version) = crate::folder::kept::version(&work, file)?;
-    let (path, name) = (from.join(decode_ansi(&version.name)), version.name);
+    let (path, name) = (
+        studio_formats::disk::below(&from, decode_ansi(&version.name)),
+        version.name,
+    );
     let index = archive.pack.client().index();
     if let Some(entry) = find_file(&index.files(), &name) {
         drop(archive);

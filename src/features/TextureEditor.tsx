@@ -249,7 +249,7 @@ function Editor({ tabKey, info, setInfo }: { tabKey: string; info: TextureInfo; 
 
   const exportPng = async () => {
     const side = shown.length === 1 ? shown[0]! : "current";
-    const base = (info.title.split("\\").pop() ?? "texture").replace(/\.[^.]+$/, "");
+    const base = (info.title.split(/[\\/]/).pop() ?? "texture").replace(/\.[^.]+$/, "");
     const n = levelOf(side);
     // The picture exported is the level as it is shown: a channel alone is its grey plane (v31 TEX-006).
     const ch = channels;

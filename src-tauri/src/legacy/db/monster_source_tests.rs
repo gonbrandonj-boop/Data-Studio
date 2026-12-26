@@ -220,6 +220,7 @@ fn a_null_and_a_number_below_0_do_not_agree() {
 }
 
 /// The open table is the chosen file however its path is written: the studio keeps it with Windows' `\\?\` prefix.
+#[cfg(windows)]
 #[test]
 fn an_open_file_is_the_chosen_one_whatever_its_path_looks_like() {
     let _one = one();

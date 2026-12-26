@@ -112,7 +112,7 @@ fn only_documents_open_with_their_own_program() {
     let state = state(&dir.path().join("profile"));
     let id = open_client(&state, &sah).unwrap().id;
     let seen = seen(&state, id);
-    let root = dir.path().join(r"temp\open");
+    let root = dir.path().join("temp").join("open");
     let outside = Outside::at(root.clone());
     let at = |name: &str| entry(&state, id, &format!(r"t\{name}"));
     let starts = Starts::default();
@@ -190,7 +190,7 @@ fn a_reload_asks_again_about_every_waiting_copy() {
 #[test]
 fn a_changed_copy_waits_through_a_restart() {
     let o = Opened::new(false);
-    let root = o.dir.path().join(r"temp\open");
+    let root = o.dir.path().join("temp").join("open");
     let outside = Outside::at(root.clone());
     let typed = copy_of(&o, &outside, 0);
     let untouched = copy_of(&o, &outside, 1);
@@ -318,7 +318,7 @@ fn a_copy_whose_put_back_was_undone_is_kept_and_offered_again() {
     clear(&o.state, &outside);
     assert_eq!(std::fs::read(&file).unwrap(), b"edited outside");
 
-    let again = Outside::at(o.dir.path().join(r"temp\open"));
+    let again = Outside::at(o.dir.path().join("temp").join("open"));
     let offer = offers(&o.state, &again, true).unwrap().offers.remove(0);
     assert_eq!(offer.file, file);
     take(&o.state, &again, offer.n, &offer.sha256).unwrap();
@@ -336,7 +336,7 @@ fn a_copy_whose_put_back_was_replaced_is_kept() {
     clear(&o.state, &outside);
     assert_eq!(std::fs::read(&file).unwrap(), b"edited outside");
 
-    let again = Outside::at(o.dir.path().join(r"temp\open"));
+    let again = Outside::at(o.dir.path().join("temp").join("open"));
     let offer = offers(&o.state, &again, true).unwrap().offers.remove(0);
     assert_eq!(offer.file, file);
 }
@@ -348,7 +348,14 @@ fn a_copy_put_back_and_still_staged_goes_at_close() {
     let file = put_back(&o, &outside);
     clear(&o.state, &outside);
     assert!(!file.exists());
-    assert!(!o.dir.path().join(r"temp\open\1.json").exists());
+    assert!(
+        !o.dir
+            .path()
+            .join("temp")
+            .join("open")
+            .join("1.json")
+            .exists()
+    );
 }
 
 /// Put back, then saved into the client, the copy stays that close (its Replace is no longer staged), is not
@@ -361,7 +368,7 @@ fn a_copy_put_back_then_saved_goes_at_the_next_close() {
     clear(&o.state, &outside);
     assert_eq!(std::fs::read(&file).unwrap(), b"edited outside");
 
-    let again = Outside::at(o.dir.path().join(r"temp\open"));
+    let again = Outside::at(o.dir.path().join("temp").join("open"));
     let next = offers(&o.state, &again, true).unwrap();
     assert!(next.offers.is_empty() && next.waiting.is_empty());
     clear(&o.state, &again);
@@ -393,7 +400,7 @@ fn a_copy_missing_at_close_keeps_its_note() {
     std::fs::write(&saving, b"saved by the editor").unwrap();
     std::fs::rename(&saving, &file).unwrap();
 
-    let again = Outside::at(o.dir.path().join(r"temp\open"));
+    let again = Outside::at(o.dir.path().join("temp").join("open"));
     let offer = offers(&o.state, &again, true).unwrap().offers;
     assert_eq!(offer.len(), 1);
     assert_eq!(offer[0].file, file);
@@ -418,6 +425,7 @@ fn a_refusal_says_the_copy_may_be_deleted_by_hand() {
 
 /// `<dir>\made-up\Keys\readme.txt`, a made-up file in key material by its folder's name,
 /// holding `bytes`; its folder.
+#[cfg(windows)]
 fn made_up_key_folder(dir: &Path, bytes: &[u8]) -> std::path::PathBuf {
     let keys = dir.join("made-up").join("Keys");
     std::fs::create_dir_all(&keys).unwrap();

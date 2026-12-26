@@ -91,7 +91,7 @@ pub fn list_folder_or_cancel(root: &Path, cancel: &AtomicBool) -> Result<Option<
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        let path = root.join(&folder);
+        let path = studio_base::disk::below(root, &folder);
         let entries = match std::fs::read_dir(&path) {
             Ok(entries) => entries,
             // Deleted while the rest was listed.
@@ -125,7 +125,10 @@ pub fn list_folder_or_cancel(root: &Path, cancel: &AtomicBool) -> Result<Option<
                 Some(Own::Key) if out.key_file.is_none() => out.key_file = Some(name.clone()),
                 _ => {}
             }
-            let stored = own.to_str().filter(|_| studio.is_none());
+            // Off Windows a name can hold `\`, which no client's name can.
+            let stored = own
+                .to_str()
+                .filter(|n| studio.is_none() && !n.contains('\\'));
             let stored = stored.and_then(|_| encode_ansi(&name));
             let stored = stored.filter(|n| name_problem(n).is_none());
             match stored {
@@ -150,7 +153,7 @@ impl ClientArchive {
         let gone = || FormatError::invalid(format!("{name} is not in the folder any more"));
         let mut path = self.path.clone();
         for part in name.split('\\') {
-            path.push(part);
+            path = studio_base::disk::below(&path, part);
             match path.symlink_metadata() {
                 Ok(meta) if meta.is_symlink() => {
                     return Err(FormatError::invalid(format!(

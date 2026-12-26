@@ -352,7 +352,13 @@ pub(crate) fn file_of(
              folder is opened"
         ))
     };
-    let given = Path::new(path);
+    // The page puts a file's name (parts split by `\`) after the folder's path.
+    let native = if cfg!(windows) {
+        path.to_owned()
+    } else {
+        path.replace('\\', "/")
+    };
+    let given = Path::new(&native);
     if !given.is_absolute() {
         return Err(outside());
     }
@@ -361,10 +367,14 @@ pub(crate) fn file_of(
         return Err(refuse(KEY_FILE));
     }
     // By its words first (`..` taken out, any letter case): a path above or beside the folder is never looked at.
+    // Off Windows `..` is not taken out by words alone, as it may follow a link: it is refused.
+    let up = given
+        .components()
+        .any(|c| c == std::path::Component::ParentDir);
     let words = |p: &Path| shown(p).to_lowercase();
-    let inside = std::path::absolute(given).is_ok_and(|p| {
-        words(&p).starts_with(&format!("{}\\", words(&root).trim_end_matches('\\')))
-    });
+    let inside = (cfg!(windows) || !up)
+        && std::path::absolute(given)
+            .is_ok_and(|p| Path::new(&words(&p)).starts_with(words(&root)));
     if !inside {
         return Err(outside());
     }
@@ -389,7 +399,7 @@ pub(crate) fn file_of(
     if is_key_file(&file) || folders.into_iter().any(key_folder) {
         return Err(refuse(KEY_FILE));
     }
-    let name = name.to_string_lossy().into_owned();
+    let name = studio_formats::disk::client_name(name);
     Ok((root, file, name))
 }
 
@@ -533,7 +543,7 @@ fn linked_at(state: &AppState, path: &Path) -> Option<(PathBuf, PathBuf, String)
     found.into_iter().find_map(|place| {
         let work = places::folder(profile, place.file_name().to_str()?);
         let root = std::fs::canonicalize(super::setup::read(&work).ok()?.server?).ok()?;
-        let name = at.strip_prefix(&root).ok()?.to_string_lossy().into_owned();
+        let name = studio_formats::disk::client_name(at.strip_prefix(&root).ok()?);
         Some((work, root, name))
     })
 }

@@ -68,9 +68,7 @@ pub fn run() {
     };
     let mut state = state::AppState::default();
     state.settings = settings;
-    state.profile = std::env::var_os("LOCALAPPDATA")
-        .filter(|value| !value.is_empty())
-        .map(std::path::PathBuf::from);
+    state.profile = edition::local_profile();
     // The folders writing jobs hold are noted where every studio of this Windows account sees them; only the
     // studio gives that folder, so no test writes into the user's profile.
     if let Some(profile) = &state.profile {

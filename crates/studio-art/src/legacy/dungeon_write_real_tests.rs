@@ -13,7 +13,8 @@ use crate::sah::{Saf, Sah};
 /// A folder client (`STUDIO_FOLDER_CLIENT`, the folder holding `data\`) and two packed ones (`STUDIO_EP6_DATA` and
 /// `SHAIYA_CORPUS_DIR`, each holding `data.sah`; a variable not set is passed over).
 fn folder() -> Option<std::path::PathBuf> {
-    std::env::var_os("STUDIO_FOLDER_CLIENT").map(|d| Path::new(&d).join(r"data\world\dungeon"))
+    std::env::var_os("STUDIO_FOLDER_CLIENT")
+        .map(|d| Path::new(&d).join("data").join("world").join("dungeon"))
 }
 fn packed() -> Vec<std::path::PathBuf> {
     let mut out: Vec<_> = std::env::var_os("STUDIO_EP6_DATA")

@@ -330,6 +330,10 @@ fn tells_case_apart(folder: &Path, names: &[OsString]) -> CommandResult<bool> {
     else {
         return Ok(false);
     };
+    if !cfg!(windows) {
+        // Every folder tells case apart here; the game reads its files by any case all the same.
+        return Ok(false);
+    }
     let path = folder.join(other);
     match path.symlink_metadata() {
         Ok(_) => Ok(false),
@@ -383,6 +387,14 @@ fn screened(input: &Path, cancel: &AtomicBool) -> CommandResult<bool> {
     }
     for (folder, names) in &walked {
         if tells_case_apart(folder, names)? {
+            if !cfg!(windows) {
+                return Err(refuse(format!(
+                    "{} holds names that differ only in letter case, and the game does not tell them apart: the studio \
+                     cannot know which it would read, so it builds nothing from it. Keep one of each. Nothing was \
+                     written.",
+                    folder.display()
+                )));
+            }
             return Err(refuse(format!(
                 "{} tells apart names that differ only in letter case (its case-sensitive setting is on), and the \
                  game does not: the studio cannot read it as the game would, so it builds nothing from it. Turn the \

@@ -563,7 +563,7 @@ mod tests {
         let why = refusal(run(&state, &link.join("Item.SData"), Way::Decrypt));
         assert!(why.contains("old client's folder"), "{why}");
         assert_eq!(files(sah.parent().unwrap()), before);
-        std::fs::remove_dir(&link).unwrap();
+        crate::legacy::build_guard_tests::remove_junction(&link);
     }
 
     /// A name holding a ':' (`keep.bin:Item.SData`, a stream of `keep.bin`) is refused before it is read:

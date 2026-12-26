@@ -5,11 +5,11 @@
 use std::collections::HashSet;
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::{self, ErrorKind, Seek as _, Write as _};
-use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
-use studio_base::error::IN_USE;
+use studio_base::error::in_use;
+use studio_base::share::{self, Hold as Share, Temporary};
 
 use tempfile::NamedTempFile;
 
@@ -25,12 +25,8 @@ pub use super::folder_held::{PATIENCE, STEP};
 pub(super) const TEMPORARY: &str = ".studio-save-";
 /// Held open by the studio that writes into the folder ([`FolderLock`]).
 pub const LOCK: &str = ".studio-save-lock";
-/// Windows: others may read the file and move it, and not write into it.
-const READ_AND_MOVE: u32 = 1 | 4;
 /// How long a write tries to remove the files it moved away: a sync or virus program may have one open for a moment.
 const REMOVING: Duration = Duration::from_secs(1);
-/// Windows: the file goes away with its last handle, also when the studio is killed.
-pub(super) const DELETE_ON_CLOSE: u32 = 0x0400_0000;
 
 /// Why a file is not one of the game's, whatever is in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,11 +113,17 @@ struct Held {
     old: Option<(File, Found)>,
 }
 
+/// The lock file, held: made for this hold and gone after it, or one that was there and stays.
+enum LockFile {
+    Made(#[allow(dead_code)] Temporary),
+    There(#[allow(dead_code)] File),
+}
+
 /// Held by the one writing job of a folder (a save, a build, an extraction), whatever project the studio has open, for
 /// as long as it writes: no other job, of this studio or of another one, writes in, above or below it.
 pub struct FolderLock {
     // Closed first, then the hold is given back.
-    _file: File,
+    _file: LockFile,
     hold: Hold,
 }
 
@@ -164,38 +166,34 @@ impl FolderLock {
         // Only a file made here goes away as it closes. One that is there is looked at through the handle that keeps
         // every other program out of it: with content it is the user's; an empty one, left by a power cut, stays.
         let path = real.join(LOCK);
-        let made = folder_held::settled(|| {
-            (OpenOptions::new().write(true).create_new(true))
-                .share_mode(0)
-                .custom_flags(DELETE_ON_CLOSE)
-                .open(&path)
-        });
+        let made = folder_held::settled(|| share::temporary(&path, Share::Alone));
         let opened = match made {
             Err(e) if e.kind() != ErrorKind::AlreadyExists => Err(e),
-            Ok(file) => return Ok(Ok(Self { _file: file, hold })),
-            Err(_) => {
-                folder_held::settled(|| (OpenOptions::new().read(true).share_mode(0)).open(&path))
+            Ok(file) => {
+                return Ok(Ok(Self {
+                    _file: LockFile::Made(file),
+                    hold,
+                }));
             }
+            Err(_) => folder_held::settled(|| {
+                share::open(OpenOptions::new().read(true), &path, Share::Alone)
+            }),
         };
         let io = |e| FormatError::io(root.join(LOCK), e);
         match opened {
-            Ok(file) if file.metadata().map_err(io)?.len() == 0 => {
-                Ok(Ok(Self { _file: file, hold }))
-            }
+            Ok(file) if file.metadata().map_err(io)?.len() == 0 => Ok(Ok(Self {
+                _file: LockFile::There(file),
+                hold,
+            })),
             Ok(_) => Err(FormatError::invalid(format!(
                 "{} has the name of the studio's lock file and has content, so it is not the studio's: move or \
                      rename it first. Nothing was changed",
                 root.join(LOCK).display()
             ))),
             // Gone since: another job held it until just now.
-            Err(e)
-                if e.kind() == ErrorKind::NotFound
-                    || e.raw_os_error().is_some_and(|c| IN_USE.contains(&c)) =>
-            {
-                Ok(Err(
-                    "another studio or program, which holds its lock file".to_owned()
-                ))
-            }
+            Err(e) if e.kind() == ErrorKind::NotFound || in_use(&e) => Ok(Err(
+                "another studio or program, which holds its lock file".to_owned(),
+            )),
             Err(e) => Err(io(e)),
         }
     }
@@ -224,8 +222,8 @@ fn refuse(shown: &str, why: &str) -> FormatError {
 }
 
 fn failed(shown: &str, e: &io::Error) -> FormatError {
-    match e.raw_os_error() {
-        Some(code) if IN_USE.contains(&code) => refuse(
+    match e {
+        e if in_use(e) => refuse(
             shown,
             "is open in another program: close it there, then try again",
         ),
@@ -238,7 +236,7 @@ fn check_path(root: &Path, name: &str) -> Result<()> {
     let mut path = root.to_path_buf();
     let mut parts = name.split('\\').peekable();
     while let Some(part) = parts.next() {
-        path.push(part);
+        path = studio_base::disk::below(&path, part);
         let meta = match path.symlink_metadata() {
             Ok(meta) => meta,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
@@ -285,10 +283,10 @@ impl Held {
             return Err(refuse(&shown, why));
         }
         check_path(root, &shown)?;
-        let path = root.join(&shown);
+        let path = studio_base::disk::below(root, &shown);
         let mut options = OpenOptions::new();
-        options.read(true).share_mode(READ_AND_MOVE);
-        let old = match options.open(&path) {
+        options.read(true);
+        let old = match share::open(&mut options, &path, Share::ReaderMovable) {
             Ok(file) => {
                 let at = |e: io::Error| failed(&shown, &e);
                 let meta = file.metadata().map_err(at)?;
@@ -380,10 +378,7 @@ impl Held {
         let read = loop {
             let read = File::open(at).and_then(|mut file| sha256_reader(&mut file));
             match &read {
-                Err(e)
-                    if e.raw_os_error().is_some_and(|c| IN_USE.contains(&c))
-                        && Instant::now() < until =>
-                {
+                Err(e) if in_use(e) && Instant::now() < until => {
                     std::thread::sleep(Duration::from_millis(20));
                 }
                 _ => break read,
@@ -417,7 +412,7 @@ impl Held {
             Some(folder) => folder,
             None => folders[kind].insert(new_folder(&base, kept.time)?),
         };
-        let copy = folder.join(&self.shown);
+        let copy = studio_base::disk::below(folder, &self.shown);
         let at = |e: io::Error| {
             let why = "could not be kept, so nothing was written";
             FormatError::invalid(format!("{} {why}: {}: {e}", self.shown, copy.display()))
@@ -493,7 +488,7 @@ fn new_tag() -> String {
 /// Removes `file`, tried until then. True: it is gone.
 fn remove(file: &Path, until: Instant) -> bool {
     loop {
-        match std::fs::remove_file(file) {
+        match share::remove_unheld(file) {
             Ok(()) => return true,
             Err(e) if e.kind() == ErrorKind::NotFound => return true,
             Err(_) if Instant::now() >= until => return false,
@@ -664,13 +659,13 @@ mod tests {
                 project: path.join("project"),
             };
             std::fs::create_dir_all(out.root.join("tables")).unwrap();
-            std::fs::write(out.root.join(NAME), b"old").unwrap();
-            std::fs::write(out.root.join(B), b"old b").unwrap();
+            std::fs::write(studio_base::disk::below(&out.root, NAME), b"old").unwrap();
+            std::fs::write(studio_base::disk::below(&out.root, B), b"old b").unwrap();
             out
         }
 
         fn file(&self, name: &str) -> Option<Vec<u8>> {
-            std::fs::read(self.root.join(name)).ok()
+            std::fs::read(studio_base::disk::below(&self.root, name)).ok()
         }
 
         /// A write of both tables as far as it got when the studio was killed: the first `moved` files were moved away,
@@ -704,7 +699,11 @@ mod tests {
 
         /// The version of `name` the repair kept.
         fn kept(&self, name: &str) -> Option<Vec<u8>> {
-            std::fs::read(self.project.join("backup").join("now").join(name)).ok()
+            std::fs::read(studio_base::disk::below(
+                &self.project.join("backup").join("now"),
+                name,
+            ))
+            .ok()
         }
 
         fn repair(&self) -> Vec<CutOff> {
@@ -756,6 +755,7 @@ mod tests {
         assert_eq!((f.file(NAME).unwrap(), f.temporary()), (b"new".into(), 0));
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_new_version_that_cannot_be_kept_stays_and_nothing_is_removed() {
         let f = Folder::new();
@@ -763,7 +763,11 @@ mod tests {
         let found = list_folder(&f.root).unwrap().temporary;
         let new = found.iter().find(|n| n.contains("-new-")).unwrap();
         let mut options = OpenOptions::new();
-        let held = options.read(true).share_mode(0).open(f.root.join(new));
+        let held = share::open(
+            options.read(true),
+            &studio_base::disk::below(&f.root, new),
+            Share::Alone,
+        );
         let [cut] = &f.repair()[..] else { panic!() };
         assert_eq!((cut.missing, cut.back, cut.whole), (true, true, None));
         assert_eq!(f.file(B).unwrap(), b"old b");
@@ -788,7 +792,11 @@ mod tests {
     fn without_the_kept_version_nothing_is_changed() {
         let f = Folder::new();
         f.killed(Some(b"new"), 1, 0);
-        std::fs::write(f.project.join("backup/then").join(NAME), b"another").unwrap();
+        std::fs::write(
+            studio_base::disk::below(&f.project.join("backup/then"), NAME),
+            b"another",
+        )
+        .unwrap();
         let before = f.temporary();
         for _ in 0..2 {
             let [cut] = &f.repair()[..] else { panic!() };
@@ -831,8 +839,15 @@ mod tests {
         std::thread::sleep(Duration::from_millis(1)); // another name
         f.killed(Some(b"second"), 0, 0);
         assert_eq!((f.repair().len(), f.temporary()), (4, 0));
-        let mut kept = ["now", "now 2"]
-            .map(|time| std::fs::read(f.project.join("backup").join(time).join(NAME)).unwrap());
+        let mut kept = ["now", "now 2"].map(|time| {
+            std::fs::read(
+                f.project
+                    .join("backup")
+                    .join(time)
+                    .join(studio_base::disk::relative(NAME)),
+            )
+            .unwrap()
+        });
         kept.sort();
         assert_eq!(kept, [b"first".to_vec(), b"second".to_vec()]);
     }
@@ -845,7 +860,11 @@ mod tests {
         std::fs::remove_dir_all(f.project.join("backup")).unwrap();
         let [cut] = &f.repair()[..] else { panic!() };
         assert!(!cut.back);
-        std::fs::rename(f.root.join(&cut.left), f.root.join(NAME)).unwrap();
+        std::fs::rename(
+            studio_base::disk::below(&f.root, &cut.left),
+            studio_base::disk::below(&f.root, NAME),
+        )
+        .unwrap();
         assert_eq!(f.repair().len(), 2);
         assert_eq!(f.kept(NAME).unwrap(), b"new");
         assert_eq!(f.file(NAME).unwrap(), b"old");
@@ -854,9 +873,9 @@ mod tests {
     #[test]
     fn a_file_another_program_has_open_for_a_moment_is_still_removed() {
         let f = Folder::new();
-        let path = f.root.join(NAME);
+        let path = studio_base::disk::below(&f.root, NAME);
         let mut options = OpenOptions::new();
-        let held = options.read(true).share_mode(1).open(&path).unwrap();
+        let held = share::open(options.read(true), &path, Share::Reader).unwrap();
         assert!(!remove(&path, Instant::now()));
         std::thread::scope(|s| {
             s.spawn(move || {
@@ -954,7 +973,10 @@ mod tests {
         assert_eq!(f.temporary(), 0, "no old or new version is left behind");
         // What was kept before anything was placed stays kept.
         let kept = f.project.join("backup").join("then");
-        assert_eq!(std::fs::read(kept.join(B)).unwrap(), b"old b");
+        assert_eq!(
+            std::fs::read(studio_base::disk::below(&kept, B)).unwrap(),
+            b"old b"
+        );
     }
 
     #[test]

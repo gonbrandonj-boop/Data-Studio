@@ -386,6 +386,7 @@ pub(super) fn put_back_held() {
 
 /// The put-back's own hold: from its check of `data.sah` to its removals no other program renames
 /// over `data.sah`, writes it or deletes it, so no late rename lands between them; then everything is put back.
+#[cfg(windows)]
 #[test]
 fn the_put_back_holds_data_sah_from_its_check_to_its_removals() {
     let dir = tempfile::tempdir().unwrap();
@@ -450,7 +451,7 @@ type Rename = fn(&Path, &Path) -> io::Result<()>;
 
 /// Refused, and nothing changed: another program holds `data.sah` (Windows' sharing violation).
 fn refused(_: &Path, _: &Path) -> io::Result<()> {
-    Err(io::Error::from_raw_os_error(32))
+    Err(io::Error::from_raw_os_error(studio_base::error::IN_USE[0]))
 }
 
 /// Takes effect, then reports an error, as a network share may.
@@ -527,6 +528,7 @@ fn a_failed_rename_puts_back_only_when_data_sah_is_the_index_it_opened() {
 
 /// Windows' error 5 at the rename is another program's hold: the save refused a read-only index before it wrote. An
 /// error with no plain words names data.sah, not its whole path.
+#[cfg(windows)]
 #[test]
 fn a_rename_refused_with_error_5_says_another_program_holds_data_sah() {
     let words = |rename: Rename| {
@@ -556,10 +558,12 @@ fn a_rename_refused_with_error_5_says_another_program_holds_data_sah() {
     assert!(!said.contains(&folder), "{said}");
 }
 
+#[cfg(windows)]
 fn denied(_: &Path, _: &Path) -> io::Result<()> {
     Err(io::Error::from_raw_os_error(5))
 }
 
+#[cfg(windows)]
 fn unknown(_: &Path, _: &Path) -> io::Result<()> {
     Err(io::Error::from_raw_os_error(1))
 }
@@ -574,7 +578,7 @@ thread_local! {
 fn held_open(_: &Path, to: &Path) -> io::Result<()> {
     let file = std::fs::File::open(to)?;
     HELD.with(|h| *h.borrow_mut() = Some(file));
-    Err(io::Error::from_raw_os_error(32))
+    Err(io::Error::from_raw_os_error(studio_base::error::IN_USE[0]))
 }
 
 /// Another program keeps data.sah open past the refused rename. data.sah is read through

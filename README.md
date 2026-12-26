@@ -37,6 +37,8 @@ cargo tauri build --no-bundle
 The program is `target\release\data-studio.exe`. For development, `cargo tauri dev`. `BUILD.md` has the whole of it: what a clean
 machine needs, the checks, and the last release build that was run.
 
+On Fedora, `./build.sh all` builds the Windows program and a native Linux one from this same source (`BUILD.md`).
+
 ## Test
 
 ```powershell

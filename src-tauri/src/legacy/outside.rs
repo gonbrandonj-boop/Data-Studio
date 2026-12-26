@@ -132,9 +132,6 @@ const DOCUMENTS: [&str; 16] = [
     "wav", "ogg", "mp3",
 ];
 
-/// `ERROR_SHARING_VIOLATION`: another studio holds the note.
-const HELD: i32 = 32;
-
 impl Outside {
     /// `open` in the process's temporary folder, under the studio's name.
     pub(crate) fn in_temp() -> Self {
@@ -177,7 +174,8 @@ impl Outside {
                 Ok(held) => return Ok((n, folder, held)),
                 Err(e) => {
                     let _ = std::fs::remove_dir(&folder);
-                    if e.raw_os_error() != Some(HELD) {
+                    // In use: another studio holds the note.
+                    if !studio_formats::error::in_use(&e) {
                         return Err(io(&note, e));
                     }
                 }
@@ -662,6 +660,14 @@ pub(crate) fn start(file: &Path, how: How) -> CommandResult<()> {
     let windows =
         std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
     let program = match how {
+        How::Own if !cfg!(windows) => PathBuf::from("xdg-open"),
+        // xdg-open would start the kind's own program, unasked: only [`DOCUMENTS`] may be opened so.
+        How::OpenWith if !cfg!(windows) => {
+            return Err(CommandError::new(
+                "unsupported",
+                "choosing a program to open a file with needs Windows: export the file and open it from your file manager",
+            ));
+        }
         How::Own => windows.join("explorer.exe"),
         How::OpenWith => windows.join("System32").join("OpenWith.exe"),
     };

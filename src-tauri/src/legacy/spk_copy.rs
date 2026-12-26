@@ -169,7 +169,7 @@ pub(crate) fn compare(
             return Ok(None);
         }
         progress(n, total);
-        let path = folder.join(decode_ansi(&file.name));
+        let path = studio_formats::disk::below(folder, decode_ansi(&file.name));
         let mut found = Found {
             name: file.name,
             path,

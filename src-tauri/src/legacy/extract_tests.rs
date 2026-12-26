@@ -356,7 +356,7 @@ fn never_into_a_client_through_a_junction() {
     }
     assert_eq!(what(), before);
     for link in links {
-        std::fs::remove_dir(link).unwrap();
+        crate::legacy::build_guard_tests::remove_junction(&link);
     }
 }
 

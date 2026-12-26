@@ -95,7 +95,15 @@ pub(super) fn connect(
         config.trust_cert();
     }
     config.authentication(match password {
+        #[cfg(windows)]
         None => AuthMethod::Integrated,
+        #[cfg(not(windows))]
+        None => {
+            return Err(reach(
+                "signing in with the Windows account needs Windows: sign in with a SQL Server user and its password"
+                    .to_owned(),
+            ));
+        }
         Some(password) => AuthMethod::sql_server(&connection.user, password),
     });
     let place = format!("{}:{}", connection.host, connection.port);

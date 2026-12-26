@@ -200,7 +200,7 @@ fn a_file_of_an_extracted_folder_changes_form_at_save_and_the_old_one_is_kept() 
         .iter()
         .find(|f| f.name == r"Character\a.ANI")
         .unwrap();
-    let old = list.project.join("backup").join(&old.time).join(&old.name);
+    let old = studio_formats::disk::below(&list.project.join("backup").join(&old.time), &old.name);
     assert_eq!(std::fs::read(old).unwrap(), clip());
 }
 

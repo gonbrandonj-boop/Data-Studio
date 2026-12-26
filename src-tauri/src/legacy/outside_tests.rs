@@ -120,7 +120,15 @@ fn a_copy_is_made_in_the_studios_folder_never_under_the_client() {
     let client = o.sah.parent().unwrap().to_path_buf();
     let before = listing(&client);
     let file = copy_of(&o, &outside, 0);
-    assert_eq!(file, o.dir.path().join(r"temp\open\1\readme.txt"));
+    assert_eq!(
+        file,
+        o.dir
+            .path()
+            .join("temp")
+            .join("open")
+            .join("1")
+            .join("readme.txt")
+    );
     assert_eq!(std::fs::read(&file).unwrap(), b"hello");
     assert!(crate::project::depth_below(&file, &client).is_none());
     assert_eq!(listing(&client), before);
@@ -354,7 +362,7 @@ fn a_start_that_fails_leaves_no_copy() {
     let (o, outside) = opened();
     let fails = |_: &Path, _: How| Err(crate::error::CommandError::new("io", "no such program"));
     assert!(open(&o.state, &outside, o.id, &o.seen(), 0, How::Own, &fails).is_err());
-    let root = o.dir.path().join(r"temp\open");
+    let root = o.dir.path().join("temp").join("open");
     assert!(std::fs::read_dir(&root).unwrap().next().is_none());
     assert!(offered(&o.state, &outside).is_empty());
 }
@@ -364,7 +372,7 @@ fn a_start_that_fails_leaves_no_copy() {
 #[test]
 fn clearing_touches_only_the_studios_own_folders() {
     let (o, outside) = opened();
-    let root = o.dir.path().join(r"temp\open");
+    let root = o.dir.path().join("temp").join("open");
     let theirs = root.join("1");
     std::fs::create_dir_all(&theirs).unwrap();
     std::fs::write(theirs.join("theirs.txt"), b"another studio's").unwrap();
@@ -374,7 +382,7 @@ fn clearing_touches_only_the_studios_own_folders() {
     let first = copy_of(&o, &outside, 0);
     assert_eq!(
         first,
-        root.join(r"2\readme.txt"),
+        root.join("2").join("readme.txt"),
         "another studio's number is never taken"
     );
     let taken = copy_of(&o, &outside, 0);
@@ -425,7 +433,7 @@ fn an_offer_over_a_table_open_with_edits_is_refused() {
     let id = open_client(&state, &sah).unwrap().id;
     let seen = hex::encode(state.archive(id).unwrap().pack.client().index_sha256());
     let at = entry(&state, id, r"Item\Item.SData");
-    let outside = Outside::at(dir.path().join(r"temp\open"));
+    let outside = Outside::at(dir.path().join("temp").join("open"));
     let starts = Starts::default();
     let file = open(
         &state,
@@ -475,7 +483,7 @@ fn an_ep4_text_edited_outside_comes_back_as_its_replace() {
     let before = super::real_tests::listing(&samples);
     let dir = tempfile::tempdir().unwrap();
     let state = state(&dir.path().join("profile"));
-    let id = open_client(&state, &samples.join(r"EP4\data.sah"))
+    let id = open_client(&state, &samples.join("EP4").join("data.sah"))
         .unwrap()
         .id;
     let archive = state.archive(id).unwrap();
@@ -487,7 +495,7 @@ fn an_ep4_text_edited_outside_comes_back_as_its_replace() {
         })
         .expect("a .txt in EP4's archive");
     drop(archive);
-    let outside = Outside::at(dir.path().join(r"temp\open"));
+    let outside = Outside::at(dir.path().join("temp").join("open"));
     let starts = Starts::default();
     let file = open(&state, &outside, id, &seen, text, How::Own, &starts.start()).unwrap();
     let mut edited = std::fs::read(&file).unwrap();

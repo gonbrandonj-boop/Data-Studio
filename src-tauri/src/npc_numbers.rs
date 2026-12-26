@@ -173,7 +173,10 @@ fn of_client(state: &AppState, id: u64) -> Vec<At> {
     }
     if let Ok(files) = legacy::server::files(state, id) {
         let dir = PathBuf::from(&files.folder);
-        let maps = files.files.iter().map(|f| dir.join(&f.path));
+        let maps = files
+            .files
+            .iter()
+            .map(|f| studio_formats::disk::below(&dir, &f.path));
         out.extend(maps.filter(|p| server_maps::is_map(p)).map(At::File));
     }
     out

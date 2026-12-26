@@ -52,8 +52,9 @@ import { isServerMap } from "../lib/tableNames";
 /** A table save: done, or why not (with the validation issues, which an auto-save checks first). */
 export type SaveOutcome = { ok: true; result: StageResult & { already?: number; backups?: string[]; oldServer?: boolean } } | { ok: false; message: string; problems: Issue[]; held?: boolean };
 
-/** A Windows path as a map key: separators and case do not matter. */
+/** A path as a map key: on Windows separators and case do not matter; a Linux path is itself. */
 export function pathKey(p: string): string {
+  if (/^\/[^/\\]/.test(p)) return p.replace(/\/+$/, "");
   return p.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
 }
 
@@ -1270,7 +1271,7 @@ export async function written<T>(write: (over?: string) => Promise<T>): Promise<
 export const inUse = (): boolean => valueBeingEdited(useApp.getState().pending) || !!document.querySelector(FORMS);
 
 /** A table's name on its tab and in its header: its file's. */
-export const tableTitle = (info: TableInfo): string => info.title.split("\\").pop() ?? info.title;
+export const tableTitle = (info: TableInfo): string => info.title.split(/[\\/]/).pop() ?? info.title;
 
 /** Reads an open table for `showTable`, which must follow with no wait between. */
 const forStore = <T>(read: () => Promise<T>): Promise<T> => upToDate(read, () => useApp.getState().tables);

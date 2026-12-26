@@ -210,13 +210,12 @@ fn say(line: &Value) {
 /// `path` opened as the tool opens an old client's data.sah and data.saf for as long as it shows its map:
 /// read only, shared for reading only.
 fn hold_for_reading(path: &std::path::Path) -> std::fs::File {
-    use std::os::windows::fs::OpenOptionsExt as _;
-    const FILE_SHARE_READ: u32 = 1;
-    std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(FILE_SHARE_READ)
-        .open(path)
-        .unwrap()
+    studio_formats::share::open(
+        std::fs::OpenOptions::new().read(true),
+        path,
+        studio_formats::share::Hold::Reader,
+    )
+    .unwrap()
 }
 
 /// What the service asked of the picture, in order.
@@ -657,14 +656,19 @@ fn a_picture_not_saved_names_the_os_reason() {
     let mut read_only = std::fs::metadata(&locked).unwrap().permissions();
     read_only.set_readonly(true);
     std::fs::set_permissions(&locked, read_only.clone()).unwrap();
-    assert_eq!(super::not_saved_why(&locked, WORDS), os(5), "access denied");
+    let denied = if cfg!(windows) { 5 } else { 13 };
+    assert_eq!(
+        super::not_saved_why(&locked, WORDS),
+        os(denied),
+        "access denied"
+    );
     assert_eq!(std::fs::read(&locked).unwrap(), b"old");
     read_only.set_readonly(false);
     std::fs::set_permissions(&locked, read_only).unwrap();
     let nowhere = dir.path().join("gone").join("map.png");
     assert_eq!(
         super::not_saved_why(&nowhere, WORDS),
-        os(3),
+        os(if cfg!(windows) { 3 } else { 2 }),
         "no such folder"
     );
     let new = dir.path().join("new.png");
@@ -686,7 +690,11 @@ fn a_picture_not_saved_names_the_os_reason() {
 #[test]
 fn a_probe_file_that_cannot_be_deleted_is_named() {
     const WORDS: &str = "the picture could not be saved: Open the PNG output file";
-    let held = || Err(std::io::Error::from_raw_os_error(32));
+    let held = || {
+        Err(std::io::Error::from_raw_os_error(
+            studio_formats::error::IN_USE[0],
+        ))
+    };
     let dir = tempfile::tempdir().unwrap();
     let new = dir.path().join("new.png");
     assert_eq!(
@@ -694,7 +702,7 @@ fn a_probe_file_that_cannot_be_deleted_is_named() {
         format!(
             "Open the PNG output file. The empty file the studio made at that path to find out why could not be \
              deleted ({}): delete it",
-            std::io::Error::from_raw_os_error(32)
+            std::io::Error::from_raw_os_error(studio_formats::error::IN_USE[0])
         )
     );
     assert_eq!(

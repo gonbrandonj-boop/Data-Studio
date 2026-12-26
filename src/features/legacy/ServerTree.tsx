@@ -26,7 +26,7 @@ const LIVE =
 
 /** Opens the server's file `row` of the client open as `archiveId`, whose Data folder is `folder`. */
 async function open(archiveId: number, folder: string, row: ServerRow): Promise<void> {
-  const full = `${folder}\\${row.path}`;
+  const full = folder.startsWith("/") ? `${folder}/${row.path.replace(/\\/g, "/")}` : `${folder}\\${row.path}`;
   if (row.opens === "map" || row.opens === "table") {
     try {
       const shown = await serverApi.table(archiveId, full);
@@ -120,7 +120,7 @@ export default function ServerTree({ archiveId }: { archiveId: number }) {
         <nav aria-label="Folder" className="flex min-w-24 flex-1 items-center gap-0.5 overflow-x-auto font-mono text-xs">
           {["", ...at.split("\\").filter(Boolean).map((_, i, parts) => parts.slice(0, i + 1).join("\\"))].map((path) => (
             <button key={path || "Data"} type="button" className="shrink-0 rounded-sm px-1 py-1 text-text-1 last:font-semibold last:text-text-0 hover:bg-bg-3 hover:text-text-0" onClick={() => go(path)}>
-              {path ? `› ${path.split("\\").pop()}` : "Data"}
+              {path ? `› ${path.split(/[\\/]/).pop()}` : "Data"}
             </button>
           ))}
         </nav>

@@ -12,7 +12,6 @@
 use std::collections::HashSet;
 use std::fs::FileTimes;
 use std::io::ErrorKind;
-use std::os::windows::fs::FileTimesExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -226,7 +225,30 @@ fn set_written(folder: &Path, at: SystemTime) -> std::io::Result<()> {
     (std::fs::File::options()
         .write(true)
         .open(folder.join(MARKER))?)
-    .set_times(FileTimes::new().set_created(at))
+    .set_times(written_time(at))
+}
+
+/// Windows lets a file's creation time be set; elsewhere the marker, which nothing else writes, keeps it as its own
+/// time of writing.
+#[cfg(windows)]
+fn written_time(at: SystemTime) -> FileTimes {
+    use std::os::windows::fs::FileTimesExt as _;
+    FileTimes::new().set_created(at)
+}
+
+#[cfg(windows)]
+fn written(marker: &std::fs::Metadata) -> std::io::Result<SystemTime> {
+    marker.created()
+}
+
+#[cfg(not(windows))]
+fn written_time(at: SystemTime) -> FileTimes {
+    FileTimes::new().set_modified(at)
+}
+
+#[cfg(not(windows))]
+fn written(marker: &std::fs::Metadata) -> std::io::Result<SystemTime> {
+    marker.modified()
 }
 
 /// Whether a file below `folder` was changed after `at`, or that cannot be told; links are not followed.
@@ -289,7 +311,7 @@ pub(crate) fn clear(root: &Path) {
             let found = marker.symlink_metadata().ok()?;
             let ours = found.is_file() && std::fs::read_to_string(&marker).ok()? == MARK;
             let over = ours && found.modified().ok()? <= SystemTime::now();
-            Some(over && !changed_since(&folder.join(FILES), found.created().ok()?).ok()?)
+            Some(over && !changed_since(&folder.join(FILES), written(&found).ok()?).ok()?)
         };
         if numbered
             && real_folder(&folder)
@@ -403,7 +425,7 @@ fn path_in(
     strip_root: &[u8],
 ) -> Option<PathBuf> {
     let path = output_relative_path(pack, i).ok()?;
-    let root = studio_formats::file_name::decode_ansi(strip_root);
+    let root = studio_formats::disk::relative(&studio_formats::file_name::decode_ansi(strip_root));
     Some(
         path.strip_prefix(root)
             .map(Path::to_path_buf)
@@ -469,7 +491,10 @@ fn write(
             break;
         }
     }
-    let items = items.into_iter().map(|item| dest.join(item)).collect();
+    let items = items
+        .into_iter()
+        .map(|item| studio_formats::disk::below(&dest, item))
+        .collect();
     Ok((to_drag(items, files)?, all))
 }
 

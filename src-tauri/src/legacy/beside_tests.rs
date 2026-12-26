@@ -70,9 +70,12 @@ fn a_second_open_records_the_index_the_open_tab_shows() {
         size: 5,
         kept: 0,
     });
-    // Another program cannot change data.sah while the client is open; the second open still
+    // Another program cannot change data.sah while the client is open (on Linux it can); the second open still
     // answers before reading anything.
-    assert!(std::fs::write(&sah, index.to_bytes().unwrap()).is_err());
+    assert_eq!(
+        std::fs::write(&sah, index.to_bytes().unwrap()).is_err(),
+        cfg!(windows)
+    );
     let again = open(&state, &sah.with_extension("saf")).unwrap();
     assert_eq!(again.id, first.id);
     assert_eq!(again.client.unwrap().index_sha256, facts.index_sha256);

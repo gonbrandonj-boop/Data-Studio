@@ -167,15 +167,18 @@ fn a_bigger_replace_is_appended_and_never_writes_over_the_next_file() {
     );
 }
 
-/// A new empty file of `len` bytes that takes no room on the disk: marked sparse by Windows' own `fsutil`.
+/// A new empty file of `len` bytes that takes no room on the disk: marked sparse by Windows' own `fsutil`, which Linux
+/// needs no mark for.
 pub(super) fn sparse(path: &Path, len: u64) {
     File::create(path).unwrap();
-    let marked = std::process::Command::new("fsutil")
-        .args(["sparse", "setflag"])
-        .arg(path)
-        .output()
-        .unwrap();
-    assert!(marked.status.success(), "{marked:?}");
+    if cfg!(windows) {
+        let marked = std::process::Command::new("fsutil")
+            .args(["sparse", "setflag"])
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(marked.status.success(), "{marked:?}");
+    }
     let file = OpenOptions::new().write(true).open(path).unwrap();
     file.set_len(len).unwrap();
 }
@@ -308,7 +311,12 @@ fn a_held_saf_is_refused_first_and_nothing_is_written() {
     let dir = tempfile::tempdir().unwrap();
     let (sah, opened) = client(dir.path(), b"", 0);
     let edits = [add(b"new.txt", b"new")];
-    let held = File::open(dir.path().join("data.saf")).unwrap();
+    let held = studio_base::share::open(
+        OpenOptions::new().read(true),
+        &dir.path().join("data.saf"),
+        studio_base::share::Hold::Reader,
+    )
+    .unwrap();
     // Refused for the hold, though the index differs too: the hold is checked first.
     let words = refusal(&sah, &[0; 32], &edits);
     assert!(
@@ -316,7 +324,12 @@ fn a_held_saf_is_refused_first_and_nothing_is_written() {
         "{words}"
     );
     drop(held);
-    let held = File::open(&sah).unwrap();
+    let held = studio_base::share::open(
+        OpenOptions::new().read(true),
+        &sah,
+        studio_base::share::Hold::Reader,
+    )
+    .unwrap();
     let words = refusal(&sah, &opened, &edits);
     assert!(
         words.contains("data.sah is open in another program"),

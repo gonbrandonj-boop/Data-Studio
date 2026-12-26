@@ -10,6 +10,8 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
+use studio_base::share::{self, Hold};
+
 use crate::crypto::{sha256, sha256_reader};
 
 use super::saf_store::{found_parts, not_a_link, part_number, suffixed};
@@ -60,7 +62,7 @@ fn records_of(bytes: &[u8]) -> Option<Vec<Record>> {
 /// them (one naming, none missing or twice), and nothing else. Letter case aside, as Windows compares names; the paths
 /// are made from `saf`'s name and a part's number, never from the letters a journal holds.
 fn own_files(saf: &Path, records: &[Record]) -> Option<Vec<PathBuf>> {
-    let index = saf.with_extension("sah");
+    let index = studio_base::disk::with_extension(saf, "sah");
     let own = saf.file_name()?.to_str()?;
     let (whole, sah) = (
         own.to_ascii_lowercase(),
@@ -289,14 +291,7 @@ pub(super) fn put_in_place(
 fn hold(journal: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt as _;
-        const FILE_SHARE_READ: u32 = 1;
-        const FILE_SHARE_DELETE: u32 = 4;
-        options.share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
-    }
-    options.open(journal)
+    share::open(&mut options, journal, Hold::WriterMovable)
 }
 
 fn refused(journal: &Path, why: &str) -> io::Error {

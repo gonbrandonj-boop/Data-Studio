@@ -303,9 +303,15 @@ mod tests {
         let cmd = std::path::PathBuf::from(
             std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()),
         )
-        .join(r"System32\cmd.exe");
-        let mut child = Command::new(cmd)
-            .args(["/c", "ping -n 30 127.0.0.1"])
+        .join("System32")
+        .join("cmd.exe");
+        // On Linux a shell and its sleep: the shell stays, as another command follows.
+        let (shell, args, inner) = match cfg!(windows) {
+            true => (cmd, ["/c", "ping -n 30 127.0.0.1"], "ping.exe"),
+            false => ("sh".into(), ["-c", "sleep 30; true"], "sleep"),
+        };
+        let mut child = Command::new(shell)
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -316,7 +322,7 @@ mod tests {
         let ping = loop {
             let found = names()
                 .into_iter()
-                .find(|q| q.parent == Some(root) && q.name.eq_ignore_ascii_case("ping.exe"));
+                .find(|q| q.parent == Some(root) && q.name.eq_ignore_ascii_case(inner));
             if let Some(found) = found {
                 break found;
             }

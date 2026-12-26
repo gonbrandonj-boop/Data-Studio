@@ -118,7 +118,7 @@ async function saveOne(doc: Doc, io: Io): Promise<readonly [Outcome, string]> {
 
 /** Unsaved work no save here keeps, for the summary: a page's own form, a map's portal choices, a table without a tab. */
 export function leftAlone(s: { tabs: Tab[]; tables: Record<number, { title: string; state: { dirty: boolean } }>; pending: Record<string, string> }): Ended[] {
-  const hidden = untabbed(s).map(([id, t]) => ended({ key: `table:${id}`, title: t.title.split("\\").pop() ?? t.title }, "notAttempted", NO_TAB));
+  const hidden = untabbed(s).map(([id, t]) => ended({ key: `table:${id}`, title: t.title.split(/[\\/]/).pop() ?? t.title }, "notAttempted", NO_TAB));
   const forms = Object.keys(s.pending).flatMap((key) => {
     const choices = isChoices(key);
     const tab = s.tabs.find((t) => (choices ? t.tableId !== undefined && choicesKey(t.tableId) === key : t.key === key && isForm(t)));

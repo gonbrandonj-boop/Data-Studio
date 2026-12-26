@@ -311,7 +311,11 @@ pub(super) fn read(
         refuse("No server folder is linked to this client: choose the old server's Data folder under the Server root")
     })?;
     let at = std::fs::canonicalize(&folder.path).map_err(|e| io(&folder.path, e))?;
-    let (root, file, name) = server::file_of(state, id, &at.join(kind.server()).to_string_lossy())?;
+    let (root, file, name) = server::file_of(
+        state,
+        id,
+        &studio_formats::disk::below(&at, kind.server()).to_string_lossy(),
+    )?;
     // Both sides in the page the client's table opens in, one chosen for it by hand first: what the table editor
     // shows of this file, the pair shows too, and a text typed here is written in that page on both sides. A page that
     // cannot be told refuses the pair: its texts would else be typed in another one, and nothing would say so.

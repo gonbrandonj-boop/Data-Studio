@@ -11,7 +11,8 @@ pub mod tables {
 
 pub use studio_art::{edit, effect, legacy, model, scene};
 pub use studio_base::{
-    FormatError, Result, binary, crypto, error, exact, fb, file_name, fileio, ini, table_kind,
+    FormatError, Result, binary, crypto, disk, error, exact, fb, file_name, fileio, ini, share,
+    table_kind,
 };
 pub use studio_media::{sound, texture};
 pub use studio_patch::patch;

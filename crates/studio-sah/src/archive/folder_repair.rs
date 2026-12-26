@@ -7,6 +7,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use studio_base::disk::{below, client_name, relative};
 
 use crate::crypto::sha256_file;
 use crate::error::{FormatError, Result};
@@ -52,13 +53,13 @@ fn parse(name: &str) -> Option<Temporary<'_>> {
     (hex && !target.is_empty()).then(|| Temporary {
         tag,
         old: old.is_some(),
-        target: Path::new(folder).join(target),
+        target: relative(folder).join(target),
     })
 }
 
 /// The file whose old version the temporary file `name` holds, or whose new version, as a path below the folder.
 pub fn target_of(name: &str) -> Option<String> {
-    parse(name).map(|t| t.target.to_string_lossy().into_owned())
+    parse(name).map(|t| client_name(&t.target))
 }
 
 /// Whether the project keeps the version of `target` that is in `file`.
@@ -69,7 +70,7 @@ fn is_kept(project: &Path, target: &Path, file: &Path) -> Result<bool> {
             continue;
         };
         for folder in folders.flatten() {
-            let kept = folder.path().join(target);
+            let kept = below(&folder.path(), target);
             if len(&kept).is_ok_and(|l| l == size) && sha256_file(&kept).is_ok_and(|s| s == sha256)
             {
                 return Ok(true);
@@ -95,7 +96,7 @@ fn keep<'a>(
         Entry::Occupied(folder) => folder.into_mut(),
         Entry::Vacant(none) => none.insert(new_folder(&project.join("backup"), time)?),
     };
-    let kept = folder.join(&t.target);
+    let kept = below(folder, &t.target);
     let at = |e| FormatError::io(&kept, e);
     std::fs::create_dir_all(kept.parent().unwrap_or(folder)).map_err(at)?;
     let mut to = File::create_new(&kept).map_err(at)?;
@@ -119,10 +120,10 @@ fn len(file: &Path) -> Result<u64> {
 pub fn repair(root: &Path, project: &Path, found: &[String], time: &str) -> Result<Vec<CutOff>> {
     let found = found
         .iter()
-        .filter_map(|name| Some((name, root.join(name), parse(name)?)))
+        .filter_map(|name| Some((name, below(root, name), parse(name)?)))
         .filter(|(_, path, _)| path.exists());
     let (old, new): (Vec<_>, Vec<_>) = found.partition(|(_, _, t)| t.old);
-    let gone = |t: &Temporary| root.join(&t.target).symlink_metadata().is_err();
+    let gone = |t: &Temporary| below(root, &t.target).symlink_metadata().is_err();
     let (mut begun, mut stuck, mut kept) = (HashSet::new(), HashSet::new(), Vec::new());
     for (_, path, t) in &old {
         let is_kept = is_kept(project, &t.target, path)?;
@@ -145,7 +146,7 @@ pub fn repair(root: &Path, project: &Path, found: &[String], time: &str) -> Resu
         }
     }
     let cut_off = |name: &str, t: &Temporary, missing, back, whole| CutOff {
-        name: t.target.to_string_lossy().into_owned(),
+        name: client_name(&t.target),
         at_ms: u64::from_str_radix(t.tag, 16).unwrap_or(0) / 1_000_000,
         missing,
         back,
@@ -155,7 +156,7 @@ pub fn repair(root: &Path, project: &Path, found: &[String], time: &str) -> Resu
     let mut out = Vec::new();
     for ((name, path, t), kept) in old.iter().zip(kept) {
         if gone(t) {
-            let back = kept && put_back(path, &root.join(&t.target));
+            let back = kept && put_back(path, &below(root, &t.target));
             let whole = safe.remove(&(t.tag, &t.target));
             out.push(cut_off(name, t, true, back, whole));
         } else if kept && !stuck.contains(t.tag) {

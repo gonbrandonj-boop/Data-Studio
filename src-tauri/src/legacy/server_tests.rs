@@ -236,7 +236,9 @@ fn every_kind_of_server_file_opens() {
         let page = text::hex_page(&l.state, l.id, &TextAt::Server(l.at(path)), 0).unwrap();
         assert_eq!(
             page.size,
-            std::fs::metadata(l.data.join(path)).unwrap().len()
+            std::fs::metadata(studio_formats::disk::below(&l.data, path))
+                .unwrap()
+                .len()
         );
         assert!(
             text::open(&l.state, l.id, &TextAt::Server(l.at(path))).is_err(),

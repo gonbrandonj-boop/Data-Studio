@@ -3,8 +3,12 @@
 
 use std::collections::HashMap;
 use std::ffi::OsString;
+use std::fs::OpenOptions;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+
+use studio_base::error::in_use;
+use studio_base::share::{self, Hold as Share};
 
 use crate::crypto::sha256;
 use crate::error::{FormatError, Result};
@@ -25,7 +29,7 @@ impl ClientArchive {
         is_at: fn(&std::fs::File, &Path) -> std::io::Result<bool>,
         keys: &[crate::sah::SahKey],
     ) -> Result<Self> {
-        let saf_path = sah.with_extension("saf");
+        let saf_path = studio_base::disk::with_extension(sah, "saf");
         let missing = |e: std::io::Error| match e.kind() {
             ErrorKind::NotFound => {
                 let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
@@ -48,7 +52,7 @@ impl ClientArchive {
         // One script host child for the open: its index and its data.saf's recipes.
         let _host = studio_script::host_scope();
         // With no data.saf, its numbered parts (data.saf.001 on) are read as one.
-        let saf_at = folder.join(&saf_name);
+        let saf_at = studio_base::disk::below(&folder, &saf_name);
         // A save that wrote data.saf anew and stopped part-way through putting it and data.sah in place: finished
         // before either is read, so the two are always of one save.
         crate::sah::saf_store::finish_reseal(&saf_at).map_err(|e| refused(&saf_path, e))?;
@@ -220,29 +224,16 @@ impl OpenedClient {
     }
 }
 
-/// Windows' "the file is in use" (`ERROR_SHARING_VIOLATION`).
-const SHARING_VIOLATION: i32 = 32;
-
 /// A file of the client opened for reading and shared for reading only, so that while the handle lives no other program
 /// can write it (a tool writing `data.saf` in place would show other bytes at the pinned offsets), delete it
 /// or rename over it (the v2.2 tool rewrites `data.sah` even when its `data.saf` write was refused; Explorer would
 /// split the pair). Readers that share reading, as the game client and v2.2's extract do, still read.
-/// The studio never browses with write access: that would lock those readers out. Refused with [`SHARING_VIOLATION`]
+/// The studio never browses with write access: that would lock those readers out. Refused as [`in_use`]
 /// while another program writes the file or reads it exclusively. The system closes it when the studio ends, crash or not.
-#[cfg(windows)]
+///
+/// On Linux only another studio is kept out ([`share`](studio_base::share)).
 pub(super) fn hold(path: &Path) -> std::io::Result<std::fs::File> {
-    use std::os::windows::fs::OpenOptionsExt as _;
-    const FILE_SHARE_READ: u32 = 1;
-    std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(FILE_SHARE_READ)
-        .open(path)
-}
-
-/// shortcut: elsewhere files are not locked against writers; the studio runs on Windows, upgrade with a port.
-#[cfg(not(windows))]
-pub(super) fn hold(path: &Path) -> std::io::Result<std::fs::File> {
-    std::fs::File::open(path)
+    share::open(OpenOptions::new().read(true), path, Share::Reader)
 }
 
 /// `path`'s folder as Windows finally opens it (through a junction, a subst drive or an 8.3 name), its file name, and
@@ -301,7 +292,7 @@ fn canonical(folder: &Path) -> std::io::Result<PathBuf> {
 
 /// Why `path` could not be held (the words fit a writer and an exclusive reader alike).
 fn refused(path: &Path, e: std::io::Error) -> FormatError {
-    if e.raw_os_error() != Some(SHARING_VIOLATION) {
+    if !in_use(&e) {
         return FormatError::io(path, e);
     }
     let name = path.file_name().map_or_else(
@@ -425,11 +416,11 @@ mod tests {
                 junction(&c, &o1);
             }
             "between" => {
-                std::fs::remove_dir(&c).unwrap();
+                remove_junction(&c);
                 junction(&c, &o2);
             }
             _ => {
-                std::fs::remove_dir(&c).unwrap();
+                remove_junction(&c);
                 std::fs::rename(&a, &c).unwrap();
             }
         });
@@ -467,6 +458,7 @@ mod tests {
     }
 
     /// Makes `link` a junction to `target`.
+    #[cfg(windows)]
     fn junction(link: &Path, target: &Path) {
         let made = std::process::Command::new("cmd")
             .args(["/c", "mklink", "/J"])
@@ -474,6 +466,20 @@ mod tests {
             .output()
             .unwrap();
         assert!(made.status.success(), "{made:?}");
+    }
+
+    #[cfg(not(windows))]
+    fn junction(link: &Path, target: &Path) {
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    /// Removes the link [`junction`] made, and nothing it leads to.
+    fn remove_junction(link: &Path) {
+        if cfg!(windows) {
+            std::fs::remove_dir(link).unwrap();
+        } else {
+            std::fs::remove_file(link).unwrap();
+        }
     }
 
     /// A client opened through a junction that is pointed at another client between
@@ -493,7 +499,7 @@ mod tests {
         let (moved, to) = (link.clone(), other.path().to_path_buf());
         let opened = opened_with(&link.join("data.sah"), move |at| {
             if at == "between" {
-                std::fs::remove_dir(&moved).unwrap();
+                remove_junction(&moved);
                 junction(&moved, &to);
             }
         });
@@ -502,7 +508,7 @@ mod tests {
         assert_eq!(pack.read_entry(0).unwrap(), b"hello");
         assert_eq!(pack.read_entry(1).unwrap(), b"DDS");
         drop(pack);
-        std::fs::remove_dir(&link).unwrap();
+        remove_junction(&link);
     }
 
     /// A client of two files, `a.txt` and `b.dds`, in a new temporary folder: the folder, the index's bytes and the index.

@@ -105,7 +105,10 @@ fn on_disk(state: &AppState, id: u64) -> (Vec<PathBuf>, ServerSide, Vec<String>)
     match legacy::server::files(state, id) {
         Ok(files) => {
             let dir = PathBuf::from(&files.folder);
-            let maps = files.files.iter().map(|f| dir.join(&f.path));
+            let maps = files
+                .files
+                .iter()
+                .map(|f| studio_formats::disk::below(&dir, &f.path));
             let maps = maps.filter(|p| server_maps::is_map(p)).collect();
             let side = ServerSide {
                 linked: true,

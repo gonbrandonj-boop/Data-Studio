@@ -363,7 +363,7 @@ fn real_dungeons() -> Vec<RealDungeon> {
     let Some(dir) = std::env::var_os("STUDIO_FOLDER_CLIENT") else {
         return Vec::new();
     };
-    let dir = Path::new(&dir).join(r"data\world\dungeon");
+    let dir = Path::new(&dir).join("data").join("world").join("dungeon");
     let mut out = Vec::new();
     for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
         let path = e.path();

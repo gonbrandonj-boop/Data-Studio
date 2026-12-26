@@ -580,7 +580,9 @@ fn nothing_listening_is_said_plainly() {
         .unwrap()
         .port();
     let off = Connection { port, ..windows() };
-    let (stage, words) = super::mssql::connect(&off, None, Security::Checked)
+    // Signing in with the Windows account is Windows' own.
+    let password = (!cfg!(windows)).then_some(SECRET);
+    let (stage, words) = super::mssql::connect(&off, password, Security::Checked)
         .err()
         .unwrap();
     assert_eq!(stage, Stage::Connect);

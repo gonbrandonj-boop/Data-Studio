@@ -19,6 +19,6 @@ export function clientPaths(paths: string[]): string[] {
 
 /** An editor tab's title: the file's name, after its client's name when it is an old client's (`EP8 · fire.dds`). */
 export function assetTitle(client: string | undefined, title: string): string {
-  const name = title.split("\\").pop() ?? title;
+  const name = title.split(/[\\/]/).pop() ?? title;
   return client ? `${client} · ${name}` : name;
 }

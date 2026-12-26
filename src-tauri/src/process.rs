@@ -13,6 +13,7 @@ use crate::error::{CommandError, CommandResult};
 use crate::state::AppState;
 
 /// `CREATE_NO_WINDOW`: a console child opens no window.
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[cfg(windows)]
@@ -162,8 +163,15 @@ pub(crate) fn show_folder(dir: &Path) -> CommandResult<()> {
     if !dir.is_dir() {
         return Err(CommandError::not_found(dir.display().to_string()));
     }
-    let mut explorer = Command::new(windows_dir().join("explorer.exe"));
-    raw_arg(&mut explorer, &folder_argument(dir));
+    let mut explorer = if cfg!(windows) {
+        let mut explorer = Command::new(windows_dir().join("explorer.exe"));
+        raw_arg(&mut explorer, &folder_argument(dir));
+        explorer
+    } else {
+        let mut opener = Command::new("xdg-open");
+        opener.arg(dir);
+        opener
+    };
     explorer
         .spawn()
         .map(drop)

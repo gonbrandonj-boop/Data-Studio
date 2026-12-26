@@ -74,12 +74,7 @@ pub(super) fn hold(path: &Path, create: bool) -> std::io::Result<File> {
         .write(true)
         .create(create)
         .truncate(false);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt as _;
-        options.share_mode(1); // FILE_SHARE_READ
-    }
-    options.open(path)
+    studio_formats::share::open(&mut options, path, studio_formats::share::Hold::Writer)
 }
 
 impl Copy {

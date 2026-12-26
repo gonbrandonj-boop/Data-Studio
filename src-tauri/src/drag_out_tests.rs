@@ -52,7 +52,10 @@ fn each_chosen_item_is_dragged_by_its_own_name() {
         let data = files.join("Data");
         assert_eq!(
             items,
-            [data.join(r"Effect\DDS"), data.join(r"world\dungeon\a.dg")],
+            [
+                data.join("Effect").join("DDS"),
+                data.join("world").join("dungeon").join("a.dg")
+            ],
             "ep8 {ep8}"
         );
         assert_eq!((report.written, report.failed), (4, 0));
@@ -79,7 +82,14 @@ fn an_item_that_is_not_written_is_not_dragged() {
     let live = entry(&state, id, "B.dg");
     let files = dir.path().join("files");
     let (items, report) = written(plan(&state, id, &[live - 1, live], &[]).unwrap(), &files);
-    assert_eq!(items, [files.join(r"Data\world\dungeon\B.dg")]);
+    assert_eq!(
+        items,
+        [files
+            .join("Data")
+            .join("world")
+            .join("dungeon")
+            .join("B.dg")]
+    );
     assert_eq!((report.written, report.shadowed), (1, 1));
     assert_eq!(std::fs::read(&items[0]).unwrap(), b"LIVE");
 
@@ -93,7 +103,10 @@ fn items_of_one_name_are_dragged_in_their_folders() {
     for folder in ["one", "two"] {
         std::fs::create_dir(dir.path().join(folder)).unwrap();
     }
-    let (a, b) = (dir.path().join(r"one\x.dds"), dir.path().join(r"two\X.dds"));
+    let (a, b) = (
+        dir.path().join("one").join("x.dds"),
+        dir.path().join("two").join("X.dds"),
+    );
     std::fs::write(&a, "a").unwrap();
     std::fs::write(&b, "b").unwrap();
     let mut items = to_drag(vec![a.clone(), b], dir.path()).unwrap();
@@ -296,5 +309,5 @@ fn a_temporary_folder_in_a_client_is_refused_as_extract_refuses_it() {
     let dir = tempfile::tempdir().unwrap();
     let (state, _) = opened(dir.path(), false);
     refuse_root(&state, drags(dir.path()).root()).unwrap();
-    assert!(refuse_root(&state, &dir.path().join(r"EP\drag-out")).is_err());
+    assert!(refuse_root(&state, &dir.path().join("EP").join("drag-out")).is_err());
 }

@@ -326,7 +326,7 @@ fn write_atomic(file: &std::path::Path, bytes: &[u8]) -> CommandResult<()> {
         let _ = std::fs::remove_file(&tmp);
         return Err(CommandError::new("io", format!("{}: {e}", tmp.display())));
     }
-    if let Err(e) = std::fs::rename(&tmp, file) {
+    if let Err(e) = studio_formats::share::replace(&tmp, file) {
         let _ = std::fs::remove_file(&tmp);
         return Err(CommandError::new("io", format!("{}: {e}", file.display())));
     }

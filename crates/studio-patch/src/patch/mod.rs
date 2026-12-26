@@ -7,11 +7,11 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Write as _};
-use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use sha2::{Digest, Sha256};
+use studio_base::share::{self, Hold};
 
 use crate::error::{FormatError, Result};
 use crate::file_name::{decode_ansi, fold};
@@ -35,8 +35,6 @@ pub const SAH: &str = "update.sah";
 pub const SAF: &str = "update.saf";
 /// The highest number `ps` and four digits name.
 pub const MAX_NUMBER: u32 = 9999;
-/// Windows: others may read the patch while it is open, and neither write, move nor delete it.
-const SHARE_READ: u32 = 1;
 
 /// The file name of patch `number`: `ps` and four digits (more when it needs them), as the updater asks for it.
 pub fn file_name(number: u32) -> String {
@@ -160,10 +158,7 @@ impl Patch {
     /// that opens it ([`Sah::parse_with_keys`]), its `update.saf` read through their recipes for a data.saf or its
     /// entries ([`SafCrypt`]).
     pub fn open_with_keys(path: &Path, keys: &[SahKey]) -> Result<Self> {
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(SHARE_READ)
-            .open(path)
+        let file = share::open(std::fs::OpenOptions::new().read(true), path, Hold::Reader)
             .map_err(|e| FormatError::io(path, e))?;
         Self::read(file, path, keys)
     }

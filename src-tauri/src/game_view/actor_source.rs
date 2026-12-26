@@ -164,7 +164,7 @@ fn source_of(state: &AppState, file: GameFile) -> CommandResult<ActorSource> {
 fn linked(state: &AppState, id: u64, map: u16) -> CommandResult<ActorSource> {
     let name = format!(r"Map\{map}.svmap");
     let root = server::linked(state, id)?;
-    let path = root.join("Map").join(format!("{map}.svmap"));
+    let path = studio_formats::disk::below(&root, &name);
     // The path guard first (the file is in the linked folder and is no key material); only what it
     // finds missing is said to be.
     let (_, path, _) = server::file_of(state, id, &path.to_string_lossy()).map_err(|e| match e.code {

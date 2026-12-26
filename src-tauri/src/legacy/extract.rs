@@ -429,10 +429,10 @@ pub(crate) fn refuse_gained_client<'a>(
         folders.extend(parts.map(|(at, _)| name[..at].to_vec()));
     }
     for folder in folders {
-        let dir = root.join(decode_ansi(&folder));
+        let dir = studio_formats::disk::below(root, decode_ansi(&folder));
         if let Some(index) = ["data.sah", "data.saf"]
             .into_iter()
-            .find(|n| dir.join(n).is_file())
+            .find(|n| studio_formats::disk::below(&dir, n).is_file())
         {
             return Err(refuse(format!(
                 "{} holds a client's {index} now: the studio never writes into a client's folder, so nothing was \

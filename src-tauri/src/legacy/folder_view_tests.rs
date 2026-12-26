@@ -101,11 +101,7 @@ fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
         .into_iter()
         .filter(|(path, ..)| path.is_file())
         .map(|(path, ..)| {
-            let below = path
-                .strip_prefix(root)
-                .unwrap()
-                .to_string_lossy()
-                .into_owned();
+            let below = studio_formats::disk::client_name(path.strip_prefix(root).unwrap());
             (below, std::fs::read(&path).unwrap())
         })
         .collect()
@@ -456,7 +452,7 @@ fn a_folder_inside_a_client_opened_through_a_junction_says_so() {
         "{note:?}"
     );
     crate::commands::archive::close(&state, opened.id).unwrap();
-    std::fs::remove_dir(&link).unwrap();
+    crate::legacy::build_guard_tests::remove_junction(&link);
 }
 
 /// EP5 extracted whole into a temporary folder opens with its data.sah's folder count and

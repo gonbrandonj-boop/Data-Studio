@@ -769,7 +769,7 @@ fn an_extracted_folders_files_change_at_save() {
     assert_ne!(std::fs::read(&picture).unwrap(), dds(BLUE));
     let list = super::super::extracted::kept(&to.state, id, "").unwrap();
     let old = list.files.iter().find(|f| f.name == PICTURE).unwrap();
-    let old = list.project.join("backup").join(&old.time).join(&old.name);
+    let old = studio_formats::disk::below(&list.project.join("backup").join(&old.time), &old.name);
     assert_eq!(std::fs::read(old).unwrap(), dds(BLUE));
 }
 

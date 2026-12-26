@@ -114,7 +114,7 @@ pub(crate) fn sah_of(picked: &Path) -> CommandResult<PathBuf> {
     match extension.as_deref() {
         Some("sah" | "spk") => Ok(picked),
         Some("saf") => {
-            let sah = picked.with_extension("sah");
+            let sah = studio_formats::disk::with_extension(&picked, "sah");
             if sah.is_file() {
                 Ok(sah)
             } else {
@@ -131,10 +131,15 @@ pub(crate) fn sah_of(picked: &Path) -> CommandResult<PathBuf> {
     }
 }
 
-/// A place's id: from the canonical path of its `data.sah` (in lower case: Windows reads paths so), so the same client
+/// A place's id: from the canonical path of its `data.sah` (on Windows in lower case, as it reads paths), so the same client
 /// always finds its work folder.
 pub(crate) fn id_of(canonical: &Path) -> String {
-    let path = canonical.to_string_lossy().to_lowercase();
+    let path = canonical.to_string_lossy();
+    let path = if cfg!(windows) {
+        path.to_lowercase()
+    } else {
+        path.into_owned()
+    };
     hex::encode(&sha256(path.as_bytes())[..8])
 }
 
@@ -240,7 +245,7 @@ pub(crate) fn write_record(work: &Path, record: &Record) -> CommandResult<()> {
 /// Why `place` does not open any more, or `None`.
 fn gone(place: &Place) -> Option<String> {
     let (path, client) = (&place.path, place.kind == PlaceKind::Client);
-    let saf = path.with_extension("saf");
+    let saf = studio_formats::disk::with_extension(path, "saf");
     if !(if client {
         path.is_file()
     } else {

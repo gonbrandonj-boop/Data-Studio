@@ -147,7 +147,7 @@ function Editor({ tabKey, info, setInfo }: { tabKey: string; info: SoundInfo; se
   };
 
   const exportAs = async (replacement: boolean, format: "payload" | "wav") => {
-    const base = (info.title.split("\\").pop() ?? "sound").replace(/\.[^.]+$/, "");
+    const base = (info.title.split(/[\\/]/).pop() ?? "sound").replace(/\.[^.]+$/, "");
     const name = `${base}${replacement ? "-replacement" : ""}${format === "wav" ? "-pcm16" : ""}.wav`;
     const file = await api.saveFile(`Export ${format === "wav" ? "16-bit PCM WAV" : "the WAV"}`, name, ["wav"]);
     if (!file) return;

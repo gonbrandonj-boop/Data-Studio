@@ -75,17 +75,17 @@ fn a_record_the_studio_did_not_write_removes_nothing() {
 /// refusal: the build goes on, and its words say what was removed.
 #[test]
 fn a_record_that_cannot_be_removed_is_only_a_warning() {
-    use std::os::windows::fs::OpenOptionsExt as _;
     let profile = tempfile::tempdir().unwrap();
     let state = state(profile.path());
     let records = records_of(&state).unwrap();
     let out = tempfile::tempdir().unwrap();
     let token = stopped(&records, out.path(), out.path());
-    let held = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(1)
-        .open(records.join(&token))
-        .unwrap();
+    let held = studio_formats::share::open(
+        std::fs::OpenOptions::new().read(true),
+        &records.join(&token),
+        studio_formats::share::Hold::Reader,
+    )
+    .unwrap();
 
     let plan = new_client(&state, 4, out.path()).unwrap();
     let ran = run(&plan, &never(), |_, _, _| {});
@@ -138,7 +138,10 @@ fn a_stopped_build_recorded_by_another_spelling_is_cleared() {
     std::fs::create_dir(&out).unwrap();
     let link = dir.path().join("Link");
     super::build_guard_tests::junction(&link, &out);
-    let upper = PathBuf::from(out.to_string_lossy().to_uppercase());
+    let upper = match cfg!(windows) {
+        true => PathBuf::from(out.to_string_lossy().to_uppercase()),
+        false => out.clone(),
+    };
     for spelling in [&link, &upper] {
         let token = stopped(&records, spelling, spelling);
         let plan = new_client(&state, 4, &out).unwrap();
@@ -150,7 +153,7 @@ fn a_stopped_build_recorded_by_another_spelling_is_cleared() {
             std::fs::remove_file(out.join(name)).unwrap();
         }
     }
-    std::fs::remove_dir(&link).unwrap();
+    crate::legacy::build_guard_tests::remove_junction(&link);
 }
 
 /// A build run in full, its folder held and its record kept while it writes, leaves nothing in the

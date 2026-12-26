@@ -2,6 +2,7 @@
 //! while its journal was in trouble, a journal that went with its table's save or close, the word of an earlier
 //! action that comes between an edit and the action that took it, and a journal that never reads.
 
+#[cfg(windows)]
 use std::fs::OpenOptions;
 
 use super::*;
@@ -107,9 +108,9 @@ fn a_late_word_of_an_earlier_action_does_not_part_an_edit_from_the_action_that_t
 
 /// A journal that never reads holds the steps of another for good, where an action's fate hangs on it. The window
 /// says so, and the person may have the steps without that action's part: everything else comes back.
+#[cfg(windows)]
 #[test]
 fn a_journal_that_never_reads_can_be_left_out_of_the_question() {
-    use std::os::windows::fs::OpenOptionsExt;
     let pc = Pc::new();
     let other = second_client(&pc);
     let two = Two::start(&pc, &other);
@@ -119,9 +120,12 @@ fn a_journal_that_never_reads_can_be_left_out_of_the_question() {
 
     let two = Two::start(&pc, &other);
     let first = Journals::dir(&pc.profile()).join(&two.left(0)[0].file);
-    let held = (OpenOptions::new().read(true).share_mode(0))
-        .open(&first)
-        .unwrap();
+    let held = studio_formats::share::open(
+        OpenOptions::new().read(true),
+        &first,
+        studio_formats::share::Hold::Alone,
+    )
+    .unwrap();
     let left = two.left(1);
     assert!(left[0].unsure, "{left:?}");
     let back = recover_as(&two.state, two.tables[1], &left[0].file, true).unwrap();

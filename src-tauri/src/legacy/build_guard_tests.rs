@@ -17,12 +17,26 @@ fn named(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     files(dir)
 }
 
+/// `path` opened for its attributes alone, as a virus scanner looks at a file; Linux has no such right.
+#[cfg(windows)]
+fn attributes_only(path: &std::path::Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    std::fs::OpenOptions::new()
+        .access_mode(0x80)
+        .open(path)
+        .unwrap()
+}
+
+#[cfg(not(windows))]
+fn attributes_only(path: &std::path::Path) -> std::fs::File {
+    std::fs::File::open(path).unwrap()
+}
+
 /// A build records its token before it writes its `.part` files; the next build into
 /// the folder removes only the two files of a recorded token that no build holds, says so, and names every other file
 /// named like one, which it keeps: look-alikes, a token recorded for another folder, a part held open.
 #[test]
 fn only_the_part_files_of_a_recorded_stopped_build_are_removed() {
-    use std::os::windows::fs::OpenOptionsExt as _;
     let profile = tempfile::tempdir().unwrap();
     let state = state(profile.path());
     let records = records_of(&state).unwrap();
@@ -48,15 +62,13 @@ fn only_the_part_files_of_a_recorded_stopped_build_are_removed() {
     let running = stopped_build(&records, out.path(), out.path());
     let before = named(out.path());
     let [held_part, _] = studio_formats::sah::build::parts_of(out.path(), &running);
-    let held = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(0)
-        .open(&held_part)
-        .unwrap();
-    let attributes = std::fs::OpenOptions::new()
-        .access_mode(0x80)
-        .open(out.path().join("data.sah.Attr12.part"))
-        .unwrap();
+    let held = studio_formats::share::open(
+        std::fs::OpenOptions::new().read(true),
+        &held_part,
+        studio_formats::share::Hold::Alone,
+    )
+    .unwrap();
+    let attributes = attributes_only(&out.path().join("data.sah.Attr12.part"));
 
     let plan = new_client(&state, 4, out.path()).unwrap();
     let ran = run(&plan, &never(), |_, _, _| {}).unwrap();
@@ -122,6 +134,7 @@ fn a_cancel_or_a_failure_says_what_was_removed_first() {
 }
 
 /// Makes `link` a junction to `target`.
+#[cfg(windows)]
 pub(crate) fn junction(link: &Path, target: &Path) {
     let made = std::process::Command::new("cmd")
         .args(["/c", "mklink", "/J"])
@@ -129,6 +142,20 @@ pub(crate) fn junction(link: &Path, target: &Path) {
         .output()
         .unwrap();
     assert!(made.status.success(), "{made:?}");
+}
+
+#[cfg(not(windows))]
+pub(crate) fn junction(link: &Path, target: &Path) {
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+/// Removes the link [`junction`] made, and nothing it leads to.
+pub(crate) fn remove_junction(link: &Path) {
+    if cfg!(windows) {
+        std::fs::remove_dir(link).unwrap();
+    } else {
+        std::fs::remove_file(link).unwrap();
+    }
 }
 
 /// A build from a folder is called by no path, so its log names none.
@@ -170,6 +197,7 @@ fn a_folder_another_build_writes_is_refused() {
 }
 
 /// Makes `folder`, with Windows' case-sensitive setting on (fsutil; no administrator needed on this PC).
+#[cfg(windows)]
 fn case_sensitive(folder: &Path) {
     std::fs::create_dir_all(folder).unwrap();
     let made = std::process::Command::new("fsutil")
@@ -187,6 +215,12 @@ fn case_sensitive(folder: &Path) {
         .unwrap();
     let said = String::from_utf8_lossy(&asked.stdout);
     assert!(said.contains("enabled"), "not made case-sensitive: {said}");
+}
+
+/// Every folder here tells letter case apart.
+#[cfg(not(windows))]
+fn case_sensitive(folder: &Path) {
+    std::fs::create_dir_all(folder).unwrap();
 }
 
 /// A user may turn the case-sensitive setting on only where they may delete what a folder holds: their own temp
@@ -209,6 +243,10 @@ fn a_case_sensitive_folder_is_refused() {
     let top = dir.path().join("Top");
     case_sensitive(&top);
     std::fs::write(top.join("a.txt"), b"A").unwrap();
+    if !cfg!(windows) {
+        // There a folder is refused for the two names themselves, not for a setting.
+        std::fs::write(top.join("A.TXT"), b"B").unwrap();
+    }
     let below = dir.path().join("Below");
     case_sensitive(&below.join("Item"));
     std::fs::write(below.join("x.txt"), b"X").unwrap();
@@ -381,7 +419,7 @@ fn a_rebuild_reads_the_client_it_opened_when_its_junction_is_pointed_elsewhere()
     let id = open(&state, &link.join("data.sah")).unwrap().id;
     let out = tempfile::tempdir().unwrap();
     let plan = rebuild(&state, id, out.path()).unwrap();
-    std::fs::remove_dir(&link).unwrap();
+    remove_junction(&link);
     junction(&link, &other);
 
     ran(&plan);
@@ -405,7 +443,7 @@ fn a_rebuild_reads_the_client_it_opened_when_its_junction_is_pointed_elsewhere()
     );
     drop(opened);
     crate::commands::archive::close(&state, id).unwrap();
-    std::fs::remove_dir(&link).unwrap();
+    remove_junction(&link);
 }
 
 /// An ordinary folder whose first lettered name ends in a dot or a space
@@ -419,7 +457,10 @@ fn a_name_ending_in_a_dot_or_a_space_is_no_sign_of_a_case_sensitive_folder() {
     for (folder, odd, beside) in [("F1", "abc.", None), ("F2", "Abc ", Some("b.txt"))] {
         let input = dir.path().join(folder);
         std::fs::create_dir(&input).unwrap();
-        let odd = format!(r"\\?\{}\{odd}", input.display());
+        let odd = match cfg!(windows) {
+            true => format!(r"\\?\{}\{odd}", input.display()),
+            false => format!("{}/{odd}", input.display()),
+        };
         std::fs::write(&odd, b"X").unwrap();
         if let Some(beside) = beside {
             std::fs::write(input.join(beside), b"B").unwrap();

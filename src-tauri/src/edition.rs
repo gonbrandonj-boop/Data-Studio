@@ -1,5 +1,7 @@
 //! The studio's name and the folders that follow from it.
 
+use std::path::PathBuf;
+
 /// The product's name, as its window says it; also its folder under `%LOCALAPPDATA%`, where its work is kept.
 pub const NAME: &str = "Data Studio";
 
@@ -64,6 +66,31 @@ impl Build {
 #[tauri::command]
 pub fn studio_build() -> Build {
     build()
+}
+
+/// The local profile, under which the studio keeps its work in a folder of its [`NAME`]: `%LOCALAPPDATA%`, or on Linux
+/// `$XDG_DATA_HOME` (`~/.local/share`). Nothing is created.
+pub(crate) fn local_profile() -> Option<PathBuf> {
+    if cfg!(windows) {
+        folder("LOCALAPPDATA")
+    } else {
+        folder("XDG_DATA_HOME").or_else(|| Some(folder("HOME")?.join(".local/share")))
+    }
+}
+
+/// The folder above [`SETTINGS_FOLDER`]: `%APPDATA%`, or on Linux `$XDG_CONFIG_HOME` (`~/.config`), as Tauri takes it.
+pub(crate) fn settings_profile() -> Option<PathBuf> {
+    if cfg!(windows) {
+        folder("APPDATA")
+    } else {
+        folder("XDG_CONFIG_HOME").or_else(|| Some(folder("HOME")?.join(".config")))
+    }
+}
+
+/// The absolute folder the environment names; a relative one would follow the folder the studio was started in.
+fn folder(variable: &str) -> Option<PathBuf> {
+    let named = std::env::var_os(variable).filter(|value| !value.is_empty())?;
+    Some(PathBuf::from(named)).filter(|path| cfg!(windows) || path.is_absolute())
 }
 
 #[cfg(test)]

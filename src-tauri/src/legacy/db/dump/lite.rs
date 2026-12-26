@@ -207,8 +207,8 @@ fn settled(column: &Column, held: &Held, to: Engine) -> Option<Kind> {
             let (low, high) = held.range.unwrap_or_default();
             let fits = |bytes: u8| match bytes {
                 1 => low >= 0 && high <= 255,
-                2 => low >= i16::MIN.into() && high <= i16::MAX.into(),
-                4 => low >= i32::MIN.into() && high <= i32::MAX.into(),
+                2 => low >= i64::from(i16::MIN) && high <= i64::from(i16::MAX),
+                4 => low >= i64::from(i32::MIN) && high <= i64::from(i32::MAX),
                 _ => true,
             };
             let wide = [1, 2, 4, 8].into_iter().find(|b| *b >= bytes && fits(*b));

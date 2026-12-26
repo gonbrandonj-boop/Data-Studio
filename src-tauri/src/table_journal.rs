@@ -24,6 +24,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use studio_formats::crypto::sha256;
+use studio_formats::error::in_use;
+use studio_formats::share::{self, Hold as Share};
 use studio_formats::tables::Step;
 use studio_formats::tables::session::{
     BeforeStep, Brought, GroupTable, JournalHead, JournalPart, Marks, RECORD_AGAIN, RECORD_BACK,
@@ -99,13 +101,7 @@ fn held(path: &Path, new: bool) -> std::io::Result<File> {
         true => how.create_new(true),
         false => how.create(true),
     };
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const SHARE_READ: u32 = 1;
-        how.share_mode(SHARE_READ);
-    }
-    how.open(path)
+    share::open(&mut how, path, Share::Writer)
 }
 
 /// What a record takes in the file beside its own bytes: its length and its sum.
@@ -136,8 +132,6 @@ fn sweep_temps(dir: &Path) {
     }
 }
 
-/// Windows' word for a file that another handle holds without sharing it.
-const IN_USE: i32 = 32;
 /// How often, and how far apart, a held file is asked for again before it is taken for held. The studio's own thread
 /// that asks the disk to hold the journals has each open for a moment at a time, and so has a studio that is closing.
 const HELD_TRIES: u32 = 5;
@@ -148,7 +142,7 @@ pub(crate) fn past_a_moment<T>(mut ask: impl FnMut() -> std::io::Result<T>) -> s
     let mut tries = HELD_TRIES;
     loop {
         match ask() {
-            Err(e) if e.raw_os_error() == Some(IN_USE) && tries > 1 => {
+            Err(e) if in_use(&e) && tries > 1 => {
                 tries -= 1;
                 std::thread::sleep(HELD_WAIT);
             }
@@ -159,7 +153,7 @@ pub(crate) fn past_a_moment<T>(mut ask: impl FnMut() -> std::io::Result<T>) -> s
 
 /// Removes a file of the journals' folder, past a moment's hold on it.
 pub(crate) fn remove_held(path: impl AsRef<Path>) -> std::io::Result<()> {
-    past_a_moment(|| std::fs::remove_file(path.as_ref()))
+    past_a_moment(|| share::remove_unheld(path.as_ref()))
 }
 
 /// When the file of typed text at `path` was written, if it holds some, as [`Journals::found_typed`] would offer
@@ -176,12 +170,7 @@ fn typed_left(path: &Path) -> Option<u64> {
 fn left(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     let mut how = OpenOptions::new();
     how.read(true).write(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        how.share_mode(0);
-    }
-    match past_a_moment(|| how.open(path)) {
+    match past_a_moment(|| share::open(&mut how, path, Share::Alone)) {
         Ok(mut file) => {
             // Never read whole into memory on its own word: no journal the studio writes is larger than this.
             if file.metadata()?.len() > MOST + SLACK {
@@ -194,7 +183,7 @@ fn left(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
             std::io::Read::read_to_end(&mut file, &mut bytes)?;
             Ok(Some(bytes))
         }
-        Err(e) if e.raw_os_error() == Some(IN_USE) => Ok(None),
+        Err(e) if in_use(&e) => Ok(None),
         Err(e) => Err(e),
     }
 }
@@ -240,13 +229,17 @@ struct Writer {
 }
 
 impl Writer {
+    /// A name no file has: a journal started again within the millisecond would otherwise get the name of the one
+    /// before it, which still stands there.
     fn path_in(dir: &Path, key: &str) -> PathBuf {
-        let name = format!(
-            "{key}.{}-{}{SUFFIX}",
-            crate::project::now_ms(),
-            std::process::id()
-        );
-        dir.join(name)
+        let (mut at, id) = (crate::project::now_ms(), std::process::id());
+        loop {
+            let path = dir.join(format!("{key}.{at}-{id}{SUFFIX}"));
+            if path.symlink_metadata().is_err() {
+                return path;
+            }
+            at += 1;
+        }
     }
 
     fn typed_path(&self) -> PathBuf {

@@ -47,7 +47,7 @@ impl Partial {
             false => Ok(()),
         };
         renamed
-            .and_then(|()| std::fs::rename(&self.path, &self.to))
+            .and_then(|()| studio_formats::share::replace(&self.path, &self.to))
             .map_err(|e| {
                 let to = self.to.display();
                 CommandError::new(

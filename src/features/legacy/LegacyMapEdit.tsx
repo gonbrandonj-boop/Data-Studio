@@ -301,7 +301,7 @@ export default function LegacyMapEdit({ archiveId, entry, tabKey, onSaved }: { a
   const save = async (asNew: boolean, say: Say = toast): Promise<boolean> => {
     if (!view) return false;
     const title = view.title;
-    const target = asNew ? await api.saveFile("Save the world file as", title.split("\\").pop() ?? "world", [extOf(title)]).catch((e: unknown) => (toast("error", errorMessage(e)), null)) : null;
+    const target = asNew ? await api.saveFile("Save the world file as", title.split(/[\\/]/).pop() ?? "world", [extOf(title)]).catch((e: unknown) => (toast("error", errorMessage(e)), null)) : null;
     if (asNew && !target) return false;
     const saved = await counted(
       inTurn(tabKey, async () => {

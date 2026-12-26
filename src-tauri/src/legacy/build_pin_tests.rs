@@ -21,7 +21,7 @@ fn names(dir: &Path) -> Vec<String> {
 
 /// `link`, a junction, pointed at `target` instead.
 fn repoint(link: &Path, target: &Path) {
-    std::fs::remove_dir(link).unwrap();
+    crate::legacy::build_guard_tests::remove_junction(link);
     junction(link, target);
 }
 
@@ -57,10 +57,10 @@ fn a_folder_for_the_new_client_pointed_elsewhere_after_its_checks_is_refused() {
         );
         assert!(names(target).is_empty(), "{:?}", names(target));
         assert!(names(&ordinary).is_empty(), "{:?}", names(&ordinary));
-        assert!(std::fs::rename(&ordinary, dir.path().join("Moved")).is_err());
-        assert!(std::fs::remove_dir(&ordinary).is_err());
+        assert!(!cfg!(windows) || std::fs::rename(&ordinary, dir.path().join("Moved")).is_err());
+        assert!(!cfg!(windows) || std::fs::remove_dir(&ordinary).is_err());
         drop(plan);
-        std::fs::remove_dir(&link).unwrap();
+        crate::legacy::build_guard_tests::remove_junction(&link);
     }
 }
 
@@ -90,7 +90,7 @@ fn a_folder_built_from_pointed_elsewhere_after_its_checks_is_refused() {
     assert!(!refused.contains("Store"), "{refused}");
     assert!(names(out.path()).is_empty(), "{:?}", names(out.path()));
     drop(plan);
-    std::fs::remove_dir(&link).unwrap();
+    crate::legacy::build_guard_tests::remove_junction(&link);
 }
 
 /// Every file a build from a folder reads is checked, as opened, to lie in the folder as it was checked. A
@@ -117,13 +117,14 @@ fn a_file_that_leads_out_of_the_folder_built_from_is_never_packed() {
         .unwrap_err()
         .message;
     assert!(
-        refused.contains(r"Sub\b.txt") && refused.contains("outside the folder"),
+        refused.replace("Sub/", r"Sub\").contains(r"Sub\b.txt")
+            && refused.contains("outside the folder"),
         "{refused}"
     );
     assert!(!refused.contains("Store"), "{refused}");
     assert!(names(out.path()).is_empty(), "{:?}", names(out.path()));
     drop(plan);
-    std::fs::remove_dir(input.join("Sub")).unwrap();
+    crate::legacy::build_guard_tests::remove_junction(&input.join("Sub"));
 }
 
 /// An extraction counts as its own only the folders it made itself, one at a time; a folder that
@@ -183,7 +184,7 @@ fn a_pin_that_holds_another_folder_than_the_one_it_names_is_refused() {
             junction(&o, &t);
         }
         "opened" => {
-            std::fs::remove_dir(&o).unwrap();
+            crate::legacy::build_guard_tests::remove_junction(&o);
             std::fs::rename(&a, &o).unwrap();
         }
         _ => {}
@@ -198,7 +199,6 @@ fn a_pin_that_holds_another_folder_than_the_one_it_names_is_refused() {
 /// program with no sharing, and the refusal is still the studio's own words, naming the file in the folder only.
 #[test]
 fn a_file_through_a_link_into_key_material_is_refused_before_it_is_opened() {
-    use std::os::windows::fs::OpenOptionsExt as _;
     let profile = tempfile::tempdir().unwrap();
     let state = state(profile.path());
     let dir = tempfile::tempdir().unwrap();
@@ -213,18 +213,20 @@ fn a_file_through_a_link_into_key_material_is_refused_before_it_is_opened() {
     let plan = folder_plan(&state, &input, 4, out.path()).unwrap();
     std::fs::remove_dir_all(input.join("Sub")).unwrap();
     junction(&input.join("Sub"), &keys);
-    let held = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(0)
-        .open(keys.join("b.txt"))
-        .unwrap();
+    let held = studio_formats::share::open(
+        std::fs::OpenOptions::new().read(true),
+        &keys.join("b.txt"),
+        studio_formats::share::Hold::Alone,
+    )
+    .unwrap();
     let refused = run(&plan, &never(), |_, _, _| {})
         .map(|_| ())
         .unwrap_err()
         .message;
     drop(held);
     assert!(
-        refused.contains(r"Sub\b.txt") && refused.contains("outside the folder"),
+        refused.replace("Sub/", r"Sub\").contains(r"Sub\b.txt")
+            && refused.contains("outside the folder"),
         "{refused}"
     );
     assert!(
@@ -233,5 +235,5 @@ fn a_file_through_a_link_into_key_material_is_refused_before_it_is_opened() {
     );
     assert!(names(out.path()).is_empty(), "{:?}", names(out.path()));
     drop(plan);
-    std::fs::remove_dir(input.join("Sub")).unwrap();
+    crate::legacy::build_guard_tests::remove_junction(&input.join("Sub"));
 }

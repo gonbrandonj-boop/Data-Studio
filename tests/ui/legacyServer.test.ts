@@ -88,7 +88,7 @@ test("a server save says the server reads it at its start, names where the old f
   assert.ok(read("src-tauri/src/legacy/server.rs").includes('"The server reads these files at its start: it takes a saved file when it starts again."'), "the same words as the backend");
   const save = read("src/features/table/savedWords.ts");
   assert.doesNotMatch(read("src/features/legacy/route.ts"), /serverTables/);
-  assert.match(save, /oldServer \|\| isServerMap\(info\.schemaId\) \? b : b\.split\("\\\\"\)\.pop\(\)/);
+  assert.match(save, /oldServer \|\| isServerMap\(info\.schemaId\) \? b : b\.split\(\/\[\\\\\/\]\/\)\.pop\(\)/);
   const editor = read("src/features/legacy/TextEditor.tsx");
   assert.match(editor, /\$\{server \? ` \$\{SERVER_AT_START\}` : ""\}/);
   assert.match(editor, /server \? "Server folder" : "Client folder"/);

@@ -3,13 +3,14 @@
 //! that fails.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use studio_formats::sah::Sah;
 use studio_formats::sdata::{envelope, file as sdata_file};
 
-use super::changes::{self, view};
+use super::changes;
+#[cfg(windows)]
+use super::changes::view;
 use super::changes_more1_tests::work;
 use super::changes_tests::{AT, Opened, copies, file_of, kept, sdata_client, seen, write};
 use super::import::{import, import_plan, replace};
@@ -191,16 +192,18 @@ fn m14_an_import_differing_from_its_plan_is_refused() {
 
 /// An import copies outside the list's hold; one whose copy fails keeps nothing: no copy, no change, and no
 /// unfinished copy named.
+#[cfg(windows)]
 #[test]
 fn m5_an_import_whose_copy_fails_keeps_nothing() {
     let o = Opened::new(false);
     let s = o.seen();
     let (a, b) = (o.file("a.txt", b"A"), o.file("b.txt", b"B"));
-    let held = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(0)
-        .open(&b)
-        .unwrap();
+    let held = studio_formats::share::open(
+        std::fs::OpenOptions::new().read(true),
+        &b,
+        studio_formats::share::Hold::Alone,
+    )
+    .unwrap();
     let refused = refusal(import(&o.state, o.id, &s, 0, &[a, b], &[], None));
     drop(held);
     assert!(refused.contains("b.txt"), "{refused}");

@@ -394,12 +394,14 @@ fn a_refused_first_open_of_a_place_keeps_no_manifest() {
 fn sparse(path: &Path, len: u64) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::File::create(path).unwrap();
-    let marked = std::process::Command::new("fsutil")
-        .args(["sparse", "setflag"])
-        .arg(path)
-        .output()
-        .unwrap();
-    assert!(marked.status.success(), "{marked:?}");
+    if cfg!(windows) {
+        let marked = std::process::Command::new("fsutil")
+            .args(["sparse", "setflag"])
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(marked.status.success(), "{marked:?}");
+    }
     let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
     file.set_len(len).unwrap();
 }

@@ -68,8 +68,12 @@ impl FormatError {
 
 pub type Result<T> = std::result::Result<T, FormatError>;
 
-/// Windows: the file is open in another program (`ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`).
+/// The file is open in another program. Windows: `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`.
+#[cfg(windows)]
 pub const IN_USE: [i32; 2] = [32, 33];
+/// The file is held by another studio ([`crate::share`]), or is a program that runs. Linux: `EWOULDBLOCK`, `ETXTBSY`.
+#[cfg(not(windows))]
+pub const IN_USE: [i32; 2] = [11, 26];
 /// Windows: access is denied (`ERROR_ACCESS_DENIED`): a read-only file, one this account may not write, or a rename
 /// over a file another program holds.
 pub const DENIED: i32 = 5;
@@ -96,10 +100,9 @@ fn os_code(e: &std::io::Error) -> Option<i32> {
     })
 }
 
-/// Whether Windows refused `e` because another program holds the file. Off Windows the same numbers mean other
-/// errors (32 is a broken pipe there), so it is never true.
+/// Whether `e` says that another program (off Windows: another studio) holds the file.
 pub fn in_use(e: &std::io::Error) -> bool {
-    cfg!(windows) && os_code(e).is_some_and(|code| IN_USE.contains(&code))
+    os_code(e).is_some_and(|code| IN_USE.contains(&code))
 }
 
 /// Whether Windows denied access for `e` ([`DENIED`]); never true off Windows.
@@ -143,19 +146,15 @@ mod tests {
                 std::io::Error::from_raw_os_error(code),
             );
             let words = e.to_string();
-            if cfg!(windows) {
-                assert!(
-                    words.starts_with(r"C:\Game\Data\Item.SData is open in another program"),
-                    "{words}"
-                );
-                assert!(
-                    words.contains("game.exe") && words.contains("ps_game.exe"),
-                    "{words}"
-                );
-                assert!(words.ends_with("close it there, then try again"), "{words}");
-            } else {
-                assert!(!words.contains("another program"), "{words}");
-            }
+            assert!(
+                words.starts_with(r"C:\Game\Data\Item.SData is open in another program"),
+                "{words}"
+            );
+            assert!(
+                words.contains("game.exe") && words.contains("ps_game.exe"),
+                "{words}"
+            );
+            assert!(words.ends_with("close it there, then try again"), "{words}");
         }
     }
 

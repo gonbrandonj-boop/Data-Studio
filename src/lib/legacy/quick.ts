@@ -129,7 +129,7 @@ export function quickTables(list: ClientTables): { label: string; table: ClientT
  *  any other table. */
 export function quickLabelOf(title: string): string | null {
   const file = title.split(/[\\/]/).at(-1)?.trim().toLowerCase();
-  return [...OLDER, ...EP8].find(([, path]) => path.split("\\").at(-1)!.toLowerCase() === file)?.[0] ?? null;
+  return [...OLDER, ...EP8].find(([, path]) => path.split(/[\\/]/).at(-1)!.toLowerCase() === file)?.[0] ?? null;
 }
 
 /** Quick edit's label of each of its tables in `list`, by entry. */

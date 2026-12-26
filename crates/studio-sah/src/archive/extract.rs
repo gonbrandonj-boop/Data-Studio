@@ -162,7 +162,7 @@ fn extract_one(
     made: &mut HashMap<String, String>,
 ) -> Result<Wrote> {
     let path = output_relative_path(pack, i)?;
-    let under = PathBuf::from(decode_ansi(&options.strip_root));
+    let under = studio_base::disk::relative(&decode_ansi(&options.strip_root));
     let path = path.strip_prefix(&under).unwrap_or(&path);
     // shortcut: Unicode lower case stands for NTFS's fold of names; a pair only NTFS folds is counted as there already.
     let key = path.to_string_lossy().to_lowercase();
@@ -172,7 +172,7 @@ fn extract_one(
             pack.display_name(i)
         )));
     }
-    let target = root.join(path);
+    let target = studio_base::disk::below(root, path);
     // A link already in the folder never leads an entry outside it, nor into key material.
     if !leads_inside(root, &target, options.key_material) {
         return Err(FormatError::invalid(format!(
@@ -648,9 +648,7 @@ fn written(
 /// refuses a file that may not be written (read-only, or no right to its folder) in the same way, so the words of the
 /// last try name both.
 fn is_held(e: &std::io::Error) -> bool {
-    // Windows: a sharing violation and a lock violation.
-    e.kind() == std::io::ErrorKind::PermissionDenied
-        || (cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)))
+    e.kind() == std::io::ErrorKind::PermissionDenied || crate::error::in_use(e)
 }
 
 /// `step` tried until it passes, while its failure is a held file ([`is_held`]): [`REPLACE_TRIES`] times at most and
@@ -685,7 +683,10 @@ fn retried<T>(
 
 /// `from` renamed to `to`, tried again as a file put in its place is ([`REPLACE_TRIES`]).
 pub fn rename_retried(from: &Path, to: &Path) -> std::io::Result<()> {
-    retried((), |()| std::fs::rename(from, to).map_err(|e| (e, ()))).map(drop)
+    retried((), |()| {
+        studio_base::share::replace(from, to).map_err(|e| (e, ()))
+    })
+    .map(drop)
 }
 
 /// The temporary file renamed over `target`, tried again when that fails; how many tries it took.
@@ -698,6 +699,9 @@ fn persist(temp: tempfile::NamedTempFile, target: &Path) -> Result<u32> {
                 HELD.set((name, left - 1));
                 return Err((std::io::ErrorKind::PermissionDenied.into(), temp));
             }
+        }
+        if let Err(e) = studio_base::share::replaceable(target) {
+            return Err((e, temp));
         }
         (temp.persist(target).map(drop)).map_err(|e| (e.error, e.file))
     };

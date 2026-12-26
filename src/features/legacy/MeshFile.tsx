@@ -37,7 +37,7 @@ export function MeshFile({ archiveId, entry, reader, byPath, layout, path, doc, 
   const documented = byPath === "item" || byPath === "character";
   const away = !!doc && documented && reader !== byPath;
   useSaver(away ? doc.holder : null, async (say) => !pendingOf(doc?.holder ?? "") || (say("warn", `${path} is read as another kind of mesh here: read it as ${byPath === "character" ? "a character" : "an item"} mesh again to add its steps to the change list.`), false));
-  const name = path.split("\\").pop() ?? path;
+  const name = path.split(/[\\/]/).pop() ?? path;
   const other = otherLayout(reader, layout);
   const scale = factorsOf(factors);
 

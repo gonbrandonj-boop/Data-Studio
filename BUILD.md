@@ -30,6 +30,33 @@ For work on the code, `cargo tauri dev` builds a debug program and serves the pa
 change to the page shows without a rebuild. `npm run dev` alone serves the page in a browser, where it has no
 program behind it: the page holds no made-up data, so nothing that asks the program answers there.
 
+## Build both programs on Fedora
+
+One source gives the Windows program and a native Linux one. On Fedora, with Podman:
+
+```bash
+./build.sh setup      # once: the build environment, a container image
+./build.sh all        # both programs; `linux` or `windows` for one
+```
+
+- Linux: `target/release/data-studio`. The PC it runs on needs `webkit2gtk4.1`.
+- Windows: `target/x86_64-pc-windows-msvc/release/data-studio.exe`. It is linked against Microsoft's own libraries and
+  SDK, which the devoted repository's `./dev.sh setup` copies from a Windows drive; without them only the Linux
+  program is built. No installer is made here.
+
+`./build.sh run <command>` runs a command in that environment: `./build.sh run cargo test --workspace`, or
+`./build.sh run cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc` for the Windows code.
+
+Not in the Linux program, which says so where it is asked for: the 3D Game picture, dragging files out to another
+program, scripts and the FBX reader (they run in a Windows jail), "Open with", and signing in to SQL Server with the
+Windows account. They are to be fixed: `ROADMAP.md`, gaps 107 to 112.
+
+The Linux program's hold on an open client keeps other studios out, not other programs: Linux has no such lock.
+
+A client's names are written with `\` and found in any letter case. A path made of one goes through
+`studio_base::disk::below`, never `Path::join`, and a file that is held or replaced through `studio_base::share`: that
+is what keeps the one source right on both.
+
 ## Checks
 
 All of these pass before a change is kept:

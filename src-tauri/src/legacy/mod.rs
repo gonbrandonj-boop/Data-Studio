@@ -307,9 +307,11 @@ pub(crate) fn client_at_or_above(path: &Path) -> Option<PathBuf> {
         .ancestors()
         .find_map(|dir| std::fs::canonicalize(dir).ok());
     let holds_pair = |dir: &&Path| {
-        ["data.sah", "data.saf"]
-            .iter()
-            .any(|n| dir.join(n).symlink_metadata().is_ok())
+        ["data.sah", "data.saf"].iter().any(|n| {
+            studio_formats::disk::below(dir, n)
+                .symlink_metadata()
+                .is_ok()
+        })
     };
     let spelled = path.ancestors().find(holds_pair);
     spelled

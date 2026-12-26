@@ -431,8 +431,10 @@ fn names_in(dir: &std::path::Path) -> Vec<String> {
 }
 
 /// Denies the user writing into `dir` itself (not into the folders in it) until dropped.
+#[cfg(windows)]
 struct Unwritable(std::path::PathBuf);
 
+#[cfg(windows)]
 impl Unwritable {
     fn new(dir: &std::path::Path) -> Self {
         let user = std::env::var("USERNAME").unwrap();
@@ -446,6 +448,7 @@ impl Unwritable {
     }
 }
 
+#[cfg(windows)]
 impl Drop for Unwritable {
     fn drop(&mut self) {
         let user = std::env::var("USERNAME").unwrap_or_default();
@@ -458,6 +461,7 @@ impl Drop for Unwritable {
 
 /// A save beside data.sah needs only the client's own folder, not the one above it (a client in a folder
 /// whose parent the user may not write in, as under Program Files).
+#[cfg(windows)]
 #[test]
 fn a_save_beside_data_sah_does_not_need_the_folder_above_the_client() {
     let o = Opened::new(false);
@@ -506,7 +510,7 @@ fn a_save_beside_data_sah_works_through_a_junction() {
     let shown = open(&state, id, &at).unwrap();
     let saved = save(&state, id, &at, &as_opened(&shown), "new", AT);
     let after = names_in(&link);
-    std::fs::remove_dir(&link).unwrap();
+    crate::legacy::build_guard_tests::remove_junction(&link);
     assert!(saved.is_ok(), "{saved:?}");
     assert_eq!(
         std::fs::read(real.path().join("EP").join("notice.txt")).unwrap(),

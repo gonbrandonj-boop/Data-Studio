@@ -43,7 +43,7 @@ export function discardWords(k: KeptSteps): string {
 
 /** `docs` named, three at most. */
 function named(docs: UnsavedSteps[]): string {
-  const names = docs.slice(0, 3).map((d) => d.title.split("\\").pop() ?? d.title);
+  const names = docs.slice(0, 3).map((d) => d.title.split(/[\\/]/).pop() ?? d.title);
   return `${names.join(", ")}${docs.length > names.length ? ` and ${docs.length - names.length} more` : ""}`;
 }
 

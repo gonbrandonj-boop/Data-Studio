@@ -369,7 +369,7 @@ fn empty_folders(
     let mut folders: Vec<String> = Vec::new();
     let mut walk = vec![String::new()];
     while let Some(folder) = walk.pop() {
-        let path = root.join(&folder);
+        let path = studio_formats::disk::below(root, &folder);
         let entries = std::fs::read_dir(&path)
             .map_err(|e| CommandError::new("io", format!("{}: {e}", path.display())))?;
         for entry in entries.filter_map(Result::ok) {
@@ -426,10 +426,10 @@ fn expand(index: &Sah, base: &[u8], paths: &[PathBuf]) -> CommandResult<Expanded
         }
         let listing = list_folder(path)?;
         if let Some(key) = &listing.key_file {
-            refuse_key(&path.join(key))?;
+            refuse_key(&studio_formats::disk::below(path, key))?;
         }
         for file in &listing.files {
-            let from = path.join(decode_ansi(&file.name));
+            let from = studio_formats::disk::below(path, decode_ansi(&file.name));
             refuse_key(&from)?;
             refuse_linked(&from)?;
             out.files.push((from, join(&target, &file.name)));

@@ -17,7 +17,7 @@ export function importTargets(columns: ColumnView[], identityField: string | nul
 
 /** `<file>-<path joined by "." or "root">.<format>`. */
 export function exportName(title: string, path: Step[], format: TableFormat): string {
-  return `${title.split("\\").pop() ?? "table"}-${path.join(".") || "root"}.${format}`;
+  return `${title.split(/[\\/]/).pop() ?? "table"}-${path.join(".") || "root"}.${format}`;
 }
 
 /** An Episode 8 language file (`DBItemText_GER.SData`): its texts find their rows and columns without any choice. */

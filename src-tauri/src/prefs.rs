@@ -322,9 +322,8 @@ fn left_alone(e: CommandError) -> CommandError {
 
 /// The app's settings folder under `%APPDATA%`, read from the environment (no `AppHandle`). Nothing is created.
 pub fn config_dir() -> CommandResult<PathBuf> {
-    std::env::var_os("APPDATA")
-        .filter(|value| !value.is_empty())
-        .map(|appdata| PathBuf::from(appdata).join(crate::edition::SETTINGS_FOLDER))
+    crate::edition::settings_profile()
+        .map(|profile| profile.join(crate::edition::SETTINGS_FOLDER))
         .ok_or_else(|| {
             CommandError::new(
                 "io",

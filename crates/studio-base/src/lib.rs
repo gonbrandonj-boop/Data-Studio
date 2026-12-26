@@ -4,12 +4,14 @@
 
 pub mod binary;
 pub mod crypto;
+pub mod disk;
 pub mod error;
 pub mod exact;
 pub mod fb;
 pub mod file_name;
 pub mod fileio;
 pub mod ini;
+pub mod share;
 pub mod table_kind;
 pub mod sdata {
     pub mod envelope;

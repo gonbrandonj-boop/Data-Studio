@@ -268,13 +268,15 @@ fn absent(path: &Path) -> bool {
 /// Refuses the folder `out` when it holds a `data.sah` or a `data.saf` (Windows finds either in any letter case): a new
 /// pair is never written over one, nor beside half of one.
 pub fn refuse_pair_in(out: &Path) -> Result<()> {
-    if absent(&out.join("data.sah")) && absent(&out.join("data.saf")) {
+    if absent(&studio_base::disk::below(out, "data.sah"))
+        && absent(&studio_base::disk::below(out, "data.saf"))
+    {
         return Ok(());
     }
     let half = leftovers(out)
         .into_iter()
         .find(|part| part_of(part) == Some("data.sah"));
-    if let Some(half) = half.filter(|_| absent(&out.join("data.sah"))) {
+    if let Some(half) = half.filter(|_| absent(&studio_base::disk::below(out, "data.sah"))) {
         return Err(FormatError::invalid(format!(
             "{} holds a data.saf with no data.sah, beside {}: a build into this folder was stopped before it ended. \
              Delete both, or choose another folder.",

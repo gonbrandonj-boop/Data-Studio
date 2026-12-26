@@ -337,7 +337,7 @@ fn an_older_list_takes_the_clients_episode_8_file_where_its_monsters_are_proven(
     for folder in ["Monster", "BinarySData"] {
         std::fs::create_dir(dir.path().join(folder)).unwrap();
     }
-    let path = dir.path().join(list);
+    let path = studio_formats::disk::below(dir.path(), list);
     std::fs::write(&path, rows).unwrap();
     std::fs::write(dir.path().join("BinarySData").join(DATA), data()).unwrap();
     std::fs::write(dir.path().join("BinarySData").join(TEXTS), texts()).unwrap();

@@ -470,8 +470,12 @@ fn a_folder_that_cannot_be_written_never_refuses_an_edit_and_says_so_until_it_is
     let run = pc.start();
     run.recover();
     for path in pc.journals() {
-        // Held by the studio: Windows refuses to remove it, which is what keeps it there.
-        assert!(std::fs::remove_file(&path).is_err(), "{}", path.display());
+        // Held by the studio: Windows refuses to remove it, which is what keeps it there; Linux refuses only a studio.
+        let removed = match cfg!(windows) {
+            true => std::fs::remove_file(&path),
+            false => studio_formats::share::remove_unheld(&path),
+        };
+        assert!(removed.is_err(), "{}", path.display());
     }
     assert!(run.state().steps_trouble.is_none());
 }

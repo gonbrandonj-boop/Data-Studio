@@ -3,7 +3,6 @@
 //! save and a rebuild of one client refuse each other.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use super::build::rebuild;
@@ -185,15 +184,19 @@ fn a_move_into_a_wrong_folder_or_halfway_changes_nothing() {
         .0
         .clone();
     assert!(before.iter().position(|(p, _)| *p == last).unwrap() > 0);
-    let locked = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(0)
-        .open(k.own.join(&last))
-        .unwrap();
-    let refused = refusal(k.keep());
+    let locked = studio_formats::share::open(
+        std::fs::OpenOptions::new().read(true),
+        &k.own.join(&last),
+        studio_formats::share::Hold::Alone,
+    )
+    .unwrap();
+    // Only Windows refuses to move a file another program holds.
+    let refused = cfg!(windows).then(|| refusal(k.keep()));
     drop(locked);
-    assert!(refused.contains("Nothing was moved"), "{refused}");
-    k.unchanged(&before, &texts);
+    if let Some(refused) = refused {
+        assert!(refused.contains("Nothing was moved"), "{refused}");
+        k.unchanged(&before, &texts);
+    }
 
     k.keep().unwrap();
     let refused = refusal(keep(&k.o.state, &k.o.sah, &other));
@@ -531,6 +534,7 @@ fn a_job_of_this_studio_above_the_work_folder_is_named_by_a_refused_setup_change
 
 /// An undo that cannot put a list back (its kept copy held open: the rename back over the note is refused) keeps
 /// the project, whose lists are whole, and says how to go on; the project then takes the client up. For each list.
+#[cfg(windows)]
 #[test]
 fn an_undo_that_cannot_put_a_list_back_keeps_the_project() {
     for stuck in ["changes.before-project.json", "setup.before-project.json"] {
@@ -545,10 +549,11 @@ fn an_undo_that_cannot_put_a_list_back_keeps_the_project() {
                 let at = name == "switch";
                 if at {
                     // Read sharing only.
-                    let file = std::fs::OpenOptions::new()
-                        .read(true)
-                        .share_mode(1)
-                        .open(&aside);
+                    let file = studio_formats::share::open(
+                        std::fs::OpenOptions::new().read(true),
+                        &aside,
+                        studio_formats::share::Hold::Reader,
+                    );
                     *open.borrow_mut() = Some(file.unwrap());
                 }
                 at

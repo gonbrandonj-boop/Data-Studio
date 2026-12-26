@@ -188,7 +188,7 @@ pub(super) fn targets(raw: Raw) -> FormatTargets {
 
 /// Episode 8's file `name` in `dir`, which an IT2 file takes each row's places from.
 fn base_file(dir: &Path, name: &str) -> CommandResult<Vec<u8>> {
-    std::fs::read(dir.join(name)).map_err(|e| match e.kind() {
+    std::fs::read(studio_formats::disk::below(dir, name)).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => invalid(format!(
             "{} has no {name}: choose the folder of Episode 8's {name}",
             dir.display()

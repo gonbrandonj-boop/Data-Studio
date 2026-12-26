@@ -272,7 +272,7 @@ export function MeshEditor({ view, busy, change, undo: undoMesh, redo: redoMesh,
   const read = !!mesh;
   useEffect(() => layer.current?.querySelector<HTMLElement>("[data-edit-viewport]")?.focus(), [over, read]);
 
-  const name = view.title.split("\\").pop();
+  const name = view.title.split(/[\\/]/).pop();
   const body = (
     <div ref={layer} role="region" aria-label={`Edit the points and faces of ${view.title}`} data-mesh-editor={view.docId} className={cx("z-20 flex flex-col bg-bg-0 text-xs text-text-1", over === document.body ? "fixed inset-0" : "absolute inset-0")}>
       <div className="flex min-h-10 flex-wrap items-center gap-2 border-b border-line bg-bg-1 px-3 py-1.5">

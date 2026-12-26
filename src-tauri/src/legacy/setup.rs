@@ -186,7 +186,7 @@ fn link_server(state: &AppState, id: u64, path: &Path, replace: bool) -> Command
     let own = state.archive(id)?.canonical.parent().map(Path::to_path_buf);
     if ["data.sah", "data.saf"]
         .iter()
-        .any(|file| folder.join(file).is_file())
+        .any(|file| studio_formats::disk::below(&folder, file).is_file())
         || own == Some(crate::commands::archive::canonical(&folder))
     {
         return Err(CommandError::new(
@@ -221,9 +221,14 @@ fn link_server(state: &AppState, id: u64, path: &Path, replace: bool) -> Command
     })
 }
 
-/// Whether `a` and `b` name one folder: Windows reads a path in any letter case.
+/// Whether `a` and `b` name one folder: Windows, and only it, reads a path in any letter case.
 fn same_folder(a: &Path, b: &Path) -> bool {
-    Path::new(&a.to_string_lossy().to_lowercase()) == Path::new(&b.to_string_lossy().to_lowercase())
+    if cfg!(windows) {
+        Path::new(&a.to_string_lossy().to_lowercase())
+            == Path::new(&b.to_string_lossy().to_lowercase())
+    } else {
+        a == b
+    }
 }
 
 /// [`legacy_setup_server`] on the app state: links `path`, replacing a linked folder.

@@ -150,7 +150,7 @@ pub(crate) fn root_path(archive: &OpenArchive, name: &str) -> CommandResult<Path
             "{name:?} is not the name of a file beside data.sah"
         )));
     }
-    let path = folder_of(archive)?.join(name);
+    let path = studio_formats::disk::below(&folder_of(archive)?, name);
     if let Some(why) = key_material(&path) {
         return Err(refuse(format!("{name}: {why}")));
     }
@@ -472,7 +472,7 @@ pub(super) fn write_in_place(folder: &Path, target: &Path, bytes: &[u8]) -> Comm
     };
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
-    match written.and_then(|()| std::fs::rename(&temp, target)) {
+    match written.and_then(|()| studio_formats::share::replace(&temp, target)) {
         Ok(()) => Ok(()),
         Err(e) => {
             // One that cannot be removed now is removed at the client's next open.

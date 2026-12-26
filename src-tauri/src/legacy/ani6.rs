@@ -165,10 +165,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = state(&dir.path().join("profile"));
         let plays = |root: &str, config: &str, episode8| {
-            let data = dir.path().join(root);
+            let data = studio_formats::disk::below(dir.path(), root);
             std::fs::create_dir_all(data.join("Character")).unwrap();
-            std::fs::write(data.join(r"Character\a.alt"), b"AL3").unwrap();
-            let config = dir.path().join(config);
+            std::fs::write(data.join("Character").join("a.alt"), b"AL3").unwrap();
+            let config = studio_formats::disk::below(dir.path(), config);
             std::fs::write(&config, "[ADVANCED]\r\nANIMATIONS=1\r\n").unwrap();
             let id = open_folder(&state, &data, Some(episode8)).unwrap().id;
             let plays = plays_ani6(&state.archive(id).unwrap());
@@ -180,9 +180,9 @@ mod tests {
         assert!(!plays(r"c\files", r"c\CONFIG.INI", true));
         assert!(!plays(r"d\data", r"d\CONFIG.INI", false));
         // Both there: the game reads the one beside its exe, which is beside `data`.
-        std::fs::create_dir_all(dir.path().join(r"e\data")).unwrap();
+        std::fs::create_dir_all(dir.path().join("e").join("data")).unwrap();
         std::fs::write(
-            dir.path().join(r"e\data\CONFIG.INI"),
+            dir.path().join("e").join("data").join("CONFIG.INI"),
             "[ADVANCED]\nANIMATIONS=0",
         )
         .unwrap();
@@ -194,9 +194,9 @@ mod tests {
     fn an_extracted_folder_without_config_says_nothing_of_one() {
         let dir = tempfile::tempdir().unwrap();
         let state = state(&dir.path().join("profile"));
-        let data = dir.path().join(r"out\data");
+        let data = dir.path().join("out").join("data");
         for folder in ["ANI", "ANI6"] {
-            let at = data.join(r"Character\Elf").join(folder);
+            let at = data.join("Character").join("Elf").join(folder);
             std::fs::create_dir_all(&at).unwrap();
             std::fs::write(at.join("elmr_run.ANI"), b"clip").unwrap();
         }
@@ -205,7 +205,7 @@ mod tests {
         let said = || words(&state, &state.archive(id).unwrap(), clip);
         assert_eq!(said(), None);
         std::fs::write(
-            dir.path().join(r"out\CONFIG.INI"),
+            dir.path().join("out").join("CONFIG.INI"),
             "[ADVANCED]\nANIMATIONS=0",
         )
         .unwrap();

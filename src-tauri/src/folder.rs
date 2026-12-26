@@ -74,7 +74,7 @@ pub(crate) fn list_repaired(
         listing.temporary.retain(|name| {
             let over = finished.iter().any(|tag| name.contains(tag.as_str()));
             if over {
-                let _ = std::fs::remove_file(root.join(name));
+                let _ = std::fs::remove_file(studio_formats::disk::below(root, name));
             }
             !over
         });

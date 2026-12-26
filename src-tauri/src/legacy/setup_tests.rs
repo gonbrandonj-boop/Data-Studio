@@ -134,7 +134,10 @@ fn a_drop_fills_only_an_empty_server_root_and_choose_replaces() {
         folder(&server, None),
         "the same folder again changes nothing"
     );
-    let upper = PathBuf::from(server.to_string_lossy().to_uppercase());
+    let upper = match cfg!(windows) {
+        true => PathBuf::from(server.to_string_lossy().to_uppercase()),
+        false => server.clone(),
+    };
     assert_eq!(
         drop_server(&state, id, &upper).unwrap().server,
         folder(&server, None),

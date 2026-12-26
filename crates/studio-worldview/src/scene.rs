@@ -166,7 +166,11 @@ impl Client {
                     "This view reads old clients only (data.sah, data.saf or a data folder)".into(),
                 );
             }
-            ClientArchive::from_sah_with_keys(&source.with_extension("sah"), is_at, &[])
+            ClientArchive::from_sah_with_keys(
+                &studio_formats::disk::with_extension(source, "sah"),
+                is_at,
+                &[],
+            )
         }
         .map_err(|e| e.to_string())?;
         let episode8 = !archive.client().is_folder() && archive.client().index().version == 1;
@@ -634,7 +638,8 @@ impl<'a> Builder<'a> {
     fn handed(&self, name: &[u8]) -> Option<Vec<u8>> {
         let plain = studio_formats::file_name::plain_name(name);
         let name = studio_formats::file_name::decode_ansi(name);
-        let path = self.beside.filter(|_| plain)?.join(&name);
+        let path = self.beside.filter(|_| plain)?;
+        let path = studio_formats::disk::below(path, &name);
         let about = std::fs::symlink_metadata(&path).ok()?;
         (about.is_file() && about.len() <= MOST_HANDED_LAYOUT)
             .then(|| std::fs::read(&path).ok())

@@ -71,7 +71,7 @@ pub(super) fn stand_in_with(
     if !is_pair(&args.source) || args.source.is_dir() {
         return Ok(args);
     }
-    let read = Sah::read(&args.source.with_extension("sah"));
+    let read = Sah::read(&studio_formats::disk::with_extension(&args.source, "sah"));
     let Some(index) = read.ok().as_ref().and_then(without_data) else {
         return Ok(args);
     };
@@ -135,7 +135,7 @@ impl StandIn {
             .map_err(|e| io(&sah, e))?;
         out.write_all(&bytes).map_err(|e| io(&sah, e))?;
         drop(out);
-        let saf = client.with_extension("saf");
+        let saf = studio_formats::disk::with_extension(client, "saf");
         link(&saf, &pair.saf()).map_err(|e| {
             CommandError::new(
                 "unsupported",

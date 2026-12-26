@@ -112,6 +112,9 @@ fn sqlite_fields_are_checked_before_anything_is_opened() {
             "{shared}"
         );
     }
+    if !cfg!(windows) {
+        return;
+    }
     // This PC's own long path is a path of this PC: it opens as its plain spelling does.
     let long = format!(r"\\?\{}", path.display());
     assert!(checked(&lite(Path::new(&long)), None).is_ok(), "{long}");

@@ -73,12 +73,14 @@ pub type CommandResult<T> = Result<T, CommandError>;
 mod tests {
     use super::*;
 
-    /// Another program's hold is its own code on Windows, so the window can tell it from other filesystem errors.
+    /// Another program's hold is its own code, so the window can tell it from other filesystem errors.
     #[test]
     fn a_held_file_is_code_in_use() {
-        let held = FormatError::io(r"C:\a.SData", std::io::Error::from_raw_os_error(32));
-        let code = if cfg!(windows) { "in_use" } else { "io" };
-        assert_eq!(CommandError::from(held).code, code);
+        let held = FormatError::io(
+            r"C:\a.SData",
+            std::io::Error::from_raw_os_error(studio_formats::error::IN_USE[0]),
+        );
+        assert_eq!(CommandError::from(held).code, "in_use");
         let gone = FormatError::io(
             r"C:\a.SData",
             std::io::Error::from(std::io::ErrorKind::NotFound),

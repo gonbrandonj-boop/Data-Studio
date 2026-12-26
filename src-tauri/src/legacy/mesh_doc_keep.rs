@@ -24,7 +24,9 @@ use serde::Serialize;
 use studio_formats::crypto::sha256;
 use studio_formats::edit::Kind;
 use studio_formats::edit::project::{self, Head, Project, SourceStep};
+use studio_formats::error::in_use;
 use studio_formats::legacy::convert;
+use studio_formats::share::{self, Hold as Share};
 use tauri::AppHandle;
 
 use super::super::kept_names::{self, LeftHow};
@@ -40,8 +42,6 @@ const FOLDER: &str = "models";
 const SUFFIX: &str = ".shmodel";
 /// The largest project the studio keeps or reads.
 pub(crate) const MOST_FILE: u64 = 256 << 20;
-/// Windows' word for a file that another handle holds without sharing it.
-const IN_USE: i32 = 32;
 
 /// The folder of the kept projects; none in a studio without a profile.
 pub(super) fn dir(state: &AppState) -> Option<PathBuf> {
@@ -62,42 +62,31 @@ pub(crate) fn now_ms() -> u64 {
 
 /// Opens `path` anew so that no other program opens it for writing while this one holds it.
 pub(crate) fn held(path: &Path) -> std::io::Result<File> {
-    let mut how = OpenOptions::new();
-    how.read(true).write(true).create(true).truncate(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const SHARE_READ: u32 = 1;
-        how.share_mode(SHARE_READ);
-    }
-    how.open(path)
+    share::open_anew(path, Share::Writer)
 }
 
-/// How a file is opened to find out whether a studio holds it: for writing, and shared with nobody.
-fn alone() -> OpenOptions {
-    let mut how = OpenOptions::new();
-    how.read(true).write(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        how.share_mode(0);
-    }
-    how
+/// Opens a file to find out whether a studio holds it: for writing, and shared with nobody.
+fn alone(path: &Path) -> std::io::Result<File> {
+    share::open(
+        OpenOptions::new().read(true).write(true),
+        path,
+        Share::Alone,
+    )
 }
 
 /// Whether no studio holds the file at `path` now, past a moment's hold on it. Nothing of it is read.
 pub(crate) fn unheld(path: &Path) -> bool {
-    match past_a_moment(|| alone().open(path)) {
+    match past_a_moment(|| alone(path)) {
         Ok(_) => true,
         // Held by a studio, or gone since the folder was listed: neither is left for anyone.
-        Err(e) => e.raw_os_error() != Some(IN_USE) && e.kind() != std::io::ErrorKind::NotFound,
+        Err(e) => !in_use(&e) && e.kind() != std::io::ErrorKind::NotFound,
     }
 }
 
 /// The bytes of the kept project at `path` when no studio holds it; `None` while one does. A hold of a moment
 /// (another program reading it) is waited out.
 pub(crate) fn left(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
-    match past_a_moment(|| alone().open(path)) {
+    match past_a_moment(|| alone(path)) {
         Ok(mut file) => {
             if file.metadata()?.len() > MOST_FILE {
                 return Err(std::io::Error::other(format!(
@@ -109,7 +98,7 @@ pub(crate) fn left(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
             std::io::Read::read_to_end(&mut file, &mut bytes)?;
             Ok(Some(bytes))
         }
-        Err(e) if e.raw_os_error() == Some(IN_USE) => Ok(None),
+        Err(e) if in_use(&e) => Ok(None),
         Err(e) => Err(e),
     }
 }

@@ -31,7 +31,7 @@ export function FormatButton({ archiveId, entry, name }: { archiveId: number; en
     const done = await invoke<Switched>("file_format_switch", { archiveId, seen: seenOf(archiveId) ?? "", entry, target, base: accept?.base ?? null });
     if (accept && done.client) {
       keepChanges(done.client);
-      toast("ok", changedText(name.split("\\").pop() ?? name, label, done), done.filled.length + done.notes.length ? "message" : undefined);
+      toast("ok", changedText(name.split(/[\\/]/).pop() ?? name, label, done), done.filled.length + done.notes.length ? "message" : undefined);
       // Not waited for: it can read the start of every file of this kind in the client.
       void invoke<string | null>("file_format_lacking", { archiveId, seen: seenOf(archiveId) ?? "", entry, target }).then(
         (warning) => warning && toast("warn", warning, "message"),

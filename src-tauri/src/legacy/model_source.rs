@@ -47,7 +47,7 @@ pub(super) fn read(state: &AppState, path: &Path, most: u64) -> CommandResult<So
     // folder, or below it, is read, opened as any file of the user's is.
     let mut open = |name: &str| {
         let name = beside(name).map_err(Error::other)?;
-        let at = folder.join(name);
+        let at = studio_formats::disk::below(folder, name);
         if !at.is_file() {
             return Err(Error::from(ErrorKind::NotFound));
         }

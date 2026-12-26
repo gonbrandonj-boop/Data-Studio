@@ -1,7 +1,6 @@
 //! The folders a build checks ([`super::build`]), held from their checks to its end, and the
 //! checks that it reads and writes only in them as they were checked.
 
-use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use studio_formats::FormatError;
@@ -10,13 +9,29 @@ use studio_formats::sah::build::{self, Sink};
 use super::build::{io, real_of, refuse};
 use crate::error::{CommandError, CommandResult};
 
-/// Windows: the rights to list a folder and read its attributes. A handle with them counts when others ask to move
-/// or remove the folder; one with none does not.
-const LIST: u32 = 1 | 0x80;
-/// Windows: others may read and write in the folder, and neither move nor remove it.
-const READ_AND_WRITE: u32 = 1 | 2;
-/// Windows: what opens a folder.
-const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+/// The folder `real` opened so that others may read and write in it, and neither move nor remove it.
+#[cfg(windows)]
+fn hold(real: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    /// The rights to list a folder and read its attributes. A handle with them counts when others ask to move or remove
+    /// the folder; one with none does not.
+    const LIST: u32 = 1 | 0x80;
+    const READ_AND_WRITE: u32 = 1 | 2;
+    /// What opens a folder.
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    std::fs::OpenOptions::new()
+        .access_mode(LIST)
+        .share_mode(READ_AND_WRITE)
+        .custom_flags(BACKUP_SEMANTICS)
+        .open(real)
+}
+
+/// Linux lets nobody hold a folder in its place: a folder moved or swapped meanwhile is seen by the checks of each file
+/// ([`inside`]) and of the folder ([`Pinned`]), not prevented.
+#[cfg(not(windows))]
+fn hold(real: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(real)
+}
 
 /// A folder a build checked, held open from its checks to the build's end, so that neither
 /// it nor any folder above it can be moved or removed meanwhile: `real` names it as Windows resolved it then, and the
@@ -83,12 +98,7 @@ pub(crate) fn pinned(
     }
     #[cfg(test)]
     step("resolved");
-    let held = std::fs::OpenOptions::new()
-        .access_mode(LIST)
-        .share_mode(READ_AND_WRITE)
-        .custom_flags(BACKUP_SEMANTICS)
-        .open(&real)
-        .map_err(|e| io(&chosen, e))?;
+    let held = hold(&real).map_err(|e| io(&chosen, e))?;
     #[cfg(test)]
     step("opened");
     // Held, it and every folder above it stay where they are, so `real` names it from now on, unless a link was put

@@ -495,7 +495,8 @@ pub(crate) fn ep8_files(
     }
     // A copy (`DBItemData (2).SData`) beside the real file does not write into the real one's texts.
     let exact = format!("{}.SData", format.data);
-    let copy = !name_of(path).eq_ignore_ascii_case(&exact) && folder.join(exact).is_file();
+    let copy = !name_of(path).eq_ignore_ascii_case(&exact)
+        && studio_formats::disk::below(folder, exact).is_file();
     let texts = match format.texts.filter(|_| !copy) {
         Some(texts) => beside(true, &[format!("{texts}_USA"), texts.to_owned()])?,
         None => None,

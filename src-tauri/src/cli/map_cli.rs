@@ -82,7 +82,7 @@ fn lists_json(lists: Vec<List>) -> Value {
 
 /// The client `sah` (a `data.sah` or `data.spk`), opened to read.
 pub(super) fn open(sah: &Path) -> Result<ClientArchive, String> {
-    let profile = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let profile = crate::edition::local_profile();
     if crate::legacy::places::is_spk(sah) {
         let sets = crate::commands::prefs::spk_key_sets().map_err(|e| e.message)?;
         let known = profile
@@ -122,7 +122,7 @@ fn client_world(sah: &Path, number: u32) -> Result<Vec<u8>, String> {
 
 /// The map's own folder, as the studio names it (world_store.rs `folder`): by its client, else by its server folder.
 fn map_folder(client: Option<&Path>, server: &Path, number: u32) -> Option<PathBuf> {
-    let profile = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    let profile = crate::edition::local_profile()?;
     let key = match client {
         Some(sah) => crate::legacy::places::id_of(&crate::commands::archive::canonical(sah)),
         None => {

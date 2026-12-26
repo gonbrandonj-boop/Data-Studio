@@ -77,6 +77,7 @@
 2. Gap 106: tests for the fixed faults that have none (the three in Rust first); the small wording items.
 3. `#[ignore]` for the real-data tests, if the owner says so.
 4. The partly met rows, as the owner ranks them.
+5. The Linux app: what it lacks beside the Windows program (`ROADMAP.md`, gaps 107 to 112), to be fixed.
 
 **Decisions:** a requirement counts only when the program does it and the run was seen; code that is partly there does not count. A choice that can be undone goes into `QUESTIONS.md` with a recommendation, and work continues. Effect rows are removed with `remove_effect` (40-byte rows, `world_write/added.rs`). MANI rows are neither added nor deleted by the studio. An NPC leaves the middle of the client's list only with its server row, and the page holds the save while the server's map still holds it (`halves.ts` `serverStillHolds`).
 

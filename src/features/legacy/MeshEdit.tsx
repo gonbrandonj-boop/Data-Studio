@@ -212,7 +212,7 @@ export function MeshEdit({ archiveId, file, holder, modelId, shown, root, headin
   };
   const saveAs = async () => {
     if (!view) return;
-    const name = view.title.split("\\").pop() ?? view.title;
+    const name = view.title.split(/[\\/]/).pop() ?? view.title;
     try {
       const target = await api.saveFile("Save the model as a new file", name.replace(/(\.[^.]*)?$/, "_edited$1"), [name.split(".").pop() ?? ""], "Mesh");
       if (!target) return;

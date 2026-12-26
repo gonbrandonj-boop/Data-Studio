@@ -169,7 +169,7 @@ export function usePaint(on: boolean, modelId: number, slot: number | null, hold
     });
   const saveAs = async () => {
     if (!doc) return;
-    const name = doc.title.split("\\").pop() ?? doc.title;
+    const name = doc.title.split(/[\\/]/).pop() ?? doc.title;
     try {
       const target = await api.saveFile("Save the painted picture as a new file", name.replace(/(\.[^.]*)?$/, "_painted$1"), [name.split(".").pop() ?? ""], "Picture");
       if (!target) return;

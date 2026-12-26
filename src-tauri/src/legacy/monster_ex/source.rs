@@ -337,11 +337,11 @@ fn sources(state: &AppState, list: &List, wanted: Option<&Source>) -> CommandRes
         }
     }
     if let Some(folder) = list.path.as_deref().and_then(Path::parent) {
-        let beside = NAMES.map(|name| folder.join(name));
+        let beside = NAMES.map(|name| studio_formats::disk::below(folder, name));
         // `Monster\Monster.SData` of a client's extracted files.
-        let binary = folder
-            .parent()
-            .map(|f| f.join("BinarySData").join(NAMES[2]));
+        let binary = folder.parent().map(|f| {
+            studio_formats::disk::below(&studio_formats::disk::below(f, "BinarySData"), NAMES[2])
+        });
         // shStudio saves an old list as DBMonsterData.SData too: the list itself is no source.
         let other = |path: &PathBuf| {
             path.is_file() && (list.path.as_deref()).is_none_or(|own| plain(own) != plain(path))
@@ -567,7 +567,12 @@ fn episode_8(
             let first = table_files::ep8_files(path, page)?.and_then(|(_, _, texts)| texts);
             let texts = first.map(|first| {
                 let same = language_here
-                    .map(|l| first.with_file_name(format!("DBMonsterText_{l}.SData")))
+                    .map(|l| {
+                        studio_formats::disk::below(
+                            first.parent().unwrap_or(Path::new("")),
+                            format!("DBMonsterText_{l}.SData"),
+                        )
+                    })
                     .filter(|p| p.is_file());
                 same.unwrap_or(first)
             });

@@ -2344,7 +2344,7 @@ fn write_export(text: &str, file: &std::path::Path, format: TableFormat) -> Comm
         let _ = std::fs::remove_file(&tmp);
         return Err(crate::file_io::io_error(&tmp.display().to_string(), &e));
     }
-    if let Err(e) = std::fs::rename(&tmp, file) {
+    if let Err(e) = studio_formats::share::replace(&tmp, file) {
         let _ = std::fs::remove_file(&tmp);
         return Err(crate::file_io::io_error(&file.display().to_string(), &e));
     }

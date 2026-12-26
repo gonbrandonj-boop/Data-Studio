@@ -101,7 +101,7 @@ pub(super) fn places(
     let folder = target.parent().unwrap_or(Path::new(""));
     let mut places = Vec::with_capacity(files.len());
     for (name, _) in files {
-        let place = folder.join(name);
+        let place = studio_formats::disk::below(folder, name);
         super::import::refuse_key(&place).map_err(|_| {
             refuse("A place holding key material was chosen: the studio never writes a model there. Nothing was written.")
         })?;

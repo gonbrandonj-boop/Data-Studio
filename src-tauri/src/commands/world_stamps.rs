@@ -190,7 +190,10 @@ fn model_import(
             // The .obj names its .mtl and pictures: only files in its folder are read.
             let mut open = |rel: &str| {
                 let rel = beside(rel).map_err(std::io::Error::other)?;
-                read_bounded(&folder.join(rel), MAX_SIDE_FILE_BYTES)
+                read_bounded(
+                    &studio_formats::disk::below(folder, rel),
+                    MAX_SIDE_FILE_BYTES,
+                )
             };
             static_model_obj(&read_model(path, MAX_OBJ_BYTES)?, &name, &mut open)
         }
@@ -204,7 +207,7 @@ fn model_import(
         .join(now_ms().to_string());
     let entity = staged.join("Entity");
     let write = |rel: PathBuf, bytes: &[u8]| -> CommandResult<()> {
-        let to = entity.join(rel);
+        let to = studio_formats::disk::below(&entity, rel);
         if let Some(dir) = to.parent() {
             std::fs::create_dir_all(dir).map_err(|e| refuse(format!("{}: {e}", dir.display())))?;
         }

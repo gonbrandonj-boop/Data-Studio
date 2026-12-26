@@ -62,7 +62,7 @@ fn unsupported<T>(_paths: &[PathBuf]) -> io::Result<T> {
 
 /// The bytes of a `CF_HDROP` for `paths`: the header (`DROPFILES`, its names in UTF-16), each path with its ending zero,
 /// and one zero more. A path that is empty, not absolute or holds a zero is refused: the list would end at it.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn hdrop(paths: &[PathBuf]) -> io::Result<Vec<u8>> {
     use std::os::windows::ffi::OsStrExt as _;
     /// The size of `DROPFILES`, where the names start: an offset, a point and two flags, four bytes each.

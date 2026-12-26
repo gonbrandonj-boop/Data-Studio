@@ -685,10 +685,11 @@ fn the_sweep_takes_only_old_folders_of_its_own_form() {
         SystemTime::now() + Duration::from_secs(2 * 24 * 60 * 60),
     );
     assert!(!left.exists(), "left a day ago: gone");
-    let kept: Vec<_> = std::fs::read_dir(&mixed)
+    let mut kept: Vec<_> = std::fs::read_dir(&mixed)
         .unwrap()
         .map(|e| e.unwrap().file_name())
         .collect();
+    kept.sort();
     assert_eq!(kept, [".wld", "notes.txt", "x7.wld"], "no other name goes");
     assert!(other.is_dir(), "another name is kept");
     assert!(root.join("5-6").exists(), "a link is kept");
@@ -721,6 +722,7 @@ fn no_world_file_is_written_through_a_link() {
 }
 
 /// A directory junction at `link` to `target` (no privilege needed, unlike a symbolic link).
+#[cfg(windows)]
 fn junction(link: &Path, target: &Path) {
     std::fs::create_dir_all(link.parent().unwrap()).unwrap();
     let made = std::process::Command::new("cmd")
@@ -729,4 +731,10 @@ fn junction(link: &Path, target: &Path) {
         .output()
         .unwrap();
     assert!(made.status.success(), "{made:?}");
+}
+
+#[cfg(not(windows))]
+fn junction(link: &Path, target: &Path) {
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(target, link).unwrap();
 }

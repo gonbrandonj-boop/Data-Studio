@@ -71,7 +71,7 @@ export function ImportDialog({ info, path, file, columns, identityField, keys, b
   };
   return (
     <Modal
-      title={`Import ${file.split("\\").pop() ?? file}`}
+      title={`Import ${file.split(/[\\/]/).pop() ?? file}`}
       width={720}
       onClose={onClose}
       footer={

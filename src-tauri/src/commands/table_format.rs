@@ -269,7 +269,7 @@ fn base_files(
     };
     let mut files = Vec::new();
     for name in names {
-        match std::fs::read(dir.join(&name)) {
+        match std::fs::read(studio_formats::disk::below(dir, &name)) {
             Ok(bytes) => files.push((name, bytes)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(invalid(format!("{name} cannot be read: {e}"))),

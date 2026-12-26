@@ -64,7 +64,8 @@ coordinates and distance need a field's ground; many small items in gaps 100 to 
 
 **Planned**, in this order: gap 104's first item (an edit costs more the more edits the tab keeps); the Outliner's
 counts with a comma and one saying of the NPC save's words (gap 106); `#[ignore]` for the real-data tests
-(`QUESTIONS.md` 17); then the partial items above as the owner ranks them.
+(`QUESTIONS.md` 17); then the partial items above as the owner ranks them. For the Linux app: gaps 107 to 112 (the
+Game picture, dragging files out, scripts, FBX import, "Open with", the Windows sign-in to SQL Server).
 
 ## What existed on 2026-12-18
 
@@ -623,6 +624,37 @@ Found while running the first milestone's list on the program (2026-12-18), not 
     `STUDIO_SCRAMBLED_SAH` and the like) still return at once, as passed, when their folder is missing; inside
     the sample tests a client folder that is missing from the samples (`EP4` … `EP8`) is passed over the same
     way; and no start runs the sample tests alone but the Git Bash line in `BUILD.md`.
+
+## The Linux app: what it still lacks
+
+Since 2026-12-26 one source builds a native Linux app beside the Windows program (`BUILD.md`, "Build both programs on
+Fedora"). These six work on Windows only and are to be fixed: today the Linux app refuses each. None is started. The
+way named in each is a proposal from reading the code, not tried. One is closed when it works in the Linux app, has a
+test that runs there, and the Windows program does what it did.
+
+107. **The 3D Game picture.** `crates/studio-worldview` draws with Direct3D 11 (`win.rs`, `session.rs`,
+    `world.hlsl`), and `crates/studio-view` lays the picture behind the window with Windows' own compositor; elsewhere
+    both are stubs, and `commands/game_view.rs` says "the game view runs on Windows only". The largest of the six. It
+    needs a second renderer (Vulkan or OpenGL, or wgpu, a new dependency the owner has to agree to), the shaders for
+    it, and a way to show its frames in a WebKitGTK window, on Wayland and on X11. What reads the scene, culls and
+    picks is already apart from Direct3D. The Studio picture (three.js) does not depend on it.
+108. **Dragging files out to other programs**, and copying them to the clipboard to paste elsewhere.
+    `crates/studio-drag` is Windows' OLE drag (`win.rs`); elsewhere `drag` and `copy` say "dragging files out needs
+    Windows". Way: a GTK drag source and clipboard that offer `text/uri-list`, from the window's own thread.
+109. **Scripts.** A script runs in a process jailed by an AppContainer and a job (`crates/studio-jail`, `win.rs`), and
+    `stub.rs` refuses to start one elsewhere. Way: a jail of Linux' own behind the same functions (namespaces, seccomp
+    or Landlock, with limits on memory and CPU time). A script is never to run without a jail to get this working:
+    `crates/studio-script/tests/hostile.rs` has to hold there too.
+110. **FBX import.** The reader of an `.fbx` runs in the same jail (`crates/studio-art/src/model/fbx_host.rs`), so it
+    waits for gap 109 and should need little more.
+111. **"Open with".** `legacy/outside.rs` `start` runs Windows' `OpenWith.exe`; on Linux it refuses, and only a document
+    opens, in its kind's own program (`xdg-open`). Way: the desktop portal's `OpenURI` with `ask`, which shows the
+    desktop's own list of programs. It must never start the file itself.
+112. **Signing in to SQL Server with a Windows account.** `legacy/db/mssql.rs` takes a SQL Server user and password
+    alone on Linux. Way: Kerberos, by the `integrated-auth-gssapi` feature of `tiberius`, for a PC with a ticket of
+    the server's domain; it adds a system library to the build and to the PC. To be tried on a real domain.
+
+In the order proposed: 111 and 108 (small), 109 with 110 behind it, 107, and 112 when someone needs it.
 
 ## Papers
 

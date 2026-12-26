@@ -284,6 +284,7 @@ fn links_in_a_journal_are_refused() {
 
 /// A forged journal can carry right hashes: the client it makes opens, and each original is kept under a name no file
 /// had, the user's own files beside them untouched.
+#[cfg(windows)]
 #[test]
 fn a_journal_with_right_hashes_keeps_the_originals() {
     let dir = tempfile::tempdir().unwrap();
@@ -511,6 +512,7 @@ fn a_stale_part_the_journal_does_not_name_is_refused() {
 }
 
 /// The files take this archive's names, not the letter case a journal wrote.
+#[cfg(windows)]
 #[test]
 fn a_journal_gives_no_file_another_letter_case() {
     for (names, want) in [

@@ -28,7 +28,7 @@ export function listenChoices(info: Pick<SoundInfo, "current" | "replacement">):
 
 /** A file name's last part without its extension, and the extension (lower case; empty when it has none). */
 export function splitName(title: string): [string, string] {
-  const last = title.split("\\").pop() ?? title;
+  const last = title.split(/[\\/]/).pop() ?? title;
   const dot = last.lastIndexOf(".");
   return dot > 0 ? [last.slice(0, dot), last.slice(dot + 1).toLowerCase()] : [last || "picture", ""];
 }

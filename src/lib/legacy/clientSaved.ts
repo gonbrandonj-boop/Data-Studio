@@ -8,7 +8,7 @@
  * client is an extracted folder, which has no data.sah: its own files get the change.
  */
 export function savedIntoClient(title: string, size: string, files: string[] = [], warnings: { message: string }[] = [], folder = false): string {
-  const names = files.length ? files : [title.split("\\").pop()];
+  const names = files.length ? files : [title.split(/[\\/]/).pop()];
   const listed = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
   if (warnings.some((w) => /nothing was added to the change list/.test(w.message))) return `${listed} was not added.`;
   const together = names.length > 1 ? " as one change, which one Undo takes back" : "";

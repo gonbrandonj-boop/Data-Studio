@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 use std::io::{ErrorKind, Write as _};
-use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use studio_formats::sah::build;
@@ -43,6 +42,13 @@ pub(crate) fn file_id(file: std::fs::File) -> std::io::Result<String> {
         }
     }
     let mut bytes = Bytes(Vec::new());
+    // Linux gives a removed file's number to the next one made; when it was made tells the two apart.
+    #[cfg(not(windows))]
+    if let Ok(made) = file.metadata().and_then(|m| m.created())
+        && let Ok(at) = made.duration_since(std::time::UNIX_EPOCH)
+    {
+        bytes.0.extend_from_slice(&at.as_nanos().to_le_bytes());
+    }
     std::hash::Hash::hash(&same_file::Handle::from_file(file)?, &mut bytes);
     Ok(hex::encode(bytes.0))
 }
@@ -94,11 +100,11 @@ fn recorded(record: &Path, real: &Path) -> Option<HashMap<String, String>> {
 fn stopped_parts(real: &Path, token: &str, ids: &HashMap<String, String>) -> Option<Vec<PathBuf>> {
     let mut parts = Vec::new();
     for part in build::parts_of(real, token) {
-        let file = match std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(&part)
-        {
+        let file = match studio_formats::share::open(
+            std::fs::OpenOptions::new().read(true),
+            &part,
+            studio_formats::share::Hold::Alone,
+        ) {
             Ok(file) => file,
             Err(e) if e.kind() == ErrorKind::NotFound => continue,
             Err(_) => return None,

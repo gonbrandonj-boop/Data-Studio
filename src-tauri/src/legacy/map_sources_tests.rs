@@ -53,7 +53,10 @@ fn a_linked_server_with_the_map_comes_before_the_client() {
     let found = sources(&state, id, 0).unwrap();
     let server = found.server.expect("the server's map 0");
     assert!(
-        server.to_ascii_lowercase().ends_with(r"map\0.svmap"),
+        server
+            .replace("/", r"\")
+            .to_ascii_lowercase()
+            .ends_with(r"map\0.svmap"),
         "{server}"
     );
     // The client's own half is still named, for the map's client half.

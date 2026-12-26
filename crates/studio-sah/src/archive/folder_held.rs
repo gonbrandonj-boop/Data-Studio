@@ -9,15 +9,14 @@
 //!
 //! [`FolderLock`]: super::folder_write::FolderLock
 
-use std::fs::File;
 use std::io::{ErrorKind, Write as _};
-use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::folder_write::DELETE_ON_CLOSE;
+use studio_base::error::{denied, in_use};
+use studio_base::share::{self, Hold as Share, Temporary};
 
 /// How long a writing job, a save included, waits for its folder, in all.
 pub const PATIENCE: Duration = Duration::from_secs(2);
@@ -25,13 +24,8 @@ pub const PATIENCE: Duration = Duration::from_secs(2);
 pub const STEP: Duration = Duration::from_millis(20);
 /// The longest a note may say holds its folder for those words to be shown: the studio's own say it in fewer.
 const WHAT_SHOWN: usize = 40;
-/// Windows: others may read a note, and neither change, move nor delete it.
-const SHARE_READ: u32 = 1;
-/// Windows: the file is open in another program.
-const SHARING_VIOLATION: i32 = 32;
-/// Windows: access is denied; also the answer for a file that goes away with its last handle, while that one closes.
-const DENIED: i32 = 5;
-/// How long a file may take to go: past it the denial is a real one, and is told.
+/// How long a file may take to go with its last handle, denied by Windows meanwhile: past it the denial is a real one,
+/// and is told.
 const GOING: Duration = Duration::from_millis(500);
 
 /// This studio's holds: each folder as Windows finally opens it, and what holds it.
@@ -65,7 +59,7 @@ pub(super) fn settled<T>(open: impl Fn() -> std::io::Result<T>) -> std::io::Resu
     let until = Instant::now() + GOING;
     loop {
         match open() {
-            Err(e) if e.raw_os_error() == Some(DENIED) && Instant::now() < until => {
+            Err(e) if denied(&e) && Instant::now() < until => {
                 std::thread::sleep(Duration::from_millis(1));
             }
             done => return done,
@@ -81,7 +75,7 @@ fn nests(a: &Path, b: &Path) -> bool {
 /// A folder this studio holds, given back when it drops.
 pub(super) struct Hold {
     real: PathBuf,
-    _note: Option<File>,
+    _note: Option<Temporary>,
     /// Why other studios may not see this hold, or may hold a folder above or below it unseen, in words.
     pub(super) unnoted: Option<String>,
 }
@@ -144,15 +138,10 @@ impl Drop for Hold {
 }
 
 /// A new note in `notes` of this studio's hold of `real` for `what`, open until the hold ends.
-fn noted(notes: &Path, real: &Path, what: &str) -> std::io::Result<File> {
+fn noted(notes: &Path, real: &Path, what: &str) -> std::io::Result<Temporary> {
     let (pid, since) = *STUDIO;
     let name = format!("{pid}-{since}-{}", NEXT.fetch_add(1, Ordering::Relaxed));
-    let mut note = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .share_mode(SHARE_READ)
-        .custom_flags(DELETE_ON_CLOSE)
-        .open(notes.join(name))?;
+    let mut note = share::temporary(&notes.join(name), Share::Writer)?;
     note.write_all(format!("{pid}\n{since}\n{what}\n{}", real.display()).as_bytes())?;
     Ok(note)
 }
@@ -190,8 +179,8 @@ fn other_studio(notes: &Path, real: &Path, troubles: &mut Vec<String>) -> Option
             continue;
         }
         // A note its studio holds open cannot be removed; one that can be is stale, and goes.
-        match std::fs::remove_file(entry.path()) {
-            Err(e) if e.raw_os_error() == Some(SHARING_VIOLATION) => {}
+        match share::remove_unheld(&entry.path()) {
+            Err(e) if in_use(&e) => {}
             _ => continue,
         }
         let text = match settled(|| std::fs::read_to_string(entry.path())) {
@@ -239,6 +228,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::super::folder_write::{FolderLock, LOCK};
+    use super::{Share, Temporary, share};
 
     /// The folder the other studio of [`other_studio`] holds, given it by the test that starts it.
     const OTHER_STUDIO: &str = "STUDIO_TEST_OTHER_STUDIO";
@@ -447,17 +437,18 @@ mod tests {
     /// nobody's way and stays.
     #[test]
     fn a_folder_whose_lock_file_another_studio_holds_is_not_taken() {
-        use std::os::windows::fs::OpenOptionsExt as _;
         let (_dir, parent, ..) = folders();
         {
             let lock = LOCK;
-            let held = std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .share_mode(0)
-                .open(parent.join(lock))
-                .unwrap();
+            let held = share::open(
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(false),
+                &parent.join(lock),
+                Share::Alone,
+            )
+            .unwrap();
             assert!(FolderLock::take(&parent).unwrap().is_none(), "{lock}");
             let by = FolderLock::take_for(&parent, "a test")
                 .unwrap()
@@ -475,7 +466,6 @@ mod tests {
     /// denied" until its last handle is gone. Here another studio takes and gives back the lock all the time.
     #[test]
     fn a_lock_file_another_studio_is_closing_is_waited_for() {
-        use std::os::windows::fs::OpenOptionsExt as _;
         use std::sync::atomic::{AtomicBool, Ordering};
         let (_dir, parent, ..) = folders();
         let lock = std::fs::canonicalize(&parent).unwrap().join(LOCK);
@@ -484,12 +474,7 @@ mod tests {
             for _ in 0..2 {
                 s.spawn(|| {
                     while !done.load(Ordering::Relaxed) {
-                        let _ = std::fs::OpenOptions::new()
-                            .write(true)
-                            .create_new(true)
-                            .share_mode(0)
-                            .custom_flags(super::DELETE_ON_CLOSE)
-                            .open(&lock);
+                        let _ = share::temporary(&lock, Share::Alone);
                     }
                 });
             }
@@ -548,15 +533,8 @@ mod tests {
     }
 
     /// A note as a studio writes and holds it, named `name` in `notes`, saying `text`: open until it drops.
-    fn live(notes: &Path, name: &str, text: &str) -> std::fs::File {
-        use std::os::windows::fs::OpenOptionsExt as _;
-        let mut note = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .share_mode(1)
-            .custom_flags(super::DELETE_ON_CLOSE)
-            .open(notes.join(name))
-            .unwrap();
+    fn live(notes: &Path, name: &str, text: &str) -> Temporary {
+        let mut note = share::temporary(&notes.join(name), Share::Writer).unwrap();
         note.write_all(text.as_bytes()).unwrap();
         note
     }
@@ -601,6 +579,7 @@ mod tests {
     /// A notes folder that cannot be made, or listed, never goes
     /// unsaid: the folder is still held within this studio, and the lock says, naming the notes folder, that other
     /// studios' holds may not be seen.
+    #[cfg(windows)]
     #[test]
     fn a_notes_folder_that_cannot_be_used_is_told() {
         let (dir, parent, ..) = folders();

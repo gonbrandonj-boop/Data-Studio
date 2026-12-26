@@ -22,7 +22,7 @@ export function MeshKept({ view, busy, act }: { view: MeshDocView; busy: boolean
       onYes: () => void act(() => meshDocApi.discardKept(view.docId, k.file)),
     });
   const saveProject = async () => {
-    const name = (view.title.split("\\").pop() ?? view.title).replace(/\.[^.]*$/, "");
+    const name = (view.title.split(/[\\/]/).pop() ?? view.title).replace(/\.[^.]*$/, "");
     try {
       const target = await api.saveFile("Save the model's steps as a project", `${name}.${PROJECT_ENDING}`, [PROJECT_ENDING], "Model project");
       if (!target) return;

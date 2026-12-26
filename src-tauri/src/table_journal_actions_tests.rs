@@ -2,6 +2,7 @@
 //! cut off, a stop inside a part while it is brought back, a journal started again, an edit the action took as its
 //! part, a journal that does not read, and an action taken back in one table only.
 
+#[cfg(windows)]
 use std::fs::OpenOptions;
 
 use super::*;
@@ -180,9 +181,9 @@ fn an_edit_an_action_took_as_its_part_is_a_part_of_it_again() {
 /// Another table's journal that is there and does not read may hold the word that an action is whole. Until it
 /// reads nothing is brought back and nothing is dropped; taken as saying nothing, this table would lose its part for
 /// good while the other keeps its own.
+#[cfg(windows)]
 #[test]
 fn a_journal_that_does_not_read_just_now_decides_nothing() {
-    use std::os::windows::fs::OpenOptionsExt;
     let pc = Pc::new();
     let other = second_client(&pc);
     let two = Two::start(&pc, &other);
@@ -192,9 +193,12 @@ fn a_journal_that_does_not_read_just_now_decides_nothing() {
 
     let two = Two::start(&pc, &other);
     let first = Journals::dir(&pc.profile()).join(&two.left(0)[0].file);
-    let held = (OpenOptions::new().read(true).share_mode(0))
-        .open(&first)
-        .unwrap();
+    let held = studio_formats::share::open(
+        OpenOptions::new().read(true),
+        &first,
+        studio_formats::share::Hold::Alone,
+    )
+    .unwrap();
     let left = two.left(1);
     let said = left[0].why.clone().expect("it says what it waits for");
     assert!(said.contains("could not be read just now"), "{said}");

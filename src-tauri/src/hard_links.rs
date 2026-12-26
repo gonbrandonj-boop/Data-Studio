@@ -2,28 +2,45 @@
 //! a file the check by name ([`crate::guard::key_material`]) would refuse. It is asked about with the right to read its
 //! attributes alone, before a byte of it is read.
 
-use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::Path;
 
 use crate::legacy::build_record::file_id;
-
-/// Windows: the right to read a file's attributes, and no other: no byte of it can be read.
-const ATTRIBUTES: u32 = 0x80;
 
 /// What a refusal says of a file with other names on disk, after the file's name.
 pub(crate) const OTHER_NAMES: &str =
     "it has other names on disk (hard links); copy it to a file of its own first";
 
 /// How many names `file`, as opened, has on disk.
+#[cfg(windows)]
 fn names_on_disk(file: &std::fs::File) -> std::io::Result<u64> {
     Ok(winapi_util::file::information(file)?.number_of_links())
 }
 
+#[cfg(not(windows))]
+fn names_on_disk(file: &std::fs::File) -> std::io::Result<u64> {
+    use std::os::unix::fs::MetadataExt as _;
+    Ok(file.metadata()?.nlink())
+}
+
+/// `path` opened for its attributes alone: no byte of it can be read.
+#[cfg(windows)]
+fn open_attributes(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const ATTRIBUTES: u32 = 0x80;
+    std::fs::OpenOptions::new()
+        .access_mode(ATTRIBUTES)
+        .open(path)
+}
+
+/// Linux has no such right here: the file is opened to be read, and nothing of it is.
+#[cfg(not(windows))]
+fn open_attributes(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
 /// Whether the file at `path` has other names on disk, opened for its attributes alone and closed again.
 pub(crate) fn has_other_names(path: &Path) -> std::io::Result<bool> {
-    let file = std::fs::OpenOptions::new()
-        .access_mode(ATTRIBUTES)
-        .open(path)?;
+    let file = open_attributes(path)?;
     Ok(names_on_disk(&file)? > 1)
 }
 
@@ -39,9 +56,7 @@ pub(crate) fn open_own(path: &Path) -> std::io::Result<Option<std::fs::File>> {
 
 /// The id of the file at `path`, opened for it alone and closed again.
 pub(crate) fn id_of(path: &Path) -> std::io::Result<String> {
-    let file = std::fs::OpenOptions::new()
-        .access_mode(ATTRIBUTES)
-        .open(path)?;
+    let file = open_attributes(path)?;
     file_id(file)
 }
 

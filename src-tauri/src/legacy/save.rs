@@ -248,7 +248,8 @@ pub(crate) fn save_with(
         Ok(saved) => saved_list(&work, list, now, &saved, earlier, &went),
         Err(e) => {
             // data.sah and data.saf as they were, so nothing of this save is in the client.
-            let saf_now = std::fs::metadata(sah.with_extension("saf")).map(|m| m.len());
+            let saf_now = std::fs::metadata(studio_formats::disk::with_extension(&sah, "saf"))
+                .map(|m| m.len());
             if first && now == Some(pin) && saf_now.ok() == Some(saf_len) {
                 list.saving_from = None;
             }

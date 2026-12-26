@@ -31,7 +31,7 @@ export function PaintAside({ paint, brush, setBrush }: { paint: Painting; brush:
       <h3 className={HEAD}>Paint on the picture</h3>
       {doc ? (
         <>
-          <p className="mb-2 break-all text-2xs text-text-2" title={doc.title}>{doc.title.split("\\").pop()}, {doc.width} by {doc.height} pixels</p>
+          <p className="mb-2 break-all text-2xs text-text-2" title={doc.title}>{doc.title.split(/[\\/]/).pop()}, {doc.width} by {doc.height} pixels</p>
           <div className="flex flex-col gap-1.5">
             <label className={LABEL}>
               <span>Colour</span>

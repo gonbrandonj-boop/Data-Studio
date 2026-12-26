@@ -249,6 +249,7 @@ fn the_tool_gets_the_client_the_studio_pinned() {
 }
 
 /// A directory junction at `link` to `target` (no privilege needed, unlike a symbolic link).
+#[cfg(windows)]
 pub(super) fn junction(link: &Path, target: &Path) {
     let made = std::process::Command::new("cmd")
         .args(["/c", "mklink", "/J"])
@@ -256,4 +257,9 @@ pub(super) fn junction(link: &Path, target: &Path) {
         .output()
         .unwrap();
     assert!(made.status.success(), "{made:?}");
+}
+
+#[cfg(not(windows))]
+pub(super) fn junction(link: &Path, target: &Path) {
+    std::os::unix::fs::symlink(target, link).unwrap();
 }

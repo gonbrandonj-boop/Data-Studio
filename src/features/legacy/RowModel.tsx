@@ -10,7 +10,7 @@ import { ClipBar } from "../../components/ClipBar";
 const SELECT = "h-7 min-w-0 rounded-sm border border-line-strong bg-bg-2 px-2 text-xs text-text-0 focus:border-gold/70 focus:outline-none";
 
 /** A clip's file name, without its folders. */
-const named = (path: string) => path.split("\\").pop() ?? path;
+const named = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
 /** `pose`: poses document `modelId` `at` seconds into clip number `clip` and gives that clip's length. `onFrame`: its
  *  meshes in that pose. `drawn`: moves when what is posed changed (a part's mesh was edited): the clip's time is
