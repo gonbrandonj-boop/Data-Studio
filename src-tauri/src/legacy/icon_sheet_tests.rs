@@ -10,7 +10,7 @@ use studio_formats::texture::region::{Rect, crop, read_level0};
 use tauri::async_runtime::block_on;
 
 use super::changes_tests::{copies, kept, seen};
-use super::icon_sheet::{SheetCell, export_icon, replace_icon};
+use super::icon_sheet::{SheetCell, export_icon, icon_from_view, replace_icon};
 use super::tests::{Saf, folder, refusal, state};
 use crate::commands::legacy_open::open;
 use crate::state::AppState;
@@ -237,6 +237,10 @@ fn what_cannot_be_done_is_refused_and_nothing_is_kept() {
         uneven.contains("not a whole number of square icons"),
         "{uneven}"
     );
+    // A file that is key material by its name is refused before it is opened.
+    let keyed = c.file("picture.key", b"made up, and never read");
+    let key = run(cell(0, 0), &keyed, Some(&seen));
+    assert!(key.contains("key material"), "{key}");
     let text = c.file("notes.txt", b"not a picture");
     let not = run(cell(0, 0), &text, Some(&seen));
     assert!(
@@ -303,4 +307,99 @@ fn an_icon_is_saved_as_a_png_of_its_own_size_and_never_into_a_client() {
     let inside = c.dir.path().join("EP").join("icon.png");
     let e = refusal(block_on(export_icon(&c.state, c.id, cell(2, 1), &inside)));
     assert!(!e.is_empty() && !inside.exists(), "{e}");
+}
+
+/// A model's view as the page sends it: `side` pixels square, see-through but for a disc of one colour in its middle.
+fn view(side: u32, colour: [u8; 3]) -> Vec<u8> {
+    let middle = (side as f32 - 1.0) / 2.0;
+    (0..side * side)
+        .flat_map(|i| {
+            let (x, y) = ((i % side) as f32 - middle, (i / side) as f32 - middle);
+            let inside = (x * x + y * y).sqrt() < side as f32 * 0.4;
+            let [r, g, b] = colour;
+            // What is not drawn is black and clear, as the page's picture has it.
+            if inside { [r, g, b, 255] } else { [0; 4] }
+        })
+        .collect()
+}
+
+#[test]
+fn an_icon_is_made_from_a_models_view_at_the_icons_size_and_the_others_stay() {
+    let c = Opened::new();
+    let seen = seen(&c.state, c.id);
+    let did = block_on(icon_from_view(
+        &c.state,
+        c.id,
+        cell(2, 1),
+        128,
+        view(128, [220, 40, 40]),
+        Some(&seen),
+    ))
+    .unwrap();
+    assert_eq!((did.width, did.height), (16, 16));
+    assert_eq!(kept(&c.state, c.id).changes.len(), 1);
+    assert!(
+        did.notes.iter().all(|n| !n.contains("128x128")),
+        "the view's own size is no news: {:?}",
+        did.notes
+    );
+    let now = c.copy();
+    assert_eq!(now.len(), c.sheet.len());
+    assert_eq!(
+        others(&now, &[(2, 1)]),
+        others(&c.sheet, &[(2, 1)]),
+        "every other icon, pixel for pixel"
+    );
+    // The same view again is the icon already: refused, and the list keeps its one change.
+    let again = refusal(block_on(icon_from_view(
+        &c.state,
+        c.id,
+        cell(2, 1),
+        128,
+        view(128, [220, 40, 40]),
+        Some(&seen),
+    )));
+    assert!(again.contains("already is this picture"), "{again}");
+    assert_eq!(kept(&c.state, c.id).changes.len(), 1);
+    // The disc's middle is its colour, and no black from the clear pixels around it shows at its rim.
+    let icon = icon_of(&now, 2, 1);
+    let at = |x: usize, y: usize| &icon[(y * 16 + x) * 4..][..4];
+    let middle = at(8, 8);
+    assert!(
+        middle[0] > 180 && middle[1] < 90 && middle[2] < 90,
+        "{middle:?}"
+    );
+    for pixel in icon.as_chunks::<4>().0.iter().filter(|p| p[3] > 128) {
+        assert!(pixel[0] > 150, "a dark rim: {pixel:?}");
+    }
+}
+
+#[test]
+fn a_view_that_is_not_whole_or_shows_nothing_is_refused_and_nothing_is_kept() {
+    let c = Opened::new();
+    let seen = seen(&c.state, c.id);
+    let make = |side: u32, rgba: Vec<u8>, cell: SheetCell| {
+        block_on(icon_from_view(
+            &c.state,
+            c.id,
+            cell,
+            side,
+            rgba,
+            Some(&seen),
+        ))
+    };
+    let short = refusal(make(128, vec![255; 100], cell(0, 0)));
+    assert!(short.contains("did not arrive whole"), "{short}");
+    let huge = refusal(make(0, Vec::new(), cell(0, 0)));
+    assert!(huge.contains("did not arrive whole"), "{huge}");
+    let large = refusal(make(600, vec![255; 600 * 600 * 4], cell(0, 0)));
+    assert!(large.contains("did not arrive whole"), "{large}");
+    let empty = refusal(make(64, vec![0; 64 * 64 * 4], cell(0, 0)));
+    assert!(
+        empty.contains("Nothing of the model is in the picture"),
+        "{empty}"
+    );
+    // An icon the sheet does not hold.
+    assert!(make(64, view(64, [9, 200, 9]), cell(7, 0)).is_err());
+    assert!(kept(&c.state, c.id).changes.is_empty());
 }

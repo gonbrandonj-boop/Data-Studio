@@ -13,10 +13,14 @@ const SELECT = "h-7 min-w-0 rounded-sm border border-line-strong bg-bg-2 px-2 te
 const named = (path: string) => path.split("\\").pop() ?? path;
 
 /** `pose`: poses document `modelId` `at` seconds into clip number `clip` and gives that clip's length. `onFrame`: its
- *  meshes in that pose. */
-export default function RowModel({ modelId, clips, pose, onFrame }: { modelId: number; clips: string[]; pose: (clip: number, at: number) => Promise<number>; onFrame: (modelId: number, buffers: MeshBuffers[]) => void }) {
-  const [clip, setClip] = useState(0);
-  useEffect(() => setClip(0), [modelId, clips]);
+ *  meshes in that pose. `drawn`: moves when what is posed changed (a part's mesh was edited): the clip's time is
+ *  posed again. `picked`: the clip is the caller's to choose too (the stage's Ready and Attack): its number, and
+ *  whether it starts playing; `onPick` then tells it of the one picked here. */
+export default function RowModel({ modelId, clips, pose, onFrame, drawn, picked, onPick }: { modelId: number; clips: string[]; pose: (clip: number, at: number) => Promise<number>; onFrame: (modelId: number, buffers: MeshBuffers[]) => void; drawn?: number; picked?: { clip: number; plays: boolean }; onPick?: (clip: number) => void }) {
+  const [own, setOwn] = useState(0);
+  useEffect(() => setOwn(0), [modelId, clips]);
+  const clip = picked && picked.clip < clips.length ? picked.clip : picked ? 0 : own;
+  const setClip = (to: number) => (picked ? onPick?.(to) : setOwn(to));
   const name = clips[clip];
   const draw = async (at: number) => {
     const length = await pose(clip, at);
@@ -33,7 +37,7 @@ export default function RowModel({ modelId, clips, pose, onFrame }: { modelId: n
           </option>
         ))}
       </select>
-      {name && <ClipBar of={`${modelId}:${name}`} draw={draw} />}
+      {name && <ClipBar of={`${modelId}:${name}`} draw={draw} drawn={drawn} starts={picked?.plays} />}
     </div>
   );
 }

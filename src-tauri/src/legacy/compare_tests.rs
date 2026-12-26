@@ -320,6 +320,35 @@ fn a_table_with_other_columns_is_another_form() {
     assert_eq!(between(&items, &items).unwrap(), None);
 }
 
+/// A table opened by its own columns keeps their names in its layout: one whose column was renamed is another table,
+/// though every cell is the same.
+#[test]
+fn a_table_by_its_own_columns_with_a_column_renamed_is_another_form() {
+    use studio_formats::sdata::ep8_file::Ep8Format;
+    use studio_formats::tables::legacy_layout::{LAYOUT, store};
+    let doc = |columns: &[&str], rows: &[&[i64]]| {
+        let bytes = crate::legacy::tables_own_columns_tests::file(columns, rows);
+        let format =
+            Ep8Format::of_bytes("DBMysteryData.SData", &bytes, Default::default()).unwrap();
+        let store = store().unwrap();
+        let table = format.open(&bytes, None, LAYOUT, &store).unwrap();
+        Session::open(&table, &store, Default::default()).unwrap()
+    };
+    let one = doc(&["id", "bonus"], &[&[1, 2]]);
+    assert_eq!(
+        between(&one, &doc(&["id", "bonus"], &[&[1, 2]])).unwrap(),
+        None
+    );
+    assert_eq!(
+        between(&one, &doc(&["id", "bonus"], &[&[1, 3]])).unwrap(),
+        Some(How::Changed)
+    );
+    assert_eq!(
+        between(&one, &doc(&["id", "penalty"], &[&[1, 2]])).unwrap(),
+        Some(How::OtherForm)
+    );
+}
+
 #[test]
 fn what_changes_while_they_are_compared_does_not_count_and_a_close_ends_it() {
     let dir = tempfile::tempdir().unwrap();

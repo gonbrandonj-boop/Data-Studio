@@ -224,7 +224,7 @@ export function Map2DView({
                     title={l.note}
                   >
                     <span
-                      className="h-2.5 w-2.5 shrink-0 rounded-[2px] border ring-1 ring-line-strong"
+                      className="h-2.5 w-2.5 shrink-0 rounded-xs border ring-1 ring-line-strong"
                       style={{ background: on ? l.color : "transparent", borderColor: l.color }}
                       aria-hidden
                     />
@@ -281,7 +281,7 @@ function MaterialLegend({ doc }: { doc: Extract<MapDoc, { kind: "world" }> }) {
     <ul className="mt-2 space-y-0.5" title="Only slots 0 to 7 draw; materials of 8 and above never set a layer block; 255 is the original's unassigned marker">
       {rows.map(([k, [r, g, b], t]) => (
         <li key={k} className="flex items-center gap-1.5 text-2xs">
-          <span className="h-2.5 w-2.5 shrink-0 rounded-[2px] border border-line-strong" style={{ background: `rgb(${r},${g},${b})` }} aria-hidden />
+          <span className="h-2.5 w-2.5 shrink-0 rounded-xs border border-line-strong" style={{ background: `rgb(${r},${g},${b})` }} aria-hidden />
           <span className="w-12 shrink-0 text-text-2">{k}</span>
           <span className="min-w-0 truncate font-mono text-text-1">{t}</span>
         </li>
@@ -331,7 +331,7 @@ function Readout({
           )}
           {layer && (
             <span className="min-w-0 truncate font-sans text-text-0">
-              <span className="inline-block size-2.5 rounded-[2px] border border-line-strong align-baseline" style={{ background: layer.color }} aria-hidden /> {layer.label}: {label}
+              <span className="inline-block size-2.5 rounded-xs border border-line-strong align-baseline" style={{ background: layer.color }} aria-hidden /> {layer.label}: {label}
             </span>
           )}
         </>

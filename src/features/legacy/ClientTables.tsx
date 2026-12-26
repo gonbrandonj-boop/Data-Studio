@@ -3,14 +3,20 @@
 // runs. An Episode 8 table with text files also has its languages compared (Translations.tsx). Part of LegacyHome's chunk.
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronRight, Languages, RefreshCw, Save, Search, Table2, X } from "lucide-react";
+import { ChevronRight, Languages, RefreshCw, Save, Search, Table2, TextCursorInput, X } from "lucide-react";
 import { api, errorMessage } from "../../lib/api";
 import { LANGUAGE_KEY, LANGUAGES, SETS, entryFor, matchTables, missingLanguages, quickLabels, quickTables, savedLanguage, setTitle, shortPath, type ClientTable, type ClientTables } from "../../lib/legacy/quick";
 import { useApp } from "../../stores/app";
-import { Badge, Button, EmptyState, IconButton, TextInput } from "../../components/ui/primitives";
+import { Badge, Button, cx, EmptyState, IconButton, TextInput } from "../../components/ui/primitives";
 import { Banner } from "../../components/ui/Banner";
+import { useTextsAsk } from "./textsAsk";
 
 const Translations = lazy(() => import("./Translations"));
+const TextSheet = lazy(() => import("./TextSheet"));
+
+const MESSAGES_LABEL = "System messages";
+/** The client's message file as the sheet takes a table: by its entry. */
+const messagesOf = (entry: number): ClientTable => ({ path: "sysmsg-uni.txt", entry, set: "game", texts: [], damaged: null });
 const SpkCopy = lazy(() => import("./SpkCopy"));
 
 function stored(): string | null {
@@ -40,26 +46,32 @@ function inspect(archiveId: number, entry: number) {
 }
 const passed = () => clearTimeout(resting);
 
-function Row({ table, label, language, archiveId, onTranslations }: { table: ClientTable; label?: string; language: string; archiveId: number; onTranslations: (table: ClientTable, label?: string) => void }) {
+function Row({ table, label, language, archiveId, onTranslations, onTexts }: { table: ClientTable; label?: string; language: string; archiveId: number; onTranslations: (table: ClientTable, label?: string) => void; onTexts: (table: ClientTable, label?: string) => void }) {
   const missing = missingLanguages(table);
   const open = () => void openClientTable(archiveId, table, language);
   return (
-    <li className="flex min-w-0 items-stretch">
-      <button type="button" onClick={open} onMouseEnter={() => inspect(archiveId, table.entry)} onMouseLeave={passed} onFocus={() => inspect(archiveId, table.entry)} title={`Open ${shortPath(table.path)}`} className="group/row flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-left text-xs text-text-0 outline-offset-[-2px] hover:bg-bg-3/70 hover:text-gold">
-        <Table2 aria-hidden size={15} className="shrink-0 text-text-3 group-hover/row:text-gold" />
-        <span className="min-w-36 flex-1">
-          {label && <span className="block truncate text-sm font-medium">{label}</span>}
-          <span className="block truncate font-mono text-2xs text-text-2">{shortPath(table.path)}</span>
+    <li className="flex min-w-0 items-stretch border-b border-line">
+      <button type="button" onClick={open} onMouseEnter={() => inspect(archiveId, table.entry)} onMouseLeave={passed} onFocus={() => inspect(archiveId, table.entry)} title={`Open ${shortPath(table.path)}`} className="group/row flex h-7 min-w-0 flex-1 items-center gap-2.5 pr-2 pl-4 text-left text-xs text-text-0 outline-offset-[-2px] hover:bg-bg-2 focus-visible:bg-bg-2">
+        <Table2 aria-hidden size={14} className="shrink-0 text-text-3 group-hover/row:text-gold" />
+        {/* One line a table: its name as the game's editors call it, then its file, which is what the name is of. */}
+        <span className="flex min-w-0 flex-1 items-baseline gap-2.5">
+          {/* The name keeps one width down the list, so every file starts at the same place. */}
+          {label && <span className="w-[200px] shrink-0 truncate text-sm font-medium text-text-0">{label}</span>}
+          <span className={cx("min-w-0 truncate font-mono", label ? "text-2xs text-text-2" : "text-xs")}>{shortPath(table.path)}</span>
         </span>
         {table.texts.length > 0 && <span className="text-2xs text-text-2 tabular" title={table.texts.map((t) => t.language || "no language").join(", ")}>{table.texts.length === 1 ? "1 language" : `${table.texts.length} languages`}</span>}
         {missing.length > 0 && missing.length < 6 && <Badge tone="warn" title={`No text file in ${missing.join(", ")}. Opens in English or the first available language.`}>{`${missing.length} missing`}</Badge>}
         {table.damaged && <Badge tone="err" title={table.damaged}>Damaged, read only</Badge>}
-        <ChevronRight aria-hidden size={14} className="pointer-events-none text-text-3 group-hover/row:text-gold" />
       </button>
-      {table.texts.length > 0 && <IconButton icon={Languages} className="my-auto mr-1.5 shrink-0" label={`Translations of ${label ?? shortPath(table.path)}: what each language lacks`} onClick={() => onTranslations(table, label)} />}
+      {!table.damaged && <IconButton icon={TextCursorInput} className="my-auto mr-1 h-6! w-6! shrink-0" label={`Texts of ${label ?? shortPath(table.path)}: every name and description${table.texts.length > 1 ? ", its languages side by side" : ""}, to translate or correct`} onClick={() => onTexts(table, label)} />}
+      {table.texts.length > 0 && <IconButton icon={Languages} className="my-auto mr-1 h-6! w-6! shrink-0" label={`Translations of ${label ?? shortPath(table.path)}: what each language lacks`} onClick={() => onTranslations(table, label)} />}
     </li>
   );
 }
+
+// A group's head: one line, the list's own height, kept in sight while its rows pass under it.
+// A group's head is a list's head (Direction D v31): one step lighter than the rows under it, 31 high.
+const GROUP = "sticky top-0 z-[1] flex h-[31px] items-center border-b border-line bg-[var(--grid-head)] px-4 text-2xs font-semibold text-text-1";
 
 export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
   const [list, setList] = useState<ClientTables | null>(null);
@@ -68,6 +80,8 @@ export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
   const [query, setQuery] = useState("");
   const [translating, setTranslating] = useState<{ table: ClientTable; label?: string } | null>(null);
   const translations = (table: ClientTable, label?: string) => setTranslating({ table, label });
+  const [texts, setTexts] = useState<{ table: ClientTable; label?: string } | null>(null);
+  const editTexts = (table: ClientTable, label?: string) => setTexts({ table, label });
   // A data.spk is never written: its tables open to read, and a change goes into a copy of it.
   const archive = useApp((s) => s.archives[archiveId]);
   const spk = !!archive && /\.spk$/i.test(archive.path);
@@ -83,6 +97,15 @@ export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
     return () => void (live = false);
   }, [archiveId]);
   useEffect(load, [load]);
+  // Texts asked for from outside the page (the Records list's "Languages"): opened as the button on the table's line opens them.
+  const textsAsked = useTextsAsk((s) => (s.asked?.id === archiveId ? s.asked.label : null));
+  useEffect(() => {
+    if (textsAsked === null || !list) return;
+    useTextsAsk.setState({ asked: null });
+    const table = quickTables(list).find((t) => t.label === textsAsked)?.table;
+    if (table && !table.damaged) setTexts({ table, label: textsAsked });
+    else useApp.getState().toast("info", table ? `${textsAsked} is damaged and read only: its texts are not edited` : `This client has no ${textsAsked} table`);
+  }, [textsAsked, list]);
   useEffect(() => () => (passed(), void (resting = 0)), []); // no answer after the page is left
 
   const choose = (code: string) => {
@@ -106,10 +129,11 @@ export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
   const needle = query.trim();
   const matches = matchTables(list, query, labels);
   const damaged = list.tables.filter((t) => t.damaged);
+  const quick = new Set(quickTables(list).map((q) => q.table.entry));
   return (
-    <div className="flex max-w-6xl flex-col gap-4">
+    <div className="flex min-h-full flex-col">
       {spk && (
-        <div className="flex flex-wrap items-center gap-3 rounded-sm border border-line bg-bg-1 px-3 py-2">
+        <div className="flex flex-wrap items-center gap-3 border-b border-line bg-bg-1 px-4 py-2">
           <p className="min-w-0 flex-1 text-xs text-text-1">
             A data.spk is read only here. To change it: extract its files (Client folder), open that folder and change them there, then save a changed copy of this data.spk.
           </p>
@@ -121,8 +145,8 @@ export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
           <SpkCopy archive={archive} onClose={() => setCopying(false)} />
         </Suspense>
       )}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative flex min-w-44 flex-1 items-center">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-4 py-1.5">
+        <div className="relative flex w-[280px] max-w-full items-center">
           <Search aria-hidden size={14} className="pointer-events-none absolute left-2 text-text-2" />
           <TextInput aria-label="Filter tables" placeholder="Filter by name or path" value={query} onChange={(e) => setQuery(e.target.value)}
             className="w-full pr-7 pl-7" onKeyDown={(e) => {
@@ -149,6 +173,7 @@ export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
             </select>
           </label>
         )}
+        <span className="flex-1" />
         <Button
           tone="ghost"
           icon={RefreshCw}
@@ -161,54 +186,81 @@ export default function ClientTablesPage({ archiveId }: { archiveId: number }) {
         </Button>
       </div>
       {list.ep8 && (
-        <p className="max-w-[88ch] text-xs text-text-2">
+        <p className="border-b border-line px-4 py-1.5 text-xs text-text-2">
           A table and its selected language save together as one change. Adding or deleting a row affects every language.
           New rows use the selected text. Undo reverses the whole change.
         </p>
       )}
-      {damaged.map((t) => (
-        <Banner key={t.entry} tone="warn" title={`${shortPath(t.path)} is damaged and opens read only`}>
-          {t.damaged}
-        </Banner>
-      ))}
-      {!matches.length && <p className="rounded-sm border border-line py-6 text-center text-sm text-text-2">No matching tables</p>}
+      {damaged.length > 0 && (
+        <div className="flex flex-col gap-2 border-b border-line p-4">
+          {damaged.map((t) => (
+            <Banner key={t.entry} tone="warn" title={`${shortPath(t.path)} is damaged and opens read only`}>
+              {t.damaged}
+            </Banner>
+          ))}
+        </div>
+      )}
+      {!matches.length && <p className="px-4 py-2 text-sm text-text-2">No matching tables</p>}
+      {!needle && list.messages != null && (
+        <section>
+          <h3 className={GROUP}>The game's messages</h3>
+          <ul>
+            <li className="flex min-w-0 items-stretch border-b border-line">
+              <button type="button" onClick={() => editTexts(messagesOf(list.messages!), MESSAGES_LABEL)} title="Every message the game shows, by its number, to translate or correct" className="group/row flex h-7 min-w-0 flex-1 items-center gap-2.5 pr-2 pl-4 text-left text-xs text-text-0 outline-offset-[-2px] hover:bg-bg-2">
+                <TextCursorInput aria-hidden size={14} className="shrink-0 text-text-3 group-hover/row:text-gold" />
+                <span className="flex min-w-0 flex-1 items-baseline gap-2.5">
+                  <span className="w-[200px] shrink-0 truncate text-sm font-medium text-text-0">{MESSAGES_LABEL}</span>
+                  <span className="min-w-0 truncate font-mono text-2xs text-text-2">sysmsg-uni.txt</span>
+                </span>
+              </button>
+            </li>
+          </ul>
+        </section>
+      )}
       {!needle && quickTables(list).length > 0 && (
         <section>
-          <h3 className="mb-2 text-[16px] font-semibold tracking-tight text-text-0">Quick edit</h3>
-          <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,430px),1fr))] gap-2 [&>li]:overflow-hidden [&>li]:rounded-sm [&>li]:border [&>li]:border-line [&>li]:bg-bg-1">
+          <h3 className={GROUP}>Quick edit</h3>
+          <ul>
             {quickTables(list).map(({ label, table }) => (
-              <Row key={table.entry} table={table} label={label} language={language} archiveId={archiveId} onTranslations={translations} />
+              <Row key={table.entry} table={table} label={label} language={language} archiveId={archiveId} onTranslations={translations} onTexts={editTexts} />
             ))}
           </ul>
         </section>
       )}
       {SETS.map((set) => {
-        const tables = matches.filter((t) => t.set === set);
+        // A table that Quick edit already lists by its name is not listed a second time under its file's.
+        const tables = matches.filter((t) => t.set === set && (needle || !quick.has(t.entry)));
         if (!tables.length) return null;
         const rows = (
-          <ul className="flex flex-col divide-y divide-line overflow-hidden rounded-sm border border-line">
+          <ul>
             {tables.map((t) => (
-              <Row key={t.entry} table={t} label={needle ? labels.get(t.entry) : undefined} language={language} archiveId={archiveId} onTranslations={translations} />
+              <Row key={t.entry} table={t} label={needle ? labels.get(t.entry) : undefined} language={language} archiveId={archiveId} onTranslations={translations} onTexts={editTexts} />
             ))}
           </ul>
         );
         return !needle && (set === "other" || set === "cloak") ? (
-          <details key={set} className="[&[open]>summary]:mb-2">
-            <summary className="cursor-pointer text-sm font-semibold text-text-1 hover:text-text-0">{`${setTitle(set, list.ep8)} (${tables.length})`}</summary>
+          <details key={set} className="group/set">
+            <summary className={cx(GROUP, "cursor-pointer gap-1 hover:text-text-0")}><ChevronRight aria-hidden size={12} className="-ml-1 shrink-0 group-open/set:rotate-90" />{setTitle(set, list.ep8)} <span className="ml-1.5 font-mono font-normal text-text-3">{tables.length}</span></summary>
             {rows}
           </details>
         ) : (
           <section key={set}>
-            <h3 className="mb-2 text-sm font-semibold text-text-0">{setTitle(set, list.ep8)} <span className="ml-1.5 font-mono text-xs font-normal text-text-2">{tables.length}</span></h3>
+            <h3 className={GROUP}>{set === "game" && !needle && quick.size > 0 ? "Other tables" : setTitle(set, list.ep8)} <span className="ml-1.5 font-mono font-normal text-text-3">{tables.length}</span></h3>
             {rows}
           </section>
         );
       })}
+      {texts && (
+        <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading the texts" />}>
+          <TextSheet key={`${archiveId}:${texts.table.entry}`} archiveId={archiveId} table={texts.table} label={texts.label} language={language} onClose={() => setTexts(null)} />
+        </Suspense>
+      )}
       {translating && (
         <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading Translations" />}>
           <Translations
             archiveId={archiveId} table={translating.table} label={translating.label} language={language}
             onOpen={(code) => (setTranslating(null), void openClientTable(archiveId, translating.table, code))}
+            onEdit={() => (setTexts(translating), setTranslating(null))}
             onClose={() => setTranslating(null)}
           />
         </Suspense>

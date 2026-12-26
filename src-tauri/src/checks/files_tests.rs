@@ -44,7 +44,7 @@ pub(in crate::checks) fn doc(id: [u8; 4], root: Table) -> TableDocument {
 }
 
 /// Items of type 1 with these models.
-fn items(models: &[u64]) -> TableDocument {
+pub(in crate::checks) fn items(models: &[u64]) -> TableDocument {
     let item = |(id, model): (u64, &u64)| {
         let key = (1 << 8) | (id + 1);
         let values = [("key", key), ("model", *model), ("icon", 1)];
@@ -55,7 +55,7 @@ fn items(models: &[u64]) -> TableDocument {
 }
 
 /// `Item\01.ITM`: model n is mesh n with the one texture.
-fn weapons(meshes: &[&'static str]) -> TableDocument {
+pub(in crate::checks) fn weapons(meshes: &[&'static str]) -> TableDocument {
     mapping(*b"ITM_", meshes)
 }
 
@@ -116,7 +116,7 @@ fn check_with(
             .map(|n| at(n).map(|entry| (1, entry)))
             .collect())
     };
-    let page = code_page(&AppState::default());
+    let page = crate::commands::tables::code_page(&AppState::default());
     let found = compare(input, page, &find, &AtomicBool::new(false), &mut |_, _| {});
     found.unwrap().unwrap()
 }
@@ -265,7 +265,7 @@ fn only_a_row_that_something_draws_misses_its_file() {
 }
 
 /// Items for every human and elf, of these keys and models.
-fn worn(items: &[(u64, u64)]) -> TableDocument {
+pub(in crate::checks) fn worn(items: &[(u64, u64)]) -> TableDocument {
     let item = |&(key, model): &(u64, u64)| {
         let values = [("key", key), ("model", model), ("icon", 1), ("family", 2)];
         let values = values.map(|(f, n)| (f, V::N(n)));
@@ -277,7 +277,7 @@ fn worn(items: &[(u64, u64)]) -> TableDocument {
 }
 
 /// Each human's upper part list: the bare part, and a part with a mesh and a texture that are not there.
-fn uppers() -> Vec<(&'static str, TableDocument)> {
+pub(in crate::checks) fn uppers() -> Vec<(&'static str, TableDocument)> {
     let list = |(path, mesh)| (path, mapping(*b"MLT_", &["bare.3DC", mesh]));
     [
         (r"Character\Human\humf_upper.MLT", "a.3DC"),
@@ -296,6 +296,45 @@ const THERE: [&str; 5] = [
     r"interface\icon\icon_DualLayer.dds",
     r"interface\icon\17.dds",
 ];
+
+#[test]
+fn of_two_rows_with_one_costume_model_the_row_the_game_takes_is_the_one_checked() {
+    let parts = |upper: u16| -> Vec<u8> {
+        [upper, 0, 0, 0, 0, 0]
+            .iter()
+            .flat_map(|p| p.to_le_bytes())
+            .collect()
+    };
+    let costume = |upper: u16| {
+        row(
+            "DualLayerClothes",
+            vec![("index", V::N(61)), ("parts", V::Bytes(parts(upper)))],
+        )
+    };
+    let table = |rows: [u16; 2]| {
+        let records = V::Rows(rows.map(costume).into());
+        doc(
+            *b"DLCL",
+            row("DualLayerClothesTable", vec![("records", records)]),
+        )
+    };
+    let rows_of = |path: &'static str, rows: [u16; 2]| {
+        let mut tables = uppers();
+        tables.push((ITEMS, worn(&[(150 << 8 | 1, 61)])));
+        tables.push((path, table(rows)));
+        let found = check(tables, &THERE);
+        let lines = whys(&found).into_iter().filter(|w| w.0 == path);
+        lines.map(|w| w.1).collect::<Vec<_>>()
+    };
+    // Upper row 1 names files that are not there, row 0 none. The older file's first record is the one the game
+    // takes, Episode 8's table's last (the client of 2026, 0x140057560).
+    const OLDER: &str = r"Item\DualLayerClothes.SData";
+    const NEWER: &str = r"BinarySData\DBDualLayerClothesData.SData";
+    assert_eq!(rows_of(OLDER, [1, 0]), [0]);
+    assert_eq!(rows_of(OLDER, [0, 1]), [] as [usize; 0]);
+    assert_eq!(rows_of(NEWER, [1, 0]), [] as [usize; 0]);
+    assert_eq!(rows_of(NEWER, [0, 1]), [1]);
+}
 
 #[test]
 fn a_costume_is_one_line_with_its_files_under_it() {
@@ -409,7 +448,7 @@ fn a_wing_is_looked_up_in_the_list_its_items_read() {
     );
     let monsters = doc(*b"MONS", monsters);
     let lists = |sdata| {
-        let uses = Uses::read(&[&items, &monsters], sdata).unwrap();
+        let uses = Uses::read(&[&items, &monsters], sdata, &|_| false).unwrap();
         let picks = picks(&monsters, sdata, &uses).unwrap();
         let of = |pick: studio_formats::tables::model_choices::Pick| match pick.source {
             Source::File(list) => (pick.model, list),

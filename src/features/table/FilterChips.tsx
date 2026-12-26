@@ -6,7 +6,7 @@ import { X } from "lucide-react";
 import type { ColumnView } from "../../lib/api";
 import { Button, TextInput, cx } from "../../components/ui/primitives";
 import { columnName } from "./common";
-import { chipColumn, chipError, chipLabel, opsFor, type Chip } from "./filters";
+import { chipColumn, chipError, chipLabel, isEdited, opsFor, type Chip } from "./filters";
 
 interface FilterChipsProps {
   columns: ColumnView[];
@@ -30,7 +30,7 @@ export function FilterChips({ columns, chips, setChips, adding, setAdding }: Fil
     <div className="relative flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-1.5 text-xs">
       {chips.length === 0 && <span className="text-text-3">No filters</span>}
       {chips.map((c, i) => {
-        const gone = !known.has(chipColumn(c));
+        const gone = !isEdited(c) && !known.has(chipColumn(c));
         const label = chipLabel({ ...c, key: known.get(c.key.toLowerCase())?.title ?? c.key });
         return (
           <span
@@ -85,7 +85,7 @@ function AddFilter({ columns, first, onAdd, onClose }: { columns: ColumnView[]; 
         if (e.key === "Escape") (e.stopPropagation(), onClose());
         else if (e.key === "Enter" && (e.target as Element).tagName !== "BUTTON") (e.preventDefault(), add());
       }}
-      className="absolute top-full left-3 z-30 mt-1 flex w-[420px] flex-col gap-2 rounded-md border border-line-strong bg-bg-1 p-3 shadow-xl"
+      className="absolute top-full left-3 z-30 mt-1 flex w-[420px] flex-col gap-2 rounded-md border border-line-strong bg-bg-1 p-3 float-shadow"
     >
       <div className="flex gap-2">
         <select aria-label="Column" className={cx(SELECT, "min-w-0 flex-1")} value={key} onChange={(e) => setKey(e.target.value)}>

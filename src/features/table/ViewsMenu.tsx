@@ -65,7 +65,7 @@ export function ViewsMenu(p: Props) {
               inFront("[data-views-button]")?.focus();
             }
           }}
-          className="absolute top-full right-0 z-30 mt-1 flex max-h-[70vh] w-[300px] flex-col overflow-auto rounded-md border border-line-strong bg-bg-1 p-1 text-xs shadow-xl outline-none"
+          className="absolute top-full right-0 z-30 mt-1 flex max-h-[70vh] w-[300px] flex-col overflow-auto rounded-md border border-line-strong bg-bg-1 p-1 text-xs float-shadow outline-none"
         >
           <div className="px-2 py-1 text-2xs text-text-3">Built-in</div>
           {builtin.map(row)}

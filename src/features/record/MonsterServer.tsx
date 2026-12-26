@@ -60,7 +60,7 @@ function From({ own, lacks, source, archiveId, leave }: { own: boolean; lacks: b
   const canEdit = at?.kind === "database" ? !from!.problem : from?.row != null && (at?.kind === "file" || from.entry !== null);
   return (
     <section aria-label="Where these values come from" className="border-b border-line py-4">
-      <h3 className="text-[16px] font-semibold tracking-tight text-text-0">{own || !from || from.ep8 ? "The monster's other values" : "What the server has"}</h3>
+      <h3 className="text-md font-semibold tracking-tight text-text-0">{own || !from || from.ep8 ? "The monster's other values" : "What the server has"}</h3>
       <p className="mt-1 max-w-[78ch] text-xs text-text-2">
         {own
           ? `These values are in this DBMonsterData.SData${lacks ? "; it has no column for those without a box" : ""}. Change them here: Apply puts a change in the list, and Save writes it to that file. The old server reads its database, not this file: to change its fights and drops, save the server's script (monster.sql) from the list's More menu and run it there.`
@@ -136,7 +136,7 @@ function Drops({ own, form, group, from }: { own: boolean; form: Form; group: Gr
   const heads = ["Place", "Grade", "Items of the grade", "Rate", ...(scaled ? ["Odds of the grade"] : [])];
   return (
     <section data-group={group.name} className="scroll-mt-2 border-b border-line py-4">
-      <h3 className="mb-1 text-[16px] font-semibold tracking-tight text-text-0">{group.name}</h3>
+      <h3 className="mb-1 text-md font-semibold tracking-tight text-text-0">{group.name}</h3>
       <p className="mb-3 max-w-[78ch] text-xs text-text-2">A place drops one item of its grade; grade 0 drops nothing. {own || from?.ep8 ? "The rate is the number in the file; a server may count it on another scale." : "The 2011 server reads the rate of places 1 to 6 as times in 100, of places 7 to 9 as times in 1,000,000."}{last > listed && ` This file has ${last} places: those past 9 that are not listed are empty.`}{why && ` ${why}`}</p>
       <table className="w-full max-w-[720px] border-collapse text-sm">
         <thead className="text-left text-xs text-text-2">

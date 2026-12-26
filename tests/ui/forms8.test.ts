@@ -47,7 +47,7 @@ test("a weapon skin's type is named as the weapon of that item type, the shields
   for (let type = 1; type <= 15; type++) assert.equal(itemCategory(type), type); // a type's place in WEAPONS is its number
   const on = FORMS.WeaponSkin!(row({}))[0]!.fields[1]!.options!;
   assert.deepEqual([on[0], on[14], on[15], on[16]], [[1, "One-handed sword"], [15, "Claw"], [19, "Shield"], [34, "Shield"]]);
-  assert.equal(FORMS.TransformWeaponModel!(row({}))[0]!.fields[0]!.options!.length, 15);
+  assert.deepEqual(FORMS.TransformWeaponModel!(row({}))[0]!.fields[0]!.options!.map((o) => o[0]), [...Array.from({ length: 15 }, (_, i) => i + 1), 19, 34]);
 });
 
 test("the record editor has these forms, and a sigil effect's line under its name", () => {

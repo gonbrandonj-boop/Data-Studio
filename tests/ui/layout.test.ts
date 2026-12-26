@@ -7,8 +7,9 @@ import {
   scrollLeftFor, setGroupVisible, setHidden, setPinned, setWidth, shouldClearOnDisplay, type ColumnLayout,
 } from "../../src/features/table/layout.ts";
 
-test("densities are 28, 40 and 48 px", () => {
-  assert.deepEqual(DENSITY, { compact: 28, comfortable: 40, spacious: 48 });
+// Direction D v31's grid rows, as measured on its Items grid: 33 standard, 25 compact. 40 is the studio's own third step.
+test("densities are 25, 33 and 40 px", () => {
+  assert.deepEqual(DENSITY, { compact: 25, comfortable: 33, spacious: 40 });
 });
 test("pageRows moves by a screen less one row, at least one", () => {
   assert.equal(pageRows(400, 40), 9);

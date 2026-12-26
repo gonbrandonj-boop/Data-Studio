@@ -21,9 +21,9 @@ use studio_formats::tables::{Step, TableDocument, rules_for};
 use tauri::{AppHandle, State};
 
 use super::start;
-use crate::commands::tables::code_page;
 use crate::error::CommandResult;
 use crate::labels::{Table, names_in};
+use crate::legacy::route::page_of::{PageAt, TablePages};
 use crate::legacy::tables::{TableSet, list};
 use crate::state::AppState;
 
@@ -230,7 +230,7 @@ fn looked_at(schema_id: &[u8; 4]) -> bool {
 /// Looks at `tables` one after the other, each with the names it is given; `None` once `cancel` says so.
 fn check_tables(
     tables: Vec<ToRead>,
-    page: CodePage,
+    pages: impl PageAt,
     cancel: &AtomicBool,
     tell: &mut dyn FnMut(usize, usize),
 ) -> Option<LinkCheck> {
@@ -244,6 +244,8 @@ fn check_tables(
             return None;
         }
         let (place, doc) = read();
+        // Its rows are named as the table itself shows them.
+        let page = pages.at(place.entry);
         let looked = doc.and_then(|doc| {
             let id = doc.schema_id;
             let rules =
@@ -339,7 +341,7 @@ pub(crate) fn check_client(
     tell: &mut dyn FnMut(usize, usize),
 ) -> CommandResult<Option<LinkCheck>> {
     let archive = crate::commands::legacy_stage::client(state, id)?;
-    let page = code_page(state);
+    let mut pages = TablePages::of_client(state, id);
     let mut all = ById::new();
     let mut tables: Vec<(Read, ById)> = Vec::new();
     let mut listed = list(state, id)?.tables;
@@ -351,7 +353,12 @@ pub(crate) fn check_client(
         if cancel.load(Ordering::SeqCst) {
             return Ok(None);
         }
-        let doc = crate::commands::legacy_stage::table_at(state, &archive, id, table.entry);
+        let doc = crate::commands::legacy_stage::table_told(state, &archive, id, table.entry);
+        let doc = doc.map(|(doc, page)| {
+            pages.read_in(table.entry, page);
+            doc
+        });
+        let page = pages.at(table.entry);
         let mut own = ById::new();
         if let Ok(doc) = &doc {
             let of = |t: &Table| *t.schema_id() == doc.schema_id;
@@ -386,7 +393,7 @@ pub(crate) fn check_client(
         })
         .collect();
     let mut rest = |done: usize, of: usize| tell(2 * count - (of - done), 2 * count);
-    Ok(check_tables(tables, page, cancel, &mut rest))
+    Ok(check_tables(tables, &pages, cancel, &mut rest))
 }
 
 fn summary(check: &LinkCheck) -> String {

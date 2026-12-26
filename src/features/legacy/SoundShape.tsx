@@ -7,14 +7,20 @@ import { Scissors, Undo2 } from "lucide-react";
 import { api, errorMessage, type SoundInfo } from "../../lib/api";
 import { useApp } from "../../stores/app";
 import { Button, TextInput } from "../../components/ui/primitives";
-import { builtLine, facts, sameShape, secondsText, shapeOf, USUAL_PEAK_DB, type SoundLevels } from "./shapeRules";
+import { builtLine, facts, sameShape, secondsText, shapeOf, USUAL_PEAK_DB, type Levels, type SoundLevels } from "./shapeRules";
 
 const SEAM_HINT = "When the game plays a sound over and over, a large jump from its last sample back to its first is heard as a click.";
 
-export function SoundShape({ info, after }: { info: SoundInfo; after: (next: SoundInfo) => void }) {
+/** The two times of the part kept, as typed. The sound editor holds them, so the part dragged on the timeline is these. */
+export interface Range {
+  from: string;
+  to: string;
+}
+
+export function SoundShape({ info, after, range, setRange, onBase }: { info: SoundInfo; after: (next: SoundInfo) => void; range: Range; setRange: (next: Range) => void; onBase: (base: Levels | null) => void }) {
   const { soundId, revision } = info;
   const [levels, setLevels] = useState<SoundLevels | null>(null);
-  const [typed, setTyped] = useState({ from: "", to: "", level: false, peak: USUAL_PEAK_DB });
+  const [typed, setTyped] = useState({ level: false, peak: USUAL_PEAK_DB });
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const id = useId();
@@ -26,22 +32,28 @@ export function SoundShape({ info, after }: { info: SoundInfo; after: (next: Sou
       .then((l) => {
         if (stale) return;
         setLevels(l);
+        onBase(l.base);
         const s = l.shape;
-        setTyped((t) => ({
-          from: s?.fromMs ? secondsText(s.fromMs) : "",
-          to: s && s.toMs !== null ? secondsText(s.toMs) : "",
-          level: !!s && s.peakDb !== null,
-          peak: s && s.peakDb !== null ? String(s.peakDb) : t.peak,
-        }));
+        setRange({ from: s?.fromMs ? secondsText(s.fromMs) : "", to: s && s.toMs !== null ? secondsText(s.toMs) : "" });
+        setTyped((t) => ({ level: !!s && s.peakDb !== null, peak: s && s.peakDb !== null ? String(s.peakDb) : t.peak }));
       })
-      .catch(() => !stale && setLevels(null));
+      .catch(() => {
+        if (stale) return;
+        setLevels(null);
+        onBase(null);
+      });
     return () => {
       stale = true;
     };
+    // The sound editor's own setters: the same two for as long as the editor is open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [soundId, revision]);
 
+  // A time changed, typed here or dragged on the timeline, answers the refusal of the build before it.
+  useEffect(() => setRefusal(null), [range.from, range.to]);
+
   if (!levels) return null;
-  const asked = shapeOf(typed, levels.base.milliseconds);
+  const asked = shapeOf({ ...range, level: typed.level, peak: typed.peak }, levels.base.milliseconds);
   const why = typeof asked === "string" ? asked : null;
   const shape = typeof asked === "string" ? null : asked;
   const changed = !why && !sameShape(shape, levels.shape);
@@ -49,6 +61,7 @@ export function SoundShape({ info, after }: { info: SoundInfo; after: (next: Sou
   const run = async (next: typeof shape) => {
     setBusy(true);
     setRefusal(null);
+    onBase(null); // while it builds the times are not to be changed: the boxes are off, and so is the timeline
     try {
       const built = await invoke<{ notes: string[] }>("legacy_sound_shape", { soundId, shape: next });
       after(await api.soundInfo(soundId));
@@ -57,11 +70,16 @@ export function SoundShape({ info, after }: { info: SoundInfo; after: (next: Sou
       setRefusal(errorMessage(e));
     } finally {
       setBusy(false);
+      onBase(levels.base); // the sound the times are counted in is the same one, built or refused
     }
   };
   const set = (patch: Partial<typeof typed>) => {
     setRefusal(null);
     setTyped({ ...typed, ...patch });
+  };
+  const time = (patch: Partial<Range>) => {
+    setRefusal(null);
+    setRange({ ...range, ...patch });
   };
 
   return (
@@ -87,11 +105,11 @@ export function SoundShape({ info, after }: { info: SoundInfo; after: (next: Sou
       <div className="mt-4 flex flex-wrap items-end gap-x-4 gap-y-3">
         <label className="flex flex-col gap-1 text-xs text-text-1">
           Keep from (seconds)
-          <TextInput className="w-28 font-mono" inputMode="decimal" placeholder="0" value={typed.from} disabled={busy} onChange={(e) => set({ from: e.target.value })} />
+          <TextInput className="w-28 font-mono" inputMode="decimal" placeholder="0" value={range.from} disabled={busy} onChange={(e) => time({ from: e.target.value })} />
         </label>
         <label className="flex flex-col gap-1 text-xs text-text-1">
           to (seconds)
-          <TextInput className="w-28 font-mono" inputMode="decimal" placeholder={secondsText(levels.base.milliseconds)} value={typed.to} disabled={busy} onChange={(e) => set({ to: e.target.value })} />
+          <TextInput className="w-28 font-mono" inputMode="decimal" placeholder={secondsText(levels.base.milliseconds)} value={range.to} disabled={busy} onChange={(e) => time({ to: e.target.value })} />
         </label>
         <label className="flex h-7 items-center gap-2 text-xs text-text-1">
           <input type="checkbox" className="accent-gold" checked={typed.level} disabled={busy} onChange={(e) => set({ level: e.target.checked })} />

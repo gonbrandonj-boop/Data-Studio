@@ -11,6 +11,7 @@ use super::ep8::{Db, Held, Key, Text, Texts};
 use super::ep8_file::Ep8Format;
 use super::ep8_languages::spec_of;
 use crate::error::Result;
+use crate::tables::text::CodePage;
 
 /// What a language lacks of one record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,7 +21,8 @@ pub enum Gap {
     Missing,
     /// A text is empty where the compared language has one.
     Empty,
-    /// Every text is the compared language's byte for byte, and at least one is not empty.
+    /// Every text is the compared language's, and at least one is not empty: byte for byte in one code page, the same
+    /// letters when the two files are read in two.
     Same,
 }
 
@@ -64,7 +66,7 @@ pub struct GapRow {
     pub here: Vec<String>,
 }
 
-/// A text file as the comparison reads it: its columns, and the first row of each key.
+/// A text file as the comparison reads it: its columns, and the last row of each key.
 struct Language {
     columns: Vec<String>,
     rows: HashMap<Key, Vec<Text>>,
@@ -77,8 +79,10 @@ impl Language {
         let held = Held::read(format!("{name}.SData"), bytes);
         let texts = Texts::parse(&held.body, keys)?;
         let (count, mut rows) = (texts.rows.len(), HashMap::new());
+        // Of a key listed twice the last row counts, as the table itself reads it (`texts_of` in `ep8.rs`): what is
+        // compared here is what the table shows.
         for (key, row) in texts.rows {
-            rows.entry(key).or_insert(row);
+            rows.insert(key, row);
         }
         Ok(Self {
             columns: texts.columns,
@@ -99,8 +103,10 @@ impl Language {
     }
 }
 
-/// What `here` lacks of the record `key` beside `base`, if anything.
-fn gap_of(key: &Key, base: &Language, here: &Language) -> Option<Gap> {
+/// What `here` lacks of the record `key` beside `base`, if anything. `pages` are the code pages the two files are read
+/// in, `base`'s first: a text is the same as the compared language's when it reads the same, which between two pages
+/// is not when its bytes are the same.
+fn gap_of(key: &Key, base: &Language, here: &Language, pages: (CodePage, CodePage)) -> Option<Gap> {
     let Some(own) = here.under(key, &base.columns) else {
         return Some(Gap::Missing);
     };
@@ -113,7 +119,21 @@ fn gap_of(key: &Key, base: &Language, here: &Language) -> Option<Gap> {
     {
         return Some(Gap::Empty);
     }
-    (own == theirs && theirs.iter().any(|t| !t.is_empty())).then_some(Gap::Same)
+    let same = (own.iter().zip(&theirs)).all(|(o, t)| same_text(t, o, pages));
+    (same && theirs.iter().any(|t| !t.is_empty())).then_some(Gap::Same)
+}
+
+/// Whether `base`, read in the first of `pages`, and `here`, read in the second, are one text. In one page, and for
+/// plain ASCII, that is the same bytes. Between two pages it is the same letters; bytes that are no text in their page
+/// are the same only as bytes.
+fn same_text(base: &[u8], here: &[u8], (base_page, here_page): (CodePage, CodePage)) -> bool {
+    if base_page == here_page || (base.is_ascii() && here.is_ascii()) {
+        return base == here;
+    }
+    match (base_page.decode_exact(base), here_page.decode_exact(here)) {
+        (Some(base), Some(here)) => base == here,
+        _ => base == here,
+    }
 }
 
 impl Ep8Format {
@@ -137,12 +157,24 @@ impl Ep8Format {
         base: &[u8],
         others: &[&[u8]],
     ) -> Result<Option<Translations>> {
+        let others: Vec<(&[u8], CodePage)> = others.iter().map(|o| (*o, self.page)).collect();
+        self.translations_in(data, (base, self.page), &others)
+    }
+
+    /// [`Ep8Format::translations`], each language's file with the code page it is read in: two languages of one table
+    /// are not always written in one page, and a text is the same in both when it reads the same.
+    pub fn translations_in(
+        self,
+        data: &[u8],
+        (base, base_page): (&[u8], CodePage),
+        others: &[(&[u8], CodePage)],
+    ) -> Result<Option<Translations>> {
         let (Some(name), Some((keys, key_names))) = (self.texts, self.record_keys(data)?) else {
             return Ok(None);
         };
         let held: HashSet<&Key> = keys.iter().collect();
         let base = Language::read(name, base, key_names)?;
-        let counted = |language: &Language, of: Option<&Language>| {
+        let counted = |language: &Language, of: Option<(&Language, CodePage)>| {
             let mut gaps = LanguageGaps {
                 rows: language.count,
                 doubled: language.doubled,
@@ -151,7 +183,7 @@ impl Ep8Format {
             };
             for key in &keys {
                 let gap = match of {
-                    Some(base) => gap_of(key, base, language),
+                    Some((base, page)) => gap_of(key, base, language, (base_page, page)),
                     None => (!language.rows.contains_key(key)).then_some(Gap::Missing),
                 };
                 match gap {
@@ -164,10 +196,10 @@ impl Ep8Format {
             gaps
         };
         let others = (others.iter())
-            .map(|bytes| {
+            .map(|(bytes, page)| {
                 Ok(counted(
                     &Language::read(name, bytes, key_names)?,
-                    Some(&base),
+                    Some((&base, *page)),
                 ))
             })
             .collect::<Result<_>>()?;
@@ -184,7 +216,20 @@ impl Ep8Format {
     pub fn translation_rows(
         self,
         data: &[u8],
+        files: (&[u8], &[u8]),
+        gap: Gap,
+        page: (usize, usize),
+    ) -> Result<Option<(usize, Vec<GapRow>)>> {
+        self.translation_rows_in(data, files, (self.page, self.page), gap, page)
+    }
+
+    /// [`Ep8Format::translation_rows`], each language's texts read in the code page of its own file (`pages`, the
+    /// compared language's first): two languages of one table are not always written in one page.
+    pub fn translation_rows_in(
+        self,
+        data: &[u8],
         (base, here): (&[u8], &[u8]),
+        (base_page, here_page): (CodePage, CodePage),
         gap: Gap,
         (offset, limit): (usize, usize),
     ) -> Result<Option<(usize, Vec<GapRow>)>> {
@@ -194,19 +239,72 @@ impl Ep8Format {
         let base = Language::read(name, base, key_names)?;
         let here = Language::read(name, here, key_names)?;
         let found: Vec<&Key> = (keys.iter())
-            .filter(|key| gap_of(key, &base, &here) == Some(gap))
+            .filter(|key| gap_of(key, &base, &here, (base_page, here_page)) == Some(gap))
             .collect();
-        let shown = |language: &Language, key: &Key| -> Vec<String> {
+        let shown = |language: &Language, page: CodePage, key: &Key| -> Vec<String> {
             let texts = language.under(key, &base.columns).unwrap_or_default();
-            texts.iter().map(|t| self.page.decode_lossy(t)).collect()
+            texts.iter().map(|t| page.decode_lossy(t)).collect()
         };
         let rows = (found.iter().skip(offset).take(limit))
             .map(|&key| GapRow {
                 key: key.clone(),
-                base: shown(&base, key),
-                here: shown(&here, key),
+                base: shown(&base, base_page, key),
+                here: shown(&here, here_page, key),
             })
             .collect();
         Ok(Some((found.len(), rows)))
     }
+}
+
+/// The texts of the language file `name` for the rows of the open table `doc` that have its keys, each at the field of
+/// the row it would go to: what a search of a client's texts looks through for the languages a table is not opened in.
+/// A row of the file that no row of the table answers is left out, as the game never shows it. Refused for a file that
+/// is no language file of this table, and for the texts of NPCs and quests, which have no key.
+pub fn language_texts(
+    name: &str,
+    bytes: &[u8],
+    doc: &crate::tables::TableDocument,
+    page: crate::tables::text::CodePage,
+) -> Result<Vec<crate::tables::texts::TextAt>> {
+    use super::ep8_texts::LanguageFile;
+    use crate::tables::Step;
+    use crate::tables::texts::{TextAt, readable};
+    let lists = doc.schema.object(doc.root.object)?.fields.iter();
+    let mut read = None;
+    // The file says which list it is of: a table has one or two (the skills of players and of monsters).
+    for list in lists {
+        let at = [Step::Field(list.name.clone())];
+        if let Ok(file) = LanguageFile::read(name, bytes, doc.schema_id, &at) {
+            read = Some(file);
+            break;
+        }
+    }
+    let Some(file) = read else {
+        return Err(crate::error::FormatError::invalid(format!(
+            "{name} is no language file of this table"
+        )));
+    };
+    let rows = file.table_rows(&doc.schema, &doc.root)?;
+    let mut out = Vec::new();
+    for (key, texts) in &file.rows {
+        let Some(paths) = rows.get(key) else {
+            continue;
+        };
+        for (column, text) in file.columns.iter().zip(texts) {
+            let Some(text) = readable(text, |b| file.unicode(b, page)) else {
+                continue;
+            };
+            let Some(to) = column.to.first() else {
+                continue;
+            };
+            for row in paths {
+                let path = [row.as_slice(), to.as_slice()].concat();
+                out.push(TextAt {
+                    path,
+                    text: text.clone(),
+                });
+            }
+        }
+    }
+    Ok(out)
 }

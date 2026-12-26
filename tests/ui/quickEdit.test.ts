@@ -10,8 +10,8 @@ test("a file is matched by its whole file name and folder", () => {
 });
 const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
 
-test("Quick edit is in the sidebar: a table search first, then the pins, then the most edited tables", () => {
-  assert.match(read("src/components/Shell.tsx"), /^ {6}<QuickEdit \/>$/m);
+test("Quick edit is in the title line: a table search first, then the pins, then the most edited tables", () => {
+  assert.match(read("src/components/TitleLine.tsx"), /^ {6}<QuickEdit \/>$/m);
   assert.match(read("src/components/QuickEdit.tsx"), /<QuickTables /);
   const body = read("src/components/QuickTables.tsx");
   const [search, pins, most] = ['aria-label="Find a table or a record"', "<Pins ", ">Most edited</h2>"].map((s) => body.indexOf(s));
@@ -46,8 +46,8 @@ test("the client in front is the old client of the tab in front", async () => {
 test("the sidebar lists Tables, Client folder and Maps under the client in front; each asks its tab for that page", async () => {
   const { CLIENT_PAGES } = await import("../../src/features/legacy/shownRoots.ts");
   assert.deepEqual(CLIENT_PAGES.map((p) => `${p.to}: ${p.label}`), ["tables: Tables", "folder: Client folder", "maps: Maps", "effects: Effects"]);
-  // Each open client has them under its own row (components/ClientList.tsx), in the rail between Home and Studio.
-  assert.match(read("src/components/Shell.tsx"), /\{!g\.title && <ClientList wide=\{rail === "wide"\} \/>\}/);
+  // Each open client has them under its own row (components/ClientList.tsx), in the Clients list beside the rail.
+  assert.match(read("src/components/Shell.tsx"), /<div className=\{cx\("studio-list min-h-0 flex-col", list \? "flex" : "hidden"\)\}>[^]*?<ClientList wide \/>/, "hidden, never removed: what it remembers stays");
   const list = read("src/components/ClientList.tsx");
   assert.match(list, /s\.activate\(tab\.key\);\s*if \(to === "server" \|\| to === "databases"\) useRootAsk\.setState\(\{ asked: \{ id, root: to \} \}\);/);
   assert.match(list, /else usePageAsk\.setState\(\{ asked: \{ id, to \} \}\);/);

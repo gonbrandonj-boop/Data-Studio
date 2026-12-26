@@ -139,6 +139,40 @@ pub(super) fn fixture(client: Vec<u8>, server: Vec<u8>, live: bool) -> Fixture {
 }
 
 impl Fixture {
+    /// Another server folder linked in place of the first, holding the same files byte for byte (a test copy beside
+    /// the live one). Its Data folder.
+    pub(super) fn another_server(&mut self) -> PathBuf {
+        let data = old_server(&self._dir.path().join("Server2"));
+        for name in ["NpcQuest.SData", "KillStatus.SData"] {
+            put(&data, name, &std::fs::read(self.data.join(name)).unwrap());
+        }
+        choose_server(&self.state, self.id, &data).unwrap();
+        std::mem::replace(&mut self.data, data)
+    }
+
+    /// The studio stopped as it stood and was started again on the same PC: the same client and profile, nothing of
+    /// the run before but what is on the disk.
+    pub(super) fn started_again(self) -> Fixture {
+        let Fixture {
+            state: stopped,
+            sah,
+            data,
+            _dir,
+            ..
+        } = self;
+        drop(stopped);
+        let mut state = state(&_dir.path().join("profile"));
+        state.settings = Some(_dir.path().join("settings"));
+        let id = open(&state, &sah).unwrap().id;
+        Fixture {
+            state,
+            id,
+            sah,
+            data,
+            _dir,
+        }
+    }
+
     pub(super) fn server_file(&self) -> Vec<u8> {
         std::fs::read(self.data.join("NpcQuest.SData")).unwrap()
     }

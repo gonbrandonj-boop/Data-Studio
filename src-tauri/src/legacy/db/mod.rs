@@ -37,6 +37,9 @@ pub(crate) mod postgres;
 mod real_tests;
 #[cfg(test)]
 mod remote_tests;
+pub(crate) mod review;
+#[cfg(test)]
+mod review_tests;
 pub(crate) mod rows;
 #[cfg(test)]
 mod rows_tests;
@@ -57,6 +60,9 @@ mod sync_real_tests;
 mod sync_tests;
 #[cfg(test)]
 mod tests;
+pub(crate) mod typed_kept;
+#[cfg(test)]
+mod typed_kept_tests;
 mod undo;
 
 use std::path::{Path, PathBuf};

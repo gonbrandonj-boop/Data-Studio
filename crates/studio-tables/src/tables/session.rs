@@ -14,6 +14,9 @@ mod block;
 mod changes;
 #[cfg(test)]
 mod changes_tests;
+mod clone_preview;
+#[cfg(test)]
+mod clone_preview_tests;
 mod copy_over;
 #[cfg(test)]
 mod copy_over_tests;
@@ -25,6 +28,9 @@ mod expr;
 mod find;
 mod group;
 mod inside;
+mod journal;
+#[cfg(test)]
+mod journal_tests;
 mod lineage;
 mod monsters;
 mod name_text;
@@ -38,7 +44,14 @@ mod npcs;
 mod numbers;
 #[cfg(test)]
 mod numbers_tests;
+mod quest_flow;
+#[cfg(test)]
+mod quest_flow_tests;
 mod records;
+mod repoint;
+#[cfg(test)]
+mod snapshot_tests;
+pub use repoint::{BeforeStep, Repoint, Repointed, Rewritten};
 mod records_json;
 #[cfg(test)]
 mod records_json_tests;
@@ -48,6 +61,9 @@ mod scale;
 mod scale_tests;
 mod step_words;
 mod template;
+mod template_over;
+#[cfg(test)]
+mod template_over_tests;
 #[cfg(test)]
 mod template_tests;
 mod texts;
@@ -61,23 +77,38 @@ mod view_cache_tests;
 pub use super::issue::Issue;
 pub use batch::{BatchChange, BatchPreview};
 pub use block::{Block, Cleared, Span};
-pub use changes::{Change, ChangeKind, Changes, Differences};
-pub use create::NewRowPlan;
+pub use changes::{Change, ChangeKind, Changes, Differences, MAX_PAGE, SAVED_NOWHERE, SavedRow};
+pub use clone_preview::{ClonePreview, NewRowTrial, ValueChange};
+pub use create::{NewRowFrom, NewRowPlan, Sample};
 pub use draft::FieldEdit;
-pub use group::{GroupTable, StepGroup};
+pub use group::{GroupTable, Marks, StepGroup};
+pub use journal::{
+    Brought, JOURNAL_VERSION, JournalHead, JournalPart, JournalRead, JournalSince, RECORD_AGAIN,
+    RECORD_BACK, RECORD_BROKE, RECORD_OWN, RECORD_PART, RECORD_REPLACED, RECORD_SAVED,
+    RECORD_SAVING, RECORD_STEP, RECORD_UNSAVED, RECORD_WHOLE, SNAPSHOT_START, SNAPSHOT_VERSION,
+    SnapshotDiff, SnapshotHead, StepSink, journal_frame, journal_part, journal_part_record,
+    journal_read, journal_record, journal_saving, journal_saving_sha, journal_since, journal_start,
+    journal_whole, journal_whole_record, rows_by_place, snapshot_head, snapshot_start,
+};
 pub use name_text::NamePlan;
 pub use npc_change::{NpcChange, NpcLine, NpcMoves, NpcStep};
 pub use npc_numbers::{NpcFault, NpcWrong, npc_faults, npc_number};
 pub use numbers::NextNumber;
 pub(in crate::tables) use numbers::free;
 use numbers::{Chosen, Numbers};
+pub use quest_flow::{NpcRef, QuestLinks, QuestRef, QuestSide, Required, Unlock};
 pub use records::RecordTarget;
-pub use rows_edit::RowsEdit;
+pub use rows_edit::{RowsEdit, StepsNow};
 pub use scale::{ColumnScale, Rounding, Scale, ScalePreview, Within};
 pub use step_words::StepsHeld;
+
+/// A place in a table in words, as the refusals of a write name one.
+pub fn place_words(path: &[Step]) -> String {
+    step_words::place(path)
+}
 pub use template::Template;
 pub use transfer::{ImportColumn, ImportPlan, ImportProblem, ImportSkipped, TableFormat};
-use view_cache::{OrderKey, SearchKey, ViewCache, row_hash};
+use view_cache::{ChangedKey, OrderKey, SearchKey, ViewCache, row_hash};
 
 use super::cells::{parse_scalar, parse_scalars, show_scalar, show_scalars};
 use super::document::{LayoutStore, TableDocument};
@@ -438,6 +469,8 @@ pub struct Session {
     pub note: Option<String>,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
+    /// How many of the oldest undo steps fell off the list once it was full ([`MAX_UNDO`]).
+    fallen: u64,
     /// What was saved last (or opened).
     saved: Saved,
     /// Counts the changes made to the document ([`Session::revision`]).
@@ -453,6 +486,8 @@ pub struct Session {
     /// The file the table's save starts from once a change of format read it again ([`Session::reread`]); `None`: the
     /// one it was opened from.
     base: Option<Base>,
+    /// Where every step goes as it is made ([`Session::keep_steps`]); `None`: nowhere.
+    journal: Option<Box<dyn StepSink>>,
 }
 
 /// Where the state last saved is, seen from the undo steps: what is unsaved, and the list of changes (changes.rs).
@@ -642,6 +677,7 @@ impl Session {
             note: None,
             undo: Vec::new(),
             redo: Vec::new(),
+            fallen: 0,
             saved: Saved::default(),
             revision: 0,
             shape: 0,
@@ -649,7 +685,33 @@ impl Session {
             views: ViewCache::default(),
             order_builds: AtomicU64::new(0),
             base: None,
+            journal: None,
         }
+    }
+
+    /// A session of a copy of this table, read as this one is and with no step, journal or kept view: for trying an
+    /// edit to see what the table would be, with this one left untouched.
+    pub fn scratch(&self) -> Self {
+        Self {
+            entry_name: self.entry_name.clone(),
+            kept_keys: self.kept_keys.clone(),
+            revision: self.revision,
+            shape: self.shape,
+            base: self.base.clone(),
+            ..Self::of(self.doc.clone(), self.code_page)
+        }
+    }
+
+    /// The columns of the list at `list` that say which record a row is, or are written with those that do: an
+    /// edit of any other column leaves every row the record it was.
+    /// Whether `list` is the list of NPCs, whose numbers have their own question before they change
+    /// ([`Session::npc_gap`], [`Session::npc_moves`]).
+    pub fn numbers_npcs(&self, list: &[Step]) -> bool {
+        self.npc_list(list)
+    }
+
+    pub fn identity_columns(&self, list: &[Step]) -> Vec<&'static str> {
+        self.protected_fields(list)
     }
 
     pub fn editable(&self) -> bool {
@@ -658,6 +720,12 @@ impl Session {
 
     pub fn dirty(&self) -> bool {
         self.lost() || self.saved.at != self.undo.len()
+    }
+
+    /// Whether what is saved may have the newest undo step in it: it was saved at this depth or a deeper one, or
+    /// where it was saved is no longer known. Errs towards yes.
+    pub fn saved_may_hold_last_step(&self) -> bool {
+        self.lost() || self.saved.at >= self.undo.len()
     }
 
     /// No number of Undo and Redo steps leads to what is saved.
@@ -707,6 +775,7 @@ impl Session {
             at: self.undo.len(),
             ..Saved::default()
         };
+        self.tell(RECORD_SAVED, None);
     }
 
     /// Undo steps since the last save; at least 1 when the saved state can no longer be reached.
@@ -750,6 +819,7 @@ impl Session {
         self.redo.clear();
         self.saved = Saved::default();
         self.count(true);
+        self.tell(RECORD_REPLACED, None);
     }
 
     /// What counts as saved now, for [`Session::saved_again`] once a save that marked the document saved is taken back.
@@ -771,9 +841,16 @@ impl Session {
         }
     }
 
+    /// What the table was last saved as, for what is kept between views of the rows changed since: a save changes it
+    /// and not the revision.
+    fn saved_key(&self) -> (usize, usize, bool) {
+        (self.saved.at, self.saved.since.len(), self.saved.gone)
+    }
+
     /// Marks the document as differing from anything saved (its staged copy was unstaged or replaced).
     pub fn mark_unsaved(&mut self) {
         self.saved.gone = true;
+        self.tell(RECORD_UNSAVED, None);
     }
 
     fn schema(&self) -> &Schema {
@@ -809,12 +886,16 @@ impl Session {
         }
     }
 
-    /// The root lists the window has a tab for: those with a row rule, without a server map's empty `objects`.
+    /// The root lists the window has a tab for: those with a row rule that the layout has a field for (a game's own
+    /// layout may keep a file another way, as GuildHouse.SData's bytes), without a server map's empty `objects`.
     pub fn lists(&self) -> impl Iterator<Item = &'static super::rules::RowRule> {
+        let root = self.schema().object(self.doc.root.object).ok();
         let rows = self.rules.into_iter().flat_map(|r| r.rows);
-        rows.filter(|r| {
-            r.field != server_map::OBJECTS_LIST
-                || tables_of(self.schema(), &self.doc.root, r.field).is_ok_and(|t| !t.is_empty())
+        rows.filter(move |r| {
+            root.is_some_and(|o| o.field_index(r.field).is_some())
+                && (r.field != server_map::OBJECTS_LIST
+                    || tables_of(self.schema(), &self.doc.root, r.field)
+                        .is_ok_and(|t| !t.is_empty()))
         })
     }
 
@@ -1250,7 +1331,29 @@ impl Session {
         // Filter and sort over every row, then page. The order is kept for the next page of the same view, which then
         // builds only its own rows. A label source without a `cache_key` is never cached.
         let filter_text = filter;
-        let filter = Filter::parse(filter, &columns);
+        let mut filter = Filter::parse(filter, &columns);
+        // `:edited` where the rows that hold a change cannot be told: it finds none there, and says why.
+        if let Some((from, to)) = filter.edited {
+            let why = if !matches!(at, At::Vector(Vector::Tables(_))) {
+                Some(
+                    "is for lists of rows: what this list holds are single values, so it finds none",
+                )
+            } else if self.saved.gone {
+                Some(
+                    "finds only the changes made since this table was last saved: that saved copy was taken back \
+                     since, so other rows may differ from the file as well",
+                )
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                filter.problems.push(FilterProblem {
+                    from,
+                    to,
+                    message: format!("{EDITED} {why}"),
+                });
+            }
+        }
         // An enchant material is another item's name: a word only it holds does not find the row.
         let unnamed: Vec<usize> = (columns.iter().enumerate())
             .filter(|(_, c)| {
@@ -1273,6 +1376,7 @@ impl Session {
                 filter: filter_text.to_owned(),
                 sort: sort.iter().map(|&(k, d)| (k.to_owned(), d)).collect(),
                 labels,
+                saved: filter.edited.map(|_| self.saved_key()),
             });
         let kept = key.as_ref().and_then(|key| self.views.order(key));
         let order: Arc<Vec<usize>> = if !needs_rows {
@@ -1303,6 +1407,18 @@ impl Session {
                 Some(rows) => rows.to_vec(),
                 None => (0..count).collect(),
             };
+            // `:edited` first: the rows that hold a change are few, and the words and conditions then read only them.
+            if filter.edited.is_some() {
+                // Found once for the document and the list, whatever else the filter says: a word typed beside it
+                // does not compare the whole document again.
+                let key = ChangedKey {
+                    revision: self.revision,
+                    saved: self.saved_key(),
+                    path: path.to_vec(),
+                };
+                let changed = self.views.changed(key, || self.changed_rows(path))?;
+                order.retain(|i| changed.contains(i));
+            }
             if fields.is_none() {
                 cache = (0..count)
                     .map(|i| Some(if label_all { labelled(i) } else { rows_of(i) }))
@@ -2210,6 +2326,7 @@ impl Session {
         if let Err(e) = self.apply(&edit) {
             // Still counted: an edit that fails part way may have changed the document.
             self.count(true);
+            self.tell(RECORD_BROKE, None);
             return Err(e);
         }
         record(self, edit)?;
@@ -2224,6 +2341,7 @@ impl Session {
         if let Err(why) = self.refuse_new_gap(&edit) {
             if let Err(e) = self.apply(&edit.inverse()) {
                 self.count(true); // as in `commit_as_is`
+                self.tell(RECORD_BROKE, None);
                 return Err(e);
             }
             return Err(why); // the bytes are the same again, and so is the revision
@@ -2235,6 +2353,8 @@ impl Session {
     /// [`Session::record`] without the rule: of what Undo would do too, and of an edit the rule let through.
     fn record_as_is(&mut self, edit: Edit) {
         self.count(edit.moves_rows());
+        // After the count: a record names the revision the table has once its step is made.
+        self.tell(RECORD_STEP, Some(&edit));
         // A saved state on the redo branch can no longer be reached once a new edit replaces that branch (checked
         // before the push: save, undo, edit leaves the undo depth equal to the saved depth with different content).
         if self.saved.at > self.undo.len() {
@@ -2246,6 +2366,7 @@ impl Session {
         self.undo.push(edit);
         if self.undo.len() > MAX_UNDO {
             let first = self.undo.remove(0);
+            self.fallen += 1;
             match self.saved.at.checked_sub(1) {
                 Some(at) => self.saved.at = at,
                 None => self.saved.since.push(first),
@@ -2263,7 +2384,11 @@ impl Session {
             return Ok(false);
         };
         self.count(back.moves_rows());
-        self.apply(&back)?;
+        if let Err(why) = self.apply(&back) {
+            self.tell(RECORD_BROKE, None);
+            return Err(why);
+        }
+        self.tell(RECORD_BACK, Some(&back));
         self.redo.push(edit);
         Ok(true)
     }
@@ -2276,7 +2401,11 @@ impl Session {
             return Ok(false);
         };
         self.count(edit.moves_rows());
-        self.apply(&edit)?;
+        if let Err(why) = self.apply(&edit) {
+            self.tell(RECORD_BROKE, None);
+            return Err(why);
+        }
+        self.tell(RECORD_AGAIN, Some(&edit));
         self.undo.push(edit);
         Ok(true)
     }
@@ -4046,8 +4175,28 @@ struct Filter {
     conditions: Vec<Vec<Condition>>,
     /// Every part written with `&&` or brackets must hold (`session/expr.rs`).
     exprs: Vec<expr::Expr>,
+    /// The part [`EDITED`]: only rows that hold a change since the table was last saved
+    /// ([`Session::changed_rows`]). Where it stands in the text, as [`FilterProblem`] counts it.
+    edited: Option<(usize, usize)>,
     problems: Vec<FilterProblem>,
 }
+
+/// Whether [`EDITED`] is a side of `||` or `&&` in `part`, or stands in brackets there: outside quotes, with nothing
+/// else on that side. (Alone it is the part itself, which the caller has taken already.)
+fn edited_side(part: &str) -> bool {
+    let bare = |side: &str| {
+        side.trim_matches(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '!'))
+            .eq_ignore_ascii_case(EDITED)
+    };
+    split_parts(part, "||")
+        .into_iter()
+        .flat_map(|side| split_parts(side, "&&"))
+        .any(bare)
+}
+
+/// The filter part that leaves only the rows holding a change since the last save. A colon opens no column key and
+/// no number, so until now the part was a plain word that found nothing but a cell with that very text.
+pub const EDITED: &str = ":edited";
 
 impl Filter {
     /// The filter grammar (the chip writer in `src/features/table/filters.ts` emits it). The input splits at commas
@@ -4062,6 +4211,9 @@ impl Filter {
     /// (`*~"ring" || key@5632..5887`). Anything else is plain text, as `Filter::matches_words` says. A value or a plain-text part may be
     /// double-quoted to hold commas (`""` inside is one `"`); every comparison ignores case.
     ///
+    /// The part `:edited` (any case) holds for the rows that hold a change since the table was last saved
+    /// ([`Session::changed_rows`]): it stands beside the other parts like any of them, and is no side of a `||`.
+    ///
     /// A part with `&&` outside quotes, or one that opens with a bracket, is first read as an expression over such
     /// conditions: `Level>=60 && (Country=0 || Country=2)`, `!(grade=0)` (`session/expr.rs`). When it is one, it must
     /// hold. When none of its leaves is a condition it is plain text as before. When some are and it still does not
@@ -4071,7 +4223,14 @@ impl Filter {
             text: Vec::new(),
             conditions: Vec::new(),
             exprs: Vec::new(),
+            edited: None,
             problems: Vec::new(),
+        };
+        // `part` is a slice of `input`: where it starts and ends there, in UTF-16 units.
+        let place = |part: &str| {
+            let at = part.as_ptr() as usize - input.as_ptr() as usize;
+            let units = |byte: usize| input[..byte].encode_utf16().count();
+            (units(at), units(at + part.len()))
         };
         let condition = |part: &str| -> Option<Condition> {
             expr::SIGNS.into_iter().find_map(|op| {
@@ -4092,6 +4251,22 @@ impl Filter {
             })
         };
         for part in split_parts(input, ",") {
+            if part.eq_ignore_ascii_case(EDITED) {
+                f.edited = Some(place(part));
+                continue;
+            }
+            // As a side of `||` or `&&`, or in brackets, it is the plain text it always was, which finds no row: said,
+            // since it was meant as the part.
+            if edited_side(part) {
+                let (from, to) = place(part);
+                f.problems.push(FilterProblem {
+                    from,
+                    to,
+                    message: format!(
+                        "{EDITED} stands as a part of its own, between commas: here it is read as plain text"
+                    ),
+                });
+            }
             if expr::looks_like(part) {
                 match expr::parse(part, &condition, columns) {
                     expr::Parsed::Expr(e) => {
@@ -4137,7 +4312,10 @@ impl Filter {
     }
 
     fn is_empty(&self) -> bool {
-        self.text.is_empty() && self.conditions.is_empty() && self.exprs.is_empty()
+        self.text.is_empty()
+            && self.conditions.is_empty()
+            && self.exprs.is_empty()
+            && self.edited.is_none()
     }
 
     /// Plain text matches the row number, the row's name, any cell's text or the names a cell's label shows (a label
@@ -4174,6 +4352,7 @@ impl Filter {
         let plain = |f: &Filter| {
             f.conditions.is_empty()
                 && f.exprs.is_empty()
+                && f.edited.is_none()
                 && f.text.iter().all(|(_, others)| others.is_empty())
         };
         plain(self)

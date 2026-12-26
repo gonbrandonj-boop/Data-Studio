@@ -2,12 +2,14 @@
 // Escape/Tab close. The actions that cannot run show as one muted "Not here" line, the reasons in its title.
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { cx } from "../../components/ui/primitives";
 
 interface ContextMenuProps<A extends string> {
   label?: string;
   x: number;
   y: number;
-  items: { action: A; label: string; shortcut?: string }[];
+  /** `group`: a line is drawn where it differs from the item before. */
+  items: { action: A; label: string; shortcut?: string; group?: number }[];
   absent?: { label: string; reason: string }[];
   onAction: (a: A) => void;
   onClose: () => void;
@@ -55,23 +57,24 @@ export function ContextMenu<A extends string>({ label = "Table menu", x, y, item
       aria-describedby={absent.length ? noteId : undefined}
       onKeyDown={onKeyDown}
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-50 min-w-48 rounded-sm border border-line-strong bg-bg-2 py-1 text-xs shadow-lg"
+      // The shared menu plane and rows (studio.css `.studio-pop`, `.menu-item`): Direction D v31's context menu.
+      className="studio-pop fixed z-50 max-h-[calc(100vh-8px)] max-w-[340px] min-w-[232px] overflow-y-auto p-[5px]"
       style={{ left: at.x, top: at.y }}
     >
-      {items.map((i) => (
+      {items.map((i, n) => (
         <button
           key={i.action}
           type="button"
           role="menuitem"
-          className="flex w-full items-center justify-between gap-6 px-3 py-1.5 text-left text-text-0 hover:bg-bg-3 focus:bg-bg-3 focus:outline-none"
+          className={cx("menu-item justify-between gap-6 px-2.5!", n > 0 && i.group !== undefined && i.group !== items[n - 1]?.group && "menu-divided")}
           onClick={() => onAction(i.action)}
         >
-          {i.label}
-          {i.shortcut && <span className="font-mono text-2xs text-text-3">{i.shortcut}</span>}
+          <span className="min-w-0 truncate">{i.label}</span>
+          {i.shortcut && <kbd>{i.shortcut}</kbd>}
         </button>
       ))}
       {absent.length > 0 && (
-        <div id={noteId} className="mt-1 max-w-64 border-t border-line px-3 pt-1.5 pb-1 text-2xs text-text-3" title={absent.map((a) => `${a.label}: ${a.reason}`).join("\n")}>
+        <div id={noteId} className="mt-[5px] max-w-[320px] border-t border-[var(--hair)] px-2.5 pt-1.5 pb-1 text-2xs text-text-3" title={absent.map((a) => `${a.label}: ${a.reason}`).join("\n")}>
           Not here: {absent.map((a) => a.label).join(", ")}
         </div>
       )}

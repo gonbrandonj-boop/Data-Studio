@@ -35,6 +35,10 @@ const FILES: &[(&str, Option<&str>)] = &[
     ("NpcQuest", Some("NpcQuestTrans")),
 ];
 
+/// What [`Ep8Format::data`] is of a table the studio has no form for, opened by the columns its own file names
+/// ([`super::ep8_own`]): no file's name, and the words for such a table.
+pub const OWN_COLUMNS: &str = "a table by its own columns";
+
 /// The Episode 8 table a file is of.
 #[derive(Debug, Clone, Copy)]
 pub struct Ep8Format {
@@ -56,6 +60,23 @@ impl Ep8Format {
             let format = Self { data, texts, page };
             (text || data.eq_ignore_ascii_case(word)).then_some((format, text))
         })
+    }
+
+    /// The format of the file `name` of bytes `bytes` when no table goes by that name, old or new, and the file is an
+    /// Episode 8 table that names its own columns, each cell a number: it is opened by those ([`OWN_COLUMNS`]).
+    pub fn of_bytes(name: &str, bytes: &[u8], page: CodePage) -> Option<Self> {
+        let known =
+            Self::of_name(name, page).is_some() || super::file::kind_of(name, bytes).is_some();
+        (!known && super::ep8_own::is(name, bytes)).then_some(Self {
+            data: OWN_COLUMNS,
+            texts: None,
+            page,
+        })
+    }
+
+    /// Whether the table is one opened by its own columns ([`Self::of_bytes`]).
+    pub fn own_columns(self) -> bool {
+        self.data == OWN_COLUMNS
     }
 
     /// The half of the skill table this one fills.
@@ -152,6 +173,7 @@ impl Ep8Format {
                 let (file, _) = NpcQuestFile::parse_ep8(files[0].legacy(), texts.legacy())?;
                 return as_doc(Kind::NpcQuest, file.write());
             }
+            OWN_COLUMNS => super::ep8_own::open(&files[0], layout, layouts)?,
             other => numbers_table(other, &files, layout, layouts)?,
         };
         doc.encode_verified(layouts)
@@ -189,6 +211,7 @@ impl Ep8Format {
         let (schema, root) = (&*doc.schema, &doc.root);
         // A skill document opened from one data file holds only that file's half.
         let made = match self.data {
+            OWN_COLUMNS => vec![super::ep8_own::write(doc, &files[0])?],
             "DBSkillData" => ep8_tables::skill_tables(schema, root, false, &files, notes)?,
             "DBNpcSkillData" => ep8_tables::skill_tables(schema, root, true, &files, notes)?,
             _ => ep8_tables::from_doc(doc, &files, self.page, notes)?,
@@ -200,6 +223,7 @@ impl Ep8Format {
         let texts = made.next();
         let table = self.open(&data, texts.as_deref(), doc.layout_id, layouts)?;
         let file = match &texts {
+            _ if self.own_columns() => "The file".to_owned(),
             None if self.texts.is_some() => format!("{}.SData without a text file", self.data),
             _ => format!("{}.SData", self.data),
         };

@@ -3,13 +3,18 @@
 import { useMemo } from "react";
 import { api } from "../../lib/api";
 import { Badge, Button, SectionLabel, cx } from "../../components/ui/primitives";
-import { formatCount } from "../../lib/format";
+import { formatBytes, formatCount } from "../../lib/format";
+import { useChanges } from "../../lib/legacy/changeLists";
 import { useApp } from "../../stores/app";
+import { goClientPage } from "../../components/frame/railGo";
 import { unsavedTabs } from "../saveAll/documents";
+import { waitingLists } from "../saveAll/waiting";
 import { changeFocus, changeName, isCurrent } from "../table/changed";
 import { RENEW_DELAY } from "../table/issueList";
 import { runningChange } from "../table/pending";
 import { askReview } from "../review/ask";
+import { askReviewAll } from "../reviewAll/ask";
+import { askHistory } from "../history/ask";
 import { useRenewed } from "./useRenewed";
 
 /** How many of a table's changes the drawer lists; the table's own Changed list pages through all of them. */
@@ -72,11 +77,12 @@ export function ChangesPanel({ tableId }: { tableId: number | null }) {
   const pending = useApp((s) => s.pending);
   const activeTab = useApp((s) => s.activeTab);
   const unsaved = useMemo(() => unsavedTabs({ tabs, tables, pending }), [tabs, tables, pending]);
+  const waiting = waitingLists({ tabs }, useChanges());
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-4">
       <SectionLabel className="mb-2">Not saved yet</SectionLabel>
       {unsaved.length === 0 ? (
-        <p className="text-xs text-text-2">Every open document is saved.</p>
+        <p className="text-xs text-text-2">{waiting.length ? "Every open document is saved. What is saved and not yet in a client is listed below." : "Every open document is saved."}</p>
       ) : (
         <ul className="flex flex-col gap-1">
           {unsaved.map((t) => {
@@ -98,10 +104,34 @@ export function ChangesPanel({ tableId }: { tableId: number | null }) {
           })}
         </ul>
       )}
+      {unsaved.length > 0 && <Button className="mt-3" onClick={askReviewAll} title="Every unsaved document of every open client in one window, each with a tick">Review all changes…</Button>}
+      {waiting.length > 0 && (
+        <>
+          <SectionLabel className="mt-5 mb-2">Saved, not in the client yet</SectionLabel>
+          <ul className="flex flex-col gap-1">
+            {waiting.map((w) => (
+              <li key={w.key}>
+                <button
+                  type="button"
+                  title="This client's change list, on its Files page: Save there writes it into the client's own files, and asks first"
+                  className="flex w-full items-center gap-2 rounded-sm border border-line bg-bg-0 px-2.5 py-1.5 text-left text-xs hover:border-line-strong hover:bg-bg-2"
+                  onClick={() => goClientPage(w.id, null)}
+                >
+                  <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warn" />
+                  <span className="min-w-0 flex-1 truncate font-mono text-text-0">{w.title}</span>
+                  <span className="shrink-0 text-2xs text-text-2">{formatCount(w.rows)} waiting, {formatBytes(w.bytes)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-2xs text-text-2">A change list is written into its client only by Save on the client's Files page. Save all does not write it.</p>
+        </>
+      )}
       {tableId !== null && (
         <>
           <SectionLabel className="mt-5 mb-2">This table since its last save</SectionLabel>
           <TableChangesList key={tableId} tableId={tableId} />
+          {tables[tableId] && <Button className="mt-3 mr-2" onClick={() => askHistory(tableId)} title="Named snapshots of this table, kept on this PC: there after a restart, put back as one change">History…</Button>}
           {tables[tableId] && !tables[tableId].file && tables[tableId].state.dirty && (
             <Button className="mt-3" onClick={() => askReview(tableId)}>Review changes…</Button>
           )}

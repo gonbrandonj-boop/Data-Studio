@@ -3,7 +3,7 @@ import { api, errorMessage, type ColumnView, type ImportPlan, type Step, type Ta
 import { formatCount } from "../../lib/format";
 import { Button } from "../../components/ui/primitives";
 import { FooterNote, Modal } from "../../components/Modal";
-import { importDone, importTargets, isLanguageFile, planKey, textsGoTo, whyNotApply } from "./transfer";
+import { importDone, importPage, importTargets, isLanguageFile, planKey, textsGoTo, whyNotApply } from "./transfer";
 import type { Run } from "./useChange";
 
 const SELECT = "h-7 rounded-sm border border-line-strong bg-bg-2 px-2 text-sm text-text-0";
@@ -47,6 +47,7 @@ export function ImportDialog({ info, path, file, columns, identityField, keys, b
   }, [key, again]);
 
   const plan = shown?.plan;
+  const page = plan ? importPage(plan) : null;
   const texts = isLanguageFile(file);
   const targets = importTargets(columns, identityField, keys);
   const mapped = mapping ?? plan?.columns.map((c) => c.target) ?? [];
@@ -126,6 +127,7 @@ export function ImportDialog({ info, path, file, columns, identityField, keys, b
                 </label>
               ))}
             </div>}
+            {page && <p role={page.guess ? "alert" : undefined} className={page.guess ? "text-warn" : "text-text-2"}>{page.words}</p>}
             <div className="max-h-40 overflow-auto rounded-sm border border-line">
               <table className="w-full font-mono">
                 <thead>

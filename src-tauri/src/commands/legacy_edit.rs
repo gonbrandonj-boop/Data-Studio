@@ -21,6 +21,16 @@ pub async fn legacy_changes(app: AppHandle, id: u64) -> CommandResult<ClientChan
     on_state(&app, move |state| changes::view(state, id)).await
 }
 
+/// The files of the client open as `id` that its change list names; `None`: the list could not be read, so how a
+/// file stands is not known. Reads only.
+#[tauri::command]
+pub async fn legacy_listed_entries(
+    app: AppHandle,
+    id: u64,
+) -> CommandResult<Option<changes::ListedEntries>> {
+    on_state(&app, move |state| Ok(changes::listed_entries(state, id))).await
+}
+
 /// What importing `paths` (files and folders) into folder `folder` would do: nothing is copied or kept.
 #[tauri::command]
 pub async fn legacy_import_plan(

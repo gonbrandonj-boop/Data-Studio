@@ -9,6 +9,7 @@ pub(crate) mod ep8_columns;
 pub mod ep8_file;
 mod ep8_languages;
 pub mod ep8_monsters;
+mod ep8_own;
 pub(crate) mod ep8_tables;
 pub(crate) mod ep8_texts;
 pub mod ep8_translations;
@@ -34,6 +35,7 @@ pub mod priest_talk;
 pub mod set_item;
 pub mod skill;
 mod skill_old;
+mod unknown;
 
 pub use studio_base::sdata::{envelope, seed};
 pub use studio_document::sdata::fields;
@@ -62,6 +64,7 @@ const TRWP: [u8; 4] = *b"TRWP";
 const SIGL: [u8; 4] = *b"SIGL";
 const SIGE: [u8; 4] = *b"SIGE";
 const WSKN: [u8; 4] = *b"WSKN";
+const COLS: [u8; 4] = *b"COLS";
 const PRST: [u8; 4] = *b"PRST";
 const MONX: [u8; 4] = *b"MONX";
 
@@ -135,7 +138,7 @@ impl Kind {
     }
 
     /// The SData files a table document is written to.
-    fn of_table(schema_id: [u8; 4]) -> &'static [Self] {
+    pub(crate) fn of_table(schema_id: [u8; 4]) -> &'static [Self] {
         match schema_id {
             ITEM => &[Self::Item],
             MONS => &[Self::Monster],
@@ -474,6 +477,8 @@ fn body_of(
 
 #[cfg(test)]
 mod ep8_numbers_tests;
+#[cfg(test)]
+mod ep8_own_tests;
 #[cfg(test)]
 mod open_real_tests;
 pub mod profiles;

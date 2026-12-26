@@ -4,23 +4,26 @@
 // inspector beside it shows the selected file as for any archive. Loads in its own chunk.
 import { Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { AppWindow, ArrowLeft, ArrowRight, Archive, AudioLines, Binary, Box, ChevronDown, ChevronRight, CornerLeftUp, Download, ExternalLink, EyeOff, File, FileCog, FileText, Film, Folder, FolderOpen, Image, Info, LayoutGrid, List, Map as MapIcon, PanelLeft, Save, Sparkles, Table2, type LucideIcon } from "lucide-react";
+import { AppWindow, ArrowLeft, ArrowRight, Archive, AudioLines, Binary, Box, ChevronDown, ChevronRight, CornerLeftUp, Download, ExternalLink, EyeOff, File, FileCog, FileText, Film, Folder, FolderOpen, Image, Info, LayoutGrid, List, Map as MapIcon, PanelLeft, Save, Sparkles, Table2, Waypoints, type LucideIcon } from "lucide-react";
 import { api, errorMessage, type ArchiveView, type FormatCategory } from "../../lib/api";
 import { legacyApi, type ClientRow, type FolderNode } from "../../lib/legacy/openApi";
 import { formatBytes, formatCount } from "../../lib/format";
 import { useApp } from "../../stores/app";
+import { askFileUses } from "../uses/ask";
 import { copyKey, dragRow, prepareEntries, type Prepare } from "../../lib/dragOut";
 import { changed } from "../../lib/held";
 import { keyedCache } from "../../lib/keyedCache";
 import { newTurn } from "../../lib/turn";
 import { useHeld, useKeptScroll } from "../../lib/useKept";
 import { Badge, Button, cx, IconButton } from "../../components/ui/primitives";
+import { EntryName } from "../../components/EntryName";
 import { Banner } from "../../components/ui/Banner";
 import { editorHint } from "../assets";
 import { FilterBox, SortHeader, TypeFilter, typeQuery } from "../../components/ListControls";
 import { perRowFor } from "../table/tiles";
 import { chosenOf, type Chosen } from "./extract";
 import { findFolder, namesTo, treeEdits } from "./changes";
+import { useFileAsk } from "./shownRoots";
 import { useClientEdits } from "./ClientChanges";
 import { ExtractDialog, SpkCopyDialog } from "./route";
 import { FolderHeader } from "./ExtractedHeader";
@@ -28,6 +31,9 @@ import { openClientFile, openLegacyFile } from "./openFile";
 import { openOutside } from "./openOutside";
 import { all, click, hex, itemsOf, keyOf, parentOf, pathText, pathTo, statusOf, totalsOf, type Item, type Selection } from "./tree";
 import { findable, findIn, nextOrder, ofType, sortItems, whereOf, type Order, type Sort } from "./find";
+import { entryWords, familyOfFile, familyOfName, folderSign, kindWords, sheetSign } from "./familyRules";
+import { FolderMark, SheetMark } from "./FamilyMark";
+import { TilePicture } from "../texture/TilePicture";
 
 const KIND: Record<FormatCategory, LucideIcon> = {
   archive: Archive, table: Table2, text: FileText, model: Box, animation: Film, effect: Sparkles,
@@ -35,7 +41,10 @@ const KIND: Record<FormatCategory, LucideIcon> = {
 };
 const ROW = 36;
 const LIST_HEAD = 32;
-const TILE_WIDTH = 116, TILE_HEIGHT = 102, GAP = 8;
+// Direction D v31's gallery cell: 128 wide at least, a drawn mark over 104, the name and one more line under it, 9
+// between cells. v31's cell is 152 high and grows with a name of two lines; this list is drawn row by row at one
+// height, so every cell has the room for two lines: 164.
+const TILE_WIDTH = 128, TILE_HEIGHT = 164, GAP = 9;
 const NONE: Selection = { keys: new Set(), anchor: null };
 const LIST_COLUMNS = "grid-cols-[minmax(0,1fr)_72px_90px] @min-[530px]/files:grid-cols-[minmax(0,1fr)_60px_80px_98px]";
 const DISK_COLUMNS = "grid-cols-[minmax(0,1fr)_80px] @min-[530px]/files:grid-cols-[minmax(0,1fr)_60px_80px]";
@@ -73,13 +82,14 @@ function Header({ archive }: { archive: ArchiveView }) {
   const spk = /\.spk$/i.test(archive.path);
   const [copying, setCopying] = useState(false);
   return (
-    <div className="studio-heading shrink-0 border-b border-line px-4 py-3">
-      <div className="flex items-center gap-3">
-        <Archive className="shrink-0 text-text-2" size={19} strokeWidth={1.65} />
-        <h2 title={archive.path} className="shrink-0 text-[19px] font-semibold tracking-tight">{spk ? "data.spk" : "data.sah"}</h2>
+    <div className="studio-heading shrink-0 border-b border-line px-3 py-1.5">
+      <div className="flex min-h-9 items-center gap-3">
+        <Archive className="shrink-0 text-gold" size={18} strokeWidth={1.65} />
+        <h2 title={archive.path} className="shrink-0 text-md font-semibold tracking-tight">{spk ? "data.spk" : "data.sah"}</h2>
         {/* A data.spk has no version of its own: the one the studio gives it only routes its tables. */}
         {!spk && <span className="shrink-0 font-mono text-2xs text-text-2">Version {c.version}{c.keyed ? ` · keyed ${c.keyed}` : ""}</span>}
-        <span className="min-w-0 flex-1 truncate text-right font-mono text-2xs text-text-2" data-selectable title={archive.path}>{archive.path}</span>
+        {/* The folder gives up its room first: the file's own name is never the part cut. */}
+        <span className="flex min-w-0 flex-1 justify-end" data-selectable><EntryName name={archive.path} className="text-2xs text-text-2" /></span>
         {spk && <Button icon={Save} className="shrink-0" title="Writes a new data.spk that holds the files you changed in a folder. This one is never changed." onClick={() => setCopying(true)}>Save a changed copy…</Button>}
         {spk ? (
           <Badge title={SPK_HELD}>Read only</Badge>
@@ -90,7 +100,15 @@ function Header({ archive }: { archive: ArchiveView }) {
         )}
       </div>
       {/* The hold on data.sah and data.saf, in the words the user needs before using an old tool beside it. */}
-      <p className="mt-1.5 flex gap-2 text-2xs text-text-2"><Info size={13} className="mt-px shrink-0" aria-hidden />{spk ? SPK_HELD : HELD}</p>
+      {/* One line that says the rule; the whole of it, with what the old tools do, opens under it. */}
+      <details className="mt-1 text-2xs text-text-2">
+        <summary className="flex cursor-pointer items-center gap-2 hover:text-text-0">
+          <Info size={13} className="shrink-0" aria-hidden />
+          {spk ? "Read only here: nothing in a data.spk is changed or saved." : "While it is open here, other programs can read these files but not change them."}
+          <span className="underline decoration-dotted underline-offset-2">{spk ? "How to change one" : "Using the Shaiya Data File Tools too? Read this first"}</span>
+        </summary>
+        <p className="mt-1.5 max-w-[110ch] pl-[21px]" data-selectable>{spk ? SPK_HELD : HELD}</p>
+      </details>
       {copying && (
         <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading Save a changed copy" />}>
           <SpkCopyDialog archive={archive} onClose={() => setCopying(false)} />
@@ -171,6 +189,8 @@ type ViewProps = {
   where: (item: Item) => string | null;
   /** An extracted folder's files have no offset in a data.saf. */
   offsets: boolean;
+  /** The client and its index as the items were listed: a texture's tile reads its own picture from them. */
+  of: { archiveId: number; sha: string };
 };
 
 function Name({ item, nodes, where }: { item: Item; nodes: FolderNode[]; where: string | null }) {
@@ -194,7 +214,7 @@ function ListView({ nodes, totals, items, sel, onClick, onOpen, take, scroll, he
   const virtualizer = useVirtualizer({ count: items.length, getScrollElement: () => scroll.current, estimateSize: () => ROW, overscan: 20 });
   return (
     <>
-      <div style={{ height: LIST_HEAD }} className={cx("sticky top-0 z-10 grid shrink-0 items-center gap-2 border-b border-line bg-bg-1 px-3 text-2xs font-medium text-text-3", offsets ? LIST_COLUMNS : DISK_COLUMNS)}>
+      <div style={{ height: LIST_HEAD }} className={cx("sticky top-0 z-10 grid shrink-0 items-center gap-2 border-b border-line bg-[var(--grid-head)] px-3 text-2xs font-semibold text-text-1", offsets ? LIST_COLUMNS : DISK_COLUMNS)}>
         {head("name", "Name")}
         <span className="hidden @min-[530px]/files:block">{head("type", "Type")}</span>
         {head("size", "Size", "justify-end")}
@@ -228,7 +248,7 @@ function ListView({ nodes, totals, items, sel, onClick, onOpen, take, scroll, he
   );
 }
 
-function TilesView({ nodes, totals, items, sel, onClick, onOpen, take, scroll, where, offsets }: ViewProps) {
+function TilesView({ nodes, totals, items, sel, onClick, onOpen, take, scroll, where, offsets, of }: ViewProps) {
   const [width, setWidth] = useState(0);
   useEffect(() => {
     const el = scroll.current;
@@ -259,12 +279,22 @@ function TilesView({ nodes, totals, items, sel, onClick, onOpen, take, scroll, w
                 onClick={(e) => onClick(e, at)}
                 onDoubleClick={() => onOpen(item)}
                 {...dragRow(() => take(item, at))}
-                className={cx("group relative flex shrink-0 cursor-default flex-col items-center gap-2 rounded-sm border px-1.5 pt-3 text-center text-xs", chosen ? "border-gold/60 bg-gold/10" : "border-line bg-bg-1 hover:border-line-strong hover:bg-bg-3")}
+                className={cx("files-tile group relative flex shrink-0 cursor-default flex-col overflow-hidden rounded-sm border text-left", chosen ? "border-gold bg-bg-4" : "border-line bg-bg-0 hover:border-text-3 hover:bg-bg-2")}
                 style={{ width: width ? (width - (perRow - 1) * GAP) / perRow : TILE_WIDTH, height: TILE_HEIGHT }}
               >
-                <KindIcon item={item} size={30} />
-                <span className={cx("line-clamp-2 font-medium break-all", mark ? "text-text-2" : "text-text-0")}>{name}</span>
-                {mark && <EyeOff size={12} aria-label={mark} className="absolute top-1.5 right-1.5 text-warn" />}
+                <span className="files-tile-art">
+                  {item.kind === "d"
+                    ? <FolderMark family={familyOfName(name)} sign={folderSign(name)} />
+                    : item.row.category === "texture"
+                      // A texture shows itself; its kind's mark until it is read, and where it cannot be drawn.
+                      ? <TilePicture archiveId={of.archiveId} sha={of.sha} entry={item.row.index}><SheetMark family={familyOfFile(item.row.category, name)} sign={sheetSign(item.row.category, name)} /></TilePicture>
+                      : <SheetMark family={familyOfFile(item.row.category, name)} sign={sheetSign(item.row.category, name)} />}
+                </span>
+                <span className="flex min-h-0 flex-1 flex-col justify-center gap-px px-2">
+                  <span className={cx("line-clamp-2 text-sm leading-4 font-semibold break-all", chosen ? "text-gold" : mark ? "text-text-2" : "text-text-0")}>{name}</span>
+                  <span className="truncate text-2xs text-text-2">{item.kind === "d" ? entryWords(nodes[item.node]!.folders, nodes[item.node]!.files) : kindWords(item.row.category, item.row.extension)}</span>
+                </span>
+                {mark && <EyeOff size={13} aria-label={mark} className="absolute top-1.5 right-1.5 rounded-xs bg-bg-0 text-warn" />}
               </div>
             );
           })}
@@ -317,7 +347,10 @@ export default function ClientTree({ archiveId }: { archiveId: number }) {
   const [sel, setSel] = useHeld<Selection>(`${archiveId}:sel`, NONE);
   const [extracting, setExtracting] = useState<Chosen | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
-  const reveal = useRef<{ key: string; sha: string } | null>(null);
+  /** `folder`: the folder it was asked in (once another is shown it is no longer asked); `focus`: the list takes the keyboard. */
+  const reveal = useRef<{ key: string; sha: string; miss?: string; folder?: number; focus?: boolean } | null>(null);
+  // Counts the asks: a file asked for in the folder already shown changes no list, and is selected all the same.
+  const [revealed, setRevealed] = useState(0);
   // The focus end moves while Shift keeps the other end of the range anchored.
   const cursor = useRef<number | null>(null);
   // A save opens the client again with a new index; its tree is read again, and the
@@ -392,15 +425,38 @@ export default function ClientTree({ archiveId }: { archiveId: number }) {
   // Show in its folder selects the item there, in view: once, and only on the index it was found in.
   useEffect(() => {
     const target = reveal.current;
-    if (!target || finding || !fresh) return;
+    if (!target) return;
+    if (target.folder !== undefined && target.folder !== folder) return void (reveal.current = null);
+    if (finding || !fresh) return;
     reveal.current = null;
     const at = target.sha === sha ? items.findIndex((i) => keyOf(i) === target.key) : -1;
-    if (at < 0) return;
+    if (at < 0) return void (target.miss && toast("warn", target.miss)); // the folder stays shown, and it is said
     setSel({ keys: new Set([target.key]), anchor: at });
     const el = scroll.current;
     cursor.current = at;
     el?.scrollTo({ top: view === "list" ? at * ROW : Math.floor(at / perRowFor(el.clientWidth - 24, TILE_WIDTH, GAP)) * (TILE_HEIGHT + GAP) });
-  }, [items, finding, fresh, sha, view]);
+    // Come from another tab, the keyboard has no place here yet: the list takes it, on the file shown.
+    if (target.focus) el?.focus({ preventScroll: true });
+  }, [items, finding, fresh, sha, view, revealed, folder]); // eslint-disable-line react-hooks/exhaustive-deps
+  // "Show in Files" from a table's head: its folder, and the file selected there. Asked while the tree is read again,
+  // it waits for the tree.
+  const fileAsked = useFileAsk((s) => (s.asked?.id === archiveId ? s.asked : null));
+  useEffect(() => {
+    if (!fileAsked) return;
+    // Folders that cannot be read show no file: the ask ends here, with words, and does not wait for a later visit.
+    if (error && (!nodes || treeSha !== sha)) {
+      useFileAsk.setState({ asked: null });
+      return void toast("warn", `The table's file is not shown: this client's folders could not be read (${error})`);
+    }
+    if (!nodes || treeSha !== sha) return;
+    useFileAsk.setState({ asked: null });
+    const to = findFolder(nodes, ["", ...fileAsked.names]);
+    reveal.current = { key: `f${fileAsked.entry}`, sha, folder: to, focus: true, miss: "The table's file was not found in this folder: the client's files may have changed since the table was opened" };
+    setInspector(null); // Details is of what is selected: never still of the file selected before
+    setTypeFilter(null);
+    setFolder(to);
+    setRevealed((n) => n + 1);
+  }, [fileAsked, nodes, treeSha, sha, error]); // eslint-disable-line react-hooks/exhaustive-deps
   const totals = useMemo(() => (nodes ? totalsOf(nodes) : []), [nodes]);
   // The edits carry the index the tree was read from, and none runs while it is read again (or failed to be).
   const edits = useClientEdits({ archiveId, sha, seen: edit.seen, offWhy: edit.why, folder, nodes, items, sel });
@@ -483,7 +539,7 @@ export default function ClientTree({ archiveId }: { archiveId: number }) {
   const head = (key: Sort, label: string, className = "") => <SortHeader sortKey={key} label={label} className={className} sort={order.key} descending={order.descending} onSort={(k) => setOrder(nextOrder(order, k))} />;
   const where = (item: Item) => (finding && nodes ? pathText(nodes, whereOf(nodes, item)) : null);
   const home = finding && picked && nodes ? whereOf(nodes, picked) : -1;
-  const props: ViewProps | null = nodes && { nodes, totals, items, sel, onClick, onOpen, take, scroll, head, where, offsets: !archive.client?.folder };
+  const props: ViewProps | null = nodes && { nodes, totals, items, sel, onClick, onOpen, take, scroll, head, where, offsets: !archive.client?.folder, of: { archiveId, sha } };
   // The selected file opened outside the studio, from a copy.
   const outside = (how: "own" | "openWith") => onlyFile && edit.seen !== null && void openOutside(archiveId, edit.seen, onlyFile.row.index, onlyFile.row.name, how);
   return (
@@ -531,6 +587,7 @@ export default function ClientTree({ archiveId }: { archiveId: number }) {
               />
               <IconButton icon={ExternalLink} label={onlyFile ? `Open ${onlyFile.row.name} in its Windows program, from a copy` : "Open in its Windows program (select one file)"} disabled={onlyFile === undefined || edit.seen === null} onClick={() => outside("own")} />
               <IconButton icon={AppWindow} label={onlyFile ? `Open ${onlyFile.row.name} with…, from a copy` : "Open with… (select one file)"} disabled={onlyFile === undefined || edit.seen === null} onClick={() => outside("openWith")} />
+              <IconButton icon={Waypoints} label={onlyFile ? `What names ${onlyFile.row.name}: the rows of this client's tables that lead to it` : "What names this file (select one file)"} disabled={onlyFile === undefined} onClick={() => onlyFile && askFileUses(archiveId, onlyFile.row.index, onlyFile.row.name)} />
             </div>
             <Button icon={Download} aria-haspopup="dialog" title="All the client's files, or the selected files and folders, into a new folder" onClick={() => setExtracting(chosenOf(items, sel))}>
               Extract…

@@ -5,7 +5,7 @@ use std::io::Read as _;
 use std::path::{Component, Path, PathBuf, Prefix};
 
 use serde::Serialize;
-use studio_formats::texture::codec::{decode_level, encode_png};
+use studio_formats::texture::codec::{box_filter_half, decode_level, encode_png};
 use studio_formats::texture::import::{self, BuildReport, Stored};
 use studio_formats::texture::ktx2::{self, Texture, level_size};
 use studio_formats::texture::{gif, ktx2_file, legacy_read, legacy_write};
@@ -93,6 +93,9 @@ pub struct TextureInfo {
     /// The hotspot a waiting cursor replacement was built with; `None` with none
     /// waiting, or when it keeps the cursor's own.
     pub hotspot: Option<[u16; 2]>,
+    /// How many icons across the game cuts this texture into, when it is one of a client's icon sheets
+    /// (`texture_part::atlas_columns`); `None` for any other texture.
+    pub atlas_columns: Option<u32>,
 }
 
 fn view(t: &Texture) -> TexView {
@@ -140,6 +143,7 @@ pub(crate) fn info(id: u64, doc: &TextureDoc) -> TextureInfo {
     };
     TextureInfo {
         hotspot: doc.replacement.as_ref().and(doc.hotspot),
+        atlas_columns: super::texture_part::atlas_columns(doc),
         texture_id: id,
         archive_id: doc.archive_id,
         entry: doc.entry,
@@ -468,6 +472,68 @@ pub async fn texture_level(
     .map_err(|e| CommandError::new("internal", format!("decode task failed: {e}")))?
 }
 
+/// The level a small picture of a texture is taken from: the smallest whose longer side is still `least` pixels,
+/// the largest when the texture itself is smaller.
+fn peek_level(width: u32, height: u32, levels: usize, least: u32) -> usize {
+    (0..levels)
+        .rev()
+        .find(|&l| {
+            let (w, h) = level_size(width, height, l as u32);
+            w.max(h) >= least
+        })
+        .unwrap_or(0)
+}
+
+/// The largest `least` a small picture is asked with: the page draws it no wider.
+const PEEK_MOST: u32 = 1024;
+
+/// [`texture_peek`]'s answer for a texture read: four little-endian `u32`s (the picture's width and height, then the
+/// texture's own), then the picture's tightly packed RGBA. A texture stored with one level only (a TGA, a BMP, a DDS
+/// without smaller levels) is halved here until one more halving would make it smaller than `least`: its whole
+/// size never goes to the page for a small picture.
+fn peek_of(texture: &Texture, least: u32) -> CommandResult<Vec<u8>> {
+    let level = peek_level(texture.width, texture.height, texture.levels.len(), least);
+    let data = texture
+        .levels
+        .get(level)
+        .ok_or_else(|| CommandError::not_found("the texture holds no level"))?;
+    let (mut w, mut h) = level_size(texture.width, texture.height, level as u32);
+    let mut rgba = decode_level(texture.format, w, h, data)?;
+    while w.max(h) / 2 >= least && w.max(h) > 1 {
+        (w, h, rgba) = box_filter_half(w, h, &rgba);
+    }
+    let mut out = Vec::with_capacity(16 + rgba.len());
+    for n in [w, h, texture.width, texture.height] {
+        out.extend_from_slice(&n.to_le_bytes());
+    }
+    out.extend_from_slice(&rgba);
+    Ok(out)
+}
+
+/// A client's texture as a small picture, for a file's Properties: see [`peek_of`]. Nothing is opened or kept, so a
+/// texture open in an editor is not touched by it; an entry with a staged replacement shows the staged bytes, as
+/// its editor would.
+#[tauri::command]
+pub async fn texture_peek(
+    state: State<'_, AppState>,
+    archive_id: u64,
+    entry: usize,
+    least: u32,
+) -> CommandResult<Response> {
+    let archive = state.archive(archive_id)?;
+    let staged = state.staged_replacement(archive_id, entry);
+    let name = archive.pack.display_name(entry);
+    tauri::async_runtime::spawn_blocking(move || {
+        let doc = read_doc(&archive, archive_id, entry, name, staged)?;
+        Ok(Response::new(peek_of(
+            &doc.current,
+            least.clamp(1, PEEK_MOST),
+        )?))
+    })
+    .await
+    .map_err(|e| CommandError::new("internal", format!("decode task failed: {e}")))?
+}
+
 #[tauri::command]
 pub fn texture_clear_replacement(
     state: State<'_, AppState>,
@@ -486,28 +552,25 @@ pub(crate) fn clear_replacement(state: &AppState, texture_id: u64) -> CommandRes
     })
 }
 
+/// `bytes` to `file` through the studio's one atomic write (`working::write_atomic`: a temporary file of its own
+/// under a unique name, created new, renamed over `file`, removed on a failure). It was a `<file>.partial` beside
+/// the file, which wrote over, and on a failure removed, a file of that name the user already had.
 pub(crate) fn write_atomic(file: &std::path::Path, bytes: &[u8]) -> CommandResult<()> {
-    let mut tmp = file.as_os_str().to_owned();
-    tmp.push(".partial");
-    let tmp = PathBuf::from(tmp);
-    if let Err(e) = std::fs::write(&tmp, bytes) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(CommandError::new("io", format!("{}: {e}", tmp.display())));
-    }
-    if let Err(e) = std::fs::rename(&tmp, file) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(CommandError::new("io", format!("{}: {e}", file.display())));
-    }
-    Ok(())
+    super::working::write_atomic(file, bytes)
 }
 
-/// Exports one level as PNG.
+/// Exports one level as PNG; with `part` (`[x, y, width, height]` in that level's pixels) only that part of it,
+/// which must lie inside the level; with `shown` (red, green, blue, alpha) the channels as the page shows them
+/// (`texture_part::planes`). Only `file` is written (`write_atomic`): no texture, sheet or client
+/// changes.
 #[tauri::command]
 pub async fn texture_export(
     state: State<'_, AppState>,
     texture_id: u64,
     replacement: bool,
     level: usize,
+    part: Option<[u32; 4]>,
+    shown: Option<[bool; 4]>,
     file: PathBuf,
 ) -> CommandResult<usize> {
     crate::project::refuse_export_into(&state, &file, "The export file")?;
@@ -523,7 +586,17 @@ pub async fn texture_export(
             .get(level)
             .ok_or_else(|| CommandError::not_found(format!("level {level}")))?;
         let (w, h) = level_size(texture.width, texture.height, level as u32);
-        let bytes = encode_png(w, h, &decode_level(texture.format, w, h, data)?)?;
+        let mut rgba = decode_level(texture.format, w, h, data)?;
+        if let Some(shown) = shown {
+            super::texture_part::planes(&mut rgba, shown);
+        }
+        let bytes = match part {
+            Some(part) => {
+                let (pw, ph, cut) = super::texture_part::cut(&rgba, (w, h), part)?;
+                encode_png(pw, ph, &cut)?
+            }
+            None => encode_png(w, h, &rgba)?,
+        };
         write_atomic(&path, &bytes)?;
         Ok(bytes.len())
     })
@@ -565,6 +638,52 @@ mod tests {
         assert_eq!(b.len(), 128);
         b.extend_from_slice(&[0xFF, 0xFF, 0, 0, 0, 0, 0, 0]);
         b
+    }
+
+    #[test]
+    fn a_small_picture_comes_from_the_smallest_level_still_wide_enough() {
+        // 1024x512 with its full chain of 11 levels: 1024, 512, 256, 128...
+        assert_eq!(
+            peek_level(1024, 512, 11, 320),
+            1,
+            "512 wide is the last at least 320"
+        );
+        assert_eq!(peek_level(1024, 512, 11, 256), 2);
+        assert_eq!(peek_level(512, 1024, 11, 320), 1, "the longer side counts");
+        assert_eq!(
+            peek_level(64, 64, 7, 320),
+            0,
+            "a texture smaller than asked is shown whole"
+        );
+        assert_eq!(peek_level(1024, 1024, 1, 320), 0, "one level: that one");
+        assert_eq!(peek_level(4, 4, 0, 320), 0);
+    }
+
+    #[test]
+    fn a_small_picture_is_its_size_and_its_rgba() {
+        let (_, texture) = load(&dxt1_dds(), "Interface\\icon.dds").unwrap();
+        let out = peek_of(&texture, 320).unwrap();
+        assert_eq!(
+            &out[..16],
+            &[4, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0],
+            "4 by 4 shown, of 4 by 4"
+        );
+        assert_eq!(out.len(), 16 + 4 * 4 * 4);
+        // The block's two colours are white and black, every pixel the first: opaque white.
+        assert_eq!(&out[16..20], &[255, 255, 255, 255]);
+        // It has one level only: asked for a smaller picture, it is halved here, never sent whole.
+        let half = peek_of(&texture, 2).unwrap();
+        assert_eq!(
+            &half[..16],
+            &[2, 0, 0, 0, 2, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0]
+        );
+        assert_eq!(half.len(), 16 + 2 * 2 * 4);
+        assert_eq!(&half[16..20], &[255, 255, 255, 255]);
+        let least = peek_of(&texture, 1).unwrap();
+        assert_eq!(
+            (&least[..8], least.len()),
+            (&[1, 0, 0, 0, 1, 0, 0, 0][..], 16 + 4)
+        );
     }
 
     #[test]

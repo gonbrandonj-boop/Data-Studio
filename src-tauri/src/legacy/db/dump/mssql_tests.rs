@@ -419,7 +419,21 @@ pub(in crate::legacy::db) fn sqlcmd(
     }
 }
 
-/// Databases of the test's own, dropped when it ends.
+/// What every database of a test's own on the PC's SQL Server is named with: the owner's leave to make and drop
+/// databases there covers these names and no other.
+pub(in crate::legacy::db) const OWN: &str = "data_studio_test_";
+
+/// A name for a database of a test's own: [`OWN`], eight hex digits of this run (its process and the clock), and what
+/// it is for.
+pub(in crate::legacy::db) fn own_name(what: &str) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let run = std::process::id().rotate_left(16) ^ now;
+    format!("{OWN}{run:08x}_{what}")
+}
+
+/// Databases of the test's own, dropped when it ends. One not named as [`own_name`] names them is never dropped.
 pub(in crate::legacy::db) struct Own {
     pub place: String,
     pub names: Vec<String>,
@@ -428,6 +442,10 @@ pub(in crate::legacy::db) struct Own {
 impl Drop for Own {
     fn drop(&mut self) {
         for name in &self.names {
+            if !name.starts_with(OWN) {
+                eprintln!("{name} is not a database of a test's own: left alone");
+                continue;
+            }
             let sql = format!(
                 "ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{name}];"
             );
@@ -520,7 +538,7 @@ fn from_a_sqlite_file(s: &Studio, place: &str, database: &str, open: &dyn Fn(&st
 }
 
 /// Opt-in, on a server named for the run only: `STUDIO_DUMP_MSSQL` = `host:port`, Windows sign-in. Everything
-/// happens in databases it makes (`studio_dump_test_…`) and drops; no other is opened. Unset: skipped.
+/// happens in databases it makes (`data_studio_test_…`) and drops; no other is opened. Unset: skipped.
 #[test]
 fn a_real_sql_server_runs_the_files() {
     let Ok(named) = std::env::var("STUDIO_DUMP_MSSQL") else {
@@ -535,7 +553,7 @@ fn a_real_sql_server_runs_the_files() {
         names: Vec::new(),
     };
     let [old, copy, half, lite] = ["old", "copy", "half", "lite"].map(|what| {
-        let name = format!("studio_dump_test_{}_{what}", std::process::id());
+        let name = own_name(what);
         sqlcmd(
             &place,
             "master",

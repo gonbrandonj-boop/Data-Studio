@@ -27,6 +27,9 @@ mod check_world;
 pub(crate) mod client_map;
 pub(crate) mod map_names;
 // Connections to the old server's databases.
+pub(crate) mod clone_icon;
+pub(crate) mod clone_own;
+pub(crate) mod clone_skin;
 pub(crate) mod compare;
 pub(crate) mod db;
 pub(crate) mod evidence;
@@ -55,18 +58,31 @@ mod map_edit_replace_tests;
 #[cfg(test)]
 pub(crate) mod map_edit_tests;
 mod map_held;
+pub(crate) mod map_monsters;
 pub(crate) mod map_sources;
 #[cfg(test)]
 mod map_sources_tests;
 pub(crate) mod profiles;
 // an old server's monsters in shStudio's file: its script, the client's list and the database beside it.
+pub(crate) mod clip_doc;
+pub(crate) mod docs_close;
+pub(crate) mod kept_names;
+pub(crate) mod list_look;
+pub(crate) mod mesh_doc;
 mod model_source;
 pub(crate) mod monster_ex;
 pub(crate) mod original;
+pub(crate) mod paint_doc;
+pub(crate) mod painted;
+pub(crate) mod scene_doc;
+pub(crate) mod scene_link;
+pub(crate) mod step_keep;
+pub(crate) mod step_write;
 // A client's file opened outside the studio through a temporary copy.
 pub(crate) mod icon_sheet;
 pub(crate) mod outside;
 pub(crate) mod own_format;
+pub(crate) mod view_png;
 // A client's table and the linked server's copy, paired.
 pub(crate) mod pairs;
 mod pairs_edits;
@@ -89,6 +105,8 @@ pub(crate) mod server;
 pub(crate) mod setup;
 pub(crate) mod spk_copy;
 pub(crate) mod tables;
+pub(crate) mod translate;
+mod translate_messages;
 pub(crate) mod translations;
 // The text editor and hex view of a client's files.
 pub(crate) mod text;
@@ -223,11 +241,15 @@ mod tables_groups_tests;
 #[cfg(test)]
 mod tables_languages_tests;
 #[cfg(test)]
+pub(crate) mod tables_own_columns_tests;
+#[cfg(test)]
 mod tables_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]
 mod text_tests;
+#[cfg(test)]
+mod translate_tests;
 #[cfg(test)]
 mod translations_tests;
 

@@ -5,58 +5,523 @@
     --stage-key: #505159;
     background: linear-gradient(115deg, var(--color-bg-0), var(--backdrop) 45%);
   }
-  .studio-hero > div {
-    background: radial-gradient(ellipse 12% 70% at 85.5% 49%, var(--stage-key), transparent);
-  }
   .light .studio-hero {
     --backdrop: white;
     --stage-key: #dce3e4;
   }
-  .studio-sidebar {
-    background: linear-gradient(162deg, var(--well), var(--color-bg-1) 42%);
-    padding-inline: 12px;
+  /* The frame's planes take their steps from the frame's own colour (index.css, --chrome), so a hover, a field and a
+     line inside it belong to it. */
+  .studio-title, .studio-rail, .studio-status {
+    --color-bg-2: var(--chrome-2);
+    --color-bg-3: var(--chrome-3);
+    --color-bg-4: var(--chrome-4);
+    --color-line: var(--chrome-line);
+    --color-line-strong: var(--chrome-line-strong);
+    --raised: var(--chrome-2);
+    --tint: var(--chrome-4);
+    background: var(--chrome);
   }
+
+  /* The title line (Direction D v31, measured on its running page at 1500 x 900): 48 high, the mark 34 in a 40 x 38
+     button, then buttons 29 high with corners of 5, three pixels apart. */
+  .studio-title {
+    height: 48px;
+    gap: 3px;
+    padding-left: 12px;
+    border-bottom: 1px solid var(--chrome-line);
+    font-size: var(--text-sm);
+  }
+  .title-mark {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 38px;
+    margin-right: 9px;
+    border-radius: 5px;
+  }
+  .title-mark > img { border-radius: 7px; }
+  .title-mark:hover { background: var(--color-bg-3); }
+  .title-button {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    height: 29px;
+    padding-inline: 6px;
+    border-radius: 5px;
+    color: var(--frame-quiet);
+    font-size: var(--text-xs);
+    white-space: nowrap;
+    transition: color var(--motion-fast), background-color var(--motion-fast);
+  }
+  .title-button:hover:enabled,
+  .title-button[aria-expanded=true] {
+    background: var(--color-bg-3);
+    color: var(--color-text-0);
+  }
+  .title-button:active:enabled { filter: brightness(.92); }
+  .title-button:disabled { opacity: .43; cursor: default; }
+  .title-chevron { flex: none; color: var(--color-text-3); }
+  .title-rule {
+    flex: none;
+    width: 1px;
+    height: 17px;
+    margin-inline: 5px;
+    background: var(--hair);
+  }
+  /* The client in front: its name, its profile on the chosen colour, a chevron. */
+  .title-client {
+    display: flex;
+    flex: none;
+    align-items: center;
+    height: 29px;
+    margin-left: 3px;
+    padding: 0 8px 0 5px;
+    border-left: 1px solid color-mix(in srgb, var(--chrome-line) 64%, transparent);
+  }
+  .title-client .title-button {
+    height: 27px;
+    gap: 7px;
+    padding-inline: 8px;
+    border-radius: 4px;
+    color: var(--color-text-0);
+    font-size: var(--text-sm);
+  }
+  .title-client b { max-width: 160px; font-weight: 590; letter-spacing: -.12px; }
+  .title-client small {
+    padding: 2px 5px;
+    border-radius: 4px;
+    background: var(--hi);
+    color: var(--text-color-gold);
+    font-size: var(--text-2xs);
+    font-weight: 550;
+    line-height: 13.8px;
+  }
+  .title-client .title-chevron { color: var(--color-text-0); }
+  .title-workspace {
+    height: 31px;
+    gap: 7px;
+    color: var(--color-text-1);
+    font-size: var(--text-sm);
+    font-weight: 500;
+  }
+  .title-quick { gap: 5px; font-weight: 480; }
+  /* Search: the one boxed control of the line. */
+  .studio-find {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    width: 165px;
+    height: 31px;
+    margin-inline: 4px 3px;
+    padding-inline: 8px;
+    border: 1px solid color-mix(in srgb, var(--chrome-line-strong) 72%, transparent);
+    border-radius: 6px;
+    background: var(--color-bg-0);
+    color: var(--frame-quiet);
+    font-size: var(--text-sm);
+    letter-spacing: -.05px;
+    transition: color var(--motion-fast), border-color var(--motion-fast);
+  }
+  .studio-find > svg { color: var(--color-text-1); }
+  .studio-find > kbd { color: var(--color-text-3); font: 510 var(--text-2xs) var(--font-sans); }
+  .studio-find:hover { border-color: var(--chrome-line-strong); color: var(--color-text-0); }
+  .title-window {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 46px;
+    color: var(--color-text-2);
+  }
+  /* The main button: one per place, the design's lit blue. Its words are dark on it in the dark theme and white in
+     the light one (tests/ui/theme.test.ts measures both). */
+  .studio-main {
+    background: linear-gradient(var(--color-main-0), var(--color-main-1));
+    box-shadow: 0 1px 2px #04091633, inset 0 1px #ffffff35;
+    color: var(--color-main-ink);
+    font-weight: 605;
+    letter-spacing: -.13px;
+  }
+  .studio-main:is(:hover, :active):enabled { filter: brightness(1.065); }
+  .studio-main:focus-visible { outline: 2px solid var(--color-main-ink); outline-offset: -3px; }
+  .studio-main:disabled {
+    background: var(--background-color-gold);
+    box-shadow: none;
+    opacity: .43;
+    cursor: default;
+  }
+  /* Save all, the title line's main button, with the count of what is unsaved. */
+  .title-save {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 7px;
+    height: 30px;
+    margin-left: 6px;
+    padding-inline: 10px;
+    border-radius: 5px;
+    font-size: var(--text-sm);
+    white-space: nowrap;
+  }
+  .title-save > b {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #07172620;
+    font-size: var(--text-2xs);
+    font-weight: 580;
+    line-height: 14.4px;
+  }
+
+  /* What hangs from the line: the menus, the lists of the small buttons. One plane, one shadow. */
+  .studio-pop {
+    border: 1px solid var(--chrome-line-strong);
+    border-radius: 9px;
+    background: var(--color-bg-0);
+    box-shadow: 0 12px 38px #00000055, 0 3px 10px #00000022;
+  }
+  .title-menu {
+    position: absolute;
+    top: calc(100% - 5px);
+    z-index: 50;
+    min-width: 264px;
+    max-width: min(440px, 92vw);
+    max-height: calc(100vh - 64px);
+    overflow-y: auto;
+    padding: 5px;
+  }
+  .menu-list { display: flex; flex-direction: column; }
+  .menu-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: 100%;
+    height: 32px;
+    padding-inline: 6px 10px;
+    border-radius: 5px;
+    color: var(--color-text-1);
+    font-size: var(--text-sm);
+    font-weight: 470;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .menu-item:is(:hover, :focus) {
+    background: var(--color-bg-4);
+    color: var(--color-text-0);
+    outline: none;
+  }
+  .menu-item[aria-disabled=true] { color: var(--color-text-3); opacity: .6; }
+  .menu-item[aria-checked=true] { color: var(--text-color-gold); }
+  .menu-item > kbd { margin-left: 18px; color: var(--color-text-3); font: 500 var(--text-2xs) var(--font-sans); }
+  .menu-line { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--hair); }
+  /* An item that begins another kind of action in a context menu: a hair line above it, with the reference's air. */
+  .menu-divided { position: relative; margin-top: 11px; }
+  .menu-divided::before {
+    content: "";
+    position: absolute;
+    inset: -6px 2px auto;
+    border-top: 1px solid var(--hair);
+  }
+  /* The studio's menus: the seven in a column of 136, the chosen one's commands beside it, Find under both. */
+  .app-menu {
+    position: absolute;
+    top: calc(100% - 6px);
+    left: 0;
+    z-index: 50;
+    display: grid;
+    grid-template-columns: 136px minmax(310px, max-content);
+    overflow: hidden;
+  }
+  .app-menu-rail {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 7px;
+    border-right: 1px solid var(--chrome-line);
+    background: var(--chrome-low);
+  }
+  .app-menu-rail > button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 32px;
+    padding-inline: 10px;
+    border-radius: 5px;
+    color: var(--color-text-1);
+    font-size: var(--text-sm);
+  }
+  .app-menu-rail > button:hover { background: var(--color-bg-4); color: var(--color-text-0); }
+  .app-menu-rail > button[aria-expanded=true] { background: var(--hi); color: var(--text-color-gold); }
+  .app-menu-list { min-height: 252px; padding: 6px; }
+  .app-menu-find {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    height: 41px;
+    padding-inline: 16px;
+    border-top: 1px solid var(--chrome-line);
+    color: var(--color-text-3);
+    font-size: var(--text-sm);
+  }
+  .app-menu-find:hover { background: var(--color-bg-3); color: var(--color-text-0); }
+  .app-menu-find > kbd { font: 400 var(--text-2xs) var(--font-mono); }
+
+  /* The rail: 69 wide, each page a drawn mark of 23 over its name; the one in front lit, with the blue bar at its
+     left. Under them the studio's own tools, smaller. */
+  .studio-sidebar { background: var(--chrome); }
+  .studio-rail {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 2px;
+    width: 69px;
+    padding: 5px;
+    overflow-y: auto;
+    scrollbar-width: none;
+    border-right: 1px solid var(--chrome-line);
+  }
+  .rail-item,
+  .rail-tool {
+    position: relative;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    width: 58px;
+    border-radius: 7px;
+    color: var(--color-text-3);
+    transition: color var(--motion-fast), background-color var(--motion-fast);
+  }
+  .rail-item {
+    /* The design's 54.8, less a pixel: eleven pages and five tools then stand whole in a window 900 high. */
+    height: 53.6px;
+    /* The design's 12.25 and 11.75 are the studio's named 12: a size is one of the named ones (theme.test.ts). */
+    font-size: var(--text-2xs);
+    font-weight: 510;
+    line-height: 15.9px;
+    letter-spacing: .1225px;
+  }
+  .rail-tool {
+    height: 41px;
+    font-size: var(--text-2xs);
+    font-weight: 445;
+    line-height: 15.3px;
+  }
+  .rail-tool > svg { opacity: .96; }
+  .rail-mark {
+    width: 23px;
+    height: 23px;
+    --mark-lip: #bfd7eb;
+    --mark-face: #5b7392;
+    --mark-shade: #485b74;
+    --mark-wire: #c5d4e5;
+    --mark-edge: #192536;
+  }
+  .light .rail-mark {
+    --mark-lip: #c6def7;
+    --mark-face: #a6b7cd;
+    --mark-shade: #6582a6;
+    --mark-wire: #465f7c;
+    --mark-edge: #f6fbff;
+  }
+  :is(.rail-item[aria-current], .rail-item:hover:enabled) .rail-mark {
+    --mark-lip: #fbffff;
+    --mark-face: #58afff;
+    --mark-shade: #1362d7;
+    --mark-wire: #add9ff;
+    --mark-edge: #104595;
+  }
+  .light :is(.rail-item[aria-current], .rail-item:hover:enabled) .rail-mark {
+    --mark-lip: #eefdff;
+    --mark-face: #66b6ff;
+    --mark-shade: #166cd6;
+    --mark-wire: #0650a2;
+    --mark-edge: #d3ecff;
+  }
+  :is(.rail-item, .rail-tool):hover:enabled {
+    background: var(--chrome-4);
+    color: var(--color-text-0);
+  }
+  :is(.rail-item, .rail-tool):active:enabled { filter: brightness(.92); }
+  :is(.rail-item, .rail-tool):disabled { opacity: .43; cursor: default; }
+  .rail-item[aria-current],
+  .rail-item[aria-current]:hover:enabled {
+    background: linear-gradient(115deg, var(--hi), var(--rail-lit));
+    box-shadow: inset 2.5px 0 var(--background-color-gold);
+    color: var(--text-color-gold);
+    font-weight: 610;
+  }
+  /* Records switches the list beside the page: lit while its list is shown, as the page in front is. */
+  .rail-item[aria-pressed=true],
+  .rail-item[aria-pressed=true]:hover:enabled {
+    background: linear-gradient(115deg, var(--hi), var(--rail-lit));
+    box-shadow: inset 2.5px 0 var(--background-color-gold);
+    color: var(--text-color-gold);
+    font-weight: 610;
+  }
+  :is(.rail-tool[aria-current], .rail-tool[aria-pressed=true]) { color: var(--text-color-gold); }
+  .rail-rule {
+    flex: none;
+    width: 33.6px;
+    height: 1px;
+    margin: 4px auto;
+    background: var(--hair);
+  }
+  /* Slim: the rail as icons alone. Every entry keeps its words in the page, drawn at no size: a screen reader reads
+     them as before, and the label beside an entry shows them on hover and on keyboard focus (Shell.tsx). */
+  .studio-rail[data-slim] { width: 43px; padding: 5px 4px; }
+  .studio-rail[data-slim] :is(.rail-item, .rail-tool) {
+    gap: 0;
+    width: 34px;
+    height: 35px;
+    font-size: 0;
+    line-height: 0;
+    letter-spacing: 0;
+  }
+  .studio-rail[data-slim] .rail-tool { height: 33px; }
+  .studio-rail[data-slim] .rail-mark { width: 21px; height: 21px; }
+  /* A rail lower than its entries need (eleven pages and five tools take 801 inside its padding; closed up 691, 624,
+     462 as marks alone and 417 as marks close together): the entries close up, as the design's
+     own page does at 768 and 700. By the rail's own height, not the window's: a panel open under the page takes
+     room from it too. Lower still, the rail scrolls. */
+  .studio-rail { container: rail / size; }
+  @container rail (max-height: 800px) {
+    .studio-rail:not([data-slim]) .rail-item { height: 44.6px; }
+    .studio-rail:not([data-slim]) .rail-tool { height: 37px; }
+  }
+  @container rail (max-height: 690px) {
+    .studio-rail:not([data-slim]) .rail-item { height: 39.4px; line-height: 14px; }
+    .studio-rail:not([data-slim]) .rail-item .rail-mark { width: 20px; height: 20px; }
+    .studio-rail:not([data-slim]) .rail-tool { height: 34px; line-height: 13px; }
+  }
+  /* Too low for the entries' words (a low window with a panel open under the page): the marks alone, each still
+     named under the pointer, so the last tools stay in reach without scrolling. */
+  @container rail (max-height: 623px) {
+    .studio-rail:not([data-slim]) :is(.rail-item, .rail-tool) { gap: 0; height: 28px; font-size: 0; line-height: 0; letter-spacing: 0; }
+    .studio-rail:not([data-slim]) .rail-tool { height: 26px; }
+    .studio-rail:not([data-slim]) .rail-rule { margin-block: 2px; }
+  }
+  @container rail (max-height: 461px) {
+    .studio-rail:not([data-slim]) .rail-item { height: 25px; }
+    .studio-rail:not([data-slim]) .rail-tool { height: 24px; }
+    .studio-rail:not([data-slim]) .rail-rule { margin-block: 1px; }
+  }
+  /* The Clients list beside the rail: 300 wide on the surface's own plane. */
+  .studio-list {
+    flex: none;
+    width: 300px;
+    padding-inline: 12px;
+    border-right: 1px solid var(--color-line);
+    background: var(--color-bg-0);
+  }
+  .studio-list .studio-links { margin-inline: -12px; padding-inline: 12px; }
+  /* The Records list in its place: the design's 184 and the list's own margins. */
+  .studio-list.studio-records { width: 208px; }
+
+  /* The bottom bar: 35 high on the rail's own colour, the panels' buttons at its left, what is open at its right. */
+  .studio-status { background: var(--chrome-low); }
+  .studio-baseline { height: 34px; padding: 0 10px 0 7px; }
+  .dock-tab {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding-inline: 7px;
+    border-radius: 5px;
+    color: var(--frame-quiet);
+    font-size: var(--text-sm);
+    font-weight: 465;
+    letter-spacing: -.13px;
+  }
+  .dock-tab > svg { opacity: .88; }
+  /* The command entries (References, History, Changes, Problems) keep their pictures and give their words up first:
+     the bar's facts about the client and the write target need the room in a window under 1640. */
+  @media (max-width: 1639px) {
+    .dock-tab > .dock-word { display: none; }
+  }
+  .dock-tab:hover { background: var(--hi); color: var(--color-text-0); }
+  .status-group { margin-left: 8px; padding-left: 10px; border-left: 1px solid var(--chrome-line-strong); }
+  .status-item {
+    gap: 6px;
+    height: 27px;
+    padding-inline: 5px;
+    border-radius: 5px;
+    font-size: var(--text-2xs);
+    font-weight: 450;
+  }
+  /* Where a save writes: the bar's last word, as the design's own write indicator is. */
+  .write-target { max-width: 46vw; margin-left: 6px; }
+  .write-target.studio-warn { height: 24px; padding-inline: 8px; }
+
+  /* A narrower window (the design's own steps at 1366 and 1024): words beside icons give way first, the names stay
+     for a screen reader; then Search is its icon. */
+  /* The tabs come first. The design's line has no window buttons to carry; here, under 1700, the client's profile
+     and Back and Forward give their room to the tabs (the bottom bar says the profile; Go and Alt+Left and Alt+Right
+     go back and forward). */
+  /* Shown and hidden here, so no utility class on the element may set its display. */
+  .title-travel {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+  }
+  @media (max-width: 1699px) {
+    .title-badge,
+    .title-travel {
+      display: none;
+    }
+  }
+  @media (max-width: 1439px) {
+    .title-quick .title-word,
+    .title-workspace .title-word,
+    .title-workspace .title-chevron,
+    .studio-find > kbd {
+      display: none;
+    }
+    .studio-find { width: 92px; }
+  }
+  @media (max-width: 1139px) {
+    .studio-find { justify-content: center; width: 30px; padding-inline: 0; }
+    .studio-find .title-word,
+    .title-save .title-word {
+      display: none;
+    }
+    .studio-title { padding-left: 8px; }
+    .title-mark { margin-right: 3px; }
+    .title-client { padding-right: 2px; }
+    .title-client b { max-width: 72px; }
+    .studio-rail:not([data-slim]) { width: 60px; padding-inline: 4px; }
+    .studio-rail:not([data-slim]) :is(.rail-item, .rail-tool) { width: 51px; }
+    .studio-list { width: 264px; }
+  }
+
   .studio-sidebar kbd,
   .studio-modal kbd {
     display: inline-flex;
     align-items: center;
     padding: 1px 5px;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: var(--color-bg-2);
     border: 1px solid var(--color-line);
-    font: 500 12px/16px var(--font-sans);
+    font: 500 var(--text-2xs)/16px var(--font-sans);
     color: var(--color-text-2);
   }
-  .studio-sidebar .studio-find,
-  .studio-quick > button {
-    border-color: var(--soft-border);
-    color: var(--color-text-1);
-    background: var(--raised);
-    box-shadow: inset 0 1px var(--edge-light);
-  }
-  .studio-quick > button {
-    background: transparent;
-    border-color: transparent;
-    box-shadow: none;
-  }
-  .studio-quick > button:is(:hover, [aria-expanded=true]),
-  .studio-sidebar .studio-find:hover {
-    color: var(--color-text-0);
-    border-color: var(--color-line-strong);
-    background: var(--color-bg-2);
-  }
-  .studio-quick [role=dialog],
   [role=menu].shadow-lg {
-    background: var(--raised);
-    border-color: var(--soft-border);
-    box-shadow: var(--raised-edge), 0 16px 40px var(--edge-shadow);
+    background: var(--color-bg-0);
+    border-color: var(--color-line-strong);
+    box-shadow: var(--shadow-float);
   }
   .studio-sidebar .nav-heading {
     display: flex;
     align-items: center;
     gap: 12px;
-    margin: 18px 10px 6px;
-    font-size: 12px;
+    margin: 12px 10px 4px;
+    font-size: var(--text-2xs);
     line-height: 18px;
     font-weight: 600;
     letter-spacing: .09em;
@@ -72,66 +537,89 @@
   .studio-sidebar .nav-row {
     position: relative;
     min-width: 0;
-    transition: color .12s, border-color .12s, background-color .12s;
+    transition: color var(--motion-fast), border-color var(--motion-fast), background-color var(--motion-fast);
   }
   .studio-sidebar .nav-row:not([aria-current]) > svg {
     color: var(--color-text-2);
   }
   .studio-sidebar .nav-row:is([aria-current], [aria-expanded=true]) {
     color: var(--color-text-0);
-    border-color: color-mix(in srgb, var(--color-gold) 22%, var(--color-line));
-    background: linear-gradient(104deg, var(--tint), var(--raised));
-    box-shadow: inset 0 1px var(--edge-light);
+    border-color: transparent;
+    background: var(--chrome-4);
   }
   .studio-sidebar .nav-row[aria-current]::before {
     content: "";
     position: absolute;
-    inset: 22% auto 22% -1px;
-    width: 3px;
-    border-radius: 3px;
+    inset: 0 auto 0 -1px;
+    width: 2px;
     background: var(--background-color-gold);
   }
   .studio-sidebar .nav-row:hover:enabled > svg {
     color: var(--text-color-gold);
   }
+  /* Document tabs, in the title line: 42 high, standing on its lower edge. The one in front is a piece of its
+     document: the surface's own plane, its upper corners rounded, the blue line over it. */
   .studio-tabs {
-    gap: 2px;
-    padding: 0 2px;
+    gap: 4px;
+    padding: 0 6px;
   }
+  .studio-tabs[data-cut="left"] { mask-image: linear-gradient(90deg, transparent, #000 22px); }
+  .studio-tabs[data-cut="right"] { mask-image: linear-gradient(270deg, transparent, #000 22px); }
+  .studio-tabs[data-cut="both"] { mask-image: linear-gradient(90deg, transparent, #000 22px, #000 calc(100% - 22px), transparent); }
   .studio-tabs [role=tab] {
     position: relative;
-    height: 31px;
-    min-width: 86px;
-    font-size: 13px;
-    font-weight: 500;
+    gap: 7px;
+    height: 42px;
+    min-width: 76px;
+    padding: 0 6px 4px 9px;
+    border-radius: 6px;
+    color: var(--frame-quiet);
+    font-size: var(--text-sm);
+    font-weight: 450;
+    letter-spacing: -.11px;
+    transition: color var(--motion-fast), background-color var(--motion-fast);
   }
+  .studio-tabs [role=tab] > svg { flex: none; }
+  .studio-tabs [role=tab]:hover { color: var(--color-text-0); }
   .studio-tabs [role=tab][aria-selected=true] {
-    background: var(--raised);
-    box-shadow: var(--raised-edge);
-    border-color: var(--color-line);
+    border-radius: 5px 5px 0 0;
+    background: var(--color-bg-0);
+    color: var(--color-text-0);
+    font-weight: 590;
   }
+  .studio-tabs [role=tab][aria-selected=true] > svg:first-child { color: var(--text-color-gold); }
   .studio-tabs [role=tab][aria-selected=true]::after {
     content: "";
     position: absolute;
     height: 2px;
-    inset: auto 12px -1px;
-    border-radius: 2px;
+    inset: 0 1px auto;
     background: var(--background-color-gold);
   }
+  .studio-tabs [role=tab]:focus-visible { outline-offset: -2px; }
+  .tab-close {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 24px;
+    border-radius: 4px;
+    color: var(--color-text-3);
+  }
+  .tab-close:hover { background: var(--color-bg-3); color: var(--color-text-0); }
+  .studio-tabs [role=tab][aria-selected=true] .tab-close { color: var(--text-color-gold); }
   .studio-tabs [role=tab] > button:focus-visible {
     opacity: 1;
   }
   /* On screen in the other area: marked, but plainly not the tab keys go to. */
   .studio-tabs [role=tab][data-shown] {
-    border-color: var(--color-line);
     color: var(--color-text-1);
   }
   .studio-tabs [role=tab][data-shown]::after {
     content: "";
     position: absolute;
     height: 2px;
-    inset: auto 12px -1px;
-    border-radius: 2px;
+    inset: 0 1px auto;
     background: var(--color-line-strong);
   }
   /* The two areas: the one keys go to carries the gold line of its tab; the divider is wider to the hand than to the eye. */
@@ -165,40 +653,37 @@
     position: absolute;
     inset: 0 -3px;
   }
+  /* The line between the upper and the lower areas. */
+  .studio-divider-down {
+    cursor: row-resize;
+  }
+  .studio-divider-down::after {
+    inset: -3px 0;
+  }
   .studio-divider:hover,
   .studio-divider:focus-visible {
     background: var(--background-color-gold);
   }
-  .studio-workspace {
-    box-shadow: 0 8px 18px var(--edge-shadow);
-  }
   .studio-status {
-    background: var(--well);
     color: var(--color-text-2);
-    box-shadow: inset 0 1px var(--edge-light);
   }
   .studio-status button[aria-pressed=true] {
     background: var(--tint);
     color: var(--text-color-gold);
   }
-  .studio-raised:enabled {
-    box-shadow: var(--raised-edge);
-    background-image: linear-gradient(rgb(255 255 255 / 7%), transparent 90%);
-  }
-  .studio-raised.bg-gold { background-image: none; }
-  .studio-raised:enabled:active {
-    background-image: none;
-    box-shadow: inset 0 1px 2px var(--edge-shadow);
+  /* Pressed, a button darkens a little (the main one stays lit); off, it is drawn at 43% and takes no pointer's hand. */
+  .studio-raised:not(.studio-main):enabled:active {
+    filter: brightness(.92);
   }
   .studio-button:disabled {
     box-shadow: none;
+    opacity: .43;
+    cursor: default;
   }
   .studio-panel {
     background-color: var(--raised);
-    box-shadow: var(--raised-edge);
   }
   .studio-panel > header {
-    background-image: linear-gradient(var(--edge-light), transparent);
     border-radius: inherit;
     border-bottom-right-radius: 0;
     border-bottom-left-radius: 0;
@@ -206,56 +691,472 @@
   input.studio-input {
     background: var(--well);
     border-color: var(--soft-border);
-    transition: border-color .12s, box-shadow .12s;
+    transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
   }
   input.studio-input:hover:enabled { border-color: var(--color-line-strong); }
+  /* A field that is off or only read has no well to type into: flat, a hairline, and its text one step paler. */
+  input.studio-input:is(:disabled, :read-only) {
+    background: transparent;
+    border-color: var(--color-line);
+    color: var(--color-text-1);
+  }
+  input.studio-input:disabled { color: var(--color-text-2); cursor: not-allowed; }
   input.studio-input:focus {
     border-color: var(--color-gold);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-gold) 16%, transparent);
   }
-  .studio-scrim { background: rgb(4 6 10 / 62%); }
+  /* A window over the page, as the design draws it: the page dimmed and a little out of focus behind it, the
+     window's corners 11, its footer on the frame's lower colour. */
+  .studio-scrim {
+    background: rgb(2 5 10 / 50%);
+    backdrop-filter: blur(3px);
+  }
   .studio-modal {
-    box-shadow: inset 0 1px var(--edge-light), 0 24px 72px rgb(0 0 0 / 38%);
+    --modal-corner: 11px;
+    border-radius: var(--modal-corner);
+    box-shadow: 0 18px 50px #01081652, 0 2px 8px #03061633, inset 0 1px #ffffff0a;
   }
   .studio-modal > header, .studio-modal > footer {
     background: var(--raised);
-    border-radius: var(--radius-md) var(--radius-md) 0 0;
+    border-radius: calc(var(--modal-corner) - 1px) calc(var(--modal-corner) - 1px) 0 0;
   }
   .studio-modal > header > span {
-    font-size: 16px;
-    letter-spacing: -.02em;
+    font-size: var(--text-lg);
+    font-weight: 620;
+    letter-spacing: -.03em;
   }
-  .studio-modal > footer { border-radius: 0 0 var(--radius-md) var(--radius-md); }
+  .studio-modal > footer {
+    border-radius: 0 0 calc(var(--modal-corner) - 1px) calc(var(--modal-corner) - 1px);
+    background: var(--chrome-low);
+  }
+  /* Workspace layouts: an arrangement's tile (its glyph over its name; the one on screen is the selection), and a
+     named layout's row. */
+  .layout-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    height: 76px;
+    min-width: 0;
+    border: 1px solid var(--color-line-strong);
+    border-radius: 6px;
+    background: var(--color-bg-1);
+    color: var(--color-text-1);
+    font: 600 var(--text-xs)/16px var(--font-sans);
+  }
+  .layout-tile > span {
+    max-width: 100%;
+    padding: 0 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .layout-tile:hover {
+    background: var(--color-bg-3);
+    color: var(--color-text-0);
+  }
+  .layout-tile[aria-pressed=true] {
+    border-color: var(--color-gold);
+    background: var(--color-bg-4);
+    color: var(--color-text-0);
+  }
+  .layout-tile[aria-pressed=true] > svg {
+    color: var(--color-gold);
+  }
+  .layout-tile-off,
+  .layout-tile-off:hover {
+    background: var(--color-bg-1);
+    color: var(--color-text-3);
+    cursor: default;
+  }
+  .layout-tile-off > svg {
+    opacity: .5;
+  }
+  .layout-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 0 2px 0 9px;
+    border-radius: 5px;
+    font-size: var(--text-sm);
+  }
+  .layout-row:hover,
+  .layout-row:focus-within {
+    background: var(--color-bg-3);
+  }
+  /* Open documents (components/OpenDocuments.tsx) and the walk by last use (TabWalk.tsx). */
+  .open-documents {
+    max-height: min(52vh, 460px);
+    overflow-y: auto;
+    margin-inline: -6px;
+  }
+  .open-document {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 42px;
+    padding: 3px 4px 3px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .open-document b {
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--color-text-0);
+  }
+  .open-document small {
+    font-size: var(--text-2xs);
+    color: var(--color-text-2);
+  }
+  .open-document-at {
+    box-shadow: inset 3px 0 var(--background-color-gold);
+    background: var(--tint);
+  }
+  .open-document-dot {
+    flex-shrink: 0;
+    width: 7px;
+    height: 7px;
+    margin-right: 4px;
+    border-radius: 50%;
+    background: var(--color-warn);
+  }
+  .tab-walk {
+    position: fixed;
+    top: 64px;
+    left: 50%;
+    z-index: 45;
+    width: min(420px, calc(100vw - 32px));
+    max-height: min(60vh, 480px);
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    pointer-events: none;
+    border-radius: 9px;
+    font-size: var(--text-sm);
+  }
+  .tab-walk-head,
+  .tab-walk-foot {
+    flex-shrink: 0;
+    padding: 8px 14px;
+    font-size: var(--text-2xs);
+    color: var(--color-text-2);
+  }
+  .tab-walk-head { font-weight: 600; color: var(--color-text-0); border-bottom: 1px solid var(--color-line); }
+  .tab-walk-foot { border-top: 1px solid var(--color-line); }
+  .tab-walk ol { overflow: hidden; padding: 4px; }
+  .tab-walk li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 5px;
+    color: var(--color-text-1);
+  }
+  .tab-walk li[data-at] {
+    box-shadow: inset 3px 0 var(--background-color-gold);
+    background: var(--tint);
+    color: var(--color-text-0);
+    font-weight: 600;
+  }
+  .tab-walk li small { font-size: var(--text-2xs); font-weight: 400; color: var(--color-text-2); }
+  /* A tab's own marks in the row: a look is written slanted, a pinned tab has its pin and no close button, and the
+     place a dragged tab would take is a line before the tab there. */
+  .studio-tabs [role=tab][data-look] > span { font-style: italic; }
+  .studio-tabs [role=tab][data-drop=before] { box-shadow: inset 2px 0 var(--background-color-gold); }
+  .studio-tabs [role=tab][data-drop=after] { box-shadow: inset -2px 0 var(--background-color-gold); }
+  .studio-tabs [role=tab][data-dragged] { opacity: .45; }
+  section[data-area][data-drop] { outline: 2px solid var(--background-color-gold); outline-offset: -2px; }
   .studio-modal > header { box-shadow: inset 0 1px var(--edge-light); }
   .studio-modal #find-list [aria-selected=true] {
     box-shadow: inset 3px 0 var(--background-color-gold);
     background: var(--tint);
   }
   .studio-modal .studio-panel { box-shadow: inset 0 1px var(--edge-light); }
-  .studio-empty > div:first-child {
-    box-shadow: var(--raised-edge);
-    background: linear-gradient(155deg, var(--color-bg-3), var(--color-bg-0));
-  }
-  .studio-empty { justify-content: safe center; }
   .studio-workspace :where(select, textarea):focus-visible {
     outline-offset: -2px;
   }
   .studio-workspace [role=toolbar] { font-variant-numeric: tabular-nums; }
   .studio-panel tbody tr:not([aria-selected=true]):hover { background-color: var(--color-bg-3); }
   .studio-panel th { color: var(--color-text-2); }
+  /* What writes into a client, and what is not saved: amber on amber, the same in both themes. */
+  .studio-warn {
+    background: var(--warn-fill);
+    border: 1px solid var(--warn-line);
+    color: var(--color-warn);
+  }
   .studio-hud {
     background: color-mix(in srgb, var(--raised) 95%, transparent);
     border: 1px solid var(--soft-border);
-    box-shadow: var(--raised-edge), 0 4px 14px var(--edge-shadow);
+    box-shadow: 0 4px 14px var(--edge-shadow);
   }
   .studio-hud :where(button[role=switch]):focus-visible { outline-offset: -1px; }
-  .studio-toolstrip { background-color: var(--raised); box-shadow: inset 0 1px var(--edge-light); }
+  .studio-toolstrip { background-color: var(--raised); }
   .studio-timeline { accent-color: var(--background-color-gold); }
   .studio-timeline input[type=range] { min-height: 24px; accent-color: inherit; }
   .studio-timeline button { border-radius: var(--radius-xs); }
   .studio-timeline button:enabled:hover { color: var(--text-color-gold); }
   .studio-timeline button:focus-visible { outline-offset: -2px; }
   .studio-timeline span { font-variant-numeric: tabular-nums; }
+
+  /* "Try edit" (record/TryEdit.tsx; Direction D v31's `.try-scale11`): the scale a value is dragged on. Filled up to
+     the value (--at), with a mark where the saved value stands (--saved); ticks every fortieth of its length. */
+  .trial-scale { position: relative; height: 30px; display: grid; align-items: center; }
+  .trial-scale::before {
+    content: "";
+    position: absolute;
+    inset: 0 7px auto;
+    height: 6px;
+    background: repeating-linear-gradient(90deg, var(--color-line-strong) 0 1px, transparent 1px 2.5%);
+  }
+  .trial-scale input { margin: 0; height: 24px; padding: 0; width: 100%; background: transparent; appearance: none; outline: none; }
+  .trial-scale input::-webkit-slider-runnable-track {
+    height: 5px;
+    border-radius: 3px;
+    background: linear-gradient(90deg, var(--color-gold) var(--at), var(--color-line-strong) var(--at));
+  }
+  .trial-scale input::-webkit-slider-thumb {
+    appearance: none;
+    width: 15px;
+    height: 15px;
+    margin-top: -5px;
+    border-radius: 50%;
+    background: var(--color-gold);
+    border: 2px solid var(--color-bg-0);
+    box-shadow: 0 0 1px 1px var(--color-gold);
+    cursor: ew-resize;
+  }
+  .trial-scale input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-gold) 45%, transparent); }
+  .trial-scale u {
+    position: absolute;
+    top: 10px;
+    height: 10px;
+    left: clamp(6px, var(--saved), calc(100% - 7px));
+    width: 2px;
+    background: var(--color-text-0);
+    border-radius: 2px;
+    pointer-events: none;
+  }
+  @keyframes trial-reveal { from { opacity: 0.5; transform: translateX(5px); } }
+  .trial-reveal { animation: trial-reveal 200ms cubic-bezier(0.18, 0.8, 0.23, 1); }
+  /* The stage's surface menu comes in as the design's does (viewport17.css), unless Windows asks for less motion. */
+  @keyframes surface-in { from { opacity: 0; transform: translateY(3px) scale(0.985); } }
+  @media (prefers-reduced-motion: no-preference) { .surface-in { animation: surface-in 135ms ease-out; } }
+  /* The exploded view's room (viewport11.css:2-3, 14-16, 54): its field behind the model, the dial drawn on it,
+     and how the room comes in unless Windows asks for less motion. */
+  /* "Compare models" (Direction D v31 `.pair9`, studio9.css with viewport10.css and viewport11.css): A's colour and
+     B's, on their letters, their bars and their panes' own backdrops. */
+  .pair-page {
+    --pair-a: #71b7ff;
+    --pair-b: #5cdec6;
+    --pair-stage-a: radial-gradient(ellipse 72% 70% at 50% 44%, #24456f, #101e34 72%);
+    --pair-stage-b: radial-gradient(ellipse 72% 70% at 50% 44%, #1b4a52, #0d232a 72%);
+  }
+  .light .pair-page {
+    --pair-a: #1765bf;
+    --pair-b: #04776b;
+    --pair-stage-a: radial-gradient(ellipse 72% 70% at 50% 44%, #ffffff, #dce8f7 72%);
+    --pair-stage-b: radial-gradient(ellipse 72% 70% at 50% 44%, #ffffff, #d8eeea 72%);
+  }
+  .pair-pane { --pair-own: var(--pair-a); position: relative; border-top: 2px solid transparent; }
+  .pair-pane[data-pair-pane="1"] { --pair-own: var(--pair-b); }
+  .pair-pane[data-active] { border-top-color: var(--pair-own); }
+  /* A card of the strip held over it: drawn over what the pane holds, and never in the pointer's way. */
+  .pair-pane[data-over]::after { content: ""; position: absolute; inset: 0; z-index: 5; pointer-events: none; box-shadow: inset 0 0 0 3px var(--pair-own), inset 0 0 26px color-mix(in oklab, var(--pair-own) 45%, transparent); }
+  .pair-letter { color: var(--pair-own); background: color-mix(in oklab, var(--pair-own) 16%, var(--color-bg-1)); }
+  :is(.pair-key, .pair-bar, .pair-badge)[data-side="0"] { background: var(--pair-a); }
+  :is(.pair-key, .pair-bar, .pair-badge)[data-side="1"] { background: var(--pair-b); }
+  .pair-key { border-radius: 2px; }
+  .pair-track, .pair-bar { border-radius: 3px; }
+  .pair-badge { border-radius: 3px; color: var(--color-bg-0); }
+  .pair-swap { box-shadow: var(--shadow-rise); }
+  .pair-scene:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--pair-a) 55%, transparent); }
+  /* What is said over a model while it is turned: on the model's dark field in the dark theme, on the light one's. */
+  .pair-turn { color: var(--color-text-0); background: color-mix(in oklab, var(--color-bg-0) 85%, transparent); }
+  .pair-bar { transition: width var(--motion-fast); }
+  /* "Compare values" (Direction D v31 `.borrow12`, studio12.css, with compare13.css's last word): the current row's
+     colour and the reference's, on their names, their numbers, their bars and their models' own backdrops. */
+  .values-page {
+    --val-cur: var(--color-gold-strong);
+    --val-ref: #67e3cd;
+    --val-stage-a: radial-gradient(at 44% 42%, #44678e, #253d5d 43%, #122237 77%, #0c1524);
+    --val-stage-b: radial-gradient(at 52% 42%, #426879, #244157 46%, #122638 77%, #0c1623);
+    --val-knob: #daefff;
+    --val-knob-ink: #0c2038;
+    font-variant-numeric: tabular-nums;
+  }
+  .light .values-page {
+    --val-ref: #09675e;
+    --val-stage-a: radial-gradient(at 44% 42%, #ffffff, #e2ebfa 43%, #c9d7ee 77%, #bccbe6);
+    --val-stage-b: radial-gradient(at 52% 42%, #ffffff, #dcefec 46%, #c6dedc 77%, #b9d4d3);
+  }
+  .values-id { --val-own: var(--val-cur); background: linear-gradient(115deg, color-mix(in oklab, var(--val-own) 7%, var(--chrome-low)), var(--chrome-low)); box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--color-line-strong) 68%, transparent); }
+  .values-id[data-side="1"] { --val-own: var(--val-ref); }
+  .values-id::before { content: ""; position: absolute; inset: 0 0 auto; height: 2px; background: linear-gradient(90deg, var(--val-own), transparent 78%); }
+  .values-link { color: #b1cfee; background: color-mix(in oklab, #101c2c 95%, transparent); border: 1px solid color-mix(in oklab, #93b5d8 40%, transparent); box-shadow: 0 3px 12px color-mix(in oklab, #030c1a 40%, transparent); }
+  .light .values-link { color: #2d5f96; background: color-mix(in oklab, #ffffff 95%, transparent); border-color: color-mix(in oklab, #5f86b4 40%, transparent); box-shadow: 0 3px 12px color-mix(in oklab, #1d3a5f 18%, transparent); }
+  /* The divider of "Wipe": a line the height of the picture and a knob near its top. */
+  .values-split::before { content: ""; position: absolute; inset: 0 auto 0 50%; width: 2px; margin-left: -1px; background: var(--val-knob); }
+  .values-knob { color: var(--val-knob-ink); background: var(--val-knob); box-shadow: 0 2px 10px color-mix(in oklab, #030c1a 45%, transparent); }
+  .values-split:is(:hover, :focus-visible) .values-knob { box-shadow: 0 0 0 3px #459bff, 0 2px 10px color-mix(in oklab, #030c1a 45%, transparent); }
+  .values-split:is(:hover, :focus-visible)::before { box-shadow: 0 0 0 1px #459bff; }
+  /* The file's name under each model belongs to the two side by side: over one another they are not shown. */
+  .values-page[data-mode="wipe"] [data-stage-file] { display: none; }
+  .values-bar { transition: width var(--motion); }
+  /* A line of the list: one that can be ticked, the one shown at the models' foot, a ticked one, a held one. */
+  .values-line { color: var(--color-text-0); }
+  .values-line .values-now { color: var(--val-cur); }
+  .values-line .values-then { color: var(--val-ref); }
+  .values-line[data-spot] { background: color-mix(in oklab, var(--color-gold) 13%, var(--color-bg-2)); }
+  .values-line[data-on] { background: color-mix(in oklab, var(--color-gold) 9%, var(--color-bg-2)); box-shadow: inset 3px 0 0 var(--color-gold); }
+  .values-line[data-on][data-spot] { background: color-mix(in oklab, var(--color-gold) 15%, var(--color-bg-2)); }
+  .values-line[data-held] { background: var(--well); color: var(--color-text-3); }
+  .values-line[data-held] :is(.values-now, .values-then) { color: var(--color-text-3); }
+  .values-line[data-held] .values-track { opacity: 0.55; }
+  .values-line:focus-within { outline: 2px solid var(--color-gold); outline-offset: -3px; }
+  .values-check { accent-color: var(--color-gold); cursor: inherit; }
+  .values-check:focus-visible { outline: none; }
+  .values-summary { background: linear-gradient(var(--color-bg-0), var(--chrome-low)); }
+  @media (prefers-reduced-motion: reduce) { .values-bar { transition: none; } }
+  .explode-field { background: radial-gradient(ellipse 56% 81% at 50% 48%, #2d4e70, #172c44 55%, #0b1524); --explode-rule: #89bafe; --explode-weak: #afc4e1; }
+  .light .explode-field { background: radial-gradient(ellipse 59% 89% at 48% 42%, #f7fcff, #e6eff9 61%, #ccd9e8); --explode-rule: #075bab; --explode-weak: #3e5778; }
+  .explode-dial { position: absolute; left: 2.5%; top: 1%; width: 95%; height: 98%; stroke: var(--explode-rule); stroke-width: .8; fill: none; opacity: .72; pointer-events: none; }
+  /* No floor is under parts that stand in the air: their shadow is the picture's own outline, as the design's. */
+  .explode-field canvas { filter: drop-shadow(1px 16px 12px #030c1d42); }
+  /* The icon capture's room (capture27.css): the field round the frame (a glow and a grid of dots), the frame's own
+     edge and corner marks, the squares that stand for "see-through", and the card the picture is tried on. */
+  .capture-field { background: radial-gradient(ellipse 60% 70% at 50% 46%, #1d3554aa, transparent 70%), radial-gradient(circle, #6f8fb82e 1px, transparent 1.4px) 0 0 / 16px 16px, #0a101a; }
+  .light .capture-field { background: radial-gradient(ellipse 60% 70% at 50% 46%, #f3f8ffcc, transparent 70%), radial-gradient(circle, #3e577838 1px, transparent 1.4px) 0 0 / 16px 16px, #c9d6e6; }
+  .capture-frame { box-shadow: 0 19px 44px #01081055, 0 0 0 1px #7ba3df4a; }
+  .capture-frame:focus-visible { outline: 1px solid var(--color-gold); outline-offset: 3px; }
+  .capture-bracket { border-color: #cedffcbd; }
+  .light .capture-bracket { border-color: #2f4d78bd; }
+  .capture-clear { background: repeating-conic-gradient(#8d99aa33 0% 25%, #1b263566 0% 50%) 0 0 / 30px 30px; }
+  .light .capture-clear { background: repeating-conic-gradient(#ffffffcc 0% 25%, #b9c6d899 0% 50%) 0 0 / 30px 30px; }
+  canvas.capture-clear, span.capture-clear { background-size: 10px 10px; }
+  /* The card is the game's own dark panel in both themes: the picture is tried where it will be seen. */
+  .capture-card { background: linear-gradient(#182b44, #0d1829); border-color: #324a69; }
+  .capture-card-name { color: #acd2ff; }
+  .capture-card-sub { color: #c3d2e6; }
+  @keyframes explode-in { from { opacity: 0.28; } }
+  @media (prefers-reduced-motion: no-preference) { .explode-in { animation: explode-in 180ms ease-out; } }
+  /* The trial's two cards are rounder than a panel, as the design draws them (measured on its page: 10 and 8). */
+  .trial-block { border-radius: 10px; }
+  .trial-note { border-radius: 8px; }
+
+  /* "Balance by level" (record/BalanceAdjust.tsx), measured on the design's page (its balance6): a wide window of two
+     columns, the curve and the rows it changes. */
+  .adjust-title { height: 58px; }
+  .adjust-bottom { height: 60px; }
+  .adjust-main { grid-template-columns: 1.28fr 1fr; height: clamp(365px, 65vh, 650px); min-height: 0; }
+  .adjust-chart { padding: 18px 20px; gap: 13px; }
+  .adjust-table { background: var(--chrome-low); }
+  .adjust-select {
+    height: 31px;
+    min-width: 145px;
+    padding-inline: 8px;
+    border: 1px solid var(--color-line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--color-bg-2);
+    color: var(--color-text-0);
+    font-size: var(--text-sm);
+  }
+  .adjust-seg { display: flex; align-items: center; gap: 2px; padding: 2px; background: var(--color-bg-1); border: 1px solid var(--color-line); border-radius: var(--radius-md); }
+  .adjust-seg button {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    height: 26px;
+    min-width: 87px;
+    padding-inline: 9px;
+    border-radius: var(--radius-xs);
+    color: var(--color-text-1);
+    font-size: var(--text-2xs);
+  }
+  .adjust-seg button:hover { color: var(--color-text-0); }
+  .adjust-seg button[aria-pressed="true"] { color: var(--color-gold); background: var(--hi); font-weight: 570; }
+  .adjust-curve { position: relative; flex: 1; min-height: 125px; background: var(--color-bg-1); border: 1px solid var(--color-line); border-radius: 8px; overflow: hidden; }
+  .adjust-plot { position: absolute; inset: 30px 37px 37px 57px; user-select: none; font: var(--text-2xs)/18px var(--font-mono); }
+  .adjust-plot > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .adjust-tick { position: absolute; left: 0; right: 0; border-top: 1px solid var(--color-line); }
+  .adjust-tick.is-mid { border-top: 1px dashed var(--color-text-3); }
+  .adjust-tick span { position: absolute; right: calc(100% + 13px); top: -9px; color: var(--color-text-3); font: var(--text-2xs)/18px var(--font-mono); white-space: nowrap; }
+  .adjust-major, .adjust-hover, .adjust-cross { position: absolute; top: 0; bottom: 0; border-left: 1px dashed var(--color-line-strong); pointer-events: none; }
+  .adjust-major b { position: absolute; top: calc(100% + 10px); translate: -50% 0; white-space: nowrap; font: 400 var(--text-2xs)/18px var(--font-mono); color: var(--color-text-3); }
+  .adjust-hover { border-color: var(--color-draft); }
+  .adjust-hover i { position: absolute; translate: -50% -50%; width: 8px; height: 8px; background: var(--color-draft); border-radius: 50%; }
+  .adjust-cross { z-index: 2; border-color: var(--color-gold); }
+  .adjust-cross b { position: absolute; left: 12px; translate: 0 -50%; padding: 4px 8px; border-radius: var(--radius-xs); background: var(--hi); border: 1px solid var(--color-main-1); font: 400 var(--text-2xs)/16px var(--font-mono); color: var(--color-text-0); white-space: nowrap; }
+  .adjust-cross b.is-left { left: -12px; translate: -100% -50%; }
+  .adjust-knot {
+    position: absolute;
+    z-index: 1;
+    translate: -50% -50%;
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    border: 2px solid var(--color-text-0);
+    border-radius: 50%;
+    background: var(--color-main-1);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-main-1) 22%, transparent);
+    cursor: ns-resize;
+    touch-action: none;
+  }
+  .adjust-knot:focus-visible { outline-offset: 5px; }
+  .adjust-knot small { position: absolute; bottom: 16px; left: 50%; translate: -50%; font: var(--text-2xs)/16px var(--font-mono); color: var(--color-gold); pointer-events: none; white-space: nowrap; }
+  .adjust-knot small.is-flip { top: 17px; bottom: auto; }
+  .adjust-presets button { height: 28px; padding-inline: 10px; border: 1px solid var(--color-line-strong); border-radius: var(--radius-sm); font-size: var(--text-2xs); color: var(--color-text-0); }
+  .adjust-presets button:hover { background: var(--color-bg-3); }
+  .adjust-presets button[aria-pressed="true"] { background: var(--hi); color: var(--color-gold); border-color: var(--color-main-1); }
+  .adjust-rows { flex: 1; min-height: 0; overflow: auto; }
+  .adjust-head, .adjust-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 48px 68px 83px;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    height: 33px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--color-line);
+    font-size: var(--text-2xs);
+    text-align: right;
+  }
+  .adjust-head { position: sticky; top: 0; z-index: 1; background: var(--color-bg-2); color: var(--color-text-3); }
+  .adjust-row { position: absolute; left: 0; cursor: default; color: var(--color-text-0); }
+  .adjust-row.is-over { background: var(--hi); }
+  .adjust-row.is-held { color: var(--color-text-3); }
+  .adjust-head span:first-child, .adjust-row span:first-child { display: flex; align-items: center; gap: 9px; min-width: 0; text-align: left; }
+  .adjust-row span:first-child svg { flex: none; color: var(--color-text-3); }
+  .adjust-row[aria-selected="true"] span:first-child svg { color: var(--color-gold); }
+  .adjust-row span:not(:first-child), .adjust-row strong { font: 400 var(--text-2xs)/18px var(--font-mono); font-variant-numeric: tabular-nums; }
+  .adjust-row b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 470; }
+  .adjust-row strong.is-warn { color: var(--color-draft); font-family: var(--font-sans); }
+  .adjust-row strong.is-change { color: var(--color-gold); }
+  .adjust-rows:focus-visible .adjust-row.is-over { outline: 2px solid var(--color-gold); outline-offset: -2px; }
+  .adjust-stem { position: absolute; width: 2px; background: color-mix(in srgb, var(--color-gold) 67%, transparent); transform: translateX(-1px); }
+  .adjust-stem button, .adjust-stem i { position: absolute; left: 50%; translate: -50% -50%; width: 9px; height: 9px; min-width: 0; padding: 0; border-radius: 50%; border: 1px solid var(--color-bg-0); background: var(--color-gold); }
+  .adjust-stem.is-same button, .adjust-stem i { background: var(--color-text-3); }
+  .adjust-stem.is-active { z-index: 2; }
+  .adjust-stem.is-active button { outline: 2px solid var(--color-text-0); outline-offset: 2px; }
+  .adjust-legend { display: flex; flex-wrap: wrap; align-items: center; column-gap: 14px; row-gap: 2px; }
+  .adjust-legend b { font-weight: 500; }
+  .adjust-legend b::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--color-text-3); }
+  .adjust-legend b:nth-child(2)::before { background: var(--color-gold); }
+  @media (max-height: 775px) {
+    .adjust-chart { padding: 13px 16px; gap: 10px; }
+    .adjust-curve { min-height: 135px; }
+    .adjust-title, .adjust-bottom { height: 48px; }
+  }
+  @media (max-width: 900px) {
+    .adjust-main { grid-template-columns: 1fr; grid-template-rows: auto minmax(160px, 1fr); height: auto; overflow: auto; }
+    .adjust-table { border-left: 0; border-top: 1px solid var(--color-line); min-height: 200px; }
+  }
 
   @media (max-height: 760px) {
     .studio-sidebar .nav-row { height: 32px; }
@@ -273,7 +1174,7 @@
     border-bottom: 1px solid var(--color-line);
     background: var(--raised);
   }
-  .session-controls h2 { font-weight: 600; font-size: 14px; }
+  .session-controls h2 { font-weight: 600; font-size: var(--text-base); }
   .session-controls > svg { color: var(--text-color-gold); }
   .studio-modal > div, .studio-panel-content { container: fields / inline-size; }
   @container fields (width < 540px) {
@@ -292,10 +1193,7 @@
 @layer components {
   /* A shallow brushed edge on heading bands. The centre stays clear for the title and controls. */
   .studio-heading {
-    background:
-      linear-gradient(105deg, color-mix(in srgb, var(--color-text-2) 4%, transparent), transparent 58%),
-      linear-gradient(180deg, var(--raised), var(--color-bg-0));
-    box-shadow: inset 0 1px var(--edge-light);
+    background: var(--color-bg-0);
   }
   .studio-workspace [role=listbox] .file-line[aria-selected=true] {
     background: linear-gradient(90deg, var(--tint), color-mix(in srgb, var(--color-gold) 5%, var(--color-bg-0)));
@@ -317,7 +1215,7 @@
   }
   .studio-workspace select:enabled, .studio-modal select:enabled {
     cursor: pointer;
-    transition: border-color 100ms, background-color 100ms;
+    transition: border-color var(--motion-fast), background-color var(--motion-fast);
   }
   .studio-workspace select:enabled:hover, .studio-modal select:enabled:hover {
     border-color: var(--color-text-3);
@@ -327,6 +1225,58 @@
   .studio-workspace :where(button[aria-haspopup=menu][aria-expanded=true]) {
     background: var(--tint); color: var(--text-color-gold);
   }
+  /* A file tile's art (Direction D v31's gallery cell): the drawn mark of a folder or a file on a plane lit from
+     above, 104 high, a line under it. The chosen tile's plane is the chosen fill's. */
+  .files-tile-art {
+    display: grid;
+    place-items: center;
+    flex: none;
+    height: 104px;
+    padding: 9px;
+    border-bottom: 1px solid color-mix(in srgb, var(--color-line-strong) 47%, transparent);
+    background: radial-gradient(ellipse 90% 125% at 50% 7%, color-mix(in srgb, var(--color-gold) 8%, var(--color-bg-0)), var(--color-bg-0));
+  }
+  .files-tile[aria-selected=true] .files-tile-art {
+    background: radial-gradient(ellipse at 50% 25%, color-mix(in srgb, var(--color-gold) 21%, var(--color-bg-4)), var(--color-bg-4));
+  }
+  .files-tile-art > svg {
+    display: block;
+    width: auto;
+    max-width: 95%;
+    height: 100%;
+    filter: drop-shadow(0 3px 3px rgb(2 11 36 / 31%));
+  }
+  /* A texture's own picture in the art's place: whole, never stretched, on small squares where it is see-through. */
+  .files-tile-picture {
+    display: block;
+    max-width: 100%;
+    /* The art's 104 less its padding and line: a share of the grid's own row would be a share of the picture. */
+    max-height: 85px;
+    object-fit: contain;
+    border-radius: 3px;
+    background: repeating-conic-gradient(color-mix(in srgb, var(--color-text-3) 16%, transparent) 0% 25%, transparent 0% 50%) 50% / 12px 12px;
+    box-shadow: 0 2px 5px rgb(2 11 36 / 26%);
+  }
+  .files-tile[aria-selected=true] { box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-gold) 29%, transparent); }
+  /* The record view's list (Direction D v31's item document): rows of 58 on the low plane; the chosen one is lit
+     across, ringed, and marked at its left. */
+  .record-row { cursor: default; }
+  .record-row:hover { background: var(--color-bg-2); }
+  .record-row[aria-selected=true] {
+    background: linear-gradient(105deg, color-mix(in srgb, var(--text-color-gold) 12%, var(--color-bg-3)), color-mix(in srgb, var(--text-color-gold) 5%, var(--color-bg-3)));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-color-gold) 14%, transparent);
+  }
+  .record-row[aria-selected=true]::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    left: 0;
+    width: 3px;
+    height: 42px;
+    border-radius: 2px;
+    background: var(--background-color-gold);
+  }
+  .record-list:focus-visible .record-row[data-active] { outline: 2px solid var(--color-gold); outline-offset: -2px; }
 }
 
 /* Outside the layers, since these must win over the utility classes on the same elements (h-14, px-2.5). */
@@ -354,66 +1304,74 @@
   padding-block: calc(var(--spacing) * 1.5);
   row-gap: calc(var(--spacing) * 1.5);
 }
+/* The quick filters are one part among the tools; in an area narrower than they are, they go to a second line too
+   (features/table/QuickBar.tsx caps their least width at the area's). */
+.studio-area-shared [data-tight] .quick-bar {
+  flex-wrap: wrap;
+  row-gap: calc(var(--spacing) * 1.5);
+}
+/* In any area: a row of tools with quick filters that does not fit (a kind with filters of its own, in a narrow
+   window) goes to a second line too. Seen 2026-12-25 at 1100 and 1024: "Names" lay under "View", and the switch of
+   grid, tiles and record was partly outside the window. */
+[data-tight]:has(> .quick-bar) {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: calc(var(--spacing) * 11);
+  padding-block: calc(var(--spacing) * 1.5);
+  row-gap: calc(var(--spacing) * 1.5);
+}
+[data-tight]:has(> .quick-bar) .quick-bar {
+  flex-wrap: wrap;
+  row-gap: calc(var(--spacing) * 1.5);
+}
 /* The table's name keeps room to be read; the tools wrap around it. */
 .studio-area-shared [data-tight] > .flex-1:first-child {
   flex-basis: calc(var(--spacing) * 44);
 }
 
-/* The left rail collapsed to icons (Ctrl+B). Every row keeps its words in the page, drawn at no size: a screen reader
-   reads them as before, and the label beside a row shows them on hover and on keyboard focus (Shell.tsx). */
-.studio-sidebar[data-rail="icons"] {
-  padding-inline: 8px;
-}
-.studio-sidebar[data-rail="icons"] .studio-links {
-  margin-inline: -8px;
-  padding-inline: 8px;
-  scrollbar-width: none;
-}
-.studio-sidebar[data-rail="icons"] :is(.nav-row, .studio-find, .studio-quick > button) {
-  justify-content: center;
-  gap: 0;
-  padding-inline: 0;
-  font-size: 0;
-}
-.studio-sidebar[data-rail="icons"] kbd {
-  display: none;
-}
-/* A heading is its line alone. */
-.studio-sidebar[data-rail="icons"] .nav-heading {
-  gap: 0;
-  margin: 8px 6px;
-  font-size: 0;
-  line-height: 0;
-}
-/* The dot of unsaved work sits on its row's corner. */
-.studio-sidebar[data-rail="icons"] .nav-row > span.rounded-full {
-  position: absolute;
-  top: 7px;
-  right: 7px;
-}
-.studio-sidebar[data-rail="icons"] .studio-foot > div {
-  flex-direction: column;
-  justify-content: center;
-  height: auto;
-  margin-top: 0;
-  padding: 0;
-  font-size: 0;
-}
-.studio-sidebar[data-rail="icons"] .studio-foot > div > span.font-mono {
-  display: none;
-}
-
-/* The rail's Clients list (components/ClientList.tsx): each client a compact row, its pages under it behind a thin
+/* The Clients list beside the rail (components/ClientList.tsx): each client a compact row, its pages under it behind a thin
    guide. The client in front keeps its mark when folded. */
 .studio-sidebar .client-name {
   position: relative;
-  transition: color .12s, background-color .12s;
+  transition: color var(--motion-fast), background-color var(--motion-fast);
 }
 .studio-sidebar .client-name > svg:first-child {
   color: var(--color-text-2);
 }
 .studio-sidebar .client-row[data-front] .client-name {
   font-weight: 600;
+}
+/* Review all (features/reviewAll): a document's own fold mark replaces the browser's, and turns when it is shut. */
+.review-doc > summary { list-style: none; }
+.review-doc > summary::-webkit-details-marker { display: none; }
+.review-doc:not([open]) .review-chevron { transform: rotate(-90deg); }
+
+/* A client's colour tag: a dot on its row, named in its tooltip and to a screen reader (clientsRules.ts `TAGS`). */
+.client-tag {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  forced-color-adjust: none;
+}
+.client-tag[data-tag=red] { background: #e5484d; }
+.client-tag[data-tag=amber] { background: #e2a336; }
+.client-tag[data-tag=green] { background: #3fb27f; }
+.client-tag[data-tag=blue] { background: #4c9bf5; }
+.client-tag[data-tag=violet] { background: #a58cf0; }
+
+/* A client's format profile on its row (Direction D v31's episode chip). */
+.studio-sidebar .client-chip {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text-color-gold) 14%, transparent);
+  color: var(--text-color-gold);
+  font-size: var(--text-2xs);
+  line-height: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
 }
 .studio-sidebar .client-row[data-front] .client-name > svg:first-child {
   color: var(--text-color-gold);
@@ -427,12 +1385,12 @@
   background: var(--background-color-gold);
 }
 .studio-sidebar .client-chevron > svg {
-  transition: transform .16s ease;
+  transition: transform var(--motion) var(--motion-ease);
 }
 .studio-sidebar .client-pages {
   display: grid;
   grid-template-rows: 1fr;
-  transition: grid-template-rows .16s ease;
+  transition: grid-template-rows var(--motion) var(--motion-ease);
 }
 .studio-sidebar .client-pages[data-open="false"] {
   grid-template-rows: 0fr;
@@ -465,34 +1423,59 @@
     transition: none;
   }
 }
-/* Collapsed to icons: a client is its folder, the pages of the one in front under it; no chevron, no guide. */
-/* The icon rail scrolls as one, as it did: the list takes the room it needs. */
-.studio-sidebar[data-rail="icons"] .client-list {
-  flex-shrink: 0;
-  overflow: visible;
-}
-.studio-sidebar[data-rail="icons"] .client-name {
-  justify-content: center;
-  gap: 0;
-  padding-inline: 0;
-  font-size: 0;
-}
-.studio-sidebar[data-rail="icons"] .client-marks > svg {
-  display: none;
-}
-.studio-sidebar[data-rail="icons"] .client-marks > span.rounded-full {
-  position: absolute;
-  top: 5px;
-  right: 7px;
-}
-.studio-sidebar[data-rail="icons"] .client-guide {
-  margin-left: 0;
-  padding-left: 0;
-  border-left: 0;
-}
-.studio-sidebar[data-rail="icons"] .client-guide .nav-row > span {
-  display: none;
-}
-.studio-sidebar[data-rail="icons"] .client-row[data-front]::before {
-  inset-inline-start: -3px;
+/* Windows contrast themes (forced colours). The system paints its own colours over the studio's, so a state said by a
+   fill alone would say nothing there: what is chosen or pressed takes the system's own selection pair, the lit button
+   and a part chosen on a sound take an edge, and the focus ring is the text's colour, so it is never the selection's.
+   Outside every layer, so it holds over the rules and the utilities alike. */
+@media (forced-colors: active) {
+  [aria-selected="true"],
+  [aria-selected="true"] *,
+  [aria-pressed="true"],
+  [aria-pressed="true"] *,
+  [aria-current]:not([aria-current="false"]),
+  [aria-current]:not([aria-current="false"]) *,
+  [role="menuitemcheckbox"][aria-checked="true"],
+  [role="menuitemradio"][aria-checked="true"],
+  [role="switch"][aria-checked="true"] {
+    forced-color-adjust: none;
+    background-color: Highlight !important;
+    color: HighlightText !important;
+  }
+  /* A chosen thing's own fill may be a gradient, which is a picture and stays: it goes, so the selection pair shows. */
+  [aria-selected="true"],
+  [aria-pressed="true"],
+  [aria-current]:not([aria-current="false"]) {
+    background-image: none !important;
+    box-shadow: none !important;
+  }
+  .studio-main { border: 1px solid ButtonText !important; }
+  .sound-part {
+    forced-color-adjust: none;
+    background: transparent !important;
+    box-shadow: none !important;
+    border-inline: 2px solid Highlight;
+  }
+  /* The two compare pages: a bar is a measure, so it keeps a colour of the system's (seen without one in the window,
+     2026-12-26: the values stood alone); the value drawn under the models is said by an edge on its line. */
+  .values-bar,
+  .values-track > *,
+  .pair-bar {
+    forced-color-adjust: none;
+    background: CanvasText !important;
+    opacity: 1 !important;
+  }
+  .values-track,
+  .values-rail,
+  .pair-track {
+    forced-color-adjust: none;
+    background: GrayText !important;
+  }
+  .values-line[data-spot] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  :focus-visible {
+    outline: 2px solid CanvasText !important;
+    outline-offset: 2px !important;
+  }
 }

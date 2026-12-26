@@ -16,7 +16,7 @@ import { ASKS, useSaver } from "../../lib/savers";
 import { useApp } from "../../stores/app";
 import { Banner } from "../../components/ui/Banner";
 import { Badge, Button, EmptyState, Switch, cx } from "../../components/ui/primitives";
-import { NO_PAIR_DRAFT, pairFlow, pairsApi, pendingWords, samePath, type PairDraft, type PairGrid, type PairOpened, type PairState, type Side, type Typing } from "./pairFlow";
+import { NO_PAIR_DRAFT, pageGuess, pairFlow, pairsApi, pendingWords, pickedRow, samePath, type PairDraft, type PairGrid, type PairOpened, type PairState, type Side, type Typing } from "./pairFlow";
 import { pageOf, placeWords, type PairKind } from "./pairs";
 import { SERVER_AT_START } from "./route";
 
@@ -99,8 +99,11 @@ export default function PairView({ tabKey, archiveId, kind }: { tabKey: string; 
   if (!opened || !state) return <EmptyState icon={Columns2} title="Reading both files…" />;
   const go = (to: (string | number)[], at = 0) => void flow.move({ path: to, offset: at, picked: null });
   const g = grid?.grid;
-  const cell = picked && grid ? { client: g!.rows[picked.row]?.cells[picked.column], server: grid.server[picked.row]?.[picked.column], same: grid.same[picked.row]?.[picked.column] } : null;
-  const rowPath = picked && g?.rows[picked.row] ? [...path, g.rows[picked.row]!.step] : null;
+  // The picked cell's row as it stands now (pairFlow.ts `pickedRow`): the rows move under a pick, and a value shown,
+  // typed or used beside it is that row's, or nothing is shown.
+  const pickedAt = picked && g ? pickedRow(g.rows, path, picked) : -1;
+  const cell = picked && grid && pickedAt >= 0 ? { client: g!.rows[pickedAt]?.cells[picked.column], server: grid.server[pickedAt]?.[picked.column], same: grid.same[pickedAt]?.[picked.column] } : null;
+  const rowPath = picked && pickedAt >= 0 ? [...path, g!.rows[pickedAt]!.step] : null;
   const shown = g ? (differing ? g.matched : g.count) : 0;
   const unsaved = state.dirty || !!pendingWords(0, typing);
   const save = () =>
@@ -130,6 +133,7 @@ export default function PairView({ tabKey, archiveId, kind }: { tabKey: string; 
         </Button>
       </div>
       {kind === "NpcQuest" && <p className="shrink-0 border-b border-line px-3 py-1 text-2xs text-text-3">{SERVER_READS}</p>}
+      {pageGuess(state) && <p role="alert" className="shrink-0 border-b border-line px-3 py-1 text-2xs text-warn">{pageGuess(state)}</p>}
       {state.stale && (
         <Banner tone="warn" title="These edits were not saved">
           <p>{state.stale}</p>
@@ -218,7 +222,7 @@ export default function PairView({ tabKey, archiveId, kind }: { tabKey: string; 
                         return (
                           <td
                             key={ci}
-                            className={cx("max-w-64 cursor-pointer border-b border-line px-3 py-1.5 font-mono hover:bg-bg-3", !same && "bg-warn/10", picked?.row === ri && picked.column === ci && "bg-[var(--tint)] outline-2 -outline-offset-2 outline-gold")}
+                            className={cx("max-w-64 cursor-pointer border-b border-line px-3 py-1.5 font-mono hover:bg-bg-3", !same && "bg-warn/10", pickedAt === ri && picked?.column === ci && "bg-[var(--tint)] outline-2 -outline-offset-2 outline-gold")}
                             onClick={() => void flow.pick({ row: ri, column: ci, path: at })}
                             onDoubleClick={() => opens(c.kind) && go(at)}
                             title={opens(c.kind) ? "Double-click to open" : undefined}

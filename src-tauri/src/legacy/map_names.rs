@@ -26,9 +26,9 @@ use studio_formats::tables::labels::{Label, LabelSource, Target};
 use studio_formats::tables::text::CodePage;
 
 use crate::commands::legacy_models::entry_at;
-use crate::commands::legacy_stage::table_at;
+use crate::commands::legacy_stage::table_told;
 use crate::commands::table_files::read_table;
-use crate::commands::tables::code_page;
+use crate::commands::tables::client_page;
 use crate::labels::{Table, names_by_target, stored};
 use crate::server_maps::find_named;
 use crate::state::{AppState, OpenArchive};
@@ -73,6 +73,18 @@ pub(crate) fn naming(target: Target) -> Option<(Table, &'static [&'static str])>
 
 type Names = HashMap<Target, HashMap<u64, String>>;
 
+/// Where what a search shows of a table is from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Standing {
+    /// The client's file, as it is saved.
+    Saved,
+    /// The copy the change list holds: not in the client yet.
+    Listed,
+    /// A table that is open with edits not saved.
+    Unsaved,
+}
+
 /// What one table names, as it was read. `serial` is another one once the names are others.
 pub(crate) struct Read {
     serial: u64,
@@ -112,8 +124,9 @@ fn unread(file: &str, why: &str) -> String {
 /// The change list's copies by the entry they replace.
 type Copies = HashMap<usize, PathBuf>;
 
-/// How each file of a table stands: its change list copy, and the open document of it with its count of edits.
-type Stand = Vec<(Option<PathBuf>, Option<(u64, u64)>)>;
+/// How each file of a table stands: its change list copy, and the open document of it with its count of edits and
+/// the code page its texts are shown in (a table read again in another page counts no edit).
+type Stand = Vec<(Option<PathBuf>, Option<(u64, u64, &'static str)>)>;
 
 /// One table of one client whose names are kept.
 struct Slot {
@@ -183,6 +196,26 @@ impl KeptNames {
         slot
     }
 
+    /// How the table that names `target` stands in the open client `id`; `None` when its names were never read.
+    pub(crate) fn standing(&self, state: &AppState, id: u64, target: Target) -> Option<Standing> {
+        let (_, paths) = naming(target)?;
+        let archive = state.archive(id).ok()?;
+        let slot = self.get((id, paths[0]), &archive, client_page(state, id).label())?;
+        let open = |entry: &usize| {
+            let tables = state.tables();
+            let mut docs = tables.values();
+            docs.any(|d| d.archive_id == id && d.entry == *entry && d.session.dirty())
+        };
+        if slot.entries.iter().any(open) {
+            return Some(Standing::Unsaved);
+        }
+        let listed = |entry: &usize| state.staged_replacement(id, *entry).is_some();
+        Some(match slot.entries.iter().any(listed) {
+            true => Standing::Listed,
+            false => Standing::Saved,
+        })
+    }
+
     /// The client `id` was closed.
     pub(crate) fn forget(&self, id: u64) {
         lock(&self.0).retain(|(of, _), _| *of != id);
@@ -208,7 +241,7 @@ impl Slot {
             let of = |e: usize| {
                 let mut docs = tables.iter();
                 docs.find(|(_, d)| d.archive_id == id && d.entry == e)
-                    .map(|(&table, d)| (table, d.session.revision()))
+                    .map(|(&table, d)| (table, d.session.revision(), d.session.code_page.label()))
             };
             self.entries.iter().map(|&e| of(e)).collect()
         };
@@ -231,8 +264,14 @@ impl Slot {
         archive: &Arc<OpenArchive>,
         table: Table,
     ) -> Arc<Read> {
-        let _one = lock(&self.reading);
         let copies = staged_copies(state, id);
+        if let (Some(read), true) = self.now(state, id, &copies) {
+            return read;
+        }
+        // The table is read whole: a few clients at a time ([`crate::turns`]). The turn is taken before the hold on
+        // this reading, so whoever holds a reading has a turn and goes on.
+        let _turn = crate::turns::take();
+        let _one = lock(&self.reading);
         if let (Some(read), true) = self.now(state, id, &copies) {
             return read;
         }
@@ -263,13 +302,17 @@ impl Slot {
         let open = self.entries.iter().take(2).find_map(|&e| {
             let tables = state.tables();
             let doc = (tables.values()).find(|d| d.archive_id == id && d.entry == e)?;
-            Some(stored(&doc.session.doc, table))
+            Some((stored(&doc.session.doc, table), doc.session.code_page))
         });
-        let rows = match open {
-            Some(rows) => rows?,
-            None => stored(&table_at(state, archive, id, at)?, table)?,
+        // Named in the page the table itself is shown in: an open one's own, else the one it opens in.
+        let (rows, page) = match open {
+            Some((rows, page)) => (rows?, page),
+            None => {
+                let (doc, page) = table_told(state, archive, id, at)?;
+                (stored(&doc, table)?, page)
+            }
         };
-        Ok(names_by_target(rows, code_page(state)))
+        Ok(names_by_target(rows, page))
     }
 }
 
@@ -317,7 +360,7 @@ impl OwnNames {
                 let Ok(archive) = state.archive(*id) else {
                     return out;
                 };
-                let page = code_page(state);
+                let page = client_page(state, *id);
                 let copies = if read {
                     Copies::new()
                 } else {
@@ -354,7 +397,7 @@ fn server_names(state: &AppState, data: &std::path::Path) -> Result<Names, Strin
     }
     let (session, _) = read_table(state, &path).map_err(|e| unread(SERVER_NPCS, &e.message))?;
     let rows = stored(&session.doc, Table::Npcq).map_err(|e| unread(SERVER_NPCS, &e))?;
-    Ok(names_by_target(rows, code_page(state)))
+    Ok(names_by_target(rows, session.code_page))
 }
 
 /// An old game's names as they were at one moment ([`OwnNames`]), by the first path of the table they come from.

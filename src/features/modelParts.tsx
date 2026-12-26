@@ -45,7 +45,7 @@ export function viewMeshes(info: ModelInfo, buffers: MeshBuffers[], textures: Te
 }
 
 /** Whether a look is drawn on a character (a mount on its rider's race). */
-export const isWorn = (look: ItemLook): boolean => ["armour", "costume", "cloak", "mount"].includes(look.kind);
+export const isWorn = (look: ItemLook): boolean => ["armour", "costume", "transform", "cloak", "mount"].includes(look.kind);
 
 /** Race, its name, and its classes as [job, name] (looks.rs `CLASS_RACES`). */
 const RACES: [number, string, [number, string][]][] = [
@@ -55,9 +55,19 @@ const RACES: [number, string, [number, string][]][] = [
   [2, "Vail", [[2, "Assassin"], [4, "Pagan"], [5, "Oracle"]]],
 ];
 
+/** A character in words: its race and class, and its sex ("Human Fighter, woman"). `short`: without the race, which
+ *  the class names by itself ("Fighter, woman"). */
+export function bodyName(b: LookBody, short = false): string {
+  const race = RACES.find(([r]) => r === b.race);
+  const job = race?.[2].find(([j]) => j === b.job)?.[1];
+  const who = job && short ? job : `${race?.[1] ?? "Character"}${job ? ` ${job}` : ""}`;
+  return `${who}, ${b.sex === 1 ? "woman" : "man"}`;
+}
+
 /** The character a look is drawn on. A mount depends on its rider's race alone. `bodies`: the only ones offered (an old
- *  client's item: those that may wear it); none or empty, every one. */
-export function BodyBar({ body, raceOnly, onChange, bodies }: { body: LookBody; raceOnly: boolean; onChange: (b: LookBody) => void; bodies?: LookBody[] }) {
+ *  client's item: those that may wear it); none or empty, every one. `says`: the bar's own words in place of "Worn by"
+ *  (a weapon is held). */
+export function BodyBar({ body, raceOnly, onChange, bodies, says }: { body: LookBody; raceOnly: boolean; onChange: (b: LookBody) => void; bodies?: LookBody[]; says?: string }) {
   const select = "h-7 min-w-0 rounded-sm border border-line-strong bg-bg-2 px-2 text-xs text-text-0 focus:border-gold/70 focus:outline-none";
   const offers = (race: number, job?: number, sex?: number) =>
     !bodies?.length || bodies.some((b) => b.race === race && (job === undefined || b.job === job) && (sex === undefined || b.sex === sex));
@@ -71,7 +81,7 @@ export function BodyBar({ body, raceOnly, onChange, bodies }: { body: LookBody; 
   const rider = (race: number) => bodies?.find((b) => b.race === race) ?? { ...body, race };
   return (
     <div className="flex items-center gap-2 border-b border-line bg-bg-1 px-4 py-1.5 text-xs text-text-2">
-      <span className="whitespace-nowrap">{raceOnly ? "Ridden by" : "Worn by"}</span>
+      <span className="whitespace-nowrap">{says ?? (raceOnly ? "Ridden by" : "Worn by")}</span>
       {raceOnly ? (
         <select aria-label="Race" className={select} value={body.race} onChange={(e) => onChange(rider(Number(e.target.value)))}>
           {RACES.filter(([race]) => offers(race)).map(([race, name]) => (

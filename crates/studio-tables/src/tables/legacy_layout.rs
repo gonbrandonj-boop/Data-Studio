@@ -302,8 +302,32 @@ table KillStatusTable { countries: [KillStatusCountry]; }
 table DualLayerClothes { index: ushort; parts: [ushort]; }
 table DualLayerClothesTable { records: [DualLayerClothes]; }
 
-// Npc\GuildHouse.SData, its own bytes: the client reads it raw.
-table GuildHouseTable { bytes: [ubyte]; }
+// Npc\GuildHouse.SData, which the client reads raw (ps0032 0x57A500): 648 bytes when full, three numbers, 36 service
+// levels of 15 bytes and 24 NPC ids. The fields and what they are called are the public Parsec library's
+// (github.com/matigramirez/Parsec, src/Parsec/Shaiya/GuildHouse: GuildHouse.cs, GuildHouseNpcInfo.cs,
+// GuildHouseNpc.cs); the client's reader was not read for them. `rest`: a full file's bytes after those, or the whole
+// of a shorter file, kept as they are.
+table GuildHousePrices { unknown: uint; house_price: uint; service_price: uint; }
+table GuildHouseService {
+  price_rate: ubyte;
+  level: ubyte;
+  mix_percent: ubyte;
+  mix_decrease: ubyte;
+  min_rank: ubyte;
+  icon: ushort;
+  text: ushort;
+  upgrade_price: ushort;
+  service_price: ushort;
+  kind: ubyte;
+  group: ubyte;
+}
+table GuildHouseNpc { npc: uint; }
+table GuildHouseTable {
+  prices: [GuildHousePrices];
+  services: [GuildHouseService];
+  npcs: [GuildHouseNpc];
+  rest: [ubyte];
+}
 
 // The .MLT, .ITM and .ALT lists.
 table MappingEntry {
@@ -382,6 +406,11 @@ table SigilEffect { id: long; owner: long; ownerid: long; count: long; cond: lon
 table SigilEffectTable { records: [SigilEffect]; }
 table WeaponSkin { skin: long; type: long; weapon: long; weapon1: long; }
 table WeaponSkinTable { records: [WeaponSkin]; }
+
+// Not a table of its own: an Episode 8 table the studio has no form for, by the columns its file names
+// (`sdata/ep8_own.rs`). A row's fields are the file's columns, each a whole 8-byte number, given when it is opened.
+table Columns { }
+table ColumnsTable { records: [Columns]; }
 
 // Not the client's: Npc\PriestTalk.SData, which no client reads (`sdata/priest_talk.rs`). One row per
 // entry; `section` numbers its section from 1.
@@ -521,6 +550,12 @@ pub(crate) fn game_schema() -> Result<Schema> {
         old_client: false,
         ..build(&declared)?
     })
+}
+
+/// The schema of the layout text `text`, for tests of a table kept another way than the built-in layout keeps it.
+#[cfg(test)]
+pub(crate) fn schema_of(text: &str) -> Result<Schema> {
+    build(&declarations(text)?)
 }
 
 /// A store that holds the built-in layout alone, under [`LAYOUT`], and has no folder: no other layout is read from

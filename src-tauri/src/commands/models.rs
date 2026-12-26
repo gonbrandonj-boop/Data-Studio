@@ -446,7 +446,7 @@ pub async fn model_texture(
         .map(Response::new)
 }
 
-fn texture_bytes(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+pub(crate) fn texture_bytes(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     let alpha = rgba.as_chunks::<4>().0.iter().any(|p| p[3] < 255);
     let mut out = Vec::with_capacity(12 + rgba.len());
     for v in [width, height, u32::from(alpha)] {
@@ -462,19 +462,33 @@ pub(crate) async fn texture_level(
     model_id: u64,
     slot: usize,
 ) -> CommandResult<Vec<u8>> {
-    let located = with_doc(state, model_id, |d| {
+    located_level(state, texture_located(state, model_id, slot)?).await
+}
+
+/// Where the picture `slot` of the open model `model_id` is in its client.
+pub(crate) fn texture_located(
+    state: &AppState,
+    model_id: u64,
+    slot: usize,
+) -> CommandResult<Located> {
+    with_doc(state, model_id, |d| {
         d.textures
             .get(slot)
             .copied()
             .flatten()
             .ok_or_else(|| CommandError::not_found("this texture is not in this client"))
-    })?;
-    located_level(state, located).await
+    })
 }
 
 /// Level 0 of the texture at `located`, its staged replacement when there is one.
 pub(crate) async fn located_level(state: &AppState, located: Located) -> CommandResult<Vec<u8>> {
     let archive = state.archive(located.archive_id)?;
+    // A picture being painted is drawn as its document has it, by every view that wears it.
+    if let Some((w, h, rgba)) =
+        crate::legacy::paint_doc::shown(state, &archive, located.archive_id, located.entry)
+    {
+        return Ok(texture_bytes(w, h, &rgba));
+    }
     let staged = state.staged_replacement(located.archive_id, located.entry);
     // A body's textures are asked again at each look of a pick: each is decoded once while the client is the same.
     let key = Key::of(

@@ -14,7 +14,7 @@ test("the stage's commands send the keys the Rust side takes, and are registered
   const api = read("src/lib/legacy/stageApi.ts") + read("src/features/table/IconSprite.tsx");
   const rust = read("src-tauri/src/commands/legacy_stage.rs");
   const sent: [string, string[]][] = [
-    ["legacy_table_model", ["tableId", "list", "row", "draft", "body", "skin"]],
+    ["legacy_table_model", ["tableId", "list", "row", "draft", "body", "skin", "held"]],
     ["legacy_model_open_parts", ["archiveId", "parts"]],
     ["legacy_icon_atlas", ["archiveId", "file", "fallback"]],
   ];
@@ -28,14 +28,18 @@ test("the stage's commands send the keys the Rust side takes, and are registered
   // What the page reads of a target and a part, as serde writes them.
   const fields = (name: string, text: string) =>
     (new RegExp(`pub struct ${name} \\{([^}]*)\\}`).exec(text)?.[1] ?? "").match(/pub (\w+):/g)?.map((f) => f.slice(4, -1)) ?? [];
-  assert.deepEqual(fields("ClientTarget", rust), ["archive_id", "entry", "title", "alpha", "kind", "parts", "notes", "clips", "worn", "look", "bodies", "refused"]);
-  assert.deepEqual(fields("Part", crateSource("art", "src/legacy/looks.rs")), ["mesh", "reader", "texture", "alpha"]);
+  assert.deepEqual(fields("ClientTarget", rust), ["archive_id", "entry", "title", "alpha", "kind", "parts", "notes", "clips", "worn", "look", "bodies", "refused", "held_by", "can_hold"]);
+  assert.deepEqual(fields("Part", crateSource("art", "src/legacy/looks.rs")), ["mesh", "reader", "texture", "alpha", "hold"]);
+  // The page's own names for them (serde's camelCase), and a part's bone as the page hands it back.
+  const page = read("src/lib/legacy/stageApi.ts");
+  assert.match(page, /export interface ClientPart \{ mesh: string; reader: MeshReader; texture: string \| null; alpha: number; hold\?: \{ bone: number; turned: boolean \} \}/);
+  assert.match(page, /refused: string \| null;\s+heldBy: LookBody \| null;\s+canHold: boolean;/);
 });
 
-test("only an old client's item, monster or NPC table draws a model", () => {
+test("only an old client's item, monster, NPC, costume or transformation table draws a model", () => {
   const stage = read("src/features/record/RecordStage.tsx");
-  assert.match(stage, /\/\^\(ITEM\|MONS\|NPCQ\|MON_\|ITM_\|MLT_\)\$\/\.test\(t\.schemaId\) && s\.archives\[t\.archiveId\]\?\.client/);
-  assert.match(stage, /stageApi\.target\(tableId, list, index, edits, body \?\? undefined, skin\)/);
+  assert.match(stage, /\/\^\(ITEM\|MONS\|NPCQ\|MON_\|ITM_\|MLT_\|DLCL\|TRMD\|TRWP\|WSKN\)\$\/\.test\(t\.schemaId\) && s\.archives\[t\.archiveId\]\?\.client/);
+  assert.match(stage, /stageApi\.target\(tableId, list, index, edits, body \?\? undefined, skin, equipped \|\| undefined\)/);
   assert.match(stage, /await stageApi\.open\(target\)/);
 });
 
@@ -64,7 +68,18 @@ test("an old client's NPC shows and picks faces of that client", () => {
 
 test("F6 on an old client's item or monster row opens what its record page draws, in a model tab", () => {
   const pick = read("src/features/table/usePick.ts");
-  assert.match(pick, /const CLIENT_ROWS = \/\^\(ITEM\|MONS\|NPCQ\|MON_\|ITM_\|MLT_\|ALT_\)\$\/;/);
+  assert.match(pick, /const CLIENT_ROWS = \/\^\(ITEM\|MONS\|NPCQ\|MON_\|ITM_\|MLT_\|ALT_\|DLCL\|TRMD\|TRWP\|WSKN\)\$\/;/);
+  // A costume table's own row is drawn too: on the stage of its record page, which gets half of the window.
+  assert.match(pick, /const MODEL_LISTS[^\n]*DLCL: "records", TRMD: "records", TRWP: "records", WSKN: "records"/);
+  assert.match(read("src/features/record/RecordEditor.tsx"), /const STAGED = \["Item", "Monster", "DualLayerClothes", "TransformModel", "TransformWeaponModel", "WeaponSkin"\];/);
+  // A transformation's weapon and a weapon skin's own row have a model for each faction: their stage gets the switch
+  // a weapon skin item of both factions has.
+  assert.match(read("src/features/record/RecordEditor.tsx"), /const SIDED = \["TransformWeaponModel", "WeaponSkin"\];/);
+  assert.match(read("src/features/record/RecordEditor.tsx"), /SIDED\.includes\(rec\?\.head\.typeName \?\? ""\) \? \{ model: null, fury: furySide, both: true, side: setFurySide \} : models\.skinModel;/);
+  assert.match(read("src/features/record/RecordStage.tsx"), /\{skinModel\?\.both && <SideBar fury=\{skinModel\.fury === true\} onChange=\{skinModel\.side\} \/>\}/);
+  // A transformation's row is drawn on a body too, and that body can be picked.
+  assert.match(read("src/features/modelParts.tsx"), /\["armour", "costume", "transform", "cloak", "mount"\]\.includes\(look\.kind\)/);
+  assert.match(read("src/lib/api.ts"), /\| \{ kind: "transform"; parts: number\[\] \}/);
   assert.match(pick, /CLIENT_ROWS\.test\(info\.schemaId\) && useApp\.getState\(\)\.archives\[info\.archiveId\]\?\.client\)\s+return void import\("\.\.\/\.\.\/lib\/legacy\/stageApi"\)\.then\(\(m\) => m\.openClientModel\(/);
   assert.match(read("src/lib/legacy/stageApi.ts"), /openAsset\("model", t\.archiveId, t\.entry, title, \{ parts: t\.parts, alpha: t\.alpha \?\? undefined, \.\.\.\(t\.look && \{ look: t\.look \}\), client: \{/);
   // The tab keeps the parts and its key tells two rows apart; the viewer opens them from the client.
@@ -79,13 +94,13 @@ test("F6 on an old client's item or monster row opens what its record page draws
 test("an old client's armour, costume, cloak or mount row is drawn on the body picked", () => {
   // The row is asked again on the body picked, and its parts are opened as they come back, never with the old ones.
   const stage = read("src/features/record/RecordStage.tsx");
-  assert.match(stage, /\}, \[tableId, list, index, edits, own, revision, client, body, skinModel\?\.model, skinModel\?\.fury\]\);/);
+  assert.match(stage, /\}, \[tableId, list, index, edits, own, revision, client, body, equipped, skinModel\?\.model, skinModel\?\.fury\]\);/);
   assert.match(stage, /<BodyBar body=\{worn\} raceOnly=\{look\[0\]\.kind === "mount"\} onChange=\{pick\} \/>/);
   assert.match(read("src/features/ModelViewer.tsx"), /<BodyBar body=\{body\} raceOnly=\{look\[0\]\.kind === "mount"\} onChange=\{setBody\} \/>/);
   const bar = read("src/features/modelParts.tsx");
-  assert.match(bar, /bodies\?: LookBody\[\] \}\)/);
+  assert.match(bar, /bodies\?: LookBody\[\]; says\?: string \}\)/);
   assert.match(bar, /const offers = \(race: number, job\?: number, sex\?: number\) =>\s+!bodies\?\.length \|\| bodies\.some/);
-  assert.match(read("src/lib/legacy/stageApi.ts"), /"legacy_table_model", \{ tableId, list, row, draft, body: body \?\? null, skin: skin \?\? null \}/);
+  assert.match(read("src/lib/legacy/stageApi.ts"), /"legacy_table_model", \{ tableId, list, row, draft, body: body \?\? null, skin: skin \?\? null, held: held \?\? null \}/);
 });
 
 test("a body that refuses an old client's item keeps the body bar, with the refusal's words on the stage", () => {
@@ -97,7 +112,8 @@ test("a body that refuses an old client's item keeps the body bar, with the refu
   const stage = read("src/features/record/RecordStage.tsx");
   assert.match(stage, /const look = target\?\.look \?\? null;/);
   assert.match(stage, /\{look && worn && !own && isWorn\(look\[0\]\) && <BodyBar body=\{worn\} raceOnly=\{look\[0\]\.kind === "mount"\} onChange=\{pick\} \/>/);
-  assert.match(stage, /if \(live\) setFailed\(errorMessage\(e\)\);/);
+  // The model shown before is not the refused one's: it is let go, so it cannot come back when another is asked for.
+  assert.match(stage, /if \(!live\) return;\s+\/\/[^\n]*\n\s+if \(doc\.current !== null\) drop\(doc\.current\);\s+doc\.current = null;\s+setShown\(null\);\s+setFailed\(errorMessage\(e\)\);/);
 });
 
 test("F6 on an old client's worn item opens a tab with the body bar, on the body its page picked", () => {

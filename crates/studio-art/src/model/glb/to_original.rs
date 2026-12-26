@@ -84,6 +84,9 @@ pub struct Original {
     pub bones: Vec<Track>,
     /// What the old formats do not hold, each in words.
     pub lost: Vec<String>,
+    /// An item's meshes had several pictures: they were packed into one, and the UVs of its one mesh are places in
+    /// that packed picture and in no other.
+    pub packed: bool,
 }
 
 /// A name of the file, short enough to show.
@@ -134,10 +137,12 @@ pub fn read(
         }));
     }
     let mut parts = made.parts;
+    let mut packed = false;
     if kind == GlbKind::Item && parts.len() > 1 {
-        let (one, notes) = one_item(parts)?;
+        let (one, notes, moved) = one_item(parts)?;
         lost.extend(notes);
         parts = vec![one];
+        packed = moved;
     }
     let parts = match kind {
         GlbKind::Clip => Vec::new(),
@@ -150,6 +155,7 @@ pub fn read(
         clips,
         bones: made.bones,
         lost,
+        packed,
     })
 }
 
@@ -179,8 +185,9 @@ fn stands_elsewhere(made: &GlbModel, idle: &Animation) -> Option<String> {
 
 /// An item's primitives as its one mesh (a `.3DO` holds one, drawn with the one picture its row names): their pictures
 /// packed into one ([`atlas::pack`]) and their UVs moved into it. Cut out when any part is, its opaque parts' pictures
-/// then made wholly opaque. What packing lost, in words.
-fn one_item(parts: Vec<GlbPart>) -> Result<(GlbPart, Vec<String>)> {
+/// then made wholly opaque. What packing lost, in words, and whether there were several pictures, so that the UVs
+/// were moved (one picture alone is kept as it is, with its UVs).
+fn one_item(parts: Vec<GlbPart>) -> Result<(GlbPart, Vec<String>, bool)> {
     let cuts_out = parts.iter().any(|p| p.alpha == 0);
     let opaque = |part: &GlbPart| -> Arc<EmbeddedImage> {
         if !cuts_out || part.alpha == 0 {
@@ -231,7 +238,9 @@ fn one_item(parts: Vec<GlbPart>) -> Result<(GlbPart, Vec<String>)> {
     }
     one.image = Arc::new(packed.image);
     one.alpha = if cuts_out { 0 } else { one.alpha };
-    Ok((one, packed.notes.into_iter().skip(1).collect()))
+    // The packer says so first whenever it packed; that first line is the caller's to word.
+    let moved = !packed.notes.is_empty();
+    Ok((one, packed.notes.into_iter().skip(1).collect(), moved))
 }
 
 /// `parts` as `wanted` of them, in order: while there are too many, one joins an earlier one it shares a picture with.

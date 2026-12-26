@@ -6,15 +6,17 @@
 // A table the server keeps its own file of (NpcQuest, KillStatus) is saved into that file and the client in one step.
 // Loads in its own chunk.
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ArrowRight, Columns2, Database, Download, Save } from "lucide-react";
-import { api, errorMessage, type Issue, type TableChanges, type TableInfo } from "../../lib/api";
-import { dbApi, type Beside, type Edit, type Plan, type Saved } from "../../lib/legacy/dbApi";
+import { api, errorMessage, isCommandError, type Issue, type TableChanges, type TableInfo } from "../../lib/api";
+import { dbApi, type Beside, type Edit } from "../../lib/legacy/dbApi";
+import { reviewApi, type Applied, type Check, type ReviewPlan } from "../../lib/legacy/reviewApi";
 import { markWaiting } from "../../components/QuickServer";
 import { afterSent, draftEdits, editId, editWords, extraOf, overNow, useServerDrafts, withDraft, type ServerDraft } from "./serverDrafts";
 import { pickConnection, useDbChoice } from "../../lib/legacy/dbChoice";
 import { setupApi, useSetups } from "../../lib/legacy/setupApi";
 import { Badge, Button, WithReason, cx } from "../../components/ui/primitives";
-import { FooterNote, Modal } from "../../components/Modal";
+import { FooterNote } from "../../components/Modal";
 import { afterStage, tableTitle, useApp } from "../../stores/app";
 import { changeName } from "../table/changed";
 import { connectionText, STATE_LABEL } from "../legacy/setup";
@@ -29,37 +31,46 @@ import { DbConnect } from "../legacy/route";
 import { refreshSetup, WritingSwitch } from "../legacy/useDbWindow";
 import { closeReview, useReviewAsk } from "./ask";
 import { AddRows } from "./AddRows";
-import { addsOf, always, applyOf, applyWhy, applyWords, changeId, clientSide, dbSide, fileSide, issuesOf, missingRows, MOST, pairOf, restWords, rowsOf, serverWords, tick, type DbSide, type FileSide } from "./rules";
+import { addsOf, always, applyOf, applyWhy, applyWords, changeId, dbSide, fileSide, issuesOf, linkLost, missingRows, MOST, pairOf, planWords, refusedWords, restWords, rowsOf, serverWords, tick, type DbSide, type FileSide } from "./rules";
+import { afterChoices, allConfirmed, askedOf, asksSomething, checkWords, conflictId, conflictsOf, conflictWhy, dbStateOf, destinationWords, expectsWords, planName, stateWords, type Choice, type Conflict, awayWords } from "./planRules";
+import { useReviewFrame } from "./frame";
+import { useReviewOnScreen } from "./onScreen";
+import { ReviewFrame } from "./ReviewFrame";
 
 const SELECT = "h-7 rounded-sm border border-line-strong bg-bg-2 px-2 text-sm text-text-0";
 /** The checks listed; the table's Problems has the rest. */
 const MOST_ISSUES = 20;
 
-/** What an apply did, shown until the review is closed. */
+/** What a save did, shown until the review is closed: the plan as it was saved, and each place as it was last read
+ *  again. */
 interface Done {
-  /** What a save into the server's own file said. */
-  file?: string;
-  staged: number;
-  saved: Saved | null;
-  /** The rows the save added to the database. */
-  added?: number;
+  applied: Applied;
+  checks: Check[];
   database: string;
-  warnings: string[];
 }
+
+/** How much of a value a button names. */
+const BRIEF = 24;
+const brief = (text: string): string => (text.length > BRIEF ? `${text.slice(0, BRIEF)}…` : text || "empty");
 
 export default function ReviewLayer() {
   const tableId = useReviewAsk((s) => s.tableId);
+  // Review was asked for another table while this one's save runs: said, since nothing else shows it.
+  const refused = useReviewAsk((s) => s.refused);
+  useEffect(() => void (refused > 0 && useApp.getState().toast("warn", "Review changes is saving: it opens for another table once that save has answered")), [refused]);
   const info = useApp((s) => (tableId === null ? undefined : s.tables[tableId]));
   const lost = tableId !== null && !info;
   useEffect(() => void (lost && closeReview(true)), [lost]);
   return info ? <ReviewChanges key={info.tableId} info={info} /> : null;
 }
 
-function DbCell({ side }: { side: DbSide | undefined }) {
+function DbCell({ side, state }: { side: DbSide | undefined; state: ReturnType<typeof dbStateOf> }) {
   if (side?.kind === "write") {
+    // A NULL, an empty text and a zero are each said as what they are: never a bare blank.
+    const plain = !state || state.state === "value";
     return (
       <>
-        <span className="font-mono text-text-2">{side.value || "empty"}</span> <span className="text-text-3">in {side.column}</span>
+        <span className={cx("font-mono", plain ? "text-text-2" : "text-warn")}>{state ? stateWords(state.state, side.value) : side.value || "empty text"}</span> <span className="text-text-3">in {side.column}</span>
       </>
     );
   }
@@ -75,22 +86,65 @@ function FileCell({ side }: { side: FileSide | undefined }) {
   return <span className="text-text-3">{side?.why}</span>;
 }
 
-function DoneNote({ done }: { done: Done }) {
-  const one = done.staged === 1;
+/** A value the server holds as neither the old nor the new one: the three values together, and what can be done. */
+function ConflictChoice({ c, choice, disabled, onChoose, third }: { c: Conflict; choice: Choice | undefined; disabled: boolean; onChoose: (to: Choice) => void; third: { label: string; why: string | null; run: () => void } }) {
+  const there = c.where === "database" ? "the database" : "the server's file";
   return (
-    <div role="status" className="flex flex-col gap-1 rounded-sm border border-ok/40 bg-ok/5 px-3 py-2 text-sm text-text-0" data-selectable>
-      {done.file && <p>{done.file}</p>}
-      {done.staged > 0 && !done.file && (
+    <div role="group" aria-label={`Held differently by ${there}`} className="mt-1.5 flex flex-col gap-1.5 rounded-sm border border-warn/50 bg-warn/5 p-2">
+      <p className="text-text-0" data-selectable>
+        It was <span className="font-mono">{c.was || "empty"}</span>, you typed <span className="font-mono">{c.now || "empty"}</span>, and {there} holds <span className="font-mono text-warn">{c.theirsWords}</span>.
+      </p>
+      <div className="flex flex-wrap gap-1.5">
+        <Button aria-pressed={choice === "mine"} tone={choice === "mine" ? "primary" : "default"} disabled={disabled} onClick={() => onChoose("mine")}>Write {brief(c.now)} there</Button>
+        <Button aria-pressed={choice === "skip"} tone={choice === "skip" ? "primary" : "default"} disabled={disabled} onClick={() => onChoose("skip")}>Leave {brief(c.theirsWords)} there</Button>
+        <WithReason reason={third.why}>
+          <Button disabled={disabled || !!third.why} onClick={third.run}>{third.label}</Button>
+        </WithReason>
+      </div>
+      {!choice && <p className="text-warn">Nothing is sent until one of these is chosen.</p>}
+    </div>
+  );
+}
+
+function DoneNote({ done, busy, onVerify }: { done: Done; busy: boolean; onVerify: () => void }) {
+  const { applied, checks } = done, { plan } = applied;
+  const client = plan.destinations.find((d) => d.kind === "client");
+  const sent = plan.destinations.find((d) => d.kind === "database");
+  const staged = client && (!applied.database || applied.database.staged) ? client.changes : 0;
+  const one = staged === 1, confirmed = allConfirmed(checks);
+  return (
+    <div role="status" className={cx("flex flex-col gap-1 rounded-sm border px-3 py-2 text-sm text-text-0", confirmed ? "border-ok/40 bg-ok/5" : "border-warn/50 bg-warn/5")} data-selectable>
+      {applied.file && <p>{applied.file.message}</p>}
+      {staged > 0 && !applied.file && (
         <p>
-          {done.staged} change{one ? "" : "s"} staged in the client's change list. Save on the client writes {one ? "it" : "them"} into data.sah and data.saf; Undo there takes {one ? "it" : "them"} back.
+          {staged} change{one ? "" : "s"} staged in the client's change list. Save on the client writes {one ? "it" : "them"} into data.sah and data.saf; Undo there takes {one ? "it" : "them"} back.
         </p>
       )}
-      {done.saved && (
+      {applied.database && (
         <p>
-          {done.saved.rows} row{done.saved.rows === 1 ? "" : "s"} of {done.database} {done.added ? `written (${done.added} new)` : "changed"} and read back. {keptWords(done.saved)}.
+          {applied.database.rows} row{applied.database.rows === 1 ? "" : "s"} of {done.database} {sent?.kind === "database" && sent.added ? `written (${sent.added} new)` : "changed"} and read back. {keptWords(applied.database)}.
         </p>
       )}
-      {done.warnings.map((w) => <p key={w} className="text-warn">{w}</p>)}
+      {applied.staged?.warnings.map((w) => <p key={w.message} className="text-warn">{w.message}</p>)}
+      {applied.notes.map((n) => <p key={n} className="text-warn">{n}</p>)}
+      <h3 className="mt-1 text-xs font-medium text-text-1">Read again after the save</h3>
+      <ul className="flex flex-col gap-0.5 text-xs">
+        {checks.map((c) => {
+          const w = checkWords(c);
+          return <li key={c.destination} className={w.ok ? "text-ok" : "text-warn"}>{w.text}</li>;
+        })}
+      </ul>
+      <h3 className="mt-1 text-xs font-medium text-text-1">What must start again to read it</h3>
+      <ul className="flex flex-col gap-0.5 text-xs text-text-1">
+        {plan.destinations.map((d) => <li key={d.kind}>{destinationWords(d).title}: {d.startAgain}</li>)}
+      </ul>
+      <p className="text-xs text-text-2">
+        {confirmed ? "Every place was read again by the studio and holds what was saved." : "Not confirmed in every place: see above."} Nothing here was checked in the game. Plan {planName(plan)}.{" "}
+        {applied.record ? `Its record is kept in ${applied.record}` : `No record was kept: ${applied.recordProblem ?? "not said"}`}
+      </p>
+      <div>
+        <Button disabled={busy} onClick={onVerify}>Read every place again</Button>
+      </div>
     </div>
   );
 }
@@ -117,7 +171,17 @@ function ReviewChanges({ info }: { info: TableInfo }) {
   const [file, setFile] = useState<{ of: TableChanges; read: FileBeside } | { of: TableChanges; why: string } | null>(null);
   const live = useLiveGuard((s) => s.live);
   const [beside, setBeside] = useState<{ of: TableChanges; index: number; read: Beside } | null>(null);
-  const [plan, setPlan] = useState<{ of: string; plan: Plan } | null>(null);
+  const [plan, setPlan] = useState<{ of: string; plan: ReviewPlan } | null>(null);
+  // Why the plan of one selection could not be made: shown while that selection stands, and no longer.
+  const [planWhy, setPlanWhy] = useState<{ of: string; why: string } | null>(null);
+  // Whether this Review is still on screen when its save answers: the answer is said elsewhere if not.
+  // Its tab is not on screen: it waits, kept whole, and an answer that comes meanwhile is said as a message.
+  const here = useReviewOnScreen();
+  const shown = useRef(true);
+  useEffect(() => ((shown.current = here), () => void (shown.current = false)), [here]);
+  // What happens to each value the server holds differently: nothing is sent while one waits for it.
+  const [choices, setChoices] = useState<Readonly<Record<string, Choice>>>({});
+  const as = useReviewFrame((s) => s.as);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [done, setDone] = useState<Done | null>(null);
@@ -125,6 +189,8 @@ function ReviewChanges({ info }: { info: TableInfo }) {
   const [again, setAgain] = useState(0);
   const name = tableTitle(info);
   const client = useApp((s) => s.archives[archiveId]?.client);
+  // Which client on the disk: two of one name are told apart by name, and the path says it whole.
+  const clientPath = useApp((s) => s.archives[archiveId]?.path);
 
   useEffect(() => {
     if (setup) return;
@@ -144,6 +210,10 @@ function ReviewChanges({ info }: { info: TableInfo }) {
   }, [tableId, state.revision, state.dirty, again]);
   const changes = useMemo(() => list?.changes ?? [], [list]);
   const stale = !list || list.revision !== state.revision;
+  // The table as it was when this opened. Edited or undone since (in its tab, in Quick edit): the list and the plan
+  // are made again from it, and a line says so, so a plan never changes under the reader without a word.
+  const openedAt = useRef(state.revision);
+  const movedOn = state.revision !== openedAt.current;
 
   // The changed rows beside the database, read once for each state of the table and each connection.
   useEffect(() => {
@@ -183,7 +253,11 @@ function ReviewChanges({ info }: { info: TableInfo }) {
   const more = extra.reduce((n, e) => n + e.edits.length, 0);
   const missing = useMemo(() => missingRows(changes, read), [changes, read]);
   const adds = useMemo(() => (target.database ? addsOf(missing, addOn, models, schemaId) : []), [target.database, missing, addOn, models, schemaId]);
-  const apply = useMemo(() => ({ ...applyOf(changes, chosen, sides, target, files), more, adds }), [changes, chosen, sides, target, files, more, adds]);
+  // A value the server holds as neither the old nor the new one waits for a choice; left to the server, it is not sent.
+  const conflicts = useMemo(() => conflictsOf(changes, chosen, sides, files, { database: target.database, file: !!target.file }, read), [changes, chosen, sides, files, target, read]);
+  const sidesNow = useMemo(() => afterChoices(sides, "database", conflicts, choices), [sides, conflicts, choices]);
+  const filesNow = useMemo(() => afterChoices(files, "file", conflicts, choices), [files, conflicts, choices]);
+  const apply = useMemo(() => ({ ...applyOf(changes, chosen, sidesNow, target, filesNow), more, adds }), [changes, chosen, sidesNow, target, filesNow, more, adds]);
   const { picks } = apply;
   const sends = picks.length > 0 || extra.length > 0 || adds.length > 0;
   // The monsters as the database holds them now, under what was typed: a draft can be older than its database.
@@ -195,45 +269,67 @@ function ReviewChanges({ info }: { info: TableInfo }) {
         if (!alive) return;
         useServerDrafts.setState((s) => {
           const kept = s.drafts[archiveId]?.[d.mob];
-          return kept ? { drafts: withDraft(s.drafts, archiveId, overNow(kept, m)) } : s;
+          return kept ? { drafts: withDraft(s.drafts, archiveId, overNow(kept, m, Date.now())) } : s;
         });
         markWaiting(archiveId);
       }, (e: unknown) => alive && setProblem(`Monster ${d.mob} was not read from the database: ${errorMessage(e)}`));
     }
     return () => void (alive = false);
   }, [schemaId, online, index, archiveId, again]);
-  // The statements are of one selection of one state of the table: another selection has none until they are made again.
-  const of = JSON.stringify([list?.revision, index, again, picks, extra, adds]);
-  const now = plan?.of === of ? plan.plan : null;
-  const asked = useRef("");
-  useEffect(() => {
-    asked.current = of;
-    if (!sends || stale) return;
-    dbApi.plan(tableId, index, picks, null, null, extra, adds).then(
-      (p) => asked.current === of && setPlan({ of, plan: p }),
-      (e: unknown) => asked.current === of && setProblem(errorMessage(e)),
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `of` names the picks, the connection and the table's state
-  }, [of, stale]);
-
   const database = own ? databaseName(own.database) : "";
   const onlyThere = !changes.length && waiting.length > 0 && !target.database;
-  const why = busy ?? (onlyThere ? (online ? "Tick the server's database: these values are only there" : "Connect the server's database: these values are only there") : null) ?? applyWhy(apply, target, { ticked: chosen.size + more, stale, reading: !read && rowsOf(changes).length > 0, plan: !!now, writing: own?.state === "writing", database, readingFile: !fileRead });
+  const writing = own?.state === "writing";
+  const unchosen = conflictWhy(conflicts, choices);
+  const waits = (planned: boolean, canWrite: boolean) => applyWhy(apply, target, { ticked: chosen.size + more, stale, reading: !read && rowsOf(changes).length > 0, plan: planned, writing: canWrite, database, readingFile: !fileRead });
+  // The plan is of one selection of one state of the table and of each place it goes to: another selection has none
+  // until it is made again. None is asked for while the selection itself still waits for something.
+  const asked = useMemo(() => (list ? askedOf(list.revision, apply, { index, fileSeen: fileRead?.seen ?? null, extra }) : null), [list, apply, index, fileRead, extra]);
+  const plannable = !!asked && asksSomething(asked) && !unchosen && !onlyThere && waits(true, true) === null;
+  const of = JSON.stringify([again, writing, asked]);
+  const now = plan?.of === of ? plan.plan : null;
+  const askedFor = useRef("");
+  useEffect(() => {
+    askedFor.current = of;
+    if (!asked || !plannable) return;
+    reviewApi.plan(tableId, asked).then(
+      (p) => askedFor.current === of && setPlan({ of, plan: p }),
+      (e: unknown) => askedFor.current === of && setPlanWhy({ of, why: errorMessage(e) }),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `of` names the selection, each place and the table's state
+  }, [of, plannable]);
+  const sent = now?.destinations.find((d) => d.kind === "database") ?? null;
+  const statements = sent?.kind === "database" ? sent : null;
+
+  const noPlan = !now && planWhy?.of === of ? planWords(planWhy.why) : null;
+  // The link ended while the database was ticked: said once, until it is connected again or the reader ticks anew.
+  const linkWas = useRef({ online, ticked: to.database });
+  const [lost, setLost] = useState<string | null>(null);
+  useEffect(() => {
+    const said = linkLost(linkWas.current, online);
+    if (said) setLost(said);
+    else if (online) setLost(null);
+    linkWas.current = { online, ticked: to.database };
+  }, [online, to.database]);
+  // A plan that failed is said as that, and not as one still being made.
+  const failed = noPlan && waits(true, writing) === null ? `No plan could be made: ${noPlan}` : null;
+  const why = busy ?? (onlyThere ? (online ? "Tick the server's database: these values are only there" : "Connect the server's database: these values are only there") : null) ?? unchosen ?? failed ?? waits(!!now, writing) ?? (now ? null : noPlan ? `No plan could be made: ${noPlan}` : "Making the plan");
   const close = useCallback(() => void (!busy && !connecting && closeReview()), [busy, connecting]);
   const choose = (next: ReadonlySet<string> | null) => (setProblem(null), setPicked(next));
 
   const run = async () => {
-    if (why || !list) return;
-    setBusy(apply.file.length ? "Saving: the server's file, then the client's change list…" : sends ? "Saving: the client's file first, then one transaction, read back…" : "Staging in the client's change list…");
+    if (why || !list || !asked || !now) return;
+    setBusy(asked.file ? "Saving: the server's file, then the client's change list…" : asked.database ? "Saving: the client's file first, then one transaction, read back…" : "Staging in the client's change list…");
     setProblem(null);
     setDone(null);
+    // Until the save has answered, Review stays on this table: no second save of it starts beside this one.
+    useReviewAsk.setState({ saving: tableId });
+    // The button that was pressed takes no keys while it waits: the pane keeps them, so Escape and Tab stay in it.
+    document.querySelector<HTMLElement>("[data-review-frame]")?.focus();
     try {
-      if (apply.file.length && fileRead) {
-        const saved = await pairsApi.reviewSave(tableId, { seen: list.revision, keep: apply.file }, apply.keep.length > 0, fileRead.seen);
-        useApp.getState().setTableState(tableId, saved.state);
-        setDone({ file: saved.message, staged: apply.keep.length, saved: null, database, warnings: [] });
-      } else if (sends) {
-        const saved = await dbApi.save(tableId, index, picks, now!.token, null, clientSide(list.revision, apply), extra, adds);
+      const applied = await reviewApi.apply(tableId, asked, now.id);
+      if (applied.staged) afterStage(tableId, applied.staged);
+      if (applied.state) useApp.getState().setTableState(tableId, applied.state);
+      if (applied.database) {
         // What was sent is in the database now, and typed no more; what was left out still waits.
         useServerDrafts.setState((s) => ({
           drafts: extra.reduce((all, x) => {
@@ -242,28 +338,54 @@ function ReviewChanges({ info }: { info: TableInfo }) {
           }, s.drafts),
         }));
         markWaiting(archiveId);
-        setDone({ staged: saved.staged ? apply.keep.length : 0, saved, added: adds.length, database, warnings: [] });
         setAddOn(new Set());
-      } else {
-        const result = await api.tableStageOnly(tableId, { seen: list.revision, keep: apply.keep });
-        afterStage(tableId, result);
-        setDone({ staged: apply.keep.length, saved: null, database, warnings: result.warnings.map((w) => w.message) });
       }
+      setDone({ applied, checks: applied.checks, database });
       setPicked(new Set()); // what was left out stays left out
+      setChoices({});
+      // Its table was closed meanwhile, so this Review is gone: the answer is said all the same.
+      if (!shown.current) useApp.getState().toast(allConfirmed(applied.checks) && !applied.notes.length ? "ok" : "warn", awayWords(name, applied.checks, applied.notes, applied.record), true);
     } catch (e) {
-      setProblem(`Not applied, and your edits are still in the table. ${errorMessage(e)}`);
+      const words = refusedWords(isCommandError(e) ? e.code : null, errorMessage(e));
+      setProblem(words);
+      if (!shown.current) useApp.getState().toast("error", `Review changes of ${name}: ${words}`, true);
     }
+    useReviewAsk.setState({ saving: null });
     // The table and the connections as they are now: a refused save can have closed one, and the list is read again.
     setBeside(null);
     setFile(null);
     await api.tableInfo(tableId).then(useApp.getState().setTableInfo).catch(() => undefined);
     useApp.getState().archiveChanged(archiveId);
-    if (sends) await refreshSetup(archiveId);
+    if (asked.database) await refreshSetup(archiveId);
     setBusy(null);
     setAgain((a) => a + 1);
   };
+  // Every place of the save read once more, on the person's word: nothing is written.
+  const verify = async () => {
+    if (!done || busy) return;
+    setBusy("Reading every place again…");
+    setProblem(null);
+    try {
+      const checks = await reviewApi.verify(tableId, done.applied.plan);
+      setDone({ ...done, checks });
+    } catch (e) {
+      setProblem(errorMessage(e));
+    }
+    setBusy(null);
+  };
+  // The database's value into the table, as one Undo step there: nothing is saved by it.
+  const take = async (c: Conflict) => {
+    const side = sides.get(c.id);
+    if (busy || side?.kind !== "write") return;
+    setProblem(null);
+    try {
+      useApp.getState().setTableState(tableId, await dbApi.import(tableId, index, [side.pick]));
+    } catch (e) {
+      setProblem(errorMessage(e));
+    }
+  };
   const exportSql = async () => {
-    if (!now || !own) return;
+    if (!statements || !own) return;
     try {
       const path = await api.saveFile("Export the SQL", scriptName(read?.table ?? name, own.engine), ["sql"], "SQL script");
       if (!path) return;
@@ -286,16 +408,17 @@ function ReviewChanges({ info }: { info: TableInfo }) {
   const footnote = busy ?? (nothing ? "" : [why, restWords(list?.total ?? 0, apply)].filter(Boolean).join(". "));
   return (
     <>
-      <div className={connecting ? "hidden" : "contents"}>
-        <Modal
+        <ReviewFrame
+          as={as}
+          hidden={connecting}
+          away={!here}
           title={`Review changes: ${name}`}
-          width={980}
           onClose={close}
           footer={
             <>
               {problem ? <FooterNote alert tone="text-err">{problem}</FooterNote> : <FooterNote tone="text-text-2">{footnote}</FooterNote>}
               <Button tone="ghost" onClick={close} disabled={!!busy}>{done || nothing ? "Close" : "Cancel"}</Button>
-              {!nothing && target.database && <Button icon={Download} onClick={() => void exportSql()} disabled={!!busy || !now}>Export SQL…</Button>}
+              {!nothing && target.database && <Button icon={Download} onClick={() => void exportSql()} disabled={!!busy || !statements}>Export SQL…</Button>}
               {!nothing && (
                 <WithReason reason={why}>
                   <Button tone="primary" icon={Save} onClick={() => void run()} disabled={!!why}>{applyWords(apply)}</Button>
@@ -305,18 +428,32 @@ function ReviewChanges({ info }: { info: TableInfo }) {
           }
         >
           <div className="flex flex-col gap-4 text-xs">
-            <p className="text-text-2" data-selectable>{[client?.name, client?.profile?.name, info.title, info.codePage].filter(Boolean).join(" · ")}</p>
-            {done && <DoneNote done={done} />}
+            <div className="text-text-2" data-selectable>
+              <p>{[client?.name, client?.profile?.name, info.title, info.codePage].filter(Boolean).join(" · ")}</p>
+              {clientPath && <p className="mt-0.5 break-all font-mono text-2xs">{clientPath}</p>}
+            </div>
+            {done && <DoneNote done={done} busy={!!busy} onVerify={() => void verify()} />}
+            {movedOn && !done && !busy && (
+              <p role="status" className="rounded-sm border border-line p-2.5 text-text-1" data-selectable>
+                The table changed after this list was opened. The changes and the plan here were made again from the table as it is now; nothing was sent from the list before.
+              </p>
+            )}
+            {noPlan && !busy && (
+              <p role="alert" className="flex flex-wrap items-center gap-2 rounded-sm border border-line p-2.5 text-warn" data-selectable>
+                <span className="min-w-0 flex-1">No plan could be made, so nothing can be saved from here yet: {noPlan}</span>
+                <Button onClick={() => (setPlanWhy(null), setAgain((a) => a + 1))}>Make the plan again</Button>
+              </p>
+            )}
             <fieldset className="flex flex-col gap-2 rounded-sm border border-line p-3" disabled={!!busy}>
               <legend className="px-1 text-sm font-medium text-text-0">Where the ticked changes go</legend>
               <label className="flex items-center gap-2 text-sm text-text-0">
-                <input type="checkbox" className="accent-gold" checked={to.client} onChange={(e) => setTo({ ...to, client: e.target.checked })} />
+                <input type="checkbox" className="accent-gold" checked={to.client} onChange={(e) => (setProblem(null), setTo({ ...to, client: e.target.checked }))} />
                 The client: its change list
               </label>
               {paired && (
                 <div className="flex flex-wrap items-center gap-2">
                   <label className={cx("flex items-center gap-2 text-sm", online ? "text-text-0" : "text-text-3")}>
-                    <input type="checkbox" className="accent-gold" checked={target.database} disabled={!online} onChange={(e) => setTo({ ...to, database: e.target.checked })} />
+                    <input type="checkbox" className="accent-gold" checked={target.database} disabled={!online} onChange={(e) => (setProblem(null), setTo({ ...to, database: e.target.checked }))} />
                     The server's database: {PAIRED[schemaId]}
                   </label>
                   {online ? (
@@ -329,6 +466,9 @@ function ReviewChanges({ info }: { info: TableInfo }) {
                           const at = Number(e.target.value), c = setup?.connections[at];
                           if (c) pickConnection(archiveId, c);
                           setIndex(at);
+                          // Another database holds its own values: what was chosen for this one's is no choice there.
+                          setChoices({});
+                          setProblem(null);
                         }}
                       >
                         {open.map((c) => <option key={c.index} value={c.index}>{connectionText(c.connection)} · {STATE_LABEL[c.connection.state]}</option>)}
@@ -337,7 +477,7 @@ function ReviewChanges({ info }: { info: TableInfo }) {
                     </>
                   ) : (
                     <>
-                      <span className="text-text-2">Not connected. The client can be saved without it.</span>
+                      {lost ? <span role="status" className="min-w-0 flex-1 text-warn" data-selectable>{lost}</span> : <span className="text-text-2">Not connected. The client can be saved without it.</span>}
                       <Button icon={Database} onClick={() => setConnecting(true)}>Connect…</Button>
                     </>
                   )}
@@ -345,7 +485,7 @@ function ReviewChanges({ info }: { info: TableInfo }) {
               )}
               {linked && (
                 <label className={cx("flex items-center gap-2 text-sm", fileWhy ? "text-text-3" : "text-text-0")}>
-                  <input type="checkbox" className="accent-gold" checked={!!target.file} disabled={!!fileWhy} onChange={(e) => setTo({ ...to, file: e.target.checked })} />
+                  <input type="checkbox" className="accent-gold" checked={!!target.file} disabled={!!fileWhy} onChange={(e) => (setProblem(null), setTo({ ...to, file: e.target.checked }))} />
                   The server's own file: {pair}.SData, in its Data folder
                 </label>
               )}
@@ -398,8 +538,22 @@ function ReviewChanges({ info }: { info: TableInfo }) {
                               <Badge tone={c.kind === "added" ? "ok" : "err"}>{c.kind === "added" ? "Row added" : "Row removed"}</Badge>
                             )}
                           </td>
-                          {linked && <td className="max-w-[260px] border-l border-line px-2 py-2 break-words" data-selectable><FileCell side={fileWhy ? { kind: "none", why: "Not written" } : files.get(id)} /></td>}
-                          {(paired || !linked) && <td className="max-w-[320px] border-l border-line px-2 py-2 break-words"><DbCell side={sides.get(id)} /></td>}
+                          {linked && (
+                            <td className="max-w-[260px] border-l border-line px-2 py-2 break-words" data-selectable>
+                              <FileCell side={fileWhy ? { kind: "none", why: "Not written" } : filesNow.get(id)} />
+                              {conflicts.filter((x) => x.id === id && x.where === "file").map((x) => (
+                                <ConflictChoice key={conflictId(x)} c={x} choice={choices[conflictId(x)]} disabled={!!busy} onChoose={(to) => (setProblem(null), setChoices((s) => ({ ...s, [conflictId(x)]: to })))} third={{ label: "Compare the two files", why: pair ? null : x.noTake, run: () => pair && (closeReview(true), openPair(archiveId, pair)) }} />
+                              ))}
+                            </td>
+                          )}
+                          {(paired || !linked) && (
+                            <td className="max-w-[320px] border-l border-line px-2 py-2 break-words">
+                              <DbCell side={sidesNow.get(id)} state={dbStateOf(c, schemaId, read)} />
+                              {conflicts.filter((x) => x.id === id && x.where === "database").map((x) => (
+                                <ConflictChoice key={conflictId(x)} c={x} choice={choices[conflictId(x)]} disabled={!!busy} onChoose={(to) => (setProblem(null), setChoices((s) => ({ ...s, [conflictId(x)]: to })))} third={{ label: `Use ${brief(x.theirsWords)} in the table`, why: x.noTake, run: () => void take(x) }} />
+                              ))}
+                            </td>
+                          )}
                         </tr>
                       );
                     })}
@@ -450,21 +604,42 @@ function ReviewChanges({ info }: { info: TableInfo }) {
                 {about.length > MOST_ISSUES && <p className="text-text-2">{about.length - MOST_ISSUES} more, in the table's Problems.</p>}
               </section>
             )}
+            {now && !nothing && (
+              <section>
+                <h3 className="mb-1 text-sm font-medium text-text-0">
+                  The plan <span className="font-mono text-xs font-normal text-text-2" data-selectable>{planName(now)}</span>
+                </h3>
+                <ul className="flex flex-col gap-2 rounded-sm border border-line p-2.5">
+                  {now.destinations.map((d) => {
+                    const w = destinationWords(d);
+                    return (
+                      <li key={d.kind} data-selectable>
+                        <p className="font-medium text-text-0">{w.title}</p>
+                        <p className="text-text-1">{w.detail}</p>
+                        <p className="text-text-2">{d.startAgain}</p>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <p className="mt-1 text-text-2">Nothing is written until the button is pressed. If the table or one of these places changes first, the save is refused and nothing is sent.</p>
+              </section>
+            )}
             {sends && (
               <section>
-                <h3 className="mb-1 text-sm font-medium text-text-0">What {database} would be sent{now ? `: ${now.rows} row${now.rows === 1 ? "" : "s"}` : ""}</h3>
-                <pre className="max-h-[24vh] overflow-auto rounded-sm border border-line bg-bg-1 p-3 font-mono leading-relaxed whitespace-pre-wrap text-text-0" data-selectable>{now ? now.statements.join("\n") : "Making the statements…"}</pre>
-                <p className="mt-1 text-text-2">One transaction. Each row is read back; any difference, or another number of rows, takes everything back, the client's file too.</p>
+                <h3 className="mb-1 text-sm font-medium text-text-0">What {database} would be sent{statements ? `: ${statements.rows} row${statements.rows === 1 ? "" : "s"}` : ""}</h3>
+                <pre className="max-h-[24vh] overflow-auto rounded-sm border border-line bg-bg-1 p-3 font-mono leading-relaxed whitespace-pre-wrap text-text-0" data-selectable>{statements ? statements.statements.join("\n") : (unchosen ?? (noPlan ? `No statements: ${noPlan}` : "Making the statements…"))}</pre>
+                <p className="mt-1 text-text-2">{statements ? expectsWords(statements.rows) : "One transaction."} Each row is read back; any difference takes everything back, the client's file too.</p>
               </section>
             )}
           </div>
-        </Modal>
-      </div>
-      {connecting && (
-        <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading the connection" />}>
-          <DbConnect archiveId={archiveId} saved onClose={() => setConnecting(false)} />
-        </Suspense>
-      )}
+        </ReviewFrame>
+      {connecting &&
+        createPortal(
+          <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading the connection" />}>
+            <DbConnect archiveId={archiveId} saved onClose={() => setConnecting(false)} />
+          </Suspense>,
+          document.body,
+        )}
     </>
   );
 }

@@ -1,5 +1,6 @@
 // The app's messages in a row of their own above the status line, where they lie over nothing. An open window takes the
-// page, so they go beside it then, over the sidebar it has put out of reach.
+// page, so they go beside it then: at the bottom left, over the bottom bar's place, on the part of the page the window
+// has put out of reach (Direction D v31 has its messages at the bottom too).
 import { useEffect, useRef, useState } from "react";
 import { CircleAlert, CircleCheck, ClipboardCopy, Info, TriangleAlert, X } from "lucide-react";
 import { useApp, type Toast } from "../stores/app";
@@ -53,7 +54,7 @@ export function Messages() {
       data-messages
       role="region"
       aria-label="Messages"
-      className="max-h-[40vh] shrink-0 overflow-y-auto border-t border-line-strong bg-bg-2 text-sm over-footer:fixed over-footer:top-12 over-footer:left-2 over-footer:z-50 over-footer:max-h-[80vh] over-footer:w-[212px] over-footer:rounded-md over-footer:border over-footer:shadow-lg"
+      className="max-h-[40vh] shrink-0 overflow-y-auto border-t border-line-strong bg-bg-2 text-sm over-footer:fixed over-footer:bottom-10 over-footer:left-2 over-footer:z-50 over-footer:max-h-[80vh] over-footer:w-[212px] over-footer:rounded-md over-footer:border over-footer:float-shadow"
     >
       {more > 0 && (
         <button type="button" aria-expanded={all} className="w-full px-3 py-1.5 text-left text-xs text-text-2 hover:bg-bg-3 hover:text-text-0" onClick={() => setAll(!all)}>

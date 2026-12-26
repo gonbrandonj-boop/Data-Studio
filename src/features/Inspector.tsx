@@ -1,5 +1,5 @@
-import { Suspense, useEffect, useState } from "react";
-import { AppWindow, CircleAlert, CircleCheck, Copy, FileSearch, FolderOpen, HardDrive, Keyboard, ListFilter, PanelRightClose, PanelRightOpen, X } from "lucide-react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { AppWindow, CircleAlert, CircleCheck, Copy, FileSearch, FolderOpen, HardDrive, Keyboard, ListFilter, PanelRightClose, PanelRightOpen, RefreshCw, X } from "lucide-react";
 import { ASSET_LABEL, assetTypeOf } from "./assets";
 import { api, errorMessage, type ArchiveView } from "../lib/api";
 import { CATEGORY_LABEL, baseName, formatBytes, formatCount } from "../lib/format";
@@ -8,6 +8,15 @@ import { Badge, Button, IconButton, KeyValue, SectionLabel, SupportBadge } from 
 import { LegacyFormat } from "./legacy/route";
 import { ClientEvidence } from "./legacy/ClientEvidence";
 import { ClientEpisodeProfile } from "./legacy/EpisodeProfiles";
+import { fileAskOf } from "./uses/ask";
+import { TexturePeek } from "./texture/Peek";
+
+// The lists of what names a file read the client's tables: loaded when Links is first shown.
+const FileUses = lazy(() => import("./uses/FileUses").then((m) => ({ default: m.FileUses })));
+
+/** What a file's Properties show (Direction D v31's quick look: its facts, its links, its bytes). */
+type View = "details" | "links" | "bytes";
+const VIEW_LABEL: Record<View, string> = { details: "Details", links: "Links", bytes: "Bytes" };
 
 const PREVIEW_BYTES = 4096;
 
@@ -71,18 +80,18 @@ function ArchiveOverview({ archive }: { archive: ArchiveView }) {
       <div className="studio-heading border-b border-line p-4">
         <div className="flex items-center gap-2.5">
           <Icon size={19} strokeWidth={1.5} className="shrink-0 text-gold" />
-          <h3 className="min-w-0 flex-1 truncate text-[19px] font-semibold tracking-tight" title={name}>{name}</h3>
+          <h3 className="min-w-0 flex-1 truncate text-lg font-semibold tracking-tight" title={name}>{name}</h3>
           <CopyValue label="client path" text={archive.path} />
         </div>
         <div className="mt-1 font-mono text-2xs break-all text-text-2" data-selectable>{archive.path}</div>
         <dl className="mt-5 flex items-start gap-4">
           <div>
             <dt className="text-xs text-text-2">Files</dt>
-            <dd className="text-[24px] font-semibold tracking-tight tabular">{formatCount(total)}</dd>
+            <dd className="text-lg font-semibold tracking-tight tabular">{formatCount(total)}</dd>
           </div>
           <div>
             <dt className="text-xs text-text-2">Folders</dt>
-            <dd className="text-[24px] font-semibold tracking-tight tabular">{formatCount(archive.client?.folders ?? 0)}</dd>
+            <dd className="text-lg font-semibold tracking-tight tabular">{formatCount(archive.client?.folders ?? 0)}</dd>
           </div>
         </dl>
         <div className="mt-3 flex items-center justify-between border-t border-line pt-2 text-xs text-text-2">
@@ -123,7 +132,7 @@ function ArchiveOverview({ archive }: { archive: ArchiveView }) {
             </div>
             {(expanded ? entries : most).map(([ext, count], i) => (
               <div key={ext} className="grid h-7 grid-cols-[7px_1fr_4rem_auto] items-center gap-2 font-mono text-2xs">
-                <span className={`file-swatch size-[7px] rounded-[2px] swatch-${Math.min(i, 5)}`} />
+                <span className={`file-swatch size-[7px] rounded-xs swatch-${Math.min(i, 5)}`} />
                 <span className="truncate text-text-1" title={label(ext)}>{label(ext)}</span>
                 <span className="text-right text-text-3 tabular">{(count * 100 / Math.max(1, total)).toFixed(1)}%</span>
                 <span className="min-w-12 text-right tabular">{formatCount(count)}</span>
@@ -164,19 +173,23 @@ export function Inspector({ embedded = false }: { embedded?: boolean } = {}) {
   const inspector = useApp((s) => s.inspector);
   const setInspector = useApp((s) => s.setInspector);
   const [collapsed, setCollapsed] = useState(false);
-  const [showBytes, setShowBytes] = useState(false);
-  const [preview, setPreview] = useState<Uint8Array | null>(null);
-  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [view, setView] = useState<View>("details");
+  const showBytes = view === "bytes";
+  // Links: how many rows name the file, once read, and a number that moves to read them anew.
+  const [found, setFound] = useState<{ of: string; rows: number } | null>(null);
+  const [again, setAgain] = useState(0);
+  // The bytes read, or why not, of the file they were read for: another file's are never drawn as this one's.
+  const [bytesRead, setBytesRead] = useState<{ of: string; bytes?: Uint8Array; error?: string } | null>(null);
 
   useEffect(() => {
-    setPreview(null);
-    setPreviewError(null);
+    setBytesRead(null);
     if (collapsed || !showBytes || !inspector?.detail.verified || (current && current.id !== inspector.archiveId)) return;
     let live = true;
+    const of = `${inspector.archiveId}:${inspector.detail.index}`;
     api
       .archiveEntryBytes(inspector.archiveId, inspector.detail.index, PREVIEW_BYTES)
-      .then((b) => live && setPreview(b))
-      .catch((e) => live && setPreviewError(errorMessage(e)));
+      .then((bytes) => live && setBytesRead({ of, bytes }))
+      .catch((e) => live && setBytesRead({ of, error: errorMessage(e) }));
     return () => {
       live = false;
     };
@@ -187,7 +200,7 @@ export function Inspector({ embedded = false }: { embedded?: boolean } = {}) {
   const elsewhere = current && inspector && current.id !== inspector.archiveId;
   const clear = () => {
     setInspector(null);
-    setShowBytes(false);
+    setView("details");
   };
 
   const Frame = embedded ? "div" : "aside";
@@ -218,6 +231,14 @@ export function Inspector({ embedded = false }: { embedded?: boolean } = {}) {
 
   const d = inspector.detail;
   const openAsset = useApp.getState().openAsset;
+  // Links are of an open client's file: an archive that is no client has no tables to name its files.
+  const views: View[] = client ? ["details", "links", "bytes"] : ["details", "bytes"];
+  const shown: View = views.includes(view) ? view : "details";
+  const of = `${inspector.archiveId}:${d.index}`;
+  const preview = bytesRead?.of === of ? (bytesRead.bytes ?? null) : null;
+  const previewError = bytesRead?.of === of ? (bytesRead.error ?? null) : null;
+  const rows = found && found.of === of ? found.rows : null;
+  const asked = client ? fileAskOf(inspector.archiveId, d.index, d.name) : null;
   const assetType = assetTypeOf(d.format.id, d.name);
   const general = (
     <div className="mb-1 flex flex-wrap items-center gap-1.5">
@@ -233,7 +254,7 @@ export function Inspector({ embedded = false }: { embedded?: boolean } = {}) {
       <div key={inspector.archiveId + ":" + d.index} className="min-h-0 flex-1 overflow-y-auto p-4">
         <div className="mb-3">
           <div className="flex items-start gap-2">
-            <h3 className="min-w-0 flex-1 text-[18px] leading-snug font-semibold break-all text-text-0" data-selectable>
+            <h3 className="min-w-0 flex-1 text-lg leading-snug font-semibold break-all text-text-0" data-selectable>
               {baseName(d.name)}
             </h3>
             <CopyValue label="file path" text={d.name} />
@@ -251,17 +272,27 @@ export function Inspector({ embedded = false }: { embedded?: boolean } = {}) {
         </div>
 
         <div className="my-4 flex gap-4 border-b border-line" role="group" aria-label="Inspector view">
-          {["Details", "Bytes"].map((label) => {
-            const active = showBytes === (label === "Bytes");
+          {views.map((v) => {
+            const active = shown === v;
             return (
-              <button key={label} type="button" aria-pressed={active} onClick={() => setShowBytes(label === "Bytes")}
+              <button key={v} type="button" data-inspector-view={v} aria-pressed={active} title={v === "links" ? "Links: the rows of this client's tables that name this file, and for a map what the map names" : undefined} onClick={() => setView(v)}
                 className={"-mb-px border-b-2 px-1 pb-2 text-xs font-semibold " + (active ? "border-gold text-text-0" : "border-transparent text-text-2 hover:text-text-0")}>
-                {label}
+                {VIEW_LABEL[v]}
+                {v === "links" && rows !== null && <span className="ml-1.5 font-mono font-normal text-text-2 tabular">{rows.toLocaleString("en-US")}</span>}
               </button>
             );
           })}
         </div>
-        <div hidden={showBytes}>
+        {shown === "links" && asked && (
+          <div data-inspector-links>
+            <Suspense fallback={<p role="status" aria-busy="true" className="text-xs text-text-2">Reading…</p>}>
+              <FileUses asked={asked} again={again} close={() => undefined} onFound={(n) => setFound(n === null ? null : { of, rows: n })} />
+            </Suspense>
+            <Button tone="ghost" icon={RefreshCw} className="mt-3" onClick={() => setAgain((x) => x + 1)} title="Reads the client's tables again if one changed, and asks again">Read again</Button>
+          </div>
+        )}
+        <div hidden={shown !== "details"}>
+          {assetType === "texture" && <TexturePeek archiveId={inspector.archiveId} entry={d.index} name={d.name} />}
           <SectionLabel className="mb-2">Format</SectionLabel>
           {/* A file is named exactly by its reader first (loaded on first use). */}
           <Suspense fallback={general}>
@@ -289,7 +320,7 @@ export function Inspector({ embedded = false }: { embedded?: boolean } = {}) {
             </div>
           )}
         </div>
-        {showBytes && <div>
+        {shown === "bytes" && <div>
           <div className="mt-4 mb-2 flex items-center justify-between">
             <SectionLabel>Bytes</SectionLabel>
             <span className="text-2xs text-text-3">first {formatBytes(Math.min(PREVIEW_BYTES, d.size))}</span>
@@ -304,7 +335,7 @@ export function Inspector({ embedded = false }: { embedded?: boolean } = {}) {
         {assetType && (
           <Button
             className="col-span-2 justify-center"
-            tone="primary"
+            tone="tinted"
             icon={AppWindow}
             disabled={!d.verified}
             onClick={() => openAsset(assetType, inspector.archiveId, d.index, d.name)}

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { exportName, importDone, importTargets, isLanguageFile, planKey, textsGoTo, whyNotApply } from "../../src/features/table/transfer.ts";
+import { readFileSync } from "node:fs";
+import { exportName, importDone, importPage, importTargets, isLanguageFile, planKey, textsGoTo, whyNotApply } from "../../src/features/table/transfer.ts";
 import type { CellKind, ColumnView, ImportPlan } from "../../src/lib/api.ts";
 
 const c = (key: string, kind: CellKind): ColumnView => ({ key, step: key, ty: "", kind, editable: true, note: "", fixedLen: null });
@@ -69,4 +70,16 @@ test("an import says what it changed and what it added", () => {
   assert.equal(importDone(1, 0), "Imported 1 changed cell (one undo step)");
   assert.equal(importDone(0, 2), "Imported 2 new rows (one undo step)");
   assert.equal(importDone(3, 1), "Imported 3 changed cells and 1 new row (one undo step)");
+});
+test("an import names the page a language file was read in, and says a guess as one before anything is applied", () => {
+  assert.equal(importPage({ codePage: null, pageUnsure: false }), null, "a file of rows has no page of its own");
+  assert.deepEqual(importPage({ codePage: "EUC-KR", pageUnsure: false }), { guess: false, words: "The file's texts are read as EUC-KR." });
+  const guess = importPage({ codePage: "windows-1252", pageUnsure: true })!;
+  assert.equal(guess.guess, true);
+  assert.match(guess.words, /^The code page of this file is not certain: its texts are read as windows-1252, and either nothing settles that or they look written in another page\./);
+  assert.match(guess.words, /do not import\. Open that file as a table, choose its code page there, then import again\./);
+  // The dialog shows it above the sample, a guess as a warning that is read out.
+  const dialog = readFileSync("src/features/table/ImportDialog.tsx", "utf8");
+  assert.match(dialog, /const page = plan \? importPage\(plan\) : null;/);
+  assert.match(dialog, /\{page && <p role=\{page\.guess \? "alert" : undefined\}/);
 });

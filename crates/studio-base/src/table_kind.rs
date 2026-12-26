@@ -16,6 +16,7 @@ const ROOT_TABLES: &[(&[u8; 4], &str)] = &[
     (b"SIGL", "SigilTable"),
     (b"SIGE", "SigilEffectTable"),
     (b"WSKN", "WeaponSkinTable"),
+    (b"COLS", "ColumnsTable"),
     (b"PRST", "PriestTalkTable"),
     (b"MONX", "MonsterExTable"),
     (b"MLT_", "Mapping"),

@@ -21,12 +21,14 @@ test("the window asks once for the file it was started with: a patch shows read 
 });
 
 test("Home opens the switch without a project, in its own small dialog loaded on first use", () => {
-  // Beside Open a client archive…, as the SData tool's dialog is.
+  // Among Home's data tools, as the SData tool's dialog is. On Direction D v31's Home a tool is a card with its mark
+  // and a line of what it does, so the tool carries those beside its title; the press is the same.
   const home = read("src/features/Welcome.tsx");
   assert.match(
     home,
-    /Open a client archive…<\/Start>\s*<Start title="[^"]+" onClick=\{\(\) => setFromWindows\(true\)\}>Open \.sah and \.patch from Windows…<\/Start>/,
+    /<Start [^>]*title="[^"]+" onClick=\{\(\) => setFromWindows\(true\)\}>Open \.sah and \.patch from Windows…<\/Start>/,
   );
+  assert.match(home, /data: \[[^\]]*"sdata", "windows"\]/, "both stand under Data tools");
   assert.match(home, /const \[fromWindows, setFromWindows\] = useState\(false\);/);
   assert.match(
     home,

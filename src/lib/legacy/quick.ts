@@ -25,6 +25,8 @@ export interface ClientTable {
 export interface ClientTables {
   ep8: boolean;
   tables: ClientTable[];
+  /** The entry of the client's message file (`sysmsg-uni.txt`), when it has one. */
+  messages?: number | null;
 }
 
 interface Language {
@@ -121,6 +123,13 @@ export function quickTables(list: ClientTables): { label: string; table: ClientT
     const table = byPath.get(`data\\${path}`.toLowerCase());
     return table ? [{ label, table }] : [];
   });
+}
+
+/** Quick edit's name for a table by its file's name, as a table's title holds it, in either episode's set; null for
+ *  any other table. */
+export function quickLabelOf(title: string): string | null {
+  const file = title.split(/[\\/]/).at(-1)?.trim().toLowerCase();
+  return [...OLDER, ...EP8].find(([, path]) => path.split("\\").at(-1)!.toLowerCase() === file)?.[0] ?? null;
 }
 
 /** Quick edit's label of each of its tables in `list`, by entry. */

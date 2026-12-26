@@ -15,6 +15,7 @@ use crate::commands::tables::with_doc;
 use crate::error::{CommandError, CommandResult};
 use crate::file_io::{name_of, read, shown};
 use crate::legacy;
+use crate::legacy::route::file_pages;
 use crate::state::on_state;
 use crate::state::{AppState, TableDoc};
 
@@ -41,6 +42,8 @@ pub struct PutBack {
     pub file: PathBuf,
     /// Where what the file held is kept.
     pub kept: PathBuf,
+    /// Why the code page chosen by hand for the file may not be its page the next time the studio is started, in words.
+    pub page_not_kept: Option<String>,
 }
 
 /// The backups of an open table's files, newest first.
@@ -163,7 +166,12 @@ pub(crate) fn put_back(
     may_write(state, &file, &one.path)?;
     let bytes: Arc<[u8]> = read(backup)?.into();
     let kept = keep(state, one, &one.original)?;
+    // Said before the write, so that another studio opening the file meanwhile leaves its kept page.
+    file_pages::writing(state, &one.path, &bytes);
     replace(one, &bytes)?;
+    // The studio put these bytes there: a code page chosen by hand for the file is still its page, and is asked
+    // of the bytes it has now. Else the look below would take the file for another and drop the choice.
+    let page_not_kept = file_pages::written(state, &one.path, &bytes);
     // A table of two files is opened by its texts, so the same language opens again.
     let open = &file.texts.as_ref().unwrap_or(&file.data).path;
     if let Err(e) = read_file(state, open) {
@@ -171,8 +179,13 @@ pub(crate) fn put_back(
             original: bytes.clone(),
             ..one.clone()
         };
+        file_pages::writing(state, &one.path, &one.original);
         let undone = match replace(&now, &one.original) {
-            Ok(()) => format!("{} is as it was", one.shown()),
+            Ok(()) => {
+                let page = file_pages::written(state, &one.path, &one.original);
+                let page = page.map(|why| format!(". {why}")).unwrap_or_default();
+                format!("{} is as it was{page}", one.shown())
+            }
             Err(again) => format!(
                 "{} could not be put as it was ({}): what it held is in {}",
                 one.shown(),
@@ -191,11 +204,22 @@ pub(crate) fn put_back(
         one.shown(),
         shown(backup)
     );
-    close(state, table_id, revision, one, &bytes)?;
+    // The file is put back either way: a table that stays open says why, and what is to be said of the page with it.
+    close(state, table_id, revision, one, &bytes).map_err(|e| with_page(e, &page_not_kept))?;
     Ok(PutBack {
         file: shown(open).into(),
         kept: shown(&kept).into(),
+        page_not_kept,
     })
+}
+
+/// A refusal after the file was written, with what is to be said of the page chosen for it by hand: the answer that
+/// would have carried that is not given.
+fn with_page(mut e: CommandError, page_not_kept: &Option<String>) -> CommandError {
+    if let Some(why) = page_not_kept {
+        e.message = format!("{}. {why}", e.message.trim_end_matches('.'));
+    }
+    e
 }
 
 /// Closes the table whose file `one` holds `bytes` now. One edited since `revision` stays open, its edits to be saved
@@ -228,4 +252,23 @@ fn close(
     }
     tables.remove(&table_id);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_after_the_file_was_written_still_says_that_the_page_was_not_kept() {
+        let stays = || invalid("Item.SData is put back, but a value was changed meanwhile");
+        assert_eq!(with_page(stays(), &None).message, stays().message);
+        let page = Some("The page chosen for Item.SData could not be kept (disk full)".to_owned());
+        let said = with_page(stays(), &page);
+        assert_eq!(said.code, stays().code);
+        assert_eq!(
+            said.message,
+            "Item.SData is put back, but a value was changed meanwhile. The page chosen for Item.SData could not \
+             be kept (disk full)"
+        );
+    }
 }

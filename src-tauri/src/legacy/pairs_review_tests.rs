@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use studio_formats::tables::Step;
-use studio_formats::tables::session::ChangeKind;
+use studio_formats::tables::session::{ChangeKind, RECORD_SAVING, journal_read, journal_record};
 use tauri::async_runtime::block_on;
 
 use super::changes::Change;
@@ -210,4 +210,46 @@ fn a_live_game_pc_refuses_and_keeps_every_edit() {
     assert_eq!(f.client_file(), file);
     assert!(kept(&f.state, f.id).changes.is_empty());
     assert_eq!(unsaved(&f, table).len(), 2);
+}
+
+#[test]
+fn a_stop_after_the_picked_value_was_saved_brings_the_value_that_was_not_picked_back() {
+    let (f, table, _) = edited(false);
+    let read = beside(&f.state, table).unwrap();
+    let picked = only(&f, table, &[experience(1, 0)]);
+    save(&f.state, table, &picked, true, &read.seen).unwrap();
+    assert_eq!(unsaved(&f, table), ["Index(0) 777"]);
+    // The save said what it was about to write before it wrote it: its journal holds that, so that a stop between
+    // the bytes and the Undo that gives the other value back would lose neither.
+    let dir = crate::table_journal::Journals::dir(f.state.profile.as_ref().unwrap());
+    let journals: Vec<_> = (std::fs::read_dir(dir).unwrap().flatten())
+        .map(|file| file.path())
+        .filter(|path| path.extension().is_some_and(|e| e == "wal"))
+        .collect();
+    assert_eq!(journals.len(), 1, "{journals:?}");
+    let bytes = std::fs::read(&journals[0]).unwrap();
+    let read_back = journal_read(&bytes).unwrap();
+    let kinds: Vec<_> = (read_back.records.iter())
+        .filter_map(|r| journal_record(r).map(|r| r.0))
+        .collect();
+    assert!(kinds.contains(&RECORD_SAVING), "{kinds:?}");
+
+    // The studio stops there. Started again, the table is as its saved file: the picked value in it, the other not.
+    let f = f.started_again();
+    let at = entry(&f.state, f.id, QUEST_FILE);
+    let table = block_on(open_table(&f.state, f.id, at)).unwrap().table_id;
+    assert!(unsaved(&f, table).is_empty());
+    assert_eq!(experience_in(&f.client_file(), 1, 0), 12345);
+    // The journal is of the saved bytes, and holds the edit that was not picked: it comes back, unsaved, alone.
+    let left = crate::table_journal::found(&f.state, table).unwrap();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].fits, "{left:?}");
+    let back = crate::table_journal::recover(&f.state, table, &left[0].file).unwrap();
+    assert_eq!(
+        (back.stopped.clone(), back.taken_back),
+        (None, false),
+        "{back:?}"
+    );
+    assert_eq!(unsaved(&f, table), ["Index(0) 777"]);
+    assert_eq!(experience_in(&f.client_file(), 1, 0), 12345);
 }

@@ -375,6 +375,90 @@ fn a_save_of_some_of_an_items_changes_keeps_its_record_right() {
     assert!(s.doc.root == edited);
 }
 
+/// The text of column `key` of the one row of `v`.
+fn value(v: &GridView, key: &str) -> String {
+    let at = v.columns.iter().position(|c| c.key == key).unwrap();
+    v.rows[0].cells[at].text.clone()
+}
+
+#[test]
+fn a_row_as_it_was_saved_is_read_with_its_record_and_changes_nothing() {
+    let (mut s, _, _) = open("Item.SData", &item_file());
+    let list = path(&["items"]);
+    let inside = ["fixed_record".to_owned()];
+    // Nothing typed: the saved row is the open row.
+    let same = s
+        .saved_views(&list, 0, &inside, 200, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (same.row, value(&same.head, "required_level").as_str()),
+        (0, "5")
+    );
+    let str_saved = value(&same.head, "str");
+    assert_ne!(str_saved, "9");
+    s.set(&path(&["items", "0", "required_level"]), "77")
+        .unwrap();
+    s.set(&path(&["items", "0", "str"]), "9").unwrap();
+    let (root, revision, undo) = (s.doc.root.clone(), s.revision(), s.undo.len());
+    let was = s
+        .saved_views(&list, 0, &inside, 200, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(was.row, 0);
+    assert_eq!(value(&was.head, "required_level"), "5");
+    assert_eq!(value(&was.head, "str"), str_saved);
+    // The record's own bytes are the saved ones too: the level is bytes 4 and 5 of it.
+    let (name, record) = &was.views[0];
+    assert_eq!(name, "fixed_record");
+    assert_eq!(record.rows[4].cells[0].text, "5");
+    let now = s
+        .view(
+            &path(&["items", "0", "fixed_record"]),
+            0,
+            200,
+            "",
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(now.rows[4].cells[0].text, "77");
+    assert_eq!(record.rows.len(), now.rows.len());
+    // Reading it took nothing back and added no step.
+    assert!(s.doc.root == root && s.revision() == revision && s.undo.len() == undo);
+    // A list the row does not have is left out, not an error.
+    let none = s
+        .saved_views(&list, 0, &["no_such_list".to_owned()], 200, None)
+        .unwrap()
+        .unwrap();
+    assert!(none.views.is_empty());
+}
+
+#[test]
+fn a_row_added_since_the_save_has_no_saved_row_and_a_row_under_it_keeps_its_own() {
+    let (mut s, _, _) = open("Item.SData", &item_file());
+    let list = path(&["items"]);
+    let third = value(&s.view(&list, 2, 1, "", None, None).unwrap(), "name_text");
+    s.insert_row(&list, Some(1), None).unwrap();
+    assert!(s.saved_views(&list, 1, &[], 200, None).unwrap().is_none());
+    // The row that was third stands fourth now: its saved row is the third.
+    let moved = s.saved_views(&list, 3, &[], 200, None).unwrap().unwrap();
+    assert_eq!(moved.row, 2);
+    assert_eq!(value(&moved.head, "name_text"), third);
+    // Past the end of the list: none.
+    assert!(s.saved_views(&list, 99, &[], 200, None).unwrap().is_none());
+    // A list inside a row: nothing here says which of its rows was which, so none, never a row by its place.
+    let inner = vec![
+        list[0].clone(),
+        Step::Index(0),
+        Step::Field("fixed_record".to_owned()),
+    ];
+    assert!(s.saved_views(&inner, 0, &[], 200, None).unwrap().is_none());
+    // Once what was saved is saved nowhere any more, nothing says what a row was.
+    s.mark_unsaved();
+    assert!(s.saved_views(&list, 0, &[], 200, None).unwrap().is_none());
+}
+
 #[test]
 fn an_items_record_follows_what_is_reverted() {
     let (mut s, _, _) = open("Item.SData", &item_file());

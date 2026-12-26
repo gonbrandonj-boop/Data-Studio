@@ -297,8 +297,7 @@ fn cell(doc: &TableDocument) -> Option<Vec<Step>> {
         b"MON_" => vec![f("records"), Step::Index(0), f("raw_render_byte")],
         b"ITM_" | b"MLT_" => vec![f("entries"), Step::Index(0), f("alpha")],
         b"ALT_" => vec![f("actions"), Step::Index(0), f("end_mode")],
-        // The client reads the file's bytes as they are: one of them.
-        b"GILD" => vec![f("bytes"), Step::Index(0)],
+        b"GILD" => vec![f("services"), Step::Index(1), f("upgrade_price")],
         b"PRST" => vec![f("entries"), Step::Index(0), f("value")],
         _ => return None,
     };
@@ -397,7 +396,8 @@ type EverySdata = (usize, Vec<(usize, usize, usize)>, Vec<String>);
 /// What [`every_sdata_of_the_four_clients_has_a_role_or_is_a_named_gap`] counts: all files, then per client (files,
 /// opened as tables, text files), then the gaps.
 /// Observed on 2026-12-20: 101 files. Episode 8's quests are the one gap: its text file is three rows short of its data
-/// file, so the pair is not opened as one table (the studio shows it damaged, to read only).
+/// file, so the pair is not opened as one table (the studio shows it damaged, to read only). The client of 2026
+/// would refuse that pair too (0x1400C9F40) and does not read it: it takes its quests from `data/NPC` (0x14011B0C6).
 static EVERY_SDATA: std::sync::LazyLock<EverySdata> = std::sync::LazyLock::new(|| {
     (
             101,

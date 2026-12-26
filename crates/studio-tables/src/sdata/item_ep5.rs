@@ -25,7 +25,7 @@ use super::fields::{
 use super::item::{self, EP54_RECORD, EP64_RECORD, ItemFile, ItemRecord, Names, keys_of, position};
 use crate::error::{FormatError, Result};
 use crate::fb::{Schema, Table};
-use crate::tables::item_record::RECORD;
+use crate::tables::item_record::{RECORD, STATS};
 use crate::tables::text::CodePage;
 use crate::tables::{LayoutStore, TableDocument};
 
@@ -94,16 +94,10 @@ pub(super) fn write(
     let rows = tables_of(schema, &doc.root, "items")?;
     let keys = keys_of(schema, rows)?;
     let held: HashSet<u64> = keys.iter().copied().collect();
-    // An empty text is written as the file writes its own: in every client, a lone NUL.
-    let blank = match base
-        .groups
-        .iter()
-        .flatten()
-        .any(|r| r.texts.iter().any(|t| t == &[0]))
-    {
-        true => vec![0],
-        false => Vec::new(),
-    };
+    // An empty text is a lone NUL, as in every client's file (`sdata/tests/item_texts_real.rs`), whatever this file's
+    // own texts are: the reader counts on the NUL of every text, and a slot written without it can make the last
+    // type's records too few bytes to be read again.
+    let blank = vec![0u8];
     let empty = || ItemRecord {
         texts: [blank.clone(), blank.clone()],
         fixed: vec![0; EP54_RECORD],
@@ -126,11 +120,10 @@ pub(super) fn write(
         })?;
         fits(schema, row, &label)?;
         let fixed = record_of(schema, row, g, &label)?;
-        // The stored texts at the key are kept when they read the same (every text of the clients ends in one NUL).
+        // The stored texts at the key are kept when they read the same (every text of the clients ends in one NUL);
+        // an empty one written anew is its NUL alone (`Names::texts`).
         let previous = key.and_then(|k| was.get(&k).copied());
-        let texts = names
-            .texts(schema, row, page, previous, &label)?
-            .map(|t| if t.is_empty() { blank.clone() } else { t });
+        let texts = names.texts(schema, row, page, previous, &label)?;
         if file.groups.len() <= g {
             file.groups.resize_with(g + 1, Vec::new);
         }
@@ -217,10 +210,16 @@ fn narrowed(record: &[u8], label: &str) -> Result<Vec<u8>> {
     let fixed: Vec<u8> = (0..EP54_RECORD).map(|at| record[wide(at)]).collect();
     let back = widened(&fixed);
     if let Some(at) = (0..EP64_RECORD).find(|&at| back[at] != record[at]) {
+        // A value the grid has a column for is told by that column's name: that is where it is set back to 0.
+        let held = match STATS.iter().find(|s| s.range().contains(&at)) {
+            Some(column) => format!(
+                "{} is not 0 (byte {at} of its record is {})",
+                column.name, record[at]
+            ),
+            None => format!("byte {at} of its record ({RECORD}) is {}", record[at]),
+        };
         return Err(FormatError::invalid(format!(
-            "item {label}: byte {at} of its record ({RECORD}) is {}, and an Episode 5.4 record has no place for it, so \
-             nothing was saved",
-            record[at]
+            "item {label}: {held}, and an Episode 5.4 record has no place for it, so nothing was saved"
         )));
     }
     Ok(fixed)

@@ -1,6 +1,7 @@
 // Problems: why the table in front cannot be changed, what it was opened with, what the client would refuse in it
-// (the table's own Validate), what the checks of its whole client found (ClientProblems.tsx), and the errors in
-// Output. A click on a problem goes to its row, on its field.
+// (the table's own Validate), what the checks of its whole client found (ClientProblems.tsx), what the same check
+// found in each other open table, and the errors in Output. A click on a problem goes to its row, on its field; a
+// click on another table brings it to the front.
 import { CircleAlert, CircleCheck, Lock, Terminal, TriangleAlert } from "lucide-react";
 import { api } from "../../lib/api";
 import { Badge, Button, SectionLabel, cx } from "../../components/ui/primitives";
@@ -8,7 +9,7 @@ import { useApp } from "../../stores/app";
 import { RENEW_DELAY } from "../table/issueList";
 import { runningChange } from "../table/pending";
 import { ClientProblems } from "./ClientProblems";
-import { goTo } from "./rules";
+import { checkWords, goTo, otherTables } from "./rules";
 import { useRenewed } from "./useRenewed";
 
 function TableProblems({ tableId }: { tableId: number }) {
@@ -76,6 +77,53 @@ function TableProblems({ tableId }: { tableId: number }) {
   );
 }
 
+/** One of the other open tables: what its own check found. A press brings it to the front, where its problems are
+ *  listed one by one. Checked as the front table is: when the panel opens, and a moment after the table changed. */
+function OtherTable({ tabKey, tableId, title }: { tabKey: string; tableId: number; title: string }) {
+  const info = useApp((s) => s.tables[tableId]);
+  const { value: issues, stale, error } = useRenewed(tableId, info?.state, RENEW_DELAY, () => api.tableValidate(tableId));
+  if (!info) return null;
+  const errors = issues?.filter((i) => i.severity === "error").length ?? 0;
+  const warnings = (issues?.length ?? 0) - errors;
+  return (
+    <li>
+      <button
+        type="button"
+        title={`Bring ${title} to the front: its problems are listed here then`}
+        className="flex w-full items-center gap-2 rounded-sm border border-line bg-bg-0 px-2.5 py-1.5 text-left text-xs hover:border-line-strong hover:bg-bg-2"
+        onClick={() => useApp.getState().activate(tabKey)}
+      >
+        {error ? <CircleAlert size={13} className="shrink-0 text-err" /> : !issues ? <span className="w-[13px] shrink-0" /> : errors ? <CircleAlert size={13} className="shrink-0 text-err" /> : warnings ? <TriangleAlert size={13} className="shrink-0 text-warn" /> : <CircleCheck size={13} className="shrink-0 text-ok" />}
+        <span className="min-w-0 flex-1 truncate text-text-0">{title}</span>
+        <span className={cx("shrink-0 text-text-2", stale && "opacity-60")} aria-busy={stale}>
+          {error ? "Could not be checked" : !issues ? "Checking…" : checkWords(errors, warnings)}
+          {info.state.unsaved > 0 && <span className="text-gold"> · unsaved</span>}
+        </span>
+      </button>
+      {error && <p className="mt-1 text-2xs text-err">{error}</p>}
+    </li>
+  );
+}
+
+/** The open tables that are not in front, each with what its check found (rules.ts `otherTables`). */
+function OtherTables({ front, className }: { front: number | null; className?: string }) {
+  // The tabs as they are; the list made of them is made here, not in the selector (a new list at every look would draw without end).
+  const tabs = useApp((s) => s.tabs);
+  const { tables, rest } = otherTables(tabs, front);
+  if (tables.length === 0) return null;
+  return (
+    <section className={className} aria-label="Other open tables">
+      <SectionLabel className="mb-2">Other open tables</SectionLabel>
+      <ul className="flex flex-col gap-1">
+        {tables.map((t) => (
+          <OtherTable key={t.tableId} tabKey={t.key} tableId={t.tableId} title={t.title} />
+        ))}
+      </ul>
+      {rest > 0 && <p className="mt-2 text-2xs text-text-3">{rest === 1 ? "1 more open table is" : `${rest} more open tables are`} not checked here: bring one to the front to check it.</p>}
+    </section>
+  );
+}
+
 /** `archiveId`: the client whose page is in front, when no table is. */
 export function ProblemsPanel({ tableId, archiveId = null }: { tableId: number | null; archiveId?: number | null }) {
   const failed = useApp((s) => s.logs.filter((l) => l.level === "error").length);
@@ -91,6 +139,7 @@ export function ProblemsPanel({ tableId, archiveId = null }: { tableId: number |
         </>
       )}
       {client !== null && <ClientProblems key={client} archiveId={client} entry={of ? of.entry : null} className={cx(tableId !== null && "mt-5")} />}
+      <OtherTables front={tableId} className={cx((tableId !== null || client !== null) && "mt-5")} />
       <SectionLabel className={cx("mb-2", (tableId !== null || client !== null) && "mt-5")}>This run</SectionLabel>
       {failed === 0 ? (
         <p className="text-xs text-text-2">No errors in Output.</p>

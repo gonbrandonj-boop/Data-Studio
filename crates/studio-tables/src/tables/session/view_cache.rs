@@ -2,6 +2,7 @@
 //! row of the list a word filter last read. Both are keyed by [`super::Session::revision`] and the label source's
 //! `cache_key`, so an edit or other names build them again; the search texts only for the rows the edit changed.
 
+use std::collections::HashSet;
 use std::hash::Hasher;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -21,6 +22,9 @@ pub(super) struct OrderKey {
     pub filter: String,
     pub sort: Vec<(String, bool)>,
     pub labels: Option<u64>,
+    /// What the table was last saved as, for a filter that asks which rows hold a change since then (`:edited`): a
+    /// save changes that and not the revision. `None` for every other filter, whose order a save leaves as it is.
+    pub saved: Option<(usize, usize, bool)>,
 }
 
 impl OrderKey {
@@ -58,11 +62,22 @@ struct SearchTexts {
     rows: Vec<(u64, Box<str>)>,
 }
 
+/// What the rows that hold a change since the last save were found for: the document, what it was last saved as
+/// ([`OrderKey::saved`]) and the list.
+#[derive(Debug, PartialEq)]
+pub(super) struct ChangedKey {
+    pub revision: u64,
+    pub saved: (usize, usize, bool),
+    pub path: Vec<Step>,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct ViewCache {
     /// Most recently used first.
     orders: Mutex<Vec<(OrderKey, Arc<Vec<usize>>)>>,
     search: Mutex<Option<SearchTexts>>,
+    /// The rows of one list that hold a change since the last save, as last found (`:edited`).
+    changed: Mutex<Option<(ChangedKey, Arc<HashSet<usize>>)>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -93,6 +108,20 @@ impl ViewCache {
             .map(|(_, order)| order)
             .min_by_key(|order| order.len())
             .cloned()
+    }
+
+    /// The rows kept for `key`, or those `find` gives, kept in their place. An error is kept nowhere.
+    pub fn changed<E>(
+        &self,
+        key: ChangedKey,
+        find: impl FnOnce() -> Result<HashSet<usize>, E>,
+    ) -> Result<Arc<HashSet<usize>>, E> {
+        if let Some((_, rows)) = lock(&self.changed).as_ref().filter(|(k, _)| *k == key) {
+            return Ok(rows.clone());
+        }
+        let rows = Arc::new(find()?);
+        *lock(&self.changed) = Some((key, rows.clone()));
+        Ok(rows)
     }
 
     /// Keeps `order` for `key`, dropping orders of older revisions (never asked for again) and the least recently used.

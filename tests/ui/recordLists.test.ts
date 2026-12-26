@@ -70,7 +70,7 @@ test("Page keeps scrolling back for 2 s at most, and stops at a key, a wheel or 
   assert.match(home, /window\.removeEventListener\("keydown", stop\)/);
   assert.match(home, /clearTimeout\(late\)/);
   // h-full children (ClientFolder's list, EmptyState) resolve against a wrapper whose height is definite once flexed.
-  assert.match(home, /"flex min-h-0 flex-1 flex-col overflow-y-auto p-4"/);
+  assert.match(home, /cx\("flex min-h-0 flex-1 flex-col overflow-y-auto", !flush && "p-4"\)/, "flexed; a flush page has no margin");
   assert.match(home, /<div className="shrink-0 grow">\{children\}<\/div>/);
 });
 

@@ -10,7 +10,7 @@ use studio_formats::sdata::monster_ex::script::Form;
 use studio_formats::tables::Step;
 use tauri::async_runtime::block_on;
 
-use super::dump::mssql_tests::{Own, sqlcmd};
+use super::dump::mssql_tests::{Own, own_name, sqlcmd};
 use super::monster_source_tests::from_server;
 use crate::commands::table_files::open_file;
 use crate::commands::tables::{open_table, with_doc, with_edit};
@@ -500,7 +500,7 @@ fn a_real_sql_server_takes_the_whole_script_or_none_of_it() {
     let Ok(named) = std::env::var("STUDIO_DUMP_MSSQL") else {
         return println!("STUDIO_DUMP_MSSQL is not set: nothing was run on SQL Server");
     };
-    let name = format!("studio_dump_test_{}_mobs", std::process::id());
+    let name = own_name("mobs");
     let mut server = Server {
         own: Own {
             place: named.replace(':', ","),

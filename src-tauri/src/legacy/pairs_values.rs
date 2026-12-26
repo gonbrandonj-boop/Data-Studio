@@ -288,6 +288,41 @@ pub(super) enum Raw {
     Bytes(Vec<u8>),
 }
 
+fn value_past_plain(value: &Value) -> bool {
+    match value {
+        Value::Scalar(_) => false,
+        Value::String(text) | Value::Struct(text) => !text.is_ascii(),
+        Value::Table(table) => table_past_plain(table),
+        Value::Vector(vector) => vector_past_plain(vector),
+    }
+}
+
+fn table_past_plain(table: &Table) -> bool {
+    table.fields.iter().flatten().any(value_past_plain)
+}
+
+fn vector_past_plain(vector: &Vector) -> bool {
+    match vector {
+        Vector::Scalars { .. } => false,
+        Vector::Structs { bytes, .. } => !bytes.is_ascii(),
+        Vector::Strings { items, .. } => items.iter().any(|text| !text.is_ascii()),
+        Vector::Tables(tables) => tables.iter().any(table_past_plain),
+    }
+}
+
+impl Raw {
+    /// Whether the value may hold a text with a letter past ASCII (bytes that are no number are taken for text: a
+    /// value that only may be one is held back as one that is).
+    pub(super) fn past_plain(&self) -> bool {
+        match self {
+            Raw::Table(table) => table_past_plain(table),
+            Raw::Slot(value) => value.as_ref().is_some_and(value_past_plain),
+            Raw::Vector(vector) => vector_past_plain(vector),
+            Raw::Bytes(bytes) => !bytes.is_ascii(),
+        }
+    }
+}
+
 pub(super) fn take(at: At<'_>) -> Option<Raw> {
     Some(match at {
         At::Table(t) => Raw::Table(t.clone()),

@@ -20,7 +20,7 @@ use super::changes::{ClientChanges, refuse};
 use super::changes_table::{client_table, kept_for, kept_form, opened_from};
 use super::pairs::{self, Pair, PairKind};
 use super::pairs_edits::put_raw;
-use super::pairs_save::save_pair;
+use super::pairs_save::save_pair_told;
 use super::pairs_values::take;
 use super::route;
 use crate::commands::tables::{self, Only, ROWS_MOVED, TableState, state_of, with_doc, with_edit};
@@ -56,7 +56,10 @@ pub struct FileBeside {
     pub kind: PairKind,
     /// The server's file, by name.
     pub name: String,
-    /// The SHA-256 of the server's file as it was read: a save names it, and is refused when the file is another now.
+    /// Where it is on the disk: the folder linked to the client can be another one later, holding a file of that name.
+    pub file: String,
+    /// What the server's file was when it was read, its place on the disk and its bytes as one SHA-256: a save names
+    /// it, and is refused when the file is another now, or the same bytes in another folder.
     pub seen: String,
     pub values: Vec<FileValue>,
     /// Why the server's file takes no change of the table as it is now.
@@ -92,7 +95,34 @@ fn pair_of(state: &AppState, table_id: u64) -> CommandResult<(u64, usize, PairKi
 }
 
 fn seen_of(pair: &Pair) -> String {
-    hex::encode(sha256(&pair.server_was))
+    let place = pair.file.to_string_lossy();
+    let mut of = Vec::with_capacity(place.len() + 1 + pair.server_was.len());
+    of.extend_from_slice(place.as_bytes());
+    of.push(0);
+    of.extend_from_slice(&pair.server_was);
+    hex::encode(sha256(&of))
+}
+
+/// What stands at one place of the server's file: the row there, as a list of changes names it, and the value.
+pub(crate) type HeldAt = (Option<String>, String);
+
+/// The server's file of the client's table `table_id` as it is on the disk now: where it is, and for each of `paths`
+/// the row that stands there and the value it holds.
+pub(crate) fn server_now(
+    state: &AppState,
+    table_id: u64,
+    paths: &[Vec<studio_formats::tables::Step>],
+) -> CommandResult<(String, Vec<HeldAt>)> {
+    let (id, _, kind) = pair_of(state, table_id)?;
+    let archive = state.archive(id)?;
+    let pair = pairs::read(state, id, &archive, kind)?;
+    let held = |path: &Vec<studio_formats::tables::Step>| {
+        (pair.server.row_id_at(path), pair.server.full_text(path))
+    };
+    Ok((
+        pair.file.to_string_lossy().into_owned(),
+        paths.iter().map(held).collect(),
+    ))
 }
 
 /// The server's file beside the first [`LISTED`] unsaved changes of the client's table `table_id`. Refused, in words,
@@ -115,6 +145,7 @@ pub(crate) fn beside(state: &AppState, table_id: u64) -> CommandResult<FileBesid
     Ok(FileBeside {
         kind,
         name: pair.name.clone(),
+        file: pair.file.to_string_lossy().into_owned(),
         seen: seen_of(&pair),
         values: match rows {
             true => Vec::new(),
@@ -195,6 +226,50 @@ pub(crate) fn save(
     client: bool,
     seen: &str,
 ) -> CommandResult<FileSaved> {
+    let written = save_written(state, table_id, only, client, seen)?;
+    match (written.state, written.left) {
+        (Some(state), None) => Ok(FileSaved {
+            message: written.message,
+            kept: written.kept,
+            changes: written.changes,
+            state,
+        }),
+        (_, left) => Err(CommandError::new(
+            left.as_ref().map_or("not_found", |l| l.code),
+            format!(
+                "The files WERE written ({}), but the changes that were not picked could not be put back in the table: \
+                 {}. Undo gives them back.",
+                written.message,
+                left.map_or_else(|| "the table is not open".to_owned(), |l| l.message)
+            ),
+        )),
+    }
+}
+
+/// What [`save_written`] wrote. `left`: the files were written, and the changes that were not picked could not be
+/// given back to the table (it was closed meanwhile), in which case there is no `state` of it to give.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Written {
+    pub message: String,
+    pub kept: Option<PathBuf>,
+    pub changes: Option<ClientChanges>,
+    pub state: Option<TableState>,
+    /// The table was edited while the files were written: what that left, in words (it is in `message` too).
+    pub edited: Option<String>,
+    #[serde(skip)]
+    pub left: Option<CommandError>,
+}
+
+/// [`save`], with files that were written told apart from files that were not: once they are, the answer is `Ok`, and
+/// what could not be done after it is in [`Written::left`]. Whoever records the save can then record it.
+pub(crate) fn save_written(
+    state: &AppState,
+    table_id: u64,
+    only: &Only,
+    client: bool,
+    seen: &str,
+) -> CommandResult<Written> {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     if only.keep.is_empty() {
         return Err(refuse("No change was picked: nothing was written."));
@@ -221,6 +296,13 @@ pub(crate) fn save(
         revision,
         form,
     } = take_picked(state, table_id, only, client, &pair)?;
+    // The table's journal is told first that the save of this revision holds only the picked changes, and then, just
+    // before the client's bytes are written, which bytes: a studio that stops anywhere after that gives the others
+    // back when the table is opened again.
+    if taken {
+        state.journals.some_next(table_id, revision);
+    }
+    let told = |bytes: &[u8]| state.journals.saving(table_id, sha256(bytes), revision);
     let was = sha256(&pair.client_was);
     let saved = put_all(&mut pair, &copy, &only.keep).and_then(|()| {
         if client {
@@ -237,8 +319,12 @@ pub(crate) fn save(
             pair.form = pairs::own_form(form, &pair.shown)?;
             pair.client = copy;
         }
-        save_pair(state, &mut pair)
+        save_pair_told(state, &mut pair, &told)
     });
+    #[cfg(test)]
+    if let Some(then) = tables::AFTER_STAGE.with(|a| a.borrow_mut().take()) {
+        then(state, table_id);
+    }
     let now = with_edit(state, table_id, |doc| {
         // Edited while the files were written: what was written stays written and is said, and the table is left as
         // it is now.
@@ -251,7 +337,10 @@ pub(crate) fn save(
                 doc.read_as = kept_form(sha, pair.form);
             }
             // Not marked when it moved: the table then still counts what was saved as unsaved, and saves it again.
-            doc.session.mark_saved_at(revision);
+            // What is saved is then not known from the mark any more, as after any save an edit was made during.
+            if !doc.session.mark_saved_at(revision) {
+                doc.session.mark_unsaved();
+            }
         }
         if taken && !moved {
             doc.session.undo()?;
@@ -264,28 +353,30 @@ pub(crate) fn save(
         false => EDITED,
     };
     match (saved, now) {
-        (Ok(saved), Ok((state, moved))) => Ok(FileSaved {
+        (Ok(saved), Ok((state, moved))) => Ok(Written {
             message: match moved {
                 Some(taken) => format!("{} {}", saved.message, edited(taken)),
                 None => saved.message,
             },
             kept: saved.kept,
             changes: saved.changes,
-            state,
+            state: Some(state),
+            edited: moved.map(|taken| edited(taken).to_owned()),
+            left: None,
         }),
         (Err(why), Ok((_, Some(true)))) => Err(CommandError::new(
             why.code,
             format!("{} {EDITED_TAKEN}", why.message),
         )),
         (Err(why), Ok(_)) => Err(why),
-        (Ok(saved), Err(left)) => Err(CommandError::new(
-            left.code,
-            format!(
-                "The files WERE written ({}), but the changes that were not picked could not be put back in the table: \
-                 {}. Undo gives them back.",
-                saved.message, left.message
-            ),
-        )),
+        (Ok(saved), Err(left)) => Ok(Written {
+            message: saved.message,
+            kept: saved.kept,
+            changes: saved.changes,
+            state: None,
+            edited: None,
+            left: Some(left),
+        }),
         (Err(why), Err(left)) => Err(CommandError::new(
             why.code,
             format!("{}. Also, {}", why.message, left.message),

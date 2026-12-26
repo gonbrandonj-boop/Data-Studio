@@ -1,17 +1,18 @@
-// What a pin of an open table or record is, and how a pin finds its table and row again.
+// How a pin finds its table and row again, and opens them.
 import { openClient, openExtractedFolder } from "../features/legacy/actions";
 import type { OpenStart } from "../features/table/autoSave";
 import { inFront } from "../features/table/usePlace";
-import { openStart, samePath, showTable, tableTitle, useApp } from "../stores/app";
-import { api, errorMessage, type GridView, type RowView, type TableInfo } from "./api";
-import { askFor, dropPin, pinnedRow, putPin, savedPins, savePins, samePin, type Pin } from "./pins";
+import { openStart, samePath, showTable, useApp } from "../stores/app";
+import { api, errorMessage, type TableInfo } from "./api";
+import { askFor, pinnedRow, savedPins, savePins, samePin, type Pin } from "./pins";
+import type { Shown } from "./pinMake";
 import { isFile } from "./quickEdit";
-import { keyOf } from "./rowKey";
+
+// What a pin is, and making one, is in pinMake.ts: these are its names for who opens pins too.
+export { pin, pinChanged, recordPin, tablePin, unpin } from "./pinMake";
 
 /** The rows with one key or name looked through: the most a page holds. */
 const ALIKE = 2000;
-
-type Shown = { list: string; head: GridView; row: RowView };
 
 /** The record selected in the table's tab, or open in its record editor. A row inside a record is none, nor is one of a
  *  table that closed meanwhile. */
@@ -21,30 +22,6 @@ export async function selectedIn(tableId: number): Promise<Shown | null> {
   if (!at || at.index === null || at.list.length !== 1 || typeof list !== "string") return null;
   const head = await api.tableView(tableId, [list], at.index, 1, "", []).catch(() => null);
   return head?.rows[0] ? { list, head, row: head.rows[0] } : null;
-}
-
-/** The pin of an open table. */
-export function tablePin(info: TableInfo): Pin | null {
-  const pin = { record: null, name: tableTitle(info), sub: "" };
-  if (info.file) return { ...pin, kind: "disk", home: "", file: info.file, sub: info.file };
-  const path = useApp.getState().archives[info.archiveId]?.path;
-  return path === undefined ? null : { ...pin, kind: "archive", home: path, file: info.title.replaceAll("/", "\\").toLowerCase(), sub: path };
-}
-
-/** The pin of a record of that table; null when nothing finds its row again. */
-export function recordPin(table: Pin, at: Shown): Pin | null {
-  const key = keyOf(at.head, at.row);
-  return key && { ...table, record: { list: at.list, ...key }, name: at.row.name || `${table.name} ${at.row.label}`, sub: [table.name, table.sub].filter(Boolean).join(", ") };
-}
-
-/** The pinned record `before` has the values of `after` now: a row without a key is found by its name. */
-export function pinChanged(before: Pin, after: Pin | null): void {
-  if (!after || !savedPins().some((p) => samePin(p, before))) return;
-  try {
-    savePins(savedPins().map((p) => (samePin(p, before) ? after : p)));
-  } catch {
-    return; // a full store: the pin keeps the old name, the edit itself is in the table
-  }
 }
 
 export async function openPin(pin: Pin): Promise<void> {
@@ -111,6 +88,3 @@ async function inArchive(pin: Pin): Promise<{ archiveId: number; entry: number }
   const row = rows.find((r) => isFile(r.name, pin.file));
   return row ? { archiveId: id, entry: row.index } : null;
 }
-
-export const unpin = (pin: Pin): void => savePins(dropPin(savedPins(), pin));
-export const pin = (p: Pin): void => savePins(putPin(savedPins(), p));

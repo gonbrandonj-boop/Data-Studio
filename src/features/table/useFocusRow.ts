@@ -7,6 +7,7 @@ import { stepsEqual, type Editing } from "./common";
 import { fieldColumn, placeIn, waitingRow, type PositionView } from "./findValid";
 import { shouldClearOnDisplay } from "./layout";
 import { select, type Selection } from "./selection";
+import { useNoteRow } from "./useNoteRow";
 
 export function useFocusRow(a: {
   tableId: number;
@@ -30,13 +31,16 @@ export function useFocusRow(a: {
   filter: string;
   sort: SortKey[];
   revision: number;
+  /** The selection, for Go back: the row in front is where it returns to (useNoteRow). */
+  sel: Selection | null;
   setSel: (s: Selection | null) => void;
   setEditing: (e: Editing | null) => void;
   scrollToRow: (row: number, align?: "center") => void;
   focusGrid: () => void;
 }) {
-  const { tableId, focus, setFocus, head, row, path, navigate, toast, isList, viewsReady, focusView, display, displayKey, text, filter, sort, revision, setSel, setEditing, scrollToRow, focusGrid } = a;
+  const { tableId, focus, setFocus, head, row, path, navigate, toast, isList, viewsReady, focusView, display, displayKey, text, filter, sort, revision, sel, setSel, setEditing, scrollToRow, focusGrid } = a;
   const asked = useApp((s) => s.tableFocus[tableId]);
+  useNoteRow({ tableId, isList, sel, head, path, row });
   const view: PositionView = { path, text, filter, sort, revision, count: head?.count ?? 0 };
   const [waiting, setWaiting] = useState<{ row: number; of: PositionView; valid?: () => boolean; asked?: boolean; index?: number; field?: string } | null>(null);
   const notNow = () => toast("info", "The row you chose was not shown: finish what you are editing, then choose it again");
@@ -51,7 +55,7 @@ export function useFocusRow(a: {
     if (focus.valid?.() === false) return;
     if (inUse()) return notNow();
     const id = head.identity;
-    if (id && "field" in id && head.columns.some((c) => c.key.toLowerCase() === id.field.toLowerCase())) {
+    if (!focus.whole && id && "field" in id && head.columns.some((c) => c.key.toLowerCase() === id.field.toLowerCase())) {
       const query = `${id.field}=${focus.key}`;
       focusView(query);
       setWaiting({ row: 0, index: focus.row, field: focus.field, asked: true, of: { ...view, text: query, filter: query, sort: [] } });
@@ -95,5 +99,5 @@ export function useFocusRow(a: {
     shown.current = next;
   }, [head, displayKey, path]);
 
-  return { /** Selects the row at a position of the view shown. */ showRow: (row: number) => setWaiting({ row, of: view }) };
+  return { /** Selects the row at a position of the view shown; `asked`: the grid takes the keyboard too (the user was sent there). */ showRow: (row: number, asked?: boolean) => setWaiting({ row, of: view, asked }) };
 }

@@ -22,6 +22,7 @@ use crate::legacy::db::dump::{self, Against, Changes, Dumped, Info, Request};
 use crate::legacy::db::edit::{self, Edit, Monster};
 use crate::legacy::db::grades::{self, Droppers, Grades};
 use crate::legacy::db::marks::{self, Marks};
+use crate::legacy::db::review;
 use crate::legacy::db::rows::{More, RowAdd};
 use crate::legacy::db::save::{self, Saved};
 use crate::legacy::db::skill::{self, Change, Skill};
@@ -265,6 +266,71 @@ pub async fn legacy_db_save(
         save::save_review(
             state, table_id, index, &picks, &token, new_bag, &client, more,
         )
+    })
+    .await
+}
+
+/// The plan of a review's save of the client table `table_id`: what `asked` would write, where, on what. Nothing is
+/// written.
+#[tauri::command]
+pub async fn legacy_review_plan(
+    app: AppHandle,
+    table_id: u64,
+    asked: review::Asked,
+) -> CommandResult<review::ReviewPlan> {
+    on_state(&app, move |state| review::build(state, table_id, &asked)).await
+}
+
+/// The save of the plan `id`, read again at every place it wrote to. Refused, with nothing sent, when the plan of
+/// `asked` is another one by now.
+#[tauri::command]
+pub async fn legacy_review_apply(
+    app: AppHandle,
+    table_id: u64,
+    asked: review::Asked,
+    id: String,
+) -> CommandResult<review::Applied> {
+    on_state(&app, move |state| {
+        review::apply(state, table_id, &asked, &id)
+    })
+    .await
+}
+
+/// Every place of `plan` read again: what a save wrote there is still there, or which value is not.
+#[tauri::command]
+pub async fn legacy_review_verify(
+    app: AppHandle,
+    table_id: u64,
+    plan: review::ReviewPlan,
+) -> CommandResult<Vec<review::Check>> {
+    on_state(&app, move |state| {
+        Ok(review::verify(state, table_id, &plan))
+    })
+    .await
+}
+
+/// Keeps the values typed for the server of the client `archive_id` and not sent yet, as the window lists them, on
+/// the disk; none: none waits any more. Nothing is sent anywhere.
+#[tauri::command]
+pub async fn legacy_server_typed_keep(
+    app: AppHandle,
+    archive_id: u64,
+    kept: Option<String>,
+) -> CommandResult<()> {
+    on_state(&app, move |state| {
+        crate::legacy::db::typed_kept::keep(state, archive_id, kept.as_deref())
+    })
+    .await
+}
+
+/// What a studio that stopped left of them for the client `archive_id`; none: nothing.
+#[tauri::command]
+pub async fn legacy_server_typed_found(
+    app: AppHandle,
+    archive_id: u64,
+) -> CommandResult<Option<String>> {
+    on_state(&app, move |state| {
+        crate::legacy::db::typed_kept::found(state, archive_id)
     })
     .await
 }

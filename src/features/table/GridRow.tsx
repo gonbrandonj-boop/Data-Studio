@@ -15,6 +15,7 @@ import { DRILL, type Editing } from "./common";
 import { cellDisplay, isLongText, TONE_CLASS } from "./record";
 import { contains, hasRow, type Bounds, type Selection } from "./selection";
 import type { GridProps } from "./Grid";
+import { PinnedMark } from "../record/RowStar";
 
 export type RowHandlers = Pick<GridProps, "onCellDown" | "onRowDown" | "onCellEnter" | "onMenu" | "startEdit" | "editRow" | "commit" | "cancelEdit" | "navigate" | "cellPath">;
 
@@ -45,6 +46,8 @@ interface RowProps {
   /** The list's type, for what an item's cells draw beside their value (cellLook). */
   typeName: string;
   editable: boolean;
+  /** The row is pinned (usePinnedRows): a star stands after its name, as on a row of the list and on a tile. */
+  starred: boolean;
   gridId: string;
   handlers: RefObject<RowHandlers>;
 }
@@ -66,7 +69,12 @@ function Row(p: RowProps) {
     <div
       role="row"
       aria-rowindex={position + 2}
-      className="group/row absolute right-0 left-0 grid items-stretch border-b border-line text-xs hover:bg-bg-3/60"
+      // `--row` is the row's own ground: striped, and lit while the row is the one in front. The cells that stay in
+      // place when the table scrolls sideways are painted with it, so nothing shows through them.
+      className={cx(
+        "group/row absolute right-0 left-0 grid items-stretch border-b border-line/65 bg-[var(--row)] text-sm",
+        isSelected ? "[--row:var(--grid-current)]" : cx(position % 2 ? "[--row:var(--grid-row-alt)]" : "[--row:var(--grid-row)]", "hover:[--row:var(--color-bg-3)]"),
+      )}
       style={{ top: p.top, height: p.height, gridTemplateColumns: template }}
     >
       {r ? (
@@ -78,8 +86,8 @@ function Row(p: RowProps) {
               "flex items-center truncate px-2 font-mono",
               isList
                 ? cx("sticky left-0 z-[1] tabular", hasNames ? "gap-2" : "justify-end", isSelected
-                  ? "bg-[color-mix(in_srgb,var(--color-gold)_10%,var(--color-bg-0))] text-gold shadow-[inset_3px_0_var(--color-gold),1px_0_0_var(--color-line)]"
-                  : "bg-bg-0 text-text-3 shadow-[1px_0_0_var(--color-line)] group-hover/row:bg-bg-3")
+                  ? "bg-[var(--grid-current-name)] text-gold shadow-[inset_3px_0_var(--color-gold),1px_0_0_var(--color-line-strong)]"
+                  : "bg-[var(--row)] text-text-2 shadow-[1px_0_0_var(--color-line-strong)]")
                 : "text-text-1",
             )}
             onMouseDown={(e) => h().onRowDown(e, position)}
@@ -98,6 +106,8 @@ function Row(p: RowProps) {
                 <Hl text={r.name} words={p.search} />
               </span>
             )}
+            {/* Direction D v31's grid (grid.jsx:201): a star after the name of a pinned row. */}
+            {p.starred && <PinnedMark />}
           </div>
           {cols.map((ci) => {
             const si = display[ci] as number;
@@ -126,13 +136,15 @@ function Row(p: RowProps) {
                 onContextMenu={isList ? (e) => h().onMenu(e, "cell", position, ci) : undefined}
                 onDoubleClick={() => (h().editRow ?? h().startEdit)(position, ci)}
                 className={cx(
-                  "flex min-w-0 items-center px-2",
+                  "flex min-w-0 items-center border-r border-line/35 px-3",
                   ci === pinnedCount - 1 && "border-r border-line-strong/55",
-                  ci < pinnedCount
-                    ? inBlock
-                      ? "bg-[color-mix(in_srgb,var(--color-gold)_15%,var(--color-bg-0))]"
-                      : "bg-bg-0 group-hover/row:bg-bg-3"
-                    : inBlock && "bg-gold/15",
+                  isActive
+                    ? "bg-[var(--grid-cell)]"
+                    : ci < pinnedCount
+                      ? inBlock
+                        ? "bg-[color-mix(in_srgb,var(--color-gold)_15%,var(--row))]"
+                        : "bg-[var(--row)]"
+                      : inBlock && "bg-gold/15",
                   isActive && "shadow-[inset_0_0_0_1px_var(--color-gold)] group-focus:shadow-[inset_0_0_0_2px_var(--color-gold)]",
                   ["integer", "float", "numbers"].includes(cell.kind) && "font-mono tabular",
                   isList && p.right[si] && "justify-end",
@@ -154,6 +166,7 @@ function Row(p: RowProps) {
                     column={columns[si] as ColumnView}
                     initial={editing.text}
                     base={editing.base}
+                    at={editing}
                     replaceWith={editing.replaceWith}
                     multiline={isLongText(editing.text)}
                     onCommit={(t, dr, dc, blur) => void h().commit(editing, t, dr, dc, blur)}

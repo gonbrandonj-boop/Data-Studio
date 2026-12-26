@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Step } from "../../lib/api";
 import { dbApi, type Held } from "../../lib/legacy/dbApi";
 import { useDbChoice } from "../../lib/legacy/dbChoice";
-import { keyOf, readPlace, type Field, type Get } from "./form.ts";
+import { keyOf, readField, readPlace, type Field, type Get } from "./form.ts";
 import { besideOf, type Beside } from "./dbRow.ts";
 
 /** `row`: the row shown, null while it loads. `levels`: the row is a skill, whose levels are the database's rows.
@@ -31,6 +31,14 @@ export function useDbRow(tableId: number, on: boolean, list: Step[], row: number
     if (!p) return undefined;
     const prefix = Array.isArray(p) && levels ? p.slice(0, 2) : [];
     const there = held.get(keyOf(prefix));
-    return there && besideOf(there, Array.isArray(p) ? p.slice(prefix.length) : p, readPlace(p, get)!);
+    if (!f.over) return there && besideOf(there, Array.isArray(p) ? p.slice(prefix.length) : p, readPlace(p, get)!);
+    // A number shown on another (an item's highest attack) is the two the database holds, added as the form adds its
+    // own: compared with what is shown, and offered whole. Nothing is said where either cannot be read as a number.
+    const q = f.over.at.find((x) => readPlace(x, get) !== undefined);
+    const own = there && besideOf(there, Array.isArray(p) ? p.slice(prefix.length) : p, "");
+    const under = there && q && besideOf(there, Array.isArray(q) ? q.slice(prefix.length) : q, "");
+    if (!own || !under || own.low || under.low || !/^\d+$/.test(own.text) || !/^\d+$/.test(under.text)) return undefined;
+    const sum = String(Number(own.text) + Number(under.text));
+    return { agrees: sum === readField(f, get), text: sum, low: false };
   };
 }

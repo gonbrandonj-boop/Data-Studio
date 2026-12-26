@@ -15,6 +15,19 @@ pub const ITEMS: usize = 24;
 pub const HEAD: usize = 16 + ITEMS * 5;
 /// `CashProductNameCapacity`: the client cuts a longer name.
 const NAME_CAPACITY: usize = 0x32;
+/// What the note of a name that is too long says ([`from_doc`]), by which a refused save finds it ([`too_long`]).
+const LONG_NAME: &str = "the name is longer than";
+
+/// Why a save that would lose a product's name is refused, when the writer's `notes` say a name is too long: the
+/// products, the limit in bytes and the way out. `None` when no name is.
+pub(super) fn too_long(notes: &[String], page: crate::tables::text::CodePage) -> Option<String> {
+    let note = notes.iter().find(|note| note.contains(LONG_NAME))?;
+    Some(format!(
+        "{note}, so it would not come back as typed. Shorten that name to {NAME_CAPACITY} bytes or fewer: in {} a \
+         letter past plain English takes more than one byte",
+        page.label()
+    ))
+}
 
 const SLOTS: &[(&str, Slot)] = &[
     ("unknown08", int(0, 4)),
@@ -129,7 +142,7 @@ pub(crate) fn from_doc(
     }
     if !long.is_empty() {
         notes.push(format!(
-            "products {}: the name is longer than {NAME_CAPACITY} bytes, where the client cuts it",
+            "products {}: {LONG_NAME} {NAME_CAPACITY} bytes, where the client cuts it",
             sample(&long)
         ));
     }

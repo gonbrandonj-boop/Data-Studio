@@ -113,7 +113,10 @@ test("a click on a change or a problem selects its row only while the list is ab
 
 test("the drawer stands where the inspector stood, opens from the top row and from the keyboard, and keeps the tab chosen", () => {
   const app = read("src/App.tsx");
-  assert.match(app, /\{drawer && \(\s+<Suspense [^\n]+\s+<Drawer subject=\{subject\} \/>/);
+  assert.match(app, /\{drawer && place !== "left" && \(\s+<Suspense [^\n]+\s+<Drawer subject=\{subject\} \/>/);
+  // At the left it comes before the areas in the page too: Tab goes through it in the order it is seen.
+  assert.match(app, /\{drawer && place === "left" && \(\s+<Suspense fallback=\{null\}>\s+<Drawer subject=\{subject\} \/>\s+<\/Suspense>\s+\)\}\s+<div className="min-h-0 min-w-0 flex-1 bg-bg-0">\s+<Workspace /);
+  assert.doesNotMatch(read("src/features/drawer/Drawer.tsx"), /order-first/, "its place in the page is its place on screen");
   assert.doesNotMatch(app, /<Inspector \/>/, "one right column, not two");
   assert.match(app, /const subject = mapInFront \? "none" : subjectOf\(front, showInspector\);/, "a map keeps the whole window");
   assert.match(app, /if \(!isDrawerKey\(e\) \|\| e\.defaultPrevented \|\| e\.getModifierState\("AltGraph"\)\) return;/, "Ctrl+Alt+B, never AltGr");
@@ -148,11 +151,11 @@ test("the table in front tells the drawer its selection, and takes the row a cli
 
 test("Reset layout puts the areas, the drawer and the rail back as at the first run, from any tab's menu", () => {
   const store = read("src/stores/app.ts");
-  assert.match(store, /resetWorkspace: \(\) => set\(\{ layout: fromKept\(null\), drawer: drawerFromKept\(null\), rail: railFromKept\(null\) \}\),/);
+  assert.match(store, /resetWorkspace: \(\) => set\(\{ layout: fromKept\(null\), drawer: drawerFromKept\(null\), rail: railFromKept\(null\), placing: placingFromKept\(null\) \}\),/);
   assert.deepEqual(drawerFromKept(null), { open: null, tab: "properties" });
   const menu = read("src/components/TabMenu.tsx");
-  assert.match(menu, /\{ action: "reset" as const, label: "Reset layout" \},\n  \];/, "not behind a condition");
-  assert.match(menu, /else if \(act === "reset"\) useApp\.getState\(\)\.resetWorkspace\(\);/);
+  assert.match(menu, /\{ action: "reset" as const, label: "Reset layout", group: 3 \},\n  \];/, "not behind a condition");
+  assert.match(menu, /const s = useApp\.getState\(\);[\s\S]*else if \(act === "reset"\) s\.resetWorkspace\(\);/);
 });
 
 test("Ctrl+Alt+B is the key that types B, once a press", () => {

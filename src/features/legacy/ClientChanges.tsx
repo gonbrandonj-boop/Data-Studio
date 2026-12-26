@@ -71,7 +71,8 @@ export function useClientEdits({ archiveId, sha, seen, offWhy, folder, nodes, it
   const view = useChanges((s) => s[archiveId]);
   const asked = useEditAsk((s) => s.asked);
   // A save numbers the client's files anew: no file of it may be open in a tab then.
-  const openFiles = useApp((s) => s.tabs.filter((t) => t.kind !== "archive" && t.archiveId === archiveId && !/^legacy:\d+:(text|hex):[rs]:/.test(t.key)).length + Object.values(s.tables).filter((t) => t.archiveId === archiveId).length);
+  // A table is counted once, as its table: its tab names the same file.
+  const openFiles = useApp((s) => s.tabs.filter((t) => t.kind !== "archive" && t.tableId === undefined && t.archiveId === archiveId && !/^legacy:\d+:(text|hex):[rs]:/.test(t.key)).length + Object.values(s.tables).filter((t) => t.archiveId === archiveId).length);
   const [importing, setImporting] = useState<Importing | null>(null);
   const [naming, setNaming] = useState<Naming | null>(null);
   const [saving, setSaving] = useState(false);

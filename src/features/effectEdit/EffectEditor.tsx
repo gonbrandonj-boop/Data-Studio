@@ -202,7 +202,7 @@ function Editor({ info, entry, tabKey, draft, onDone, onSaved }: { info: ModelIn
           {record ? (
             <>
               <div>
-                <h3 className="text-[15px] font-semibold tracking-tight text-text-0">
+                <h3 className="text-md font-semibold tracking-tight text-text-0">
                   Emitter {emitter}: {textOf(record.name) || "without a name"}
                 </h3>
                 {others.length > 0 && <p className="text-2xs text-warn">Also in sequence {others.join(", ")}: it changes there too.</p>}

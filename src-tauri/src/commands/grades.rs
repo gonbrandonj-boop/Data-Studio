@@ -58,8 +58,9 @@ fn client_bags(state: &AppState, archive_id: u64) -> CommandResult<Vec<Bag>> {
             })
         })
         .ok_or_else(|| CommandError::not_found("This client holds no item table"))?;
+    // In the page the item table itself opens in, one chosen for it by hand first, as every reader of it.
     let (page, store) = (
-        super::tables::code_page(state),
+        crate::legacy::route::page_of::reads_in(state, archive_id, entry),
         studio_formats::tables::legacy_layout::store()?,
     );
     let now = |at: usize| crate::legacy::route::bytes_now(state, archive_id, at);

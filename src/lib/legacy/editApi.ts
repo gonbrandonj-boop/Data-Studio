@@ -3,8 +3,10 @@
 // data.sah and data.saf. Every change names the files and folders of the index its view shows (`seen`).
 
 import { invoke } from "@tauri-apps/api/core";
+import type { ViewSaved } from "./iconPicture";
 import { create } from "zustand";
 import type { ArchiveView, IconCell } from "../api";
+import { useChanges } from "./changeLists";
 import { useApp } from "../../stores/app";
 import { openOver } from "../../features/legacy/changes";
 import { iconChanges } from "../../features/table/atlases";
@@ -97,12 +99,19 @@ export const editApi = {
   save: (id: number, seen: string, at: string) => invoke<SaveOutcome>("legacy_save", { id, seen, at }),
   /** One icon of its sheet replaced by the picture file `picture`: one Replace of the sheet in the change list. */
   iconReplace: (archiveId: number, cell: IconCell, picture: string, seen: string | null) => invoke<IconReplaced>("legacy_icon_replace", { archiveId, cell, picture, seen }),
+  /** One icon replaced by a picture taken of a model: `rgba`, `side` pixels square. Kept as `iconReplace` keeps a file's. */
+  iconFromView: (archiveId: number, cell: IconCell, side: number, rgba: Uint8ClampedArray, seen: string | null) =>
+    invoke<IconReplaced>("legacy_icon_from_view", { archiveId, cell, side, rgba: Array.from(rgba), seen }),
+  /** The sheet an icon is in as the client has it now, its change list's files among them: a PNG. */
+  iconSheet: (archiveId: number, cell: Pick<IconCell, "file" | "fallback">) => invoke<ArrayBuffer>("legacy_icon_atlas", { archiveId, file: cell.file, fallback: cell.fallback }),
+  /** A model's view, `side` pixels square and see-through around the model, written as a PNG to `file` (view_png.rs). */
+  viewPng: (side: number, rgba: Uint8ClampedArray, file: string) => invoke<ViewSaved>("legacy_view_png", { side, rgba: Array.from(rgba), file }),
   /** One icon as it is now, written as a PNG to `file`; the PNG's size in bytes. */
   iconExport: (archiveId: number, cell: IconCell, file: string) => invoke<number>("legacy_icon_export", { archiveId, cell, file }),
 };
 
-/** Each open client's change list, by archive id. */
-export const useChanges = create<Record<number, ClientChanges | undefined>>(() => ({}));
+/** Each open client's change list, by archive id (the store itself is in changeLists.ts, which startup may load). */
+export { useChanges };
 // The table's icons are read again when a change touches a file of the icon folder (an icon replaced, a sheet
 // imported, either taken back).
 useChanges.subscribe((lists) => useIconChanges.setState(Object.fromEntries(Object.entries(lists).map(([id, list]) => [id, iconChanges(list?.rows)])), true));

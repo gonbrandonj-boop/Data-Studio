@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { leftAlone, NOT_OPENED, notNow, runAll, saveAll, STILL, STOPPED, summaryText, type Doc, type Io } from "../../src/features/saveAll/run.ts";
+import { databaseSaid, ended as endedAs, leftAlone, NOT_OPENED, notNow, runAll, saveAll, sectionsOf, STILL, STOPPED, summaryText, type Doc, type Io } from "../../src/features/saveAll/run.ts";
 import { unsavedTabs, untabbed } from "../../src/features/saveAll/documents.ts";
 import { saverWhenReady, throughView } from "../../src/features/saveAll/ready.ts";
 import { giveSaver, saverOf, savingAll, type Saver } from "../../src/lib/savers.ts";
@@ -217,4 +217,80 @@ test("every editor that keeps unsaved work of a tab gives its own save", () => {
   // A new editor with `setPending(tabKey` or a tab's draft and no save here would only ever be reported as not opened.
   const editors = ["table/useSave.ts", "effectEdit/EffectEditor.tsx", "legacy/OwnFormat.ts", "legacy/TextEditor.tsx", "legacy/MlxSets.tsx", "legacy/LegacyMapEdit.tsx", "legacy/LegacyMap.tsx", "legacy/PairView.tsx"];
   for (const file of editors) assert.match(readFileSync(new URL(`../../src/features/${file}`, import.meta.url), "utf8"), /useSaver\(/, file);
+});
+
+test("each document's outcome says what was done to it, and where a save went: none is tried twice, none is called saved that was not", async () => {
+  const calls: Record<string, number> = {};
+  const counted = (key: string, save: Saver): Saver => async (say, stopped) => ((calls[key] = (calls[key] ?? 0) + 1), save(say, stopped));
+  let stop = false;
+  const { io, unsaved } = rig(
+    {
+      staged: counted("staged", good),
+      file: counted("file", good),
+      refused: counted("refused", refused),
+      threw: counted("threw", async () => {
+        throw new Error("The disk is full");
+      }),
+      again: counted("again", async (say) => (say("ok", "Saved it."), true)),
+      nothing: counted("nothing", good),
+      noTab: null,
+      stopsHere: counted("stopsHere", async (say) => ((stop = true), say("warn", "Stopped while it waited for an answer"), false)),
+      after: counted("after", good),
+    },
+    { stopped: () => stop },
+  );
+  unsaved.delete("nothing");
+  // `again` is saved and holds unsaved work again at once.
+  const inner = io.open;
+  io.open = async (d) => {
+    const save = await inner(d);
+    return save && d.key === "again" ? async (say, stopped) => ((await save(say, stopped)) ? (unsaved.add("again"), true) : false) : save;
+  };
+  const where: Record<string, Doc> = { staged: { key: "staged", title: "Item.SData", where: "list", to: "The change list of Aurora." }, file: { key: "file", title: "Monster.SData", where: "disk", to: "Its file on the disk" } };
+  const list = ["staged", "file", "refused", "threw", "again", "nothing", "noTab", "stopsHere", "after"].map((k) => where[k] ?? { key: k, title: k, where: "own" as const });
+  const { ended } = await runAll(list, io, async () => undefined, () => [endedAs({ key: "unticked", title: "unticked" }, "skipped", "You left it unticked: it is still unsaved.")]);
+  assert.deepEqual(ended.map((e) => [e.key, e.outcome, e.how]), [
+    ["staged", "saved", "saved"],
+    ["file", "saved", "saved"],
+    ["refused", "failed", "kept"],
+    ["threw", "failed", "kept"],
+    ["again", "again", "kept"],
+    ["nothing", "clean", "clean"],
+    ["noTab", "notAttempted", "kept"],
+    ["stopsHere", "cancelled", "kept"],
+    ["after", "cancelled", "kept"],
+    ["unticked", "skipped", "kept"],
+  ]);
+  assert.deepEqual(calls, { staged: 1, file: 1, refused: 1, threw: 1, again: 1, stopsHere: 1 }, "each save is made once: a failed one is not made again, and none after the stop");
+  assert.deepEqual(ended.filter((e) => e.outcome === "saved").map((e) => e.to), ["The change list of Aurora.", "Its file on the disk"], "a saved document keeps where it went");
+  const sections = sectionsOf(ended);
+  assert.deepEqual(sections.map((s) => [s.title, s.rows.map((r) => r.key), s.goTo]), [
+    ["Failed", ["refused", "threw"], true],
+    ["Saved, and unsaved again", ["again"], true],
+    ["Stopped", ["stopsHere", "after"], true],
+    ["Never attempted", ["noTab"], true],
+    ["Left unticked", ["unticked"], true],
+    ["Staged in a client's change list", ["staged"], false],
+    ["Written to the disk", ["file"], false],
+    ["Nothing left to save", ["nothing"], false],
+  ]);
+  assert.equal(sections.reduce((n, s) => n + s.rows.length, 0), ended.length, "every document is in exactly one list");
+  assert.match(sections[5]!.note, /Not in the client's files yet/);
+  // A run that breaks off names what it never reached as never attempted.
+  const broken = rig({ a: good, b: good }, { at: (i) => { if (i === 1) throw new Error("the window broke"); } });
+  const off = await runAll(docs("a", "b"), broken.io, async () => undefined, () => []);
+  assert.deepEqual(off.ended.map((e) => [e.key, e.outcome]), [["a", "saved"], ["b", "notAttempted"]]);
+  assert.match(off.ended[1]!.why, /^Save all stopped before it: the window broke$/);
+});
+
+test("the summary always says that no database was written, and what waits for one", () => {
+  assert.equal(databaseSaid([]), "Nothing was sent to a server's database: Save all never does.");
+  assert.equal(
+    databaseSaid([{ client: "Aurora", monsters: 2 }, { client: "Twin (C:\\one)", monsters: 1 }]),
+    "Nothing was sent to a server's database: Save all never does. Values typed for a server's database still wait for their own review, in Review changes of that client's Monster table (Aurora: 2 monsters; Twin (C:\\one): 1 monster).",
+  );
+  const dialog = readFileSync("src/features/saveAll/SaveAllDialog.tsx", "utf8");
+  assert.match(dialog, /sectionsOf\(ended\)\.map/);
+  assert.match(dialog, /databaseSaid\(serverWaiting\(useServerDrafts\.getState\(\)\.drafts, namesNow\(\)\)\)/);
+  assert.doesNotMatch(dialog, /dbApi|setServerDrafts|drafts: \{\}/, "it reads what waits and sends or drops none of it");
 });

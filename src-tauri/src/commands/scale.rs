@@ -94,3 +94,30 @@ pub(crate) fn apply(
         })
     })
 }
+
+/// The monsters of every map of the old client `archive_id` and of its linked server, for a scale of one map's
+/// monsters ([`crate::legacy::map_monsters::monsters`]). Reads the maps' files; changes nothing.
+#[tauri::command]
+pub async fn scale_map_monsters(
+    app: AppHandle,
+    archive_id: u64,
+) -> CommandResult<Vec<crate::legacy::map_monsters::MapMonsters>> {
+    crate::state::on_state(&app, move |state| {
+        crate::legacy::map_monsters::monsters(state, archive_id)
+    })
+    .await
+}
+
+/// The number of the first row of the open monster list `table_id`, by which a map's monsters are told from its rows
+/// ([`crate::legacy::monster_ex::first_row`]): `None` when nothing proves it. Reads; changes nothing.
+#[tauri::command]
+pub async fn scale_first_monster(
+    app: AppHandle,
+    table_id: u64,
+    index: Option<usize>,
+) -> CommandResult<Option<usize>> {
+    crate::state::on_state(&app, move |state| {
+        crate::legacy::monster_ex::first_row(state, table_id, index)
+    })
+    .await
+}

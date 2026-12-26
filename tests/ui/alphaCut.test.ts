@@ -20,5 +20,7 @@ test("a record with any other alpha byte draws solid, holes or not", () => {
 });
 
 test("a mesh by itself is cut by the byte of the row that draws it, as that row is in F6", () => {
-  assert.match(readFileSync("src/features/legacy/LegacyModel.tsx", "utf8"), /alphaTest: alphaCut\(alpha \?\? undefined, Boolean\(t\?\.alpha\)\)/);
+  // The file's view hands the byte to the viewer every model is drawn in, which cuts by it.
+  assert.match(readFileSync("src/features/legacy/LegacyModel.tsx", "utf8"), /<ModelViewport [^\n]*alphaMode=\{alpha \?\? undefined\}/);
+  assert.match(readFileSync("src/components/ModelViewport.tsx", "utf8"), /mat\.alphaTest = opt\.textured && map \? alphaCut\(\(mat\.userData\.alphaMode as number \| undefined\) \?\? mode, mat\.userData\.alpha === true\) : 0;/);
 });

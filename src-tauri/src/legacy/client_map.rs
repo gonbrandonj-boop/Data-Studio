@@ -19,7 +19,7 @@ use super::map_names::OwnNames;
 use super::route;
 use super::tables::{Part, stage_held};
 use crate::commands::table_files::{DiskFile, FileFormat, TableFile};
-use crate::commands::tables::{StageResult, TableInfo, code_page, info, state_of, with_doc};
+use crate::commands::tables::{StageResult, TableInfo, info, state_of, with_doc};
 use crate::error::{CommandError, CommandResult};
 use crate::server_maps::{self, check};
 use crate::state::{AppState, TableDoc};
@@ -87,6 +87,8 @@ pub(crate) fn open(
             project: None,
             names: Some(names.clone()),
         };
+        // Asked before the open tables are held: the first asking of a client reads its large tables.
+        let page = route::page_of::of_client(state, archive_id);
         let mut tables = state.tables();
         // Another open of this map may have finished meanwhile: one document a map, so two never stage over each other.
         if let Some(open) = open_now(&tables) {
@@ -98,7 +100,7 @@ pub(crate) fn open(
         let id = state.next_id();
         tracing::info!("old client's server map opened: {title}");
         let doc = TableDoc {
-            session: Session::of(map, code_page(state)),
+            session: Session::of(map, page.page),
             archive_id,
             entry,
             title,
@@ -108,6 +110,10 @@ pub(crate) fn open(
             older: None,
             file: Some(file),
             database: Default::default(),
+            page_told: route::page_of::Told {
+                from: page.from,
+                unsure: false,
+            },
         };
         let out = info(id, &doc);
         tables.insert(id, doc);

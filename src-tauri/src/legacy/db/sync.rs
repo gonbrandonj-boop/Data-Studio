@@ -12,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hasher};
 
 use serde::{Deserialize, Serialize};
-use studio_formats::archive::extract::write_atomically;
 use studio_formats::server_link::{Difference, Link as Paired, Rows, What, Written, compare};
 use studio_formats::server_tables::{ITEMS, PRODUCTS, SKILLS};
 use studio_formats::tables::session::FieldEdit;
@@ -241,10 +240,71 @@ impl Sides {
             grid,
             client: client.clone(),
             database: server.clone(),
+            database_null: (self.pair.column(name_of(d)))
+                .is_some_and(|c| self.was(&d.key, c).is_none()),
             no_import: self.edits(table, d).err(),
             no_write: no_write(self, d),
         })
     }
+}
+
+impl Sides {
+    /// Whether the database holds, in the one row of `key`, the value `value` in `column`: by the comparison's own
+    /// rule ([`studio_formats::server_link::old::Link::agrees`]). Else why not, in words.
+    fn holds(&self, key: &str, column: &str, value: &str) -> Result<(), String> {
+        let table = &self.pair.table;
+        let Some(found) = self.pair.column(column) else {
+            return Err(format!("{table} has no column {column}"));
+        };
+        match self.counts.get(key).copied().unwrap_or(0) {
+            1 => {}
+            0 => return Err(format!("{table} has no row {key}")),
+            n => return Err(format!("{table} has {n} rows {key}")),
+        }
+        let Some(held) = self.was(key, found) else {
+            return Err(format!("{} of {key} holds NULL, not {value}", found.name));
+        };
+        let mut paired = self.pair.paired.columns.iter();
+        let own = paired.find(|c| c.server.eq_ignore_ascii_case(&found.name));
+        // What was sent is what must be held: two whole numbers are the same number, never the same low byte only (the
+        // comparison's rule for a one-byte column takes 261 for 5).
+        let number = |t: &str| t.trim().parse::<i64>().ok();
+        let same = match (number(value), number(held)) {
+            (Some(sent), Some(there)) => sent == there,
+            _ => own.map_or(held == value, |c| self.pair.paired.agrees(c, value, held)),
+        };
+        match same {
+            true => Ok(()),
+            false => Err(format!("{} of {key} holds {held}, not {value}", found.name)),
+        }
+    }
+}
+
+/// The database read now, against what a save wrote: for each of `picks`, whether its row holds the value the client
+/// had ([`Pick::client`]) in its column; for each key of `added`, whether the table has its one row. `None`: it does;
+/// else why not. One reading of the whole table, on the open connection.
+pub(crate) fn held(
+    state: &AppState,
+    table_id: u64,
+    index: usize,
+    picks: &[Pick],
+    added: &[&str],
+) -> CommandResult<Vec<Option<String>>> {
+    let (id, _) = client_of(state, table_id)?;
+    let (_, session) = super::opened(state, id, index)?;
+    let sides = sides(state, table_id, &mut lock(&session))?;
+    let table = &sides.pair.table;
+    let of_pick = |p: &Pick| sides.holds(&p.key, &p.column, &p.client).err();
+    let of_row = |key: &&str| match sides.counts.get(*key).copied().unwrap_or(0) {
+        1 => None,
+        0 => Some(format!("{table} has no row {key}")),
+        n => Some(format!("{table} has {n} rows {key}")),
+    };
+    Ok(picks
+        .iter()
+        .map(of_pick)
+        .chain(added.iter().map(of_row))
+        .collect())
 }
 
 /// Some rows of a client table beside the database's: what a review of their changes says of it.
@@ -280,6 +340,8 @@ pub(crate) struct Shown {
     pub grid: &'static str,
     pub client: String,
     pub database: String,
+    /// The database holds no value there at all (a NULL), which `database` shows as an empty text.
+    pub database_null: bool,
     /// Why "Use this value" does not take it, when it does not.
     pub no_import: Option<String>,
     /// Why a save does not write it, when it does not.
@@ -923,7 +985,9 @@ pub(crate) fn plan_review(
     })
 }
 
-/// The script of the plan of `picks` in `dialect`, written to `path`: nothing is sent.
+/// The script of the plan of `picks` in `dialect`, written to `path` as a new file: nothing is sent. A file that is
+/// there already is never written over, whatever the Save dialog asked: a script kept from an earlier plan may be the
+/// only record of what was run.
 pub(crate) fn write_plan(
     state: &AppState,
     table_id: u64,
@@ -934,7 +998,17 @@ pub(crate) fn write_plan(
     extra: More<'_>,
 ) -> CommandResult<()> {
     crate::project::refuse_export_into(state, path, "The script")?;
+    let there = || {
+        refuse(format!(
+            "{} is there already: the SQL is exported as a new file only. Nothing was written: pick another name.",
+            crate::file_io::shown(path)
+        ))
+    };
+    if path.exists() {
+        return Err(there());
+    }
     let plan = plan_review(state, table_id, index, picks, Some(dialect), None, extra)?;
-    write_atomically(path, plan.script.as_bytes())?;
-    Ok(())
+    // `write_new` refuses one made while the plan was (said in the same words) and removes its own on a failed write.
+    crate::file_io::write_new(path, plan.script.as_bytes())
+        .map_err(|e| if path.exists() { there() } else { e })
 }

@@ -41,7 +41,8 @@ test("an error is never pushed out unseen, and the same one said again is shown 
 
 test("the messages take their own place in the window, so they lie over nothing", () => {
   const app = readFileSync("src/App.tsx", "utf8"), dock = readFileSync("src/components/Messages.tsx", "utf8");
-  assert.match(app, /<Messages \/>\s*<StatusLine \/>\s*<\/main>/);
+  // The last thing of the work area, over the bottom bar, which runs the window's whole width under it.
+  assert.match(app, /<Messages \/>\s*<\/main>\s*<\/div>[^<]*(\{\/\*[^]*?\*\/\}\s*)?<div className=\{max \? "hidden" : "contents"\}>\s*<StatusLine \/>/);
   assert.doesNotMatch(dock, /(^|["\s])(fixed|absolute)\b/);
 });
 

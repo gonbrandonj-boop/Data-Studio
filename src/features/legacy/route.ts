@@ -37,6 +37,9 @@ export const EffectWorkspace = lazy(() => import("./effects/EffectWorkspace"));
 // A tab on one file of a client (the text editor, or hex), and the files beside data.sah.
 export const LegacyFile = lazy(() => import("./LegacyFile"));
 export const ClientFolder = lazy(() => import("./ClientFolder"));
+export const ClientRecords = lazy(() => import("./ClientRecords"));
+// A 3D scene being built: a model's source project of several objects, of no client.
+export const SceneTab = lazy(() => import("./scene/SceneTab"));
 // The old server's Data folder under the Server root.
 export const ServerTree = lazy(() => import("./ServerTree"));
 // A client's table and the linked server's copy, side by side.

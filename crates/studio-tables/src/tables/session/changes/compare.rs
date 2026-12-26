@@ -10,9 +10,20 @@ use crate::sdata::ep8_columns::monsters_as;
 use crate::sdata::ep8_tables::MONSTER_WIDE;
 use crate::sdata::monster::COLOUR_SLOTS;
 use crate::tables::TableDocument;
-use crate::tables::text::CodePage;
+use crate::tables::text::{CodePage, is_hex_form};
+
+/// Whether the text stored as `bytes` shows otherwise in the page `a` than in the page `b`: as another text, or as none
+/// in one of them.
+fn shown_apart(a: CodePage, b: CodePage, bytes: &[u8]) -> bool {
+    !bytes.is_ascii() && a.decode_exact(bytes) != b.decode_exact(bytes)
+}
 
 impl Compare<'_> {
+    /// Whether the other file is read in another code page than this one: equal bytes may then be two texts.
+    pub(super) fn two_pages(&self) -> bool {
+        self.other && self.was.code_page != self.now.code_page
+    }
+
     /// The other file's row of each row of the list both are at, by key; `None`: its rows have none.
     pub(super) fn by_key(&self, were: usize, are: usize) -> Option<Vec<Option<usize>>> {
         self.now.row_key(&self.at_now, 0)?;
@@ -38,6 +49,29 @@ pub(super) fn both_empty(a: &Option<Value>, b: &Option<Value>) -> bool {
         Some(_) => false,
     };
     empty(a) && empty(b)
+}
+
+/// Whether two files read in different code pages show the same text in the code-page column `field`: their bytes
+/// differ only because of the page, so it is no difference between them.
+pub(super) fn same_text(
+    (was, now): (&Session, &Session),
+    (object, field): (&Object, &Field),
+    a: &Option<Value>,
+    b: &Option<Value>,
+) -> bool {
+    if was.code_page == now.code_page {
+        return false;
+    }
+    let (
+        Some(Value::Vector(Vector::Scalars { bytes: there, .. })),
+        Some(Value::Vector(Vector::Scalars { bytes: here, .. })),
+    ) = (a, b)
+    else {
+        return false;
+    };
+    now.column_kind(object, field).0 == CellKind::CodePage
+        && (was.code_page.decode_exact(there))
+            .is_some_and(|text| now.code_page.decode_exact(here).as_deref() == Some(&text))
 }
 
 /// Whether only one of the two files, with these layouts, has the monsters' column `field`; of one the other has the low
@@ -87,6 +121,13 @@ impl Session {
     /// `doc`, another file of this table, as [`Session::compare_with`] reads it: by this table's rules and code page.
     /// Refused when it is another table, or has another layout.
     pub fn beside(&self, doc: TableDocument) -> Result<Session> {
+        self.beside_in(doc, self.code_page)
+    }
+
+    /// [`Session::beside`] for a file whose texts are read in `page`, the page its own table tells: each side is then
+    /// shown in its own page, and a line taken from the other is the text it shows there, written in this table's
+    /// page ([`Session::use_from`]).
+    pub fn beside_in(&self, doc: TableDocument, page: CodePage) -> Result<Session> {
         let (own, other) = (&self.doc.schema_id, &doc.schema_id);
         if own != other {
             return Err(refuse(format!(
@@ -104,7 +145,7 @@ impl Session {
             true => doc,
             false => monsters_as(doc, self.schema())?,
         };
-        let mut other = Session::of(doc, self.code_page);
+        let mut other = Session::of(doc, page);
         other.rules = self.rules;
         Ok(other)
     }
@@ -114,6 +155,32 @@ impl Session {
         let mut needs = false;
         self.code_page_texts(&self.doc.root, None, &mut |text| needs |= !text.is_ascii());
         needs
+    }
+
+    /// Whether a code-page text of this table shows otherwise in `page` than in the table's own: beside the same bytes
+    /// read in `page` it is not the same table to look at.
+    pub fn reads_otherwise_in(&self, page: CodePage) -> bool {
+        let mut apart = false;
+        self.code_page_texts(&self.doc.root, None, &mut |text| {
+            apart = apart || shown_apart(self.code_page, page, text);
+        });
+        apart
+    }
+
+    /// [`Session::reads_otherwise_in`] of one value alone, the one of `field` of `object`, the rows in it included.
+    pub(super) fn reads_apart(
+        &self,
+        page: CodePage,
+        (object, field): (&Object, &Field),
+        value: &Option<Value>,
+    ) -> bool {
+        let mut apart = false;
+        if let Some(value) = value {
+            self.value_texts(object, field, value, None, &mut |text| {
+                apart = apart || shown_apart(self.code_page, page, text);
+            });
+        }
+        apart
     }
 
     /// The different texts with a letter past ASCII, as the file has their bytes, for [`crate::tables::page_fit`]; `None`
@@ -227,10 +294,15 @@ impl Session {
     /// Whether `other` ([`Session::beside`]) can still be compared: this table's code page, layout and rules are those it
     /// was read by.
     pub fn still_beside(&self, other: &Session) -> bool {
+        self.code_page.label() == other.code_page.label() && self.still_beside_in(other)
+    }
+
+    /// [`Session::still_beside`] for a file read in its own page ([`Session::beside_in`]): this table's layout and
+    /// rules are those it was read by. Whether this table's page is still the one the comparison started with is the
+    /// caller's to say.
+    pub fn still_beside_in(&self, other: &Session) -> bool {
         let rules = |s: &Session| s.rules.map(std::ptr::from_ref);
-        self.code_page.label() == other.code_page.label()
-            && rules(self) == rules(other)
-            && self.doc.compares_with(&other.doc)
+        rules(self) == rules(other) && self.doc.compares_with(&other.doc)
     }
 
     /// Looks through the whole table once for what differs from `other`, and keeps the lines around the line `offset`.
@@ -305,12 +377,48 @@ impl Session {
                 if let Some((Step::Index(index), _)) = spot.was.split_last() {
                     self.refuse_key(other, list, *index, None)?;
                 }
-                let edit = self.put_back(other, list, spot)?;
+                let mut edit = self.put_back(other, list, spot)?;
+                // A row of a file read in another page: its texts as that file shows them, in this table's bytes.
+                if let Edit::Insert {
+                    element: crate::tables::session::Element::Table(row),
+                    ..
+                } = &mut edit
+                {
+                    self.carry_texts(other, row)?;
+                }
                 return self.commit(edit).map_err(super::earlier_first);
             }
-            ChangeKind::Cell => self.value_from(other, spot)?,
+            ChangeKind::Cell => {
+                self.refuse_same_bytes(other, spot)?;
+                self.value_from(other, spot)?
+            }
         };
         self.commit(edit)
+    }
+
+    /// A line whose bytes are the same in both files, and which the other file's page reads no text in, has nothing to
+    /// take: refused in words, where the edit would be a step that changes nothing.
+    fn refuse_same_bytes(&self, other: &Session, spot: &Spot) -> Result<()> {
+        if self.code_page == other.code_page {
+            return Ok(());
+        }
+        let (At::Slot(own, i), At::Slot(theirs, k)) = (
+            resolve(self.schema(), &self.doc.root, &spot.path)?,
+            resolve(other.schema(), &other.doc.root, &spot.was)?,
+        ) else {
+            return Ok(());
+        };
+        let Some(Value::Vector(Vector::Scalars { bytes, .. })) = &theirs.fields[k] else {
+            return Ok(());
+        };
+        if own.fields[i] != theirs.fields[k] || other.code_page.decode_exact(bytes).is_some() {
+            return Ok(());
+        }
+        let (page, here) = (other.code_page.label(), self.code_page.label());
+        Err(refuse(format!(
+            "both files have the same bytes there, and only their code pages differ: {page}, which the other file is \
+             read in, shows no text for them, and {here} does. There is nothing to take"
+        )))
     }
 
     /// A key that a row but `but` has here takes no second row, whatever the other file does.
@@ -363,6 +471,9 @@ impl Session {
     /// The edit that gives `path` the bytes of `there` in the other file, an item's record with it. A value that no one
     /// may type here is refused; a text or a list that cannot be typed goes in as it is, where no rule locks it.
     fn bytes_from(&self, other: &Session, path: &[Step], there: &[Step]) -> Result<Edit> {
+        if let Some(typed) = self.text_from(other, path, there)? {
+            return Ok(typed);
+        }
         let exact = self.exact(other, path, there)?;
         if let Err(why) = self.edit_for(path, &other.full_text(there)) {
             let At::Slot(table, i) = resolve(self.schema(), &self.doc.root, path)? else {
@@ -385,6 +496,104 @@ impl Session {
         let mut edits = self.record_copies(path, &exact)?;
         edits.insert(0, exact.clone());
         Ok(as_it_was(Edit::Group(edits), &exact, other, there))
+    }
+
+    /// The bytes `stored` of a code-page text of `other`, a file read in another page than this table, as this table
+    /// holds the text they show there; `None` when they are taken as they are: the pages are one, the text is plain
+    /// ASCII, or `other`'s page reads no text in it (shown as bytes there, and bytes here). `Err` with the text as
+    /// shown there when this table's page has no letters for it.
+    fn carried(
+        &self,
+        other: &Session,
+        stored: &[u8],
+    ) -> std::result::Result<Option<Vec<u8>>, String> {
+        if self.code_page == other.code_page || stored.is_ascii() {
+            return Ok(None);
+        }
+        let Some(shown) = (other.code_page.decode_exact(stored)).filter(|t| !is_hex_form(t)) else {
+            return Ok(None);
+        };
+        match self.code_page.encode_exact(&shown) {
+            Ok(bytes) if self.code_page.decode_exact(&bytes).as_deref() == Some(&shown) => {
+                Ok(Some(bytes))
+            }
+            _ => Err(shown),
+        }
+    }
+
+    /// Why a text of the other file is not taken: `what` names its line.
+    fn not_carried(&self, other: &Session, what: &str, shown: &str) -> FormatError {
+        let (theirs, own) = (other.code_page.label(), self.code_page.label());
+        refuse(format!(
+            "{what}: the other file shows “{shown}” there (read in {theirs}), and this table's code page ({own}) has \
+             no letters for it. Nothing was taken. Type that text here in letters {own} has, or, if this table is \
+             written in {theirs} too, choose {theirs} as its page first"
+        ))
+    }
+
+    /// The edit that types the code-page text at `there` of `other`, a file read in another page, into `path` as the
+    /// text it shows there; `None` for any other value, and for a text that is taken as its bytes ([`Self::carried`]).
+    fn text_from(&self, other: &Session, path: &[Step], there: &[Step]) -> Result<Option<Edit>> {
+        if self.code_page == other.code_page {
+            return Ok(None);
+        }
+        let (At::Slot(table, i), At::Slot(theirs, k)) = (
+            resolve(self.schema(), &self.doc.root, path)?,
+            resolve(other.schema(), &other.doc.root, there)?,
+        ) else {
+            return Ok(None);
+        };
+        let object = self.schema().object(table.object)?;
+        let field = &object.fields[i];
+        if self.column_kind(object, field).0 != CellKind::CodePage {
+            return Ok(None);
+        }
+        let Some(Value::Vector(Vector::Scalars { bytes, .. })) = &theirs.fields[k] else {
+            return Ok(None);
+        };
+        let what = || match self.row_id_at(path) {
+            Some(row) => format!("row {row}, {}", field.name),
+            None => field.name.clone(),
+        };
+        let held = (self.carried(other, bytes))
+            .map_err(|shown| self.not_carried(other, &what(), &shown))?;
+        let Some(held) = held else {
+            return Ok(None);
+        };
+        // As typed, by the rules of any edit, so what follows the value follows it here too.
+        let typed = show_codepage(&held, self.code_page);
+        self.edit_for(path, &typed).map(Some)
+    }
+
+    /// Gives the row `row`, taken from `other`, a file read in another page, each of its code-page texts as this
+    /// table holds what it shows there ([`Self::carried`]); refused, naming the text, when this table's page has no
+    /// letters for one.
+    fn carry_texts(&self, other: &Session, row: &mut Table) -> Result<()> {
+        if self.code_page == other.code_page {
+            return Ok(());
+        }
+        let object = self.schema().object(row.object)?;
+        for (field, value) in object.fields.iter().zip(&mut row.fields) {
+            let text = self.column_kind(object, field).0 == CellKind::CodePage;
+            match value {
+                Some(Value::Table(inner)) => self.carry_texts(other, inner)?,
+                Some(Value::Vector(Vector::Tables(rows))) => {
+                    for inner in rows.iter_mut() {
+                        self.carry_texts(other, inner)?;
+                    }
+                }
+                Some(Value::Vector(Vector::Scalars { bytes, .. })) if text => {
+                    let held = self.carried(other, bytes).map_err(|shown| {
+                        self.not_carried(other, &format!("the row's {}", field.name), &shown)
+                    })?;
+                    if let Some(held) = held {
+                        *bytes = held;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 }
 

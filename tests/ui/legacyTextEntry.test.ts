@@ -44,7 +44,7 @@ test("an import, a drop or a save from the Client root leaves the Client folder 
 test("the files beside data.sah do not hold the client's Save back; its files in data.saf do", () => {
   // A save numbers data.saf's files anew, which only an entry's tab depends on.
   const changes = read("src/features/legacy/ClientChanges.tsx");
-  const line = changes.match(/const openFiles = useApp\(\(s\) => s\.tabs\.filter\(\(t\) => t\.kind !== "archive" && t\.archiveId === archiveId && !\/(.+?)\/\.test\(t\.key\)\)/);
+  const line = changes.match(/const openFiles = useApp\(\(s\) => s\.tabs\.filter\(\(t\) => t\.kind !== "archive" && t\.tableId === undefined && t\.archiveId === archiveId && !\/(.+?)\/\.test\(t\.key\)\)/);
   assert.ok(line, "the open files leave out the tabs of files beside data.sah");
   const beside = new RegExp(line[1]);
   for (const hex of [false, true]) {

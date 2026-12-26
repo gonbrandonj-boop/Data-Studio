@@ -9,6 +9,7 @@ import { isServerMap } from "../../lib/tableNames";
 import { Popover } from "./Popover";
 import { CodePageSelect, DensitySelect, type ToolbarProps } from "./Toolbar";
 import { askReview } from "../review/ask";
+import { fromWords } from "./pageAdvice";
 import { inFront } from "../../components/paneFocus";
 
 interface MoreProps extends Pick<ToolbarProps, "info" | "isList" | "busy" | "density" | "setDensity" | "setCodePage" | "openExport" | "openImport" | "showShortcuts"> {
@@ -68,6 +69,7 @@ export default function MoreMenu(p: MoreProps) {
     ["File", info.file],
     ["Client", info.file ? null : pack],
     ["Entry", info.title],
+    ["Code page", `${info.codePages.find(([label]) => label === info.codePage)?.[1] ?? info.codePage}: ${fromWords(info.pageFrom)}${info.pageUnsure ? ". Its texts may be shown wrong" : ""}`],
     ["Changed", info.fromStaged ? "Opened from, or saved to, the client's change list" : null],
   ];
   return (

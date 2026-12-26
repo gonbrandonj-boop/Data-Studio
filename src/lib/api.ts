@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { MapOp } from "./legacy/mapEditApi";
+import type { ClientChanges } from "./legacy/editApi";
 import type { ClientFacts } from "./legacy/openApi";
 import type { Seen } from "../features/table/seen";
 
@@ -231,6 +232,7 @@ interface IconChoice { value: number; cell: IconCell; users: string[]; moreUsers
 export type ItemLook =
   | { kind: "armour"; part: number; model: number }
   | { kind: "costume" | "cloak" | "pet" | "mount" | "wingRow" | "npc"; model: number }
+  | { kind: "transform"; parts: number[] }
   | { kind: "monster"; model: number; pet: boolean }
   | { kind: "wing"; monster: number; episode8: boolean }
   | { kind: "hair"; model: number }
@@ -261,7 +263,7 @@ export interface RowView {
 /** A typed value of a row: its path from the row (a field, or one number of a list in it) and its text. */
 export interface FieldEdit { path: Step[]; text: string }
 /** A row "Create new" may copy (session/create.rs `Sample`): its place, key or id, and name. */
-export interface NewRowSample { row: number; key: number; name: string | null }
+export interface NewRowSample { row: number; key: number; name: string | null; /** An item's use (`special`); absent for other rows. */ special?: number }
 /** What "Create new Item / Skill / Monster" may make: its key or id, its place, how many are free, the rows of its kind
  *  to copy, and the item types in the list with their counts. */
 /** The number a new row gets, and the ones that may be chosen instead (session/numbers.rs): its column, the lowest and
@@ -287,9 +289,55 @@ export interface TakenNumber { row: number; key: string | number; name: string |
 /** What the "Create new" form asks for: an item's type (a key of it), the key when it was chosen, the row copied, the name. */
 /** A row kept for new ones, without its key or id (session/template.rs): the table it is of, an item's type (else 0), its values. */
 export interface RowTemplate { of: string; kind: number; bytes: string }
-export interface NewRowForm { like?: number; key?: number; copy?: number; template?: RowTemplate; name: string }
+export interface NewRowForm { like?: number; key?: number; copy?: number; template?: RowTemplate; name: string; /** Values typed for the new row, written in the same undo step. */ edits?: FieldEdit[] }
+/** Something a new row would have that is worth a look (commands/new_row_check.rs): of the table's `rule`s, a `link`
+ *  that finds no row, a `file` the client does not have. `field`: its column's key. */
+export interface NewRowFound { kind: "rule" | "link" | "file"; severity: "error" | "warning"; field: string | null; text: string }
+/** A new row before it is made: its key or id and place, the rows named as it is, what was found of it (`more`: past
+ *  those told), what was looked at and what could not be. */
+export interface NewRowCheck { id: number; at: number; sameName: NewRowSample[]; namedSo: number; found: NewRowFound[]; more: number; looked: string[]; notLooked: string[] }
+/** A value of a copy that is not the copied row's (session/clone_preview.rs): `inside` names the row of a list inside
+ *  the row it is in (a skill's level), null for the row's own. */
+export interface ValueChange { column: string; inside: string | null; before: string; after: string }
+/** A copy before it is made: its key or id and place, every value that differs, how many are taken as they are, and
+ *  the other rows named as it is (the first few, and how many). */
+export interface ClonePreview { id: number; at: number; changes: ValueChange[]; copied: number; sameName: NewRowSample[]; namedSo: number; /** For a copy written over a row: how many of that row's values go. */ replaced: number | null; /** What a look of its own would add (`Previewed`), when one is asked for. */ skin?: SkinPlan | null; /** What an icon of its own would do, when one is asked for. */ icon?: IconPlan | null }
+/** The copy asked for: of row `copy`, with `edits` typed for it; `over`: written over that row (which must still have
+ *  that key) instead of made as a new one. */
+export interface CloneForm { like?: number; key?: number; copy: number; name: string; edits: FieldEdit[]; over?: { row: number; key: number } }
+/** The parts of a copy made in another open table (commands/clone.rs `Linked`): `revision` is that table's as its
+ *  places were read. A part is a `RowsEdit` (session/rows_edit.rs). */
+export interface CloneLinked { tableId: number; revision: number; parts: unknown[] }
+export interface Cloned { state: TableState; value: number; linked: { tableId: number; state: TableState }[]; /** The client's change list with the copy's new files, for a copy with a look of its own. */ changes?: ClientChanges | null }
+/** A look of its own for an item's copy (legacy/clone_skin.rs `Skin`): the open tables of the lists its model goes
+ *  into (a weapon's one, an armour's one per body, a costume's none), the client's index as the page saw it, the new files' names or
+ *  the ending of their names (null: the original's files are shared) and the model the preview showed. */
+export interface CloneSkin { tables: number[]; seen: string; texture: string | null; mesh: string | null; expect?: number }
+/** What such a look adds, in words (`SkinPlan`): the lists that get model `entry`, and how many new files the
+ *  client's change list gets. */
+export interface SkinPlan { lists: string[]; entry: number; files: number; lines: string[]; costume?: CostumeWords | null }
+/** A costume's look (`CostumeWords`): the costume table its record is in, how many lists get a row for the copy (none
+ *  is opened as a table: they are changed in the client's change list), and how many numbers an item's Model can
+ *  still name for a costume (in a plan: after the copy). */
+export interface CostumeWords { table: string; lists: number; left: number }
+/** What the clone form is offered for a row (`SkinOffer`): the lists its model is in, each with its entry in the
+ *  client; how the new files are named (`name`: each by the name typed, `ending`: each by its own name with the
+ *  ending typed); the original's first files and how many there are; a name or an ending not taken yet; and what
+ *  the copy will not get, in words. */
+export interface SkinOffer { archiveId: number; lists: { entry: number; list: string }[]; record: number; naming: "name" | "ending"; mesh: string; texture: string | null; meshes: number; textures: number; meshNew: string; textureNew: string | null; notes: string[]; costume?: CostumeWords | null }
+/** An icon of its own for an item's copy (legacy/clone_icon.rs `OwnIcon`): the client's index as the page saw it, and
+ *  what the preview showed: the icon value, and whether that icon held no picture. */
+export interface CloneIcon { seen: string; expect?: number; blank?: boolean }
+/** What the clone form is offered as an icon of its own (`IconOffer`): the original's icon value and cell, the free
+ *  icon the copy would get with its cell and sheet, whether that icon holds no picture now, and how many are free. */
+export interface IconOffer { archiveId: number; current: number; from: IconCell; value: number; cell: IconCell; sheet: string; blank: boolean; free: number }
+/** What an icon of its own does, in words (`IconPlan`): `value` is what the copy's Icon becomes, `blank` whether
+ *  that icon holds no picture now. */
+export interface IconPlan { value: number; blank: boolean; sheet: string; lines: string[] }
 /** `newer`: Episode 6 or later, so pets, wings and costumes may be made (Episode 4's and 5's 81-byte items: false). */
-export interface NewRowPlan { id: number; at: number; free: number; samples: NewRowSample[]; kinds: { kind: number; count: number }[]; newer: boolean; of: string }
+/** An item type with how many items it has, and the uses (`special`, none aside) its items have, each with a count. */
+export interface NewRowKind { kind: number; count: number; specials?: [number, number][] }
+export interface NewRowPlan { id: number; at: number; free: number; samples: NewRowSample[]; kinds: NewRowKind[]; newer: boolean; of: string }
 
 export interface GridView {
   path: Step[];
@@ -334,7 +382,9 @@ export interface SavedView { id: string; name: string; layout: Record<string, un
 /** A table's saved views; `readOnly` is why they cannot be saved (no project, a newer or unreadable file), else null. */
 export interface ViewsOf { active: string | null; views: SavedView[]; readOnly: string | null }
 
-/** An action that changed several tables or files, undone and redone as a whole (session/group.rs `StepGroup`). */
+/** An action that changed several tables or files, undone and redone as a whole (session/group.rs `StepGroup`).
+ *  `id` may be larger than a number holds exactly (an action over several tables is numbered from the clock): it is
+ *  never compared or sent back; a table's `id` of 2^64-1 is a table whose kept edits are not brought back yet. */
 export interface UndoGroup { id: number; name: string; tables: { id: number; title: string }[]; archives: number[] }
 
 /** A table's undo and redo steps in words (session/step_words.rs `StepsHeld`). `undo`: the newest first; `redo`:
@@ -357,6 +407,10 @@ export interface TableState {
   redoName?: string;
   /** The NPCs that the last edit gave another Key, from and to; absent when none. */
   npcMoved?: [number, number][];
+  /** Why the table's edits are not being kept for crash recovery; absent while they are. No edit is refused for it. */
+  stepsTrouble?: string;
+  /** What the step just taken says of files of its action that it left alone; absent when it moved them all. */
+  filesNote?: string;
   /** Undo steps since the last save. */
   unsaved: number;
   /** Counts the table's edits: of two states the higher one is newer (`newestState`). */
@@ -519,6 +573,9 @@ export interface ListInfo {
   referencedBy: string;
 }
 
+/** page_of.rs `PageFrom`: chosen for the table or its client, the project's, told by texts, or nothing told it. */
+export type PageFrom = "table" | "client" | "project" | "texts" | "clientTexts" | "default";
+
 export interface TableInfo {
   tableId: number;
   archiveId: number;
@@ -536,6 +593,10 @@ export interface TableInfo {
   warning?: string | null;
   codePage: string;
   codePages: [string, string][];
+  /** Where the page came from (page_of.rs `PageFrom`). */
+  pageFrom: PageFrom;
+  /** Nobody chose the page and the texts did not settle one that shows them: they may be shown wrong. */
+  pageUnsure: boolean;
   fromStaged: boolean;
   /** The file on disk it was opened from, and is saved to (`archiveId` is then 0). */
   file: string | null;
@@ -574,6 +635,9 @@ export interface TableChange {
   was: string;
   now: string;
 }
+/** A row as it was when its table was last saved (session/changes.rs `SavedRow`): its number then, the list's page
+ *  that holds it alone, and the row's lists that were asked for, by name. */
+export interface SavedRow { row: number; head: GridView; views: [string, GridView][] }
 export interface TableChanges {
   /** The table's revision they were read on. */
   revision: number;
@@ -650,6 +714,10 @@ export interface ImportPlan {
   skipped: ImportSkipped[];
   sample: string[][];
   token: string;
+  /** The code page a language file's texts were read in; null for a file of rows. */
+  codePage: string | null;
+  /** Nothing settled that page: the sample shows how its texts read in it. */
+  pageUnsure: boolean;
 }
 
 interface ClearResult {
@@ -715,6 +783,8 @@ export interface TextureInfo {
   warnings: string[];
   /** The hotspot a waiting cursor replacement was built with; null keeps the cursor's own. */
   hotspot?: [number, number] | null;
+  /** How many icons across the game cuts this texture into, when it is one of a client's icon sheets; else null. */
+  atlasColumns?: number | null;
 }
 
 /** Two corners of an area; null: not a finite number. */
@@ -958,6 +1028,44 @@ export interface MapView {
   bounds: { minX: number; minZ: number; maxX: number; maxZ: number } | null;
 }
 
+/** A quest by its number (its place plus one); `row` null: the table has no such quest. */
+export interface QuestRef {
+  id: number;
+  row: number | null;
+  name: string | null;
+}
+export interface QuestNpc {
+  row: number;
+  /** `1:538`: its type and its id in the type. */
+  number: string;
+  name: string | null;
+}
+/** One end of a quest: the NPC it names there, and everything whose list of quests holds it. */
+export interface QuestSide {
+  kind: number;
+  id: number;
+  npc: QuestNpc | null;
+  listed: boolean;
+  others: QuestNpc[];
+  othersFound: number;
+  /** Item keys (type * 256 + id). */
+  items: number[];
+  itemsFound: number;
+}
+/** What a quest is tied to (src-tauri `table_quest_links`). */
+export interface QuestLinks {
+  id: number;
+  storedId: number;
+  quests: number;
+  start: QuestSide;
+  end: QuestSide;
+  requires: { slot: number; quest: QuestRef }[];
+  unlocks: { reward: number; quest: QuestRef }[];
+  requiredBy: QuestRef[];
+  requiredByFound: number;
+  unlockedBy: QuestRef[];
+  unlockedByFound: number;
+}
 export type LabelTarget = "item" | "monster" | "npc" | "quest" | "playerSkill" | "npcSkill" | "set" | "costume" | "map" | "message" | "meshFile" | "textureFile" | "action" | "grade";
 
 export interface MapTerrain {
@@ -1014,7 +1122,8 @@ export const api = {
     invoke<ClearResult>("table_clear", { tableId, list, filter, sort, block, columns, seen, names }),
   /** `seen`: what the page saw when the value's editor opened; Rust refuses the write without it, and when the place may
    *  hold another row or the value is another one by now (`features/table/seen.ts`). */
-  tableSet: (tableId: number, path: Step[], text: string, seen: Seen) => invoke<TableState>("table_set", { tableId, path, text, seen }),
+  /** `impact`: the answer to the question about the record the row would no longer be (uses/ofRow.ts). */
+  tableSet: (tableId: number, path: Step[], text: string, seen: Seen, impact?: string) => invoke<TableState>("table_set", { tableId, path, text, impact, seen }),
   tableBatch: (tableId: number, list: Step[], rows: number[], column: string, op: string, seen: Seen) =>
     invoke<EditResult>("table_batch", { tableId, list, rows, column, op, seen }),
   /** `edits`: values the new row gets at once, in the same undo step. */
@@ -1027,9 +1136,29 @@ export const api = {
   tableNewRowPlan: (tableId: number, list: Step[], like?: number) => invoke<NewRowPlan>("table_new_row_plan", { tableId, list, like }),
   /** "Create new Item / Skill / Monster": a copy of row `copy` (or an empty row) keyed `key`, named `name`; one undo step. */
   tableCreateRow: (tableId: number, list: Step[], form: NewRowForm, seen: Seen) =>
-    invoke<EditResult>("table_create_row", { tableId, list, like: form.like, key: form.key, copy: form.copy, template: form.template, name: form.name, seen }),
+    invoke<EditResult>("table_create_row", { tableId, list, like: form.like, key: form.key, copy: form.copy, template: form.template, name: form.name, edits: form.edits, seen }),
+  /** What `tableCreateRow` would make and what is found of it (rules, links, the model's files); changes nothing. */
+  tableNewRowCheck: (tableId: number, list: Step[], form: NewRowForm, seen: Seen) =>
+    invoke<NewRowCheck>("table_new_row_check", { tableId, list, like: form.like, key: form.key, copy: form.copy, template: form.template, name: form.name, edits: form.edits, seen }),
+  /** What `tableClone` would make, value for value; changes nothing, and is refused as the copy would be. */
+  tableClonePreview: (tableId: number, list: Step[], form: CloneForm, seen: Seen, skin?: CloneSkin | null, icon?: CloneIcon | null) =>
+    invoke<ClonePreview>("table_clone_preview", { tableId, list, like: form.like, key: form.key, copy: form.copy, name: form.name, edits: form.edits, over: form.over, seen, skin, icon }),
+  /** What the clone form offers as an icon of its own for a row; refused, with the reason, where the row can get none. */
+  tableCloneIconOffer: (tableId: number, list: Step[], row: number) => invoke<IconOffer>("table_clone_icon_offer", { tableId, list, row }),
+  /** What the clone form offers as a look of its own for a row; refused, with the reason, where the row has none. */
+  tableCloneSkinOffer: (tableId: number, list: Step[], row: number) => invoke<SkinOffer>("table_clone_skin_offer", { tableId, list, row }),
+  /** A copy of a row with the values typed for it, and its parts in other tables: one action, or nothing. */
+  tableClone: (tableId: number, list: Step[], form: CloneForm, seen: Seen, linked: CloneLinked[], skin?: CloneSkin | null, icon?: CloneIcon | null) =>
+    invoke<Cloned>("table_clone", { tableId, list, like: form.like, key: form.key, copy: form.copy, name: form.name, edits: form.edits, over: form.over, seen, linked, skin, icon }),
   tableTemplate: (tableId: number, list: Step[], row: number) => invoke<RowTemplate>("table_template", { tableId, list, row }),
-  tableRemoveRows: (tableId: number, list: Step[], rows: number[], seen?: Seen) => invoke<EditResult>("table_remove_rows", { tableId, list, rows, seen }),
+  /** What `tableTemplateOver` would change of the row, value for value; changes nothing, and is refused as the write would be. */
+  tableTemplateOverPreview: (tableId: number, list: Step[], template: RowTemplate, over: { row: number; key: number }, name: string, seen: Seen) =>
+    invoke<ClonePreview>("table_template_over_preview", { tableId, list, template, over, name, seen }),
+  /** A kept row written over the item at `over.row` (which must still have that key) and named: one undo step. */
+  tableTemplateOver: (tableId: number, list: Step[], template: RowTemplate, over: { row: number; key: number }, name: string, seen: Seen) =>
+    invoke<EditResult>("table_template_over", { tableId, list, template, over, name, seen }),
+  /** `impact`: the answer to the question about what names the rows' records (uses/ofRow.ts). */
+  tableRemoveRows: (tableId: number, list: Step[], rows: number[], seen?: Seen, impact?: string) => invoke<EditResult>("table_remove_rows", { tableId, list, rows, impact, seen }),
   /** `over`: the token of the question the user said yes to (`outsideQuestion`). */
   tableUndo: (tableId: number, over?: string) => invoke<TableState>("table_undo", { tableId, over }),
   tableRedo: (tableId: number, over?: string) => invoke<TableState>("table_redo", { tableId, over }),
@@ -1037,6 +1166,9 @@ export const api = {
   tableSteps: (tableId: number, most: number) => invoke<TableSteps>("table_steps", { tableId, most }),
   /** What changed since the last save, a page at a time. */
   tableChanges: (tableId: number, offset: number, limit: number) => invoke<TableChanges>("table_changes", { tableId, offset, limit }),
+  /** Row `index` of `list` as it was when the table was last saved, with the row's lists named in `inside` (at most
+   *  `most` rows of each); null for a row added since, and where nothing says which row it was. Reads only. */
+  tableSavedRow: (tableId: number, list: Step[], index: number, inside: readonly string[], most: number) => invoke<SavedRow | null>("table_saved_row", { tableId, list, index, inside, most }),
   /** Takes back one change of the list read at revision `seen`, or all of them, as one undo step. */
   tableRevert: (tableId: number, seen: number, change: Pick<TableChange, "kind" | "path"> | null) =>
     invoke<TableState>("table_revert", { tableId, seen, change: change && [change.kind, change.path] }),
@@ -1098,8 +1230,9 @@ export const api = {
   /** The icon values row `row` (document index) of `list` can take; a skill group refuses (its levels hold the icon). */
   tableIconChoices: (tableId: number, list: Step[], row: number, page: number | null) =>
     invoke<IconChoices>("table_icon_choices", { tableId, list, row, page }),
-  /** Writes the record editor's values to the row at `row`: one undo step, or none of them. */
-  tableSetFields: (tableId: number, row: Step[], edits: FieldEdit[], seen?: Seen) => invoke<TableState>("table_set_fields", { tableId, row, edits, seen }),
+  /** Writes the record editor's values to the row at `row`: one undo step, or none of them. `seen` as a bare
+   *  revision: refused once anything of the table changed since (Rust `Seen::Revision`). */
+  tableSetFields: (tableId: number, row: Step[], edits: FieldEdit[], seen?: Seen | number) => invoke<TableState>("table_set_fields", { tableId, row, edits, seen }),
   /** The row as it would be with `edits` in it, and the edits that would be refused (their place in `edits`, and why). Writes nothing. */
   tableDraft: (tableId: number, row: Step[], edits: FieldEdit[]) => invoke<{ row: RowView; problems: [number, string][] }>("table_draft", { tableId, row, edits }),
   /** What `tableSetRef` would write: the fields and their text. */
@@ -1107,13 +1240,15 @@ export const api = {
   /** The records of an open old client that `keys` name or whose name answers `text`, among `kinds`, whether or not
    *  their table is open in a tab (src-tauri legacy/find_records.rs). `read`: names not read yet are read first (a
    *  second or two, once); without it the search is of what is kept and `late` says so. */
-  legacyFindRecords: (id: number, kinds: readonly LabelTarget[], keys: readonly [LabelTarget, number][], text: string, read: boolean) =>
-    invoke<{ hits: { target: LabelTarget; key: number; name: string; by: "key" | "whole" | "start" | "word" | "part" }[]; more: boolean; late: boolean; failed: string | null; missing: LabelTarget[] }>("legacy_find_records", { id, kinds, keys, text, read }),
+  legacyFindRecords: (id: number, kinds: readonly LabelTarget[], keys: readonly [LabelTarget, number][], text: string, read: boolean, exact = false) =>
+    invoke<{ hits: { target: LabelTarget; key: number; name: string; by: "key" | "whole" | "start" | "word" | "part" | "near" }[]; more: boolean; late: boolean; failed: string | null; missing: LabelTarget[]; standing: [LabelTarget, "saved" | "listed" | "unsaved"][] }>("legacy_find_records", { id, kinds, keys, text, read, exact }),
   /** What the reference column `column` of the row at `row` names, as the row is now: the kind of record and its key
    *  as the client makes it from the row's values. Null for an empty reference; a column naming no single row is refused. */
   tableRefTarget: (tableId: number, row: Step[], column: string) => invoke<{ target: LabelTarget; key: number } | null>("table_ref_target", { tableId, row, column }),
   /** The first row of the table that `key` of `target` names: its list and its place there. Null: no such row here. */
   tableRowNamed: (tableId: number, target: LabelTarget, key: number) => invoke<{ list: string; row: number } | null>("table_row_named", { tableId, target, key }),
+  /** What the quest in row `row` of NpcQuest's quests is tied to, as the table is now: read only. */
+  tableQuestLinks: (tableId: number, row: number) => invoke<QuestLinks>("table_quest_links", { tableId, row }),
   /** Reads the names an old client's table showed without (`GridView.namesLate`); `readNames` asks. */
   tableReadNames: (tableId: number) => invoke<void>("table_read_names", { tableId }),
   tableFileNames: (tableId: number, target: LabelTarget, query: string, category?: number) => invoke<FileHit[]>("table_file_names", { tableId, target, query, category }),
@@ -1121,11 +1256,16 @@ export const api = {
   tableAddFileName: (tableId: number, target: LabelTarget, name: string) => invoke<[TableState, number]>("table_add_file_name", { tableId, target, name }),
   textureOpen: (archiveId: number, entry: number) => invoke<TextureInfo>("texture_open", { archiveId, entry }),
   textureInfo: (textureId: number) => invoke<TextureInfo>("texture_info", { textureId }),
+  /** A client's texture as a small picture: four little-endian u32s (the level's width and height, the texture's
+   *  own), then that level's RGBA. `least`: the longer side wanted, in pixels. Opens and keeps nothing. */
+  texturePeek: (archiveId: number, entry: number, least: number) => invoke<ArrayBuffer>("texture_peek", { archiveId, entry, least }),
   textureLevel: async (textureId: number, replacement: boolean, level: number) =>
     new Uint8ClampedArray(await invoke<ArrayBuffer>("texture_level", { textureId, replacement, level })),
   textureClearReplacement: (textureId: number) => invoke<TextureInfo>("texture_clear_replacement", { textureId }),
-  textureExport: (textureId: number, replacement: boolean, level: number, file: string) =>
-    invoke<number>("texture_export", { textureId, replacement, level, file }),
+  /** `part`: only that rectangle of the level (x, y, width, height in its pixels), which must lie inside it.
+   *  `shown`: the channels as the page shows them (red, green, blue, alpha); null exports the level's own pixels. */
+  textureExport: (textureId: number, replacement: boolean, level: number, file: string, part: [number, number, number, number] | null = null, shown: [boolean, boolean, boolean, boolean] | null = null) =>
+    invoke<number>("texture_export", { textureId, replacement, level, part, shown, file }),
   textureClose: (textureId: number) => invoke<void>("texture_close", { textureId }),
 
   soundOpen: (archiveId: number, entry: number) => invoke<SoundInfo>("sound_open", { archiveId, entry }),

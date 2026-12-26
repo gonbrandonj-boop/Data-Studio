@@ -139,7 +139,7 @@ fn file(unit: f64, objects: &str, connections: &str) -> Vec<u8> {
 }
 
 /// A 2 by 2 picture with a different colour in each corner; the top left is red.
-fn picture() -> Vec<u8> {
+pub(crate) fn picture() -> Vec<u8> {
     let rgba = [
         [255, 0, 0, 255],
         [0, 255, 0, 255],
@@ -151,7 +151,7 @@ fn picture() -> Vec<u8> {
 
 /// Two triangles of a wall and one apart from it, in centimetres, the wall drawn with a picture named by a path of
 /// another computer and the other in plain red. The node stands 50 up.
-fn wall() -> Vec<u8> {
+pub(crate) fn wall() -> Vec<u8> {
     let points = [
         0.0, 0.0, 0.0, 200.0, 0.0, 0.0, 200.0, 0.0, 100.0, 0.0, 0.0, 100.0, // the wall
         0.0, 300.0, 0.0, 100.0, 300.0, 0.0, 0.0, 300.0, 50.0, // the one apart

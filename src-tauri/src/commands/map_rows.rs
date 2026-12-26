@@ -6,7 +6,9 @@ use studio_formats::tables::session::RowsEdit;
 use tauri::AppHandle;
 
 use crate::commands::table_files::FileFormat;
-use crate::commands::tables::{EditResult, shown_at, state_of, with_doc, with_edit};
+use crate::commands::tables::{
+    EditResult, Seen, seen_or_refused, shown_at, state_of, with_doc, with_edit,
+};
 use crate::error::CommandResult;
 
 /// Makes `parts` in table `table_id` as one undo step. `value`: the row the last `Add` part got (0 without one).
@@ -18,6 +20,8 @@ pub async fn table_edit_rows(
     seen: Option<u64>,
 ) -> CommandResult<EditResult> {
     crate::state::on_state(&app, move |state| {
+        // The map editor's own command: without what was seen it is taken for a map only.
+        seen_or_refused(state, table_id, seen.map(Seen::Revision).as_ref())?;
         with_edit(state, table_id, |doc| {
             shown_at(doc, seen)?;
             let added = doc.session.edit_rows(&parts)?;

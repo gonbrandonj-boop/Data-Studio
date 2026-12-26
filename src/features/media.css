@@ -9,9 +9,14 @@
     padding: 10px 14px;
     border-bottom: 1px solid var(--color-line);
   }
+  /* The document header, one build for every kind (docs/REDESIGN.md, B9): 48 high where its parts fit on a line, the
+     mark, the name over one line of facts, the actions at the right. A table's header (table/FileHeader.tsx), a
+     client's (legacy/ClientTree.tsx) and the Settings head keep to the same height, margin and sizes. */
   .media-header {
-    background: var(--raised);
-    box-shadow: inset 0 1px var(--edge-light);
+    background: var(--color-bg-0);
+    min-height: 48px;
+    padding: 5px 12px;
+    gap: 6px 12px;
   }
   .media-header > .media-file {
     display: flex;
@@ -20,16 +25,17 @@
     flex: 1 1 190px;
     min-width: 140px;
   }
-  .media-file > svg { color: var(--text-color-gold); flex: none; }
+  .media-file > svg { color: var(--text-color-gold); flex: none; width: 18px; height: 18px; }
   .media-file > div { min-width: 0; }
   .media-file .media-title {
     display: block;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 15px;
+    font-size: var(--text-md);
+    line-height: 20px;
     font-weight: 600;
-    letter-spacing: -.025em;
+    letter-spacing: -.01em;
   }
   .media-stat {
     display: flex;
@@ -115,6 +121,99 @@
     row-gap: 7px;
   }
   .media-inspector dd { min-width: 0; text-align: right; font-size: var(--text-2xs); }
+  /* The texture inspector's reading of pixels (features/texture/PixelInspector.tsx): the pixels round the one read,
+     its colour and four values, the histogram's plot, and the levels as small pictures. */
+  .texture-around {
+    flex-shrink: 0;
+    width: 110px;
+    height: 110px;
+    border: 1px solid var(--color-line-strong);
+    border-radius: 5px;
+    background: var(--color-bg-0);
+    image-rendering: pixelated;
+  }
+  .texture-chip {
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    border: 1px solid var(--color-line-strong);
+    border-radius: 4px;
+  }
+  .media-inspector dl.texture-values {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    column-gap: 4px;
+  }
+  .texture-values dt {
+    font: 600 var(--text-2xs)/14px var(--font-mono);
+    color: var(--color-text-2);
+  }
+  .texture-values dt[data-channel=R] { color: var(--color-err); }
+  .texture-values dt[data-channel=G] { color: var(--color-ok); }
+  .texture-values dt[data-channel=B] { color: var(--color-info); }
+  .media-inspector .texture-values dd {
+    text-align: left;
+    font: 600 var(--text-sm)/18px var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text-0);
+    /* A value is one number: three digits never break over two lines (seen at 1100 wide, "25 / 5"). */
+    white-space: nowrap;
+  }
+  @media (max-width: 1260px) {
+    .media-inspector .texture-values dd { font-size: var(--text-2xs); }
+  }
+  .texture-histogram {
+    display: block;
+    width: 100%;
+    height: 92px;
+    border: 1px solid var(--color-line);
+    border-radius: 5px;
+    background: var(--color-bg-0);
+  }
+  .texture-levels {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-inline: -8px;
+  }
+  .texture-levels button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    height: 50px;
+    padding: 0 8px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    text-align: left;
+  }
+  .texture-levels button:hover { background: var(--color-bg-3); }
+  .texture-levels button[aria-pressed=true] {
+    border-color: color-mix(in srgb, var(--color-gold) 55%, transparent);
+    background: var(--color-bg-4);
+  }
+  .texture-levels b {
+    display: block;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--color-text-0);
+  }
+  .texture-levels small {
+    font-size: var(--text-2xs);
+    color: var(--color-text-2);
+  }
+  .texture-thumb {
+    flex-shrink: 0;
+    width: 40px;
+    height: 40px;
+    border-radius: 4px;
+    background: var(--color-bg-0);
+    box-shadow: 0 0 0 1px var(--color-line);
+  }
+  .texture-field:focus-visible {
+    outline: 2px solid var(--color-gold);
+    outline-offset: -2px;
+  }
   .texture-field {
     background-color: var(--color-bg-1);
     background-image: radial-gradient(ellipse 70% 85% at 50% 42%, var(--color-bg-2), transparent);
@@ -135,6 +234,104 @@
     outline: 2px solid var(--color-gold);
     outline-offset: -2px;
   }
+  /* The sound's spectrum (sound/SpectrumView.tsx): the waveform's well, the levels as colour, pitch marks at the right. */
+  .sound-spectrum {
+    position: relative;
+    height: clamp(96px, 20vh, 220px);
+    overflow: hidden;
+    border: 1px solid var(--color-line);
+    border-radius: 3px;
+    background: var(--well);
+    cursor: crosshair;
+  }
+  .sound-spectrum canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .sound-chip,
+  .sound-pitch {
+    position: absolute;
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    color: var(--color-text-0);
+    background: color-mix(in srgb, var(--color-bg-0) 78%, transparent);
+    pointer-events: none;
+  }
+  .sound-pitch {
+    right: 6px;
+    transform: translateY(-50%);
+    font-family: var(--font-mono);
+    font-weight: 500;
+    color: var(--color-text-1);
+  }
+  .sound-head {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--color-text-0);
+    pointer-events: none;
+  }
+  .sound-ramp {
+    width: 96px;
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(to right, rgb(24 72 168 / 0), rgb(36 104 214 / 0.6) 30%, rgb(72 190 236 / 0.86) 55%, rgb(246 220 110 / 0.96) 80%, rgb(250 150 60));
+  }
+  /* The part chosen on a sound's timeline (sound/part.ts): the selection role over the waveform, an edge to take hold
+     of at each end. The spectrum shows the same part and takes no pointer. */
+  .media-signal.is-choosable { cursor: crosshair; touch-action: none; }
+  /* The part lies over the wave, so the timeline's focus ring is drawn round the whole well, where nothing covers it. */
+  .media-track .media-signal.is-choosable:has(input:focus-visible) { outline: 2px solid var(--color-gold); outline-offset: 1px; }
+  .sound-part {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 5;
+    min-width: 1px;
+    background: color-mix(in srgb, var(--color-bg-4) 62%, transparent);
+    box-shadow: inset 1px 0 0 var(--color-gold), inset -1px 0 0 var(--color-gold);
+  }
+  .sound-part i {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 11px;
+    cursor: ew-resize;
+  }
+  .sound-part i[data-edge=from] { left: -5px; }
+  .sound-part i[data-edge=to] { right: -5px; }
+  .sound-part i::after {
+    content: "";
+    position: absolute;
+    top: calc(50% - 9px);
+    left: 4px;
+    width: 3px;
+    height: 18px;
+    border-radius: 2px;
+    background: var(--color-gold);
+  }
+  .sound-spectrum .sound-part { pointer-events: none; background: color-mix(in srgb, var(--color-bg-4) 34%, transparent); }
+  .sound-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 8px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--color-text-1);
+  }
+  .sound-toggle:hover { background: var(--color-bg-3); color: var(--color-text-0); }
+  .sound-toggle[aria-pressed=true] { background: var(--color-bg-4); border-color: var(--home-tint-edge, var(--color-line-strong)); color: var(--color-gold); }
+  .sound-toggle:disabled { opacity: 0.43; }
+  .sound-toggle:focus-visible { outline: 2px solid var(--color-gold); outline-offset: 1px; }
   .media-readout {
     color: var(--color-text-2);
     background: var(--well);

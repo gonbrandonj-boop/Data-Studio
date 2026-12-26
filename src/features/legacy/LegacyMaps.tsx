@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 import { Banner } from "../../components/ui/Banner";
-import { Badge, Button, TextInput } from "../../components/ui/primitives";
+import { Badge, TextInput, cx } from "../../components/ui/primitives";
 import { errorMessage } from "../../lib/api";
 import { mapsApi, type MapRow } from "../../lib/legacy/mapsApi";
 import { worldApi } from "../../lib/legacy/worldApi";
@@ -29,11 +29,16 @@ function walkedBadge(row: WalkedRow | undefined) {
     : <Badge tone="ok" title={`Walked after its last edit${m.walked !== null ? `, on ${whenText(m.walked)}` : ""}`}>Walked</Badge>;
 }
 
-function serverHalf(m: MapRow): { text: string; tone: "gold" | "neutral" | "warn"; title: string } {
-  if (m.server) return { text: "Server map", tone: "gold", title: m.server };
-  if (m.clientSvmap != null) return { text: "Client's .svmap", tone: "neutral", title: "The linked server has no map with this number, or no server is linked" };
-  return { text: "No .svmap", tone: "warn", title: "Neither the server nor the client has a .svmap for this map" };
+/** A map's server half, as its row says it. None is the common case of a client with no server linked: it is said
+ *  quietly on the row and once above the list, not as a warning on every line. */
+function serverHalf(m: MapRow): { text: string; className: string; title: string } {
+  if (m.server) return { text: "Server map", className: "text-gold", title: m.server };
+  if (m.clientSvmap != null) return { text: "Client's .svmap", className: "text-text-1", title: "The linked server has no map with this number, or no server is linked" };
+  return { text: "none", className: "text-text-3", title: "Neither the server nor the client has a .svmap for this map: it opens on the client's ground" };
 }
+
+// The list's columns: number, name with its marks, ground, server half, and the word a pointed-at line shows.
+const COLUMNS = "grid grid-cols-[56px_minmax(0,1fr)_64px_120px_40px] items-center gap-3 px-4";
 
 async function open(archiveId: number, m: MapRow): Promise<void> {
   if (m.server || m.clientSvmap != null) {
@@ -79,36 +84,53 @@ export default function LegacyMaps({ archiveId }: { archiveId: number }) {
     return () => void (live = false);
   }, [archiveId, archive]);
 
-  if (error !== null) return <Banner tone="err" title="The maps could not be listed">{error}</Banner>;
-  if (!maps) return <p className="py-1 text-sm text-text-2">Listing…</p>;
+  if (error !== null) return <div className="p-4"><Banner tone="err" title="The maps could not be listed">{error}</Banner></div>;
+  if (!maps) return <p className="px-4 py-2 text-sm text-text-2">Listing…</p>;
   const shown = findMaps(maps, text);
+  const noHalf = maps.length > 0 && maps.every((m) => !m.server && m.clientSvmap == null);
+  const run = (m: MapRow) => void open(archiveId, m).catch((e: unknown) => useApp.getState().toast("error", errorMessage(e)));
   return (
-    <div className="flex flex-col gap-2">
-      <p className="text-xs text-text-2">
-        Every map of the client{server ? " and its linked server" : ""}. A map opens on the server's map when the server has it, else on the client's own.
-      </p>
-      <div className="relative w-[360px] max-w-full">
-        <Search size={13} className="absolute top-1/2 left-2 -translate-y-1/2 text-text-3" />
-        <TextInput className="w-full pl-7" placeholder="Find by number or name" value={text} onChange={(e) => setText(e.target.value)} aria-label="Find a map by number or name" />
+    <div className="flex min-h-full flex-col">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-4 py-1.5">
+        <div className="relative w-[280px] max-w-full">
+          <Search size={13} className="absolute top-1/2 left-2 -translate-y-1/2 text-text-3" />
+          <TextInput className="w-full pl-7" placeholder="Find by number or name" value={text} onChange={(e) => setText(e.target.value)} aria-label="Find a map by number or name" />
+        </div>
+        <span className="shrink-0 text-xs text-text-2 tabular">{shown.length === maps.length ? `${maps.length} maps` : `${shown.length} of ${maps.length} maps`}</span>
+        <p className="min-w-0 flex-1 text-right text-xs text-text-2">
+          {noHalf
+            ? server ? "No map has a .svmap, on the server or in the client: each opens on the client's ground." : "No server folder is linked and the client has no .svmap: each map opens on its ground."
+            : "A map opens on the server's map when the server has it, else on the client's own."}
+        </p>
       </div>
-      {walkedProblem && <p role="note" className="text-xs text-warn">Which maps were walked since their last edit cannot be read: {walkedProblem}</p>}
-      {shown.length === 0 && <p className="py-1 text-sm text-text-2">{maps.length ? "No map has this number or name." : "This client has no maps."}</p>}
-      <ul className="divide-y divide-line">
+      {walkedProblem && <p role="note" className="border-b border-line px-4 py-1.5 text-xs text-warn">Which maps were walked since their last edit cannot be read: {walkedProblem}</p>}
+      <div aria-hidden className={cx(COLUMNS, "sticky top-0 z-[1] h-[31px] shrink-0 border-b border-line bg-[var(--grid-head)] text-2xs font-semibold text-text-1")}>
+        <span className="text-right">Map</span>
+        <span>Name</span>
+        <span>Ground</span>
+        <span>Server half</span>
+        <span />
+      </div>
+      {shown.length === 0 && <p className="px-4 py-2 text-sm text-text-2">{maps.length ? "No map has this number or name." : "This client has no maps."}</p>}
+      <ul>
         {shown.map((m) => {
           const half = serverHalf(m);
           return (
-            <li key={m.number} className="flex items-center gap-3 py-1.5 pr-2 text-sm">
-              <span className="w-16 shrink-0 text-text-0 tabular">Map {m.number}</span>
-              <span className="min-w-0 flex-1 truncate text-text-1">{m.name}</span>
-              <Badge tone={m.wld != null ? "neutral" : "warn"} title={m.wld != null ? `world\\${m.number}.wld` : "The client has no ground for this map"}>
-                {m.wld != null ? ".wld" : "No .wld"}
-              </Badge>
-              <Badge tone={half.tone} title={half.title}>{half.text}</Badge>
-              {walkedBadge(walked.get(m.number))}
-              {unsaved.has(m.number) && <Badge tone="warn" title="Edits of this map were not saved when the studio last stopped. They are kept: open the map to bring them back or drop them">Unsaved edits kept</Badge>}
-              <Button aria-label={`Open map ${m.number}`} onClick={() => void open(archiveId, m).catch((e: unknown) => useApp.getState().toast("error", errorMessage(e)))}>
-                Open
-              </Button>
+            <li key={m.number} className="border-b border-line">
+              {/* The whole line opens its map: one click, or Enter on it. */}
+              <button type="button" aria-label={`Open map ${m.number}, ${m.name}`} className={cx(COLUMNS, "group h-8 w-full text-left text-sm hover:bg-bg-2 focus-visible:bg-bg-2")} onClick={() => run(m)}>
+                <span className="text-right font-mono text-xs text-text-2 tabular">{m.number}</span>
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="truncate text-text-0">{m.name}</span>
+                  {walkedBadge(walked.get(m.number))}
+                  {unsaved.has(m.number) && <Badge tone="warn" title="Edits of this map were not saved when the studio last stopped. They are kept: open the map to bring them back or drop them">Unsaved edits kept</Badge>}
+                </span>
+                <span className={cx("font-mono text-xs", m.wld != null ? "text-text-2" : "text-warn")} title={m.wld != null ? `world\\${m.number}.wld` : "The client has no ground for this map"}>
+                  {m.wld != null ? ".wld" : "none"}
+                </span>
+                <span className={cx("truncate text-xs", half.className)} title={half.title}>{half.text}</span>
+                <span aria-hidden className="text-right text-xs text-text-2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">Open</span>
+              </button>
             </li>
           );
         })}

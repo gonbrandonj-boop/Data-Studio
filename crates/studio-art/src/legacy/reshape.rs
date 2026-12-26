@@ -14,7 +14,8 @@ use crate::legacy::{Reader, read};
 /// The bytes of a vertex before its UV: a position and a normal.
 const UV_AT: usize = 24;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Reshape {
     /// Degrees about the file's X axis, then its Y, then its Z, around the file's origin.
     pub turned: [f32; 3],
@@ -41,6 +42,46 @@ impl Default for Reshape {
 }
 
 impl Reshape {
+    /// The edit in words: only what it changes.
+    pub fn words(&self) -> String {
+        let three = |v: [f32; 3]| format!("{}, {}, {}", v[0], v[1], v[2]);
+        let mut parts = Vec::new();
+        if self.turned != [0.0; 3] {
+            parts.push(format!(
+                "turned {} degrees about X, Y, Z",
+                three(self.turned)
+            ));
+        }
+        if self.moved != [0.0; 3] {
+            parts.push(format!("moved {}", three(self.moved)));
+        }
+        let mut uv = Vec::new();
+        if self.flip_u {
+            uv.push("U flipped".to_owned());
+        }
+        if self.flip_v {
+            uv.push("V flipped".to_owned());
+        }
+        if self.uv_scaled != [1.0; 2] {
+            uv.push(format!(
+                "scaled {} by {}",
+                self.uv_scaled[0], self.uv_scaled[1]
+            ));
+        }
+        if self.uv_moved != [0.0; 2] {
+            uv.push(format!("moved {}, {}", self.uv_moved[0], self.uv_moved[1]));
+        }
+        if !uv.is_empty() {
+            parts.push(format!("UVs: {}", uv.join(", ")));
+        }
+        let all = parts.join("; ");
+        let mut letters = all.chars();
+        match letters.next() {
+            Some(first) => first.to_uppercase().chain(letters).collect(),
+            None => "Nothing".to_owned(),
+        }
+    }
+
     fn turns(&self) -> bool {
         self.turned.iter().any(|d| *d != 0.0)
     }
@@ -93,6 +134,30 @@ fn held(value: f64) -> Result<f32> {
 fn floats2(bytes: &[u8], at: usize) -> [f32; 2] {
     let f = |i: usize| f32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
     [f(at), f(at + 4)]
+}
+
+/// What an item mesh holds, counted in the file's own order: an edit here never adds, removes or reorders one of
+/// them, so a vertex's or a triangle's place in the file names it for as long as the file is this mesh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemCounts {
+    pub vertices: usize,
+    pub triangles: usize,
+    /// The vertex frames after the triangles; 0 for a mesh that has none.
+    pub frames: usize,
+}
+
+/// The counts of the item mesh `bytes`, read as the client's reader takes it.
+pub fn item_counts(bytes: &[u8]) -> Result<ItemCounts> {
+    let opened = read(Reader::Item, bytes, false, 0)?;
+    let spots = item_spots(bytes)?;
+    let vertices = spots.positions.len();
+    Ok(ItemCounts {
+        vertices,
+        triangles: (opened.model.meshes.iter())
+            .map(|m| m.indices.len() / 3)
+            .sum(),
+        frames: spots.frames.len().checked_div(vertices).unwrap_or(0),
+    })
 }
 
 /// The item mesh `bytes` with `edit` made. A stored number that is no number (some of a client's own meshes hold

@@ -412,8 +412,13 @@ fn a_request_gets_its_answer() {
 fn a_camera_out_of_the_f32_range_is_never_sent() {
     const WORDS: &str =
         "The camera is out of the range the game takes: press From above, then Start again.";
-    let past: [f32; 3] = serde_json::from_str("[1, 3.41e38, 2]").unwrap(); // as a command reads the page's numbers
+    // As a command reads the page's numbers: the call's body is read as a JSON value first (tauri 2.13.0
+    // ipc/protocol.rs:526) and the argument is taken from that value (ipc/command.rs:109), so the number is an f64
+    // made an f32. (Read straight from text as an f32, serde_json with `float_roundtrip` refuses the number itself.)
+    let page: serde_json::Value = serde_json::from_str("[1, 3.41e38, 2]").unwrap();
+    let past: [f32; 3] = serde_json::from_value(page).unwrap();
     assert_eq!(past, [1.0, f32::INFINITY, 2.0]);
+    assert!(serde_json::from_str::<[f32; 3]>("[1, 3.41e38, 2]").is_err());
     let state = AppState::default();
     let (service, _) = fake("answers");
     let _sink = start(&service, &state, 5);

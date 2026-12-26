@@ -68,6 +68,31 @@ fn a_script_into_an_open_clients_folder_is_refused_and_writes_nothing() {
         More::default(),
     )
     .unwrap();
+
+    // A script that is there is never written over: the second export of the same plan is refused, and the file
+    // keeps every byte it had, the line added to it since too.
+    let kept = out.join("plan.sql");
+    let mut was = std::fs::read(&kept).unwrap();
+    assert!(!was.is_empty());
+    was.extend(b"-- run on the test server\n");
+    std::fs::write(&kept, &was).unwrap();
+    let refused = sync::write_plan(
+        &f.state,
+        f.table,
+        0,
+        &picks,
+        Engine::Postgres,
+        &kept,
+        More::default(),
+    )
+    .unwrap_err();
+    assert!(
+        refused.message.contains("is there already")
+            && refused.message.contains("Nothing was written"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(std::fs::read(&kept).unwrap(), was);
 }
 
 /// COMMIT reaches the database and the connection drops before its answer: the database holds the values, so the words
@@ -124,6 +149,55 @@ fn a_commit_whose_answer_is_lost_keeps_the_staged_file_and_says_so() {
     assert!(!undo.contains("NOT taken back"), "{undo}");
     let view = setup_of(&f.state, f.id).unwrap();
     assert_eq!(view.connections[0].state, ConnectionState::Offline);
+}
+
+/// A commit whose answer was lost is sent once. The studio sends nothing after it: the connection is closed, and the
+/// same save asked again, as a second try would ask it, is refused before any statement. Only the person, connected
+/// again and having looked, can save again.
+#[test]
+fn a_commit_whose_answer_was_lost_is_never_sent_again_by_the_studio() {
+    let _one = one();
+    let f = fixture();
+    f.set(0, "required_level", "70");
+    f.writing(true);
+    f.db.lock().unwrap().drop_at_commit = true;
+    let picks = [pick(&f, "1001", "Reqlevel")];
+    let plan = sync::plan(&f.state, f.table, 0, &picks, None).unwrap();
+    let lost = save(&f.state, f.table, 0, &picks, &plan.token).unwrap_err();
+    assert_eq!(lost.code, "unconfirmed", "{}", lost.message);
+    let sent = f.writes();
+    assert_eq!(sent.1, [Txn::Begin, Txn::Commit]);
+
+    // The database would take it now: nothing reaches it all the same.
+    f.db.lock().unwrap().drop_at_commit = false;
+    for _ in 0..3 {
+        let again = save(&f.state, f.table, 0, &picks, &plan.token).unwrap_err();
+        assert_ne!(again.code, "unconfirmed", "{}", again.message);
+    }
+    let after = f.writes();
+    assert_eq!(after.0.len(), sent.0.len(), "no statement was sent again");
+    assert_eq!(
+        after.1, sent.1,
+        "no transaction was begun or committed again"
+    );
+    let view = setup_of(&f.state, f.id).unwrap();
+    assert_eq!(view.connections[0].state, ConnectionState::Offline);
+
+    // One place sends COMMIT, and the transaction it ends is run from one place, once, with no loop around it.
+    let source = include_str!("save.rs");
+    assert_eq!(source.matches("Txn::Commit").count(), 1);
+    assert_eq!(source.matches("run(&mut s, planned)").count(), 1);
+    let around = &source[source.find("let ran = run(&mut s, planned);").unwrap() - 600..];
+    let around = &around[..around.find("tracing::info!").unwrap()];
+    for line in around.lines().map(str::trim_start) {
+        let looped = ["loop ", "loop{", "while ", "for "]
+            .iter()
+            .any(|w| line.starts_with(w));
+        assert!(
+            !looped && !line.contains("retry"),
+            "around the save's one transaction: {line}"
+        );
+    }
 }
 
 /// The connection drops at the UPDATE, before any commit: the rollback cannot be sent, so the connection is closed and

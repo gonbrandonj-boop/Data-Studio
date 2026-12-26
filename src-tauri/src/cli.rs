@@ -5,6 +5,8 @@ use std::ffi::OsString;
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
+use studio_formats::model::fbx_host;
+
 use crate::commands::legacy_open::{KEY_FILE_REFUSED, is_key_file};
 
 pub const EXIT_USAGE: i32 = 2;
@@ -21,9 +23,10 @@ const USAGE: &str = "data-studio.exe [<data.sah> | <file.patch>]\n  --map-comman
 
 /// Runs what `args` (the exe's name first) ask for and gives its exit code; `None` starts the window.
 ///
-/// Two starts are the studio's own: [`studio_script::HOST_ARG`] alone makes this process the jailed script host
-/// child ([`studio_script::host_main`]), and [`studio_script::CLEANUP_ARG`] alone removes its AppContainer profile
-/// (the uninstaller's, exit 0 always). Any other start, the GUI's or a command's, first sets scripts to run in that
+/// Three starts are the studio's own: [`studio_script::HOST_ARG`] alone makes this process the jailed script host
+/// child ([`studio_script::host_main`]), [`fbx_host::HOST_ARG`] alone the jailed reader of one `.fbx`
+/// ([`fbx_host::host_main`]), and [`studio_script::CLEANUP_ARG`] alone removes their AppContainer profile (the
+/// uninstaller's, exit 0 always). Any other start, the GUI's or a command's, first sets scripts to run in that
 /// child ([`start_isolation`]).
 pub fn main_from_args(args: impl IntoIterator<Item = OsString>) -> Option<i32> {
     let args: Vec<OsString> = args.into_iter().skip(1).collect();
@@ -33,6 +36,7 @@ pub fn main_from_args(args: impl IntoIterator<Item = OsString>) -> Option<i32> {
             return Some(studio_worldview::run(rest));
         }
         [arg] if arg == studio_script::HOST_ARG => return Some(studio_script::host_main()),
+        [arg] if arg == fbx_host::HOST_ARG => return Some(fbx_host::host_main()),
         [arg] if arg == studio_script::CLEANUP_ARG => return Some(script_host_cleanup()),
         _ => {}
     }
@@ -42,6 +46,10 @@ pub fn main_from_args(args: impl IntoIterator<Item = OsString>) -> Option<i32> {
 
 /// Removes the script host's AppContainer profile. The uninstaller runs it and must not stop on it: 0 always.
 fn script_host_cleanup() -> i32 {
+    // The `.fbx` reader's profile goes with it; one that was never made is no failure.
+    if let Err(e) = fbx_host::cleanup() {
+        eprintln!("The .fbx reader's AppContainer profile could not be removed: {e}");
+    }
     if let Err(e) = studio_script::cleanup() {
         let _ = writeln!(
             std::io::stderr(),

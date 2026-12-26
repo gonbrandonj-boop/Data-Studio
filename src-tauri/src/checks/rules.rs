@@ -14,7 +14,6 @@ use tauri::AppHandle;
 use super::links::{BrokenLink, EVENT, LinkCheck, Place, SHOWN, Unread, at_row};
 use super::start;
 use crate::commands::legacy_stage::{client, with_table};
-use crate::commands::tables::code_page;
 use crate::error::CommandResult;
 use crate::legacy::tables::{TableSet, list};
 use crate::state::AppState;
@@ -56,7 +55,6 @@ pub(crate) fn check_client(
     tell: &mut dyn FnMut(usize, usize),
 ) -> CommandResult<Option<LinkCheck>> {
     let archive = client(state, id)?;
-    let page = code_page(state);
     let mut listed = list(state, id)?.tables;
     listed.retain(|t| matches!(t.set, TableSet::Game));
     let total = listed.len();
@@ -67,8 +65,9 @@ pub(crate) fn check_client(
             return Ok(None);
         }
         let (at, room) = (out.tables.len(), SHOWN - out.broken.len());
+        // Its rows are named in the page the table itself is shown in.
         let looked = with_table(state, &archive, id, table.entry, |session| {
-            found_in(session, page, at, room)
+            found_in(session, session.code_page, at, room)
         });
         let found = match looked {
             Ok(Some(found)) => found,

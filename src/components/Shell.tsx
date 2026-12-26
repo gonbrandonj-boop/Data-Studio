@@ -1,4 +1,5 @@
-import { Fragment, lazy, Suspense, useEffect, useRef, useState, type FocusEvent, type MouseEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   FileText,
@@ -16,7 +17,6 @@ import {
   House,
   Image,
   Info,
-  Minus,
   Moon,
   RefreshCw,
   FolderX,
@@ -24,12 +24,11 @@ import {
   Lightbulb,
   Settings,
   Sparkles,
-  Square,
   Sun,
   Table2,
   X,
-  Copy,
   PanelRight,
+  Pin,
   PanelRightClose,
   PanelRightOpen,
   PanelLeftClose,
@@ -38,52 +37,68 @@ import {
   CircleHelp,
   ShieldAlert,
   TriangleAlert,
+  MessageSquareText,
+  BookOpenText,
+  LayoutPanelLeft,
   type LucideIcon,
 } from "lucide-react";
 import { version } from "../../package.json";
 import { aloneTabs, isMapTab, useApp, type Tab } from "../stores/app";
-import { areaOf, shownIn } from "./panes";
+import { AREA_NAMES, areaOf, areasOn, shownAll } from "./panes";
 import type { AssetType } from "../lib/api";
 import { useTheme } from "../lib/useTheme.ts";
 import { SahKeysDialog } from "../features/legacy/route";
 import { frontClient, usePageAsk, useRootAsk, useShownBeside, useShownRoots } from "../features/legacy/shownRoots";
 import { unsavedTabs, untabbed } from "../features/saveAll/documents";
+import { DockCommands } from "./frame/DockCommands";
+import { unreadOf, unreadSaid } from "./messageRules";
+import { waitingCount, waitingLists } from "../features/saveAll/waiting";
+import { useChanges } from "../lib/legacy/changeLists";
 import { useSetups } from "../lib/legacy/setupApi";
 import { useLiveGuard } from "../lib/liveGuard";
 import { indicators, type Go, type Tone } from "./statusRules";
-import { isRailKey, labelOf, tipPlace } from "./railRules";
-import { Brand } from "./Brand";
+import { isRailKey, isRecordsKey, labelOf, tipPlace } from "./railRules";
+import { isKeysKey } from "./studioKeys";
+import { isFileShowKey } from "../features/table/fileShow.ts";
+import { useShellAsked } from "./shellAsk";
+import { toggleSurface } from "./surface";
+import { useTabDrag } from "./tabDrag";
 import { ClientList } from "./ClientList";
-import { FindButton } from "./FindLayer";
+import { setSlim, useFrame } from "./frame/frame";
+import { RAIL, railWhy, type RailItem } from "./frame/rail";
+import { goClientPage, railGo, useActiveClient, useListShown, useRailCurrent } from "./frame/railGo";
+import { RailMark } from "./frame/RailMark";
+import { runCommand } from "./frame/run";
+import { WriteTarget } from "./frame/WriteTarget";
 import { NAV, type NavItem } from "./nav";
-import { QuickEdit } from "./QuickEdit";
 import type { TabMenuAt } from "./TabMenu";
 import { isOpen, type Subject } from "../features/drawer/rules";
 import { cx, IconButton } from "./ui/primitives";
 
 const AboutDialog = lazy(() => import("../features/about/AboutDialog"));
 const FeedbackDialog = lazy(() => import("../features/about/FeedbackDialog"));
+const StudioKeys = lazy(() => import("./KeysOfStudio"));
+const RecordsNav = lazy(() => import("../features/records/RecordsNav"));
 const UpdatesDialog = lazy(() => import("../features/about/UpdatesDialog"));
 const TabMenu = lazy(() => import("./TabMenu"));
-const SaveAll = lazy(() => import("./SaveAll")); // what is unsaved, and Save all: outside the startup chunk
 
-/** A gold dot on a tab holding work that is not saved. */
+/** A dot on a tab holding work that is not saved: amber, the design's colour of a draft. */
 function PendingDot({ tabKey }: { tabKey: string }) {
   const what = useApp((s) => s.pending[tabKey]);
-  return what ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-gold" title={what} /> : null;
+  return what ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-draft" title={what} /> : null;
 }
 
 
 const ASSET_ICON: Record<AssetType, LucideIcon> = { texture: Image, sound: AudioLines, model: Boxes, effect: Sparkles, world: Globe2 };
 
-/** A gold dot on a table tab with unsaved edits. */
+/** The same dot on a table tab with unsaved edits. */
 function DirtyDot({ tableId }: { tableId: number }) {
   const dirty = useApp((s) => s.tables[tableId]?.state.dirty);
-  return dirty ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-gold" title="Unsaved edits" /> : null;
+  return dirty ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-draft" title="Unsaved edits" /> : null;
 }
 
 /** A press on an empty part (`data-drag`) moves the window, a double one maximises it. */
-function dragWindow(e: MouseEvent) {
+export function dragWindow(e: MouseEvent) {
   const at = e.target as HTMLElement;
   // A press on a button or a tab is its own, not a drag of the window, which takes its click away.
   if (e.buttons !== 1 || !at.closest("[data-drag]") || at.closest("button, [role=dialog], [role=tab]")) return;
@@ -103,7 +118,7 @@ export interface Details {
 const NO_ROOM = "Details are open, but two tabs side by side need the room: make the window wider, or show one tab";
 
 /** Shows or hides the right drawer for what is in front; says why when it has nothing to show or no room. */
-function DetailsButton({ subject, shown, noRoom }: Details) {
+export function DetailsButton({ subject, shown, noRoom }: Details) {
   const why = subject === "none" ? "Details are of a client's files or a table: bring one to the front" : noRoom ? NO_ROOM : null;
   // Switched on and without room is still on: a press switches it off.
   const on = shown || noRoom;
@@ -126,8 +141,9 @@ function DetailsButton({ subject, shown, noRoom }: Details) {
   );
 }
 
-/** The window's one top row: the tabs, what is not saved, the right drawer's button and the window buttons. */
-export function TopRow({ details }: { details: Details }) {
+/** The open tabs. They stand in the title line itself (TitleLine.tsx), as Direction D v31 draws them: each a rounded
+ *  plane that rests on the line's lower edge, the one in front joined to its document below. */
+export function TopRow() {
   const tabs = useApp((s) => s.tabs);
   const activeTab = useApp((s) => s.activeTab);
   const activate = useApp((s) => s.activate);
@@ -136,42 +152,51 @@ export function TopRow({ details }: { details: Details }) {
   const tables = useApp((s) => s.tables);
   const narrow = useApp((s) => s.narrow);
   const alone = aloneTabs(tabs, tables, narrow);
-  const shown = shownIn(tabs, activeTab, layout, alone);
-  const [maximized, setMaximized] = useState(false);
-  const win = getCurrentWindow();
+  const shown = shownAll(tabs, activeTab, layout, alone);
   const strip = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<TabMenuAt | null>(null);
+  const drag = useTabDrag();
 
-  useEffect(() => {
-    void win.isMaximized().then(setMaximized);
-    const un = win.onResized(() => void win.isMaximized().then(setMaximized));
-    return () => {
-      void un.then((f) => f());
-    };
-  }, [win]);
   // A tab opened or chosen from elsewhere can lie outside a full row, and the row gets narrower with the window or a longer
   // text at its right. The observer also runs once when it starts.
   useEffect(() => {
     const row = strip.current!;
-    const seen = new ResizeObserver(() => row.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" }));
+    // A strip too full for its place fades at the side more tabs lie behind, so a tab cut by the edge reads as cut.
+    const cut = () => {
+      const left = row.scrollLeft > 1, right = row.scrollLeft + row.clientWidth < row.scrollWidth - 1;
+      const side = left && right ? "both" : left ? "left" : right ? "right" : null;
+      if (side) row.dataset.cut = side;
+      else delete row.dataset.cut;
+    };
+    const seen = new ResizeObserver(() => {
+      row.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      cut();
+    });
     seen.observe(row);
-    return () => seen.disconnect();
+    row.addEventListener("scroll", cut, { passive: true });
+    cut();
+    return () => {
+      seen.disconnect();
+      row.removeEventListener("scroll", cut);
+    };
   }, [activeTab, tabs.length]);
 
   return (
-    <header className="flex h-10 shrink-0 items-center" onMouseDown={dragWindow}>
+    <>
       <div
         ref={strip}
         role="tablist"
         aria-label="Open editors"
-        className="studio-tabs flex h-full min-w-0 items-center gap-0.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none]"
+        className="studio-tabs flex h-full min-w-0 items-end overflow-x-auto overflow-y-hidden [scrollbar-width:none]"
         onWheel={(e) => {
           if (!e.shiftKey) e.currentTarget.scrollLeft += e.deltaY;
         }}
       >
         {tabs.map((t) => {
           const active = t.key === activeTab;
-          const beside = areaOf(layout, t.key) === 1;
+          const area = areaOf(layout, t.key);
+          const beside = area !== 0;
+          const where = `In the ${AREA_NAMES[area]} area`;
           // On screen in the other area: shown, but keys and commands go to the tab in front.
           const behind = !active && shown.includes(t.key);
           return (
@@ -180,8 +205,15 @@ export function TopRow({ details }: { details: Details }) {
               role="tab"
               aria-selected={active}
               data-shown={behind ? "" : undefined}
+              data-key={t.key}
+              data-look={t.preview ? "" : undefined}
+              data-dragged={drag.dragged === t.key ? "" : undefined}
               tabIndex={active ? 0 : -1}
-              title={`${t.file ?? t.title}${beside ? "\nIn the second area" : ""}${behind ? "\nOn screen; keys go to the tab in front" : ""}`}
+              title={`${t.file ?? t.title}${beside ? `\n${where}` : ""}${behind ? "\nOn screen; keys go to the tab in front" : ""}${t.pinned ? "\nPinned: closing the others leaves it open" : ""}${t.preview ? "\nA look: the next file opened from a document takes its place. Its menu keeps it open" : ""}`}
+              onPointerDown={(e) => drag.onPointerDown(t.key, e)}
+              onPointerMove={drag.onPointerMove}
+              onPointerUp={drag.onPointerUp}
+              onPointerCancel={drag.onPointerCancel}
               onKeyDown={(e) => {
                 if (e.target !== e.currentTarget || e.altKey || e.ctrlKey || e.metaKey) return;
                 const keys = ["ArrowLeft", "ArrowRight", "Home", "End", "Delete"];
@@ -198,6 +230,8 @@ export function TopRow({ details }: { details: Details }) {
                 strip.current?.querySelectorAll<HTMLElement>("[role=tab]")[next]?.focus();
               }}
               onClick={() => activate(t.key)}
+              // A double click gives the document the whole window, and gives the panels back (surface.ts).
+              onDoubleClick={(e) => (e.target as HTMLElement).closest("button") || toggleSurface()}
               // A middle press on a strip wider than its place starts the browser's scrolling, which takes the click away.
               onMouseDown={(e) => e.button === 1 && e.preventDefault()}
               onAuxClick={(e) => e.button === 1 && closeTab(t.key)}
@@ -205,26 +239,38 @@ export function TopRow({ details }: { details: Details }) {
                 e.preventDefault();
                 setMenu({ key: t.key, x: e.clientX, y: e.clientY, from: document.activeElement as HTMLElement | null });
               }}
-              className={cx(
-                "group flex h-7 max-w-[240px] shrink-0 cursor-pointer items-center gap-2 rounded-sm border pr-1 pl-3 text-sm",
-                active ? "border-line bg-bg-0 text-text-0" : "border-transparent text-text-2 hover:bg-bg-3 hover:text-text-0",
-              )}
+              className="group flex max-w-[240px] shrink-0 cursor-pointer items-center"
             >
-              {t.kind === "dashboard" && <House size={14} className={active ? "text-gold" : "text-text-3"} />}
-              {t.kind === "settings" && <Settings size={14} className={active ? "text-gold" : "text-text-3"} />}
-              {t.kind === "legacyfile" && <FileText size={14} className={active ? "text-gold" : "text-text-3"} />}
-              {t.kind === "archive" && <Archive size={13} className={active ? "text-gold" : "text-text-3"} />}
-              {t.kind === "table" && <Table2 size={13} className={active ? "text-gold" : "text-text-3"} />}
+              {t.kind === "dashboard" && <House size={15} strokeWidth={1.65} />}
+              {t.kind === "settings" && <Settings size={15} strokeWidth={1.65} />}
+              {t.kind === "legacyfile" && <FileText size={15} strokeWidth={1.65} />}
+              {t.kind === "archive" && <Archive size={15} strokeWidth={1.65} />}
+              {t.kind === "table" && <Table2 size={15} strokeWidth={1.65} />}
+              {t.kind === "scene" && <Boxes size={15} strokeWidth={1.65} />}
               {t.kind === "table" && t.tableId !== undefined && <DirtyDot tableId={t.tableId} />}
               {t.asset &&
                 (() => {
                   const Icon = ASSET_ICON[t.asset.type];
-                  return <Icon size={13} className={active ? "text-gold" : "text-text-3"} />;
+                  return <Icon size={15} strokeWidth={1.65} />;
                 })()}
               {t.kind !== "table" && <PendingDot tabKey={t.key} />}
-              {beside && <PanelRight size={12} aria-label="In the second area" className="shrink-0 text-text-3" />}
-              <span className={cx("truncate", (t.kind === "archive" || t.kind === "table" || t.kind === "asset") && "font-mono text-xs")}>{t.title}</span>
-              {t.key !== "dashboard" ? (
+              {beside && <PanelRight size={12} aria-label={where} className="shrink-0 text-text-3" />}
+              <span className="truncate">{t.title}</span>
+              {t.pinned ? (
+                // A pinned tab has its pin where the others have their close button: one press lets it go.
+                <button
+                  type="button"
+                  aria-label={`Let ${t.title} go: it is pinned`}
+                  title="Pinned. Press to let it go"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    useApp.getState().pinTab(t.key, false);
+                  }}
+                  className="tab-close text-gold"
+                >
+                  <Pin size={12} />
+                </button>
+              ) : t.key !== "dashboard" ? (
                 <button
                   type="button"
                   aria-label={`Close ${t.title}`}
@@ -232,13 +278,13 @@ export function TopRow({ details }: { details: Details }) {
                     e.stopPropagation();
                     closeTab(t.key);
                   }}
-                  className="flex h-6 w-6 items-center justify-center rounded-xs text-text-3 opacity-0 group-hover:opacity-100 hover:bg-bg-4 hover:text-text-0 aria-selected:opacity-100"
+                  className="tab-close opacity-0 group-hover:opacity-100"
                   style={active ? { opacity: 1 } : undefined}
                 >
-                  <X size={12} />
+                  <X size={13} />
                 </button>
               ) : (
-                <span className="w-1.5" />
+                <span className="w-1" />
               )}
             </div>
           );
@@ -249,23 +295,7 @@ export function TopRow({ details }: { details: Details }) {
           <TabMenu key={`${menu.key} ${menu.x} ${menu.y}`} at={menu} onClose={() => setMenu(null)} />
         </Suspense>
       )}
-      <div className="h-full min-w-12 flex-1" data-drag />
-      <Suspense fallback={<span className="w-7 shrink-0" />}>
-        <SaveAll />
-      </Suspense>
-      <DetailsButton {...details} />
-      <div data-window className="ml-2 flex h-full shrink-0 items-stretch">
-        <button type="button" aria-label="Minimize" className="flex w-11 items-center justify-center text-text-2 hover:bg-bg-3 hover:text-text-0" onClick={() => void win.minimize()}>
-          <Minus size={14} />
-        </button>
-        <button type="button" aria-label={maximized ? "Restore" : "Maximize"} className="flex w-11 items-center justify-center text-text-2 hover:bg-bg-3 hover:text-text-0" onClick={() => void win.toggleMaximize()}>
-          {maximized ? <Copy size={12} /> : <Square size={12} />}
-        </button>
-        <button type="button" aria-label="Close" className="flex w-11 items-center justify-center text-text-2 hover:bg-err hover:text-bg-0" onClick={() => void win.close()}>
-          <X size={15} />
-        </button>
-      </div>
-    </header>
+    </>
   );
 }
 
@@ -275,8 +305,36 @@ const NAV_ICON: Record<string, LucideIcon> = {
   keys: KeyRound,
 };
 
-const NAV_ROW = "nav-row flex h-9 w-full shrink-0 items-center gap-[11px] rounded-sm border px-2.5 text-left text-sm font-medium";
+const NAV_ROW = "nav-row flex h-7 w-full shrink-0 items-center gap-2.5 rounded-sm border px-2.5 text-left text-sm font-medium";
 
+/** One of the rail's pages (frame/rail.ts): its drawn mark over its name. Off, it says why and keeps its place. */
+function RailEntry({ item, current, client }: { item: RailItem; current: boolean; client: string | null }) {
+  const records = useFrame((f) => f.records);
+  const shelf = useApp((s) => s.bottomOpen && s.bottomTab === "shelf");
+  // The Records list stands in the Clients list's place while it is switched on.
+  const list = useListShown() && !records;
+  const why = railWhy(item, client);
+  return (
+    // The reason sits on a span: a disabled button gets no pointer events of its own in every browser.
+    <span title={why ?? item.title} className="block">
+      <button
+        type="button"
+        data-label={item.label}
+        disabled={!!why}
+        aria-current={current ? "page" : undefined}
+        aria-expanded={item.id === "clients" ? list : undefined}
+        aria-pressed={item.id === "records" ? records : item.id === "shelf" ? shelf : undefined}
+        onClick={() => void railGo(item.id)}
+        className="rail-item"
+      >
+        {item.mark === "records" ? <BookOpenText className="rail-mark" size={21} strokeWidth={1.6} aria-hidden /> : <RailMark page={item.mark} />}
+        <span>{item.label}</span>
+      </button>
+    </span>
+  );
+}
+
+/** One of the studio's own entries under the pages (nav.ts): Settings, a tab of its own, and Keys, a dialog. */
 function NavRow({ item, onDialog }: { item: NavItem; onDialog: (dialog: "keys") => void }) {
   const { id, label } = item;
   const project = useApp((s) => s.project);
@@ -286,45 +344,41 @@ function NavRow({ item, onDialog }: { item: NavItem; onDialog: (dialog: "keys") 
   const Icon = NAV_ICON[id]!;
   return (
     // The reason sits on a span: a disabled button gets no pointer events of its own in every browser.
-    <span title={why} className="block">
+    <span title={why ?? ("dialog" in item ? "The keys that open a client's encrypted archive" : label)} className="block">
       <button
         type="button"
         // Home and Settings are commands of their own (features/commandRules.ts); the Keys dialog opens from here only.
         data-find={"dialog" in item ? "" : undefined}
+        data-label={label}
         disabled={!!why}
         aria-current={selected ? "page" : undefined}
+        aria-haspopup={"dialog" in item ? "dialog" : undefined}
         onClick={() => ("kind" in item ? openScreen(item.kind, label) : onDialog(item.dialog))}
-        className={cx(
-          NAV_ROW,
-          selected ? "border-line bg-bg-2 text-text-0 in-[.light]:bg-bg-0" : "border-transparent",
-          why ? "cursor-not-allowed text-text-3" : !selected && "text-text-1 hover:bg-bg-3 hover:text-text-0",
-        )}
+        className="rail-tool"
       >
-        <Icon size={17} strokeWidth={1.75} className={cx("shrink-0", selected && "text-gold", why && "opacity-50")} />
-        {label}
+        <Icon size={17} strokeWidth={1.6} />
+        <span>{label}</span>
       </button>
     </span>
   );
 }
 
-/** Check for updates. It checks once when the app starts: a newer version gets a toast, and a gold dot
- *  here for the rest of the run. */
+/** Check for updates. Nothing is asked of the update server until this is pressed: the dialog it opens reads the
+ *  list of versions then, and only then. */
 function UpdatesButton() {
   const [open, setOpen] = useState(false);
-  const [newer, setNewer] = useState<string | null>(null);
-  useEffect(() => {
-    const tell = (v: string) => useApp.getState().toast("info", `Version ${v} is available: open Check for updates at the bottom of the sidebar`);
-    void import("../features/about/updates").then((u) => u.checkAtStart(u.UPDATES_URL, version, tell)).then(setNewer);
-  }, []);
+  useShellAsked("updates", () => setOpen(true));
   return (
     <span className="relative inline-flex">
-      <IconButton icon={RefreshCw} label={newer ? `Check for updates: version ${newer} is available` : "Check for updates"} aria-haspopup="dialog" onClick={() => setOpen(true)} />
-      {newer && <span className="pointer-events-none absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-gold" />}
-      {open && (
-        <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading …" />}>
-          <UpdatesDialog onClose={() => setOpen(false)} />
-        </Suspense>
-      )}
+      <IconButton icon={RefreshCw} label="Check for updates" aria-haspopup="dialog" onClick={() => setOpen(true)} />
+      {/* On the page itself, not in the list: Help's "Check for updates" opens it while the list is hidden. */}
+      {open &&
+        createPortal(
+          <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading …" />}>
+            <UpdatesDialog onClose={() => setOpen(false)} />
+          </Suspense>,
+          document.body,
+        )}
     </span>
   );
 }
@@ -378,97 +432,139 @@ function useRailTip(collapsed: boolean) {
   return { shown, tip, hide: () => setShown(null) };
 }
 
+/** The window's left side, as Direction D v31 has it: the rail of pages, each a drawn mark over its name, and beside
+ *  it the Clients list while a client's own page is in front (frame/railGo.ts `useListShown`). The list is hidden, not
+ *  removed: its dialogs, its keys and what it remembers stay. */
 export function Sidebar() {
   const project = useApp((s) => s.project);
   const rail = useApp((s) => s.rail);
+  const slim = useFrame((f) => f.slim);
+  const clients = useListShown();
+  const records = useFrame((f) => f.records);
+  // The Records list stands in the Clients list's place while it is switched on.
+  const list = clients && !records;
   const [theme, setTheme] = useTheme();
   const [keys, setKeys] = useState(false);
-  const [dialog, setDialog] = useState<"about" | "feature" | "bug" | null>(null);
-  const { shown, tip, hide } = useRailTip(rail === "icons");
-  const documents = useApp((s) => s.tabs.length > 1);
-  const clients = useApp((s) => s.tabs.some((t) => t.kind === "archive"));
-  // Ctrl+B: the rail wide, or collapsed to icons.
+  const [dialog, setDialog] = useState<"about" | "feature" | "bug" | "shortcuts" | null>(null);
+  const { shown, tip, hide } = useRailTip(slim);
+  useShellAsked("shortcuts", () => setDialog("shortcuts"));
+  // F1 lists the studio's keys wherever no view took the key for a list of its own (a table does, and the 3D map).
+  // Asked after every other listener has had the press: whoever handled it has said so by then.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!isRailKey(e) || document.querySelector('[role="dialog"], [aria-modal]')) return;
-      e.preventDefault();
-      const s = useApp.getState();
-      s.setRail(s.rail === "wide" ? "icons" : "wide");
+      if (!isKeysKey(e)) return;
+      setTimeout(() => {
+        if (e.defaultPrevented || document.querySelector('[role="dialog"], [aria-modal]')) return;
+        setDialog("shortcuts");
+      });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  useShellAsked("about", () => setDialog("about"));
+  useShellAsked("feature", () => setDialog("feature"));
+  useShellAsked("bug", () => setDialog("bug"));
+  const current = useRailCurrent();
+  const client = useActiveClient();
+  const clientName = useApp((s) => (client === null ? null : (s.archives[client]?.client?.name ?? null)));
+  const open = useApp((s) => s.tabs.filter((t) => t.kind === "archive").length);
+  // Ctrl+B: the Clients list, shown or hidden. From a table or a picture it brings the client's own page with it.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isRailKey(e) || document.querySelector('[role="dialog"], [aria-modal]')) return;
+      e.preventDefault();
+      void railGo("clients");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  // Ctrl+Alt+D: the Records list, shown or hidden. Not with AltGr, which is Ctrl+Alt on Windows and types a character.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isRecordsKey(e) || e.defaultPrevented || e.getModifierState("AltGraph") || document.querySelector('[role="dialog"], [aria-modal]')) return;
+      e.preventDefault();
+      void railGo("records");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  // Ctrl+Alt+R: the file of the table in front, shown in its client's Files. Not with AltGr, nor while text is typed.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isFileShowKey(e) || e.defaultPrevented || e.getModifierState("AltGraph") || document.querySelector('[role="dialog"], [aria-modal]')) return;
+      if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) return;
+      e.preventDefault();
+      void runCommand("file.show");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  // The list asked for with nothing open has done its work once a client is.
+  useEffect(() => {
+    if (open) useFrame.setState({ listAsked: false });
+  }, [open]);
 
   return (
-    <nav aria-label="Studio" data-rail={rail} className={cx("studio-sidebar flex shrink-0 flex-col", rail === "wide" ? "w-[228px]" : "w-[52px]")} onMouseOver={tip} onFocus={tip} onMouseLeave={hide} onBlur={hide}>
-      <div className={rail === "wide" ? "px-2 pt-[18px] pb-3.5" : "flex justify-center pt-[18px] pb-3.5"} onMouseDown={dragWindow} data-drag>
-        <Brand compact={rail === "icons"} />
-      </div>
-      <FindButton />
-      <QuickEdit />
-      {/* Home and Open above, Studio below, the Clients list between them: it scrolls by itself, so those stay in
-          reach however many clients are open. In a window too low for all of it, the whole of this scrolls. */}
-      <div className="studio-links -mx-3 flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-2">
-        {NAV.map((g) => (
-          <Fragment key={g.title}>
-            <div className="flex shrink-0 flex-col gap-0.5">
-              {g.title && <h2 className="nav-heading">{g.title}</h2>}
-              {g.items.map((item) => (
-                <NavRow key={item.id} item={item} onDialog={() => setKeys(true)} />
-              ))}
-              {!g.title && documents && <OpenFiles compact={clients && rail === "wide"} />}
-            </div>
-            {!g.title && <ClientList wide={rail === "wide"} />}
-          </Fragment>
+    <nav aria-label="Studio" data-rail={rail} className="studio-sidebar flex shrink-0">
+      <div className="studio-rail" data-slim={slim ? "" : undefined} onMouseOver={tip} onFocus={tip} onMouseLeave={hide} onBlur={hide}>
+        {RAIL.map((item, i) => (item ? <RailEntry key={item.id} item={item} current={current === item.id} client={clientName} /> : <span key={i} aria-hidden className="rail-rule" />))}
+        <div className="min-h-2 flex-1" />
+        <button type="button" data-label={theme === "dark" ? "Switch to light" : "Switch to dark"} title="Switch between light and dark" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className="rail-tool">
+          {theme === "dark" ? <Sun size={17} strokeWidth={1.6} /> : <Moon size={17} strokeWidth={1.6} />}
+          <span>{theme === "dark" ? "Light" : "Dark"}</span>
+        </button>
+        <button type="button" aria-pressed={slim} data-label={slim ? "Show the rail's labels" : "Slim"} title="Slim: the rail as icons alone, and the room to your work" onClick={() => setSlim(!slim)} className="rail-tool">
+          {slim ? <PanelLeftOpen size={17} strokeWidth={1.6} /> : <PanelLeftClose size={17} strokeWidth={1.6} />}
+          <span>Slim</span>
+        </button>
+        {NAV.filter((g) => g.title).flatMap((g) => g.items).map((item) => (
+          <NavRow key={item.id} item={item} onDialog={() => setKeys(true)} />
         ))}
+        <button type="button" data-label="Workspace layouts" aria-haspopup="dialog" title="Workspace layouts: arrange the open documents in areas, keep an arrangement under a name" onClick={() => void runCommand("view.layouts")} className="rail-tool">
+          <LayoutPanelLeft size={17} strokeWidth={1.6} />
+          <span>Layout</span>
+        </button>
       </div>
-      <div className="studio-foot shrink-0 border-t border-line py-2">
-        {/* With no project there is nothing to do on this line: in a low window its room goes to the lists above. */}
-        <div className={cx("flex h-8 items-center gap-1 pl-2.5 text-xs text-text-2", !project && "[@media(max-height:760px)]:hidden")}>
-          {project ? (
-            <>
-              <span className="min-w-0 flex-1 truncate" title={project.manifest.clientRoot}>
-                {project.manifest.name}
-              </span>
-              <IconButton icon={FolderX} label="Close project" onClick={() => void useApp.getState().closeProject()} />
-            </>
-          ) : (
-            "No project open"
-          )}
+      {records && (
+        <div className="studio-list studio-records flex min-h-0 flex-col">
+          <Suspense fallback={null}>
+            <RecordsNav />
+          </Suspense>
         </div>
-        <button
-          type="button"
-          aria-pressed={rail === "icons"}
-          data-label={rail === "wide" ? undefined : "Show the labels (Ctrl+B)"}
-          title={rail === "wide" ? "Leaves the icons and gives the room to your work (Ctrl+B)" : undefined}
-          onClick={() => useApp.getState().setRail(rail === "wide" ? "icons" : "wide")}
-          className={cx(NAV_ROW, "border-transparent text-text-1 hover:bg-bg-3 hover:text-text-0")}
-        >
-          {rail === "wide" ? <PanelLeftClose size={17} strokeWidth={1.75} /> : <PanelLeftOpen size={17} strokeWidth={1.75} />}
-          Collapse
-          <kbd aria-hidden="true" className="ml-auto font-mono text-2xs whitespace-nowrap">
-            Ctrl B
-          </kbd>
-        </button>
-        <button
-          type="button"
-          onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-          className={cx(NAV_ROW, "border-transparent text-text-1 hover:bg-bg-3 hover:text-text-0")}
-        >
-          {theme === "dark" ? <Sun size={17} strokeWidth={1.75} /> : <Moon size={17} strokeWidth={1.75} />}
-          {theme === "dark" ? "Switch to light" : "Switch to dark"}
-        </button>
-        <div className="mt-1 flex items-center gap-1 pl-1">
-          <IconButton icon={Info} label="About" aria-haspopup="dialog" onClick={() => setDialog("about")} />
-          <IconButton icon={Lightbulb} label="Suggest a feature" aria-haspopup="dialog" onClick={() => setDialog("feature")} />
-          <IconButton icon={Bug} label="Report a bug" aria-haspopup="dialog" onClick={() => setDialog("bug")} />
-          <UpdatesButton />
-          <span className="ml-auto mr-2 font-mono text-2xs text-text-3">v{version}</span>
+      )}
+      {/* Open above, the Clients list under it: it scrolls by itself, so the ways to open stay in reach however many
+          clients are open. */}
+      <div className={cx("studio-list min-h-0 flex-col", list ? "flex" : "hidden")}>
+        <div className="studio-links flex min-h-0 flex-1 flex-col overflow-y-auto pb-2">
+          <OpenFiles compact />
+          <ClientList wide />
+        </div>
+        <div className="studio-foot shrink-0 border-t border-line py-1.5">
+          {/* With no project there is nothing to do on this line: in a low window its room goes to the list above. */}
+          <div className={cx("flex h-8 items-center gap-1 pl-2.5 text-xs text-text-2", !project && "[@media(max-height:760px)]:hidden")}>
+            {project ? (
+              <>
+                <span className="min-w-0 flex-1 truncate" title={project.manifest.clientRoot}>
+                  {project.manifest.name}
+                </span>
+                <IconButton icon={FolderX} label="Close project" onClick={() => void useApp.getState().closeProject()} />
+              </>
+            ) : (
+              "No project open"
+            )}
+          </div>
+          <div className="flex items-center gap-1 pl-1">
+            <IconButton icon={Info} label="About" aria-haspopup="dialog" onClick={() => setDialog("about")} />
+            <IconButton icon={Lightbulb} label="Suggest a feature" aria-haspopup="dialog" onClick={() => setDialog("feature")} />
+            <IconButton icon={Bug} label="Report a bug" aria-haspopup="dialog" onClick={() => setDialog("bug")} />
+            <UpdatesButton />
+            <span className="mr-2 ml-auto font-mono text-2xs text-text-3">v{version}</span>
+          </div>
         </div>
       </div>
       {dialog && (
         <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading …" />}>
-          {dialog === "about" ? <AboutDialog onClose={() => setDialog(null)} /> : <FeedbackDialog key={dialog} kind={dialog} onClose={() => setDialog(null)} />}
+          {dialog === "about" ? <AboutDialog onClose={() => setDialog(null)} /> : dialog === "shortcuts" ? <StudioKeys onClose={() => setDialog(null)} /> : <FeedbackDialog key={dialog} kind={dialog} onClose={() => setDialog(null)} />}
         </Suspense>
       )}
       {keys && (
@@ -477,7 +573,7 @@ export function Sidebar() {
         </Suspense>
       )}
       {shown && (
-        <div role="tooltip" style={{ left: shown.left, top: shown.top }} className="pointer-events-none fixed z-50 -translate-y-1/2 rounded-xs border border-line-strong bg-bg-3 px-2 py-1 text-xs whitespace-nowrap text-text-0 shadow-lg">
+        <div role="tooltip" style={{ left: shown.left, top: shown.top }} className="pointer-events-none fixed z-50 -translate-y-1/2 rounded-xs border border-line-strong bg-bg-3 px-2 py-1 text-xs whitespace-nowrap text-text-0 float-shadow">
           {shown.text}
         </div>
       )}
@@ -487,7 +583,7 @@ export function Sidebar() {
 
 const SessionPanel = lazy(() => import("./jobs/SessionPanel"));
 
-/** The line at the bottom: Output and Jobs, which open above it, and what is open. */
+/** The line at the bottom: Jobs, Output and Messages, which open above it, and what is open. */
 // A tone is never colour alone: each that says more than "as usual" has its own mark.
 const TONE_MARK: Record<Tone, LucideIcon | null> = { plain: null, ok: Check, warn: TriangleAlert, risk: ShieldAlert, unknown: CircleHelp };
 const TONE_TEXT: Record<Tone, string> = {
@@ -516,8 +612,17 @@ function showClient(s: ReturnType<typeof useApp.getState>, id: number): void {
 
 /** Where a press on an indicator goes: the client's tab and the root it speaks of, or the right drawer. A press
  *  always shows something: where the drawer cannot, it says why. */
-export function follow(go: Go, id: number | null): void {
+export function follow(go: Go, id: number | null, tab?: string): void {
+  if (go === "here") return;
   const s = useApp.getState();
+  // Recovery: the table that is not kept comes to the front, where its own page says what to do; while all is
+  // kept, the Checkpoints page.
+  if (go === "recovery") return void (tab && s.tabs.some((t) => t.key === tab) ? s.activate(tab) : runCommand("review.checkpoints"));
+  if (go === "waiting") {
+    // The Files page of the first client whose change list holds something: the list and its Save are there.
+    const first = waitingLists(s, useChanges.getState())[0];
+    return void (first && goClientPage(first.id, null));
+  }
   if (go === "changes") {
     // The drawer is of a table or of a client's files: from any other tab the first unsaved table comes to the front.
     const front = s.tabs.find((t) => t.key === s.activeTab);
@@ -525,7 +630,7 @@ export function follow(go: Go, id: number | null): void {
       const first = unsavedTabs(s).find((t) => hasDetails(s, t));
       if (first) s.activate(first.key);
       else if (front?.kind === "archive" && front.archiveId !== undefined) showClient(s, front.archiveId);
-      else return void s.toast("info", "Save all (Ctrl+Shift+S) lists what is not saved; a gold dot marks each tab that holds it");
+      else return void s.toast("info", "Review all, in the title line, lists what is not saved; a dot marks each tab that holds it");
     }
   } else if (id !== null) {
     if (go === "server" || go === "databases") {
@@ -538,7 +643,7 @@ export function follow(go: Go, id: number | null): void {
   }
   s.setDrawer({ open: true, tab: go === "changes" ? "changes" : "properties" });
   const now = useApp.getState();
-  if (shownIn(now.tabs, now.activeTab, now.layout, aloneTabs(now.tabs, now.tables, now.narrow))[1] !== null && !now.roomy) now.toast("warn", NO_ROOM);
+  if (areasOn(shownAll(now.tabs, now.activeTab, now.layout, aloneTabs(now.tabs, now.tables, now.narrow))) > 1 && !now.roomy) now.toast("warn", NO_ROOM);
 }
 
 /** The client in front, in the status line: itself, its profile, its server folder, its databases, the live guard and
@@ -549,12 +654,38 @@ function Indicators() {
   const setup = useSetups((s) => (id === null ? undefined : s[id]));
   const live = useLiveGuard((s) => s.live);
   const unsaved = useApp((s) => unsavedTabs(s).length + untabbed(s).length);
+  const tabs = useApp((s) => s.tabs);
+  const waiting = waitingCount({ tabs }, useChanges());
   const facts = archive?.client;
   const client = facts ? { name: facts.name, path: archive.path, profile: facts.profile?.name ?? null, version: facts.version } : null;
-  const list = indicators({ client, setup, live, unsaved });
+  // The table in front: where a save of it writes. A map's tab has a save of its own, said on its own button.
+  const front = useApp((s) => {
+    const tab = s.tabs.find((t) => t.key === s.activeTab);
+    const info = tab?.tableId === undefined ? undefined : s.tables[tab.tableId];
+    return info && !isMapTab(tab!, s.tables) ? info : undefined;
+  });
+  const table = front ? { title: front.title, file: front.file, editable: front.editable, why: front.readOnlyReason } : null;
+  // The open tables' unsaved edits against a crash. One string from the store, so the line is drawn again only when it differs.
+  const keptSaid = useApp((s) =>
+    JSON.stringify(s.tabs.flatMap((t) => {
+      const info = t.tableId === undefined || isMapTab(t, s.tables) ? undefined : s.tables[t.tableId];
+      return info?.state.dirty ? [[t.key, t.title, info.archiveId === 0, info.state.stepsTrouble ?? null]] : [];
+    })),
+  );
+  const recovery = useMemo(() => {
+    const rows = JSON.parse(keptSaid) as [string, string, boolean, string | null][];
+    if (!rows.length) return undefined;
+    return {
+      kept: rows.filter(([, , file, why]) => !file && why === null).length,
+      trouble: rows.flatMap(([tab, title, file, why]) => (!file && why !== null ? [{ tab, title, why }] : [])),
+      unkept: rows.flatMap(([tab, title, file]) => (file ? [{ tab, title }] : [])),
+    };
+  }, [keptSaid]);
+  // Where a save writes is the bar's last word, at its right end (frame/WriteTarget.tsx): said once, not here too.
+  const list = indicators({ client, setup, live, unsaved, waiting, table, recovery }).filter((i) => i.id !== "target");
   if (!list.length) return null;
   return (
-    <div role="group" aria-label={client ? "The client in front" : "Unsaved work"} className="flex min-w-0 items-center gap-0.5 overflow-hidden border-l border-line pl-2">
+    <div role="group" aria-label={client ? "The client in front" : table ? "The table in front" : "Unsaved work"} className="status-group flex min-w-0 items-center gap-1.5 overflow-hidden">
       {list.map((i) => {
         const Mark = TONE_MARK[i.tone];
         return (
@@ -563,9 +694,9 @@ function Indicators() {
             type="button"
             title={i.title}
             aria-label={`${i.text}. ${i.title}`}
-            onClick={() => follow(i.go, id)}
+            onClick={() => follow(i.go, id, i.tab)}
             className={cx(
-              "flex h-6 min-w-0 items-center gap-1 rounded-xs px-1.5 text-xs hover:bg-bg-3 hover:text-text-0",
+              "status-item flex min-w-0 items-center hover:bg-bg-3 hover:text-text-0",
               TONE_TEXT[i.tone],
               i.keep ? "shrink-0" : "shrink",
               !i.keep && "max-[1279px]:hidden",
@@ -590,8 +721,14 @@ export function StatusLine() {
   const jobs = useApp((s) => s.jobs);
   const running = Object.values(jobs).filter((j) => !j.finished).length;
   const errors = logs.filter((l) => l.level === "error").length;
+  // What Messages holds that was not looked at: counted until the panel is opened, and while it is open nothing is unread.
+  const said = useApp((s) => s.said);
+  const [readTo, setReadTo] = useState<number | null>(null);
+  const newest = said.at(-1)?.id ?? null, reading = open && tab === "said";
+  useEffect(() => void (reading && newest !== null && setReadTo(newest)), [reading, newest]);
+  const unread = reading ? 0 : unreadOf(said, readTo);
   // With two tabs on screen: which one keys and commands go to, in words (the gold line says it too).
-  const target = useApp((s) => (shownIn(s.tabs, s.activeTab, s.layout, aloneTabs(s.tabs, s.tables, s.narrow))[1] === null ? null : (s.tabs.find((t) => t.key === s.activeTab)?.title ?? null)));
+  const target = useApp((s) => (areasOn(shownAll(s.tabs, s.activeTab, s.layout, aloneTabs(s.tabs, s.tables, s.narrow))) < 2 ? null : (s.tabs.find((t) => t.key === s.activeTab)?.title ?? null)));
   return (
     <footer className="studio-status relative shrink-0 border-t border-line">
       {open && (
@@ -600,22 +737,21 @@ export function StatusLine() {
         </Suspense>
       )}
       {/* A press here takes no focus, so a cell being edited keeps its editor and its text. */}
-      <div className={cx("flex h-8 items-center gap-2 px-2 text-2xs text-text-3", open && "border-t border-line")} onMouseDown={(e) => e.preventDefault()}>
-        {(["logs", "jobs"] as const).map((t) => (
+      <div className={cx("studio-baseline flex items-center gap-0.5 text-2xs text-text-3", open && "border-t border-line")} onMouseDown={(e) => e.preventDefault()}>
+        <DockCommands />
+        {(["jobs", "logs", "said", "shelf"] as const).map((t) => (
           <button
             key={t}
             type="button"
             aria-pressed={open && tab === t}
             onClick={() => setBottom(!(open && tab === t), t)}
-            className={cx(
-              "flex h-6 shrink-0 items-center gap-1.5 rounded-xs px-2 text-xs",
-              open && tab === t ? "bg-bg-3 text-text-0" : "text-text-2 hover:text-text-0",
-            )}
+            className="dock-tab"
           >
-            {t === "logs" ? <Terminal size={14} /> : <ListChecks size={14} />}
-            {t === "logs" ? "Output" : "Jobs"}
+            {t === "logs" ? <Terminal size={16} strokeWidth={1.7} /> : t === "jobs" ? <ListChecks size={16} strokeWidth={1.7} /> : t === "said" ? <MessageSquareText size={16} strokeWidth={1.7} /> : <span aria-hidden className="flex h-4 w-4 items-center justify-center [&>svg]:h-4 [&>svg]:w-4"><RailMark page="shelf" /></span>}
+            {t === "logs" ? "Output" : t === "jobs" ? "Jobs" : t === "said" ? "Messages" : "Shelf"}
             {t === "logs" && errors > 0 && <span className="rounded-xs bg-err/10 px-1 text-2xs text-err">{errors === 1 ? "1 error" : `${errors} errors`}</span>}
             {t === "jobs" && running > 0 && <span className="rounded-xs bg-gold/10 px-1 text-2xs text-gold">{running} running</span>}
+            {t === "said" && unread > 0 && <span data-unread title={unreadSaid(unread)} className="rounded-xs bg-warn/10 px-1 text-2xs text-warn tabular"><span aria-hidden>{unread}</span><span className="sr-only">, {unreadSaid(unread)}</span></span>}
           </button>
         ))}
         <Indicators />
@@ -633,7 +769,8 @@ export function StatusLine() {
           <span aria-hidden className={cx("size-1.5 rounded-full", running ? "bg-gold" : "bg-ok")} />
           {archives}
         </span>
-        <IconButton icon={open ? ChevronDown : ChevronUp} label={open ? "Collapse panel" : "Expand panel"} className="h-6! shrink-0" onClick={() => setBottom(!open)} />
+        <IconButton icon={open ? ChevronDown : ChevronUp} label={open ? "Collapse panel" : "Expand panel"} className="shrink-0" onClick={() => setBottom(!open)} />
+        <WriteTarget follow={follow} />
       </div>
     </footer>
   );

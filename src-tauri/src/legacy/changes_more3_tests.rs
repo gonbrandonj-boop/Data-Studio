@@ -188,6 +188,11 @@ fn case(act: Act, k: usize, then: Then) {
             act == Act::Replace && ends == Ends::Kept(j),
             "{label}: the editor of copy {j}"
         );
+        // A search that found the file says it is in the change list whenever its editor shows the list's copy.
+        if staged_copy(&o.state, id, entry).is_some() {
+            let listed = super::changes::listed_entries(&o.state, id).unwrap();
+            assert!(listed.entries.contains(&entry), "{label}: {listed:?}");
+        }
     }
 
     let found = view(&o.state, id).unwrap();

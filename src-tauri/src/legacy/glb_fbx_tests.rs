@@ -6,7 +6,7 @@ use super::*;
 
 /// A text `.fbx` as a modelling program lays it out (Z up, centimetres): one triangle 1 m wide and 2 m tall, drawn with
 /// the picture `blade.png`, which it names by a path of the computer it was made on.
-const FBX: &str = r#"; FBX 7.4.0 project file
+pub(in crate::legacy) const FBX: &str = r#"; FBX 7.4.0 project file
 FBXHeaderExtension:  {
 	FBXHeaderVersion: 1003
 	FBXVersion: 7400

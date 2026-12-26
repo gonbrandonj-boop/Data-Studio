@@ -9,7 +9,7 @@ mod compare;
 pub use compare::Differences;
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -206,18 +206,24 @@ impl Compare<'_> {
         let Ok(object) = schema.object(b.object) else {
             return;
         };
-        if a == b || a.object != b.object {
+        let two_pages = self.two_pages();
+        if a.object != b.object || (a == b && !two_pages) {
             return;
         }
         let item = item_record::stats(object).next().is_some();
         let other = self.other;
         let sides = (self.was.schema(), schema);
+        let (theirs, ours) = (self.was, self.now);
         let differs = |fi: usize| {
             let (x, y) = (&a.fields[fi], &b.fields[fi]);
             let field = &object.fields[fi];
-            !same_value(field, x, y)
-                && !(other
-                    && (compare::both_empty(x, y) || compare::not_in_both(sides, field, x, y)))
+            if same_value(field, x, y) {
+                return two_pages && ours.reads_apart(theirs.code_page, (object, field), y);
+            }
+            !(other
+                && (compare::both_empty(x, y)
+                    || compare::not_in_both(sides, field, x, y)
+                    || compare::same_text((theirs, ours), (object, field), x, y)))
         };
         let key = item && object.field_index(item_record::KEY).is_some_and(differs);
         let mut said: Vec<&str> = Vec::new();
@@ -335,7 +341,9 @@ impl Compare<'_> {
                 self.leave();
                 continue;
             };
-            if same_row(schema, a, i, b, j) {
+            // Equal bytes may still show two texts in two pages; a row of numbers has none.
+            let texts = matches!(b, Vector::Tables(_)) && self.two_pages();
+            if !texts && same_row(schema, a, i, b, j) {
                 continue;
             }
             self.enter(Step::Index(i), Step::Index(j));
@@ -416,6 +424,22 @@ fn told_elsewhere(object: &Object, a: &Table, b: &Table, record: usize, key: boo
     x.len() == y.len() && (0..x.len()).all(|i| x[i] == y[i] || is_told(i))
 }
 
+/// A row as it was when its table was last saved ([`Session::saved_views`]).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedRow {
+    /// Its number in its list then.
+    pub row: usize,
+    /// The list's page that holds that row alone.
+    pub head: super::GridView,
+    /// The row's lists that were asked for, by name.
+    pub views: Vec<(String, super::GridView)>,
+}
+
+/// Why a table takes no save of some of its changes once [`Session::mark_unsaved`] was said of it.
+pub const SAVED_NOWHERE: &str = "what this table counts as saved is saved nowhere any more (its saved copy was taken \
+     back or replaced), so its list of changes is not what the file lacks: save the whole table first";
+
 fn cut(text: String) -> String {
     match text.char_indices().nth(MAX_TEXT) {
         Some((at, _)) => format!("{}…", &text[..at]),
@@ -451,8 +475,14 @@ impl Session {
         lost.chain(self.past_saved_depth()).collect()
     }
 
+    /// Whether `other`, a table read from a file, holds exactly what this table holds as saved: every row and every
+    /// value. Never so for a table whose saved state is saved nowhere any more ([`Session::mark_unsaved`]).
+    pub fn saved_is(&self, other: &Session) -> Result<bool> {
+        Ok(!self.saved.gone && self.as_saved()?.0.doc.root == other.doc.root)
+    }
+
     /// The document as it was saved, and which of its rows those of the open document are.
-    fn as_saved(&self) -> Result<(Session, Lineage)> {
+    pub(super) fn as_saved(&self) -> Result<(Session, Lineage)> {
         let steps = self.since_saved();
         let mut was = Session::of(self.doc.clone(), self.code_page);
         was.rules = self.rules;
@@ -482,6 +512,49 @@ impl Session {
             Known::Rows(rows) => rows.get(index).and_then(|r| r.from),
             Known::Nothing => None,
         })
+    }
+
+    /// Row `index` of the table's own list `list` as it was when the table was last saved (or opened): the page of
+    /// the list that holds it alone, then the first `most` rows of each list of the row named in `inside` (an item's
+    /// `fixed_record`), in that order. `None` for a row that was not there then, and where nothing says which row it
+    /// was ([`Session::saved_row`]): so also for a list inside a row, whose rows the lineage keeps under their
+    /// outer row and this does not follow. It reads only: the open document and its undo steps are as they were.
+    pub fn saved_views(
+        &self,
+        list: &[Step],
+        index: usize,
+        inside: &[String],
+        most: usize,
+        labels: Option<&dyn LabelSource>,
+    ) -> Result<Option<SavedRow>> {
+        if self.saved.gone || list.iter().any(|s| matches!(s, Step::Index(_))) {
+            return Ok(None);
+        }
+        let (was, lineage) = self.as_saved()?;
+        let row = match lineage.known(list) {
+            Known::Same => Some(index),
+            Known::Rows(rows) => rows.get(index).and_then(|r| r.from),
+            Known::Nothing => None,
+        };
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let head = was.view(list, row, 1, "", None, labels)?;
+        let Some(step) = head.rows.first().map(|r| r.step.clone()) else {
+            return Ok(None);
+        };
+        let mut views = Vec::with_capacity(inside.len());
+        for name in inside {
+            let mut at = list.to_vec();
+            at.push(step.clone());
+            at.push(Step::Field(name.clone()));
+            // A row with no such list has none to show: the caller draws without it, as for the open row. A list
+            // the row has and that cannot be read is an error, never a row drawn without it.
+            if head.columns.iter().any(|c| c.key == *name) {
+                views.push((name.clone(), was.view(&at, 0, most, "", None, None)?));
+            }
+        }
+        Ok(Some(SavedRow { row, head, views }))
     }
 
     /// `lineage`: which rows those of `was` are; `None`: `was` is another file of the table.
@@ -524,6 +597,30 @@ impl Session {
     ) -> Result<Changes> {
         let (was, lineage) = self.as_saved()?;
         Ok(self.page(&was, Some(&lineage), offset, limit, labels))
+    }
+
+    /// The rows of `list` that hold a change since the last save: a value of the row or of anything inside it, the row
+    /// itself when it was added, or a row removed from a list inside it. A row removed from `list` itself is in no
+    /// list any more. What the filter part `:edited` leaves ([`super::EDITED`]); the dots of the record view's list say
+    /// the same (`src/features/table/changedRows.ts`).
+    pub fn changed_rows(&self, list: &[Step]) -> Result<HashSet<usize>> {
+        let mut rows = HashSet::new();
+        // Nothing since the save: no copy of the document is made to find that out.
+        if self.since_saved().is_empty() {
+            return Ok(rows);
+        }
+        let (was, lineage) = self.as_saved()?;
+        self.compare(&was, Some(&lineage), &mut |found| {
+            // A removed row's path ends with the number it had when saved: in `list` itself that is no row of now.
+            let inside = found.kind != ChangeKind::Removed || found.path.len() > list.len() + 1;
+            if let (true, Some(Step::Index(row))) = (
+                inside && found.path.starts_with(list),
+                found.path.get(list.len()),
+            ) {
+                rows.insert(*row);
+            }
+        });
+        Ok(rows)
     }
 
     /// Whether a row was added or removed anywhere since the last save: in all of the changes, not a page of them.
@@ -658,6 +755,11 @@ impl Session {
         row.name
     }
 
+    /// What the row a path goes into is found by, as a list of changes names it; `None` for a path into no row.
+    pub fn row_id_at(&self, path: &[Step]) -> Option<String> {
+        top(path).map(|(list, row)| self.row_id(&list, row))
+    }
+
     /// The whole value at `path` as text; an empty one when there is none.
     pub fn full_text(&self, path: &[Step]) -> String {
         match resolve(self.schema(), &self.doc.root, path) {
@@ -768,6 +870,11 @@ impl Session {
         if keep.is_empty() {
             return Err(refuse("no change is picked"));
         }
+        // The list of changes is against a state no file holds any more: a save of "these changes only" would write
+        // every other difference too, unnamed.
+        if self.saved.gone {
+            return Err(refuse(SAVED_NOWHERE));
+        }
         let (was, lineage) = self.as_saved()?;
         let mut found = Vec::new();
         self.compare(&was, Some(&lineage), &mut |f| found.push(Spot::of(f)));
@@ -813,7 +920,7 @@ impl Session {
     }
 
     /// Nothing is unsaved once the document is `was`, what was saved, again.
-    fn settle(&mut self, was: &Session) {
+    pub(super) fn settle(&mut self, was: &Session) {
         // After a change of format a save starts from another file, whatever the values are.
         let base = match (&self.base, &was.base) {
             (Some(a), Some(b)) => std::sync::Arc::ptr_eq(&a.file, &b.file),

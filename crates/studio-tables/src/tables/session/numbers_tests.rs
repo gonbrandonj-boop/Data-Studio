@@ -451,3 +451,44 @@ fn a_file_of_episode_8_takes_its_checks_by_where_it_is() {
     crate::tables::ep8_checks::of_file(&mut s, None, "DBSetItemData.SData");
     assert!(s.rules.is_some(), "a table without a check keeps its rules");
 }
+
+/// A set's bonus is a switch and a text. The file keeps no text of a place that is off, and the client reads the
+/// texts "0" and "0.0" as no bonus: neither can be saved, and each refusal says which switch, which text, and what to do.
+#[test]
+fn a_bonus_whose_switch_and_text_disagree_is_refused_in_words_of_the_switch() {
+    let mut record = set(4);
+    record.bonuses[1] = b"STR +5\0".to_vec();
+    let file = SetItemFile { sets: vec![record] };
+    let bytes = envelope::seal(&file.write().unwrap()).unwrap();
+    let (mut s, format, layouts) = open("SetItem.SData", &bytes);
+    let saved = |s: &Session| {
+        let doc = crate::tables::TableDocument::decode(&s.save_bytes(&layouts).unwrap(), &layouts);
+        format.write(&doc.unwrap(), &bytes, &layouts, &mut Vec::new())
+    };
+    assert_eq!(saved(&s).unwrap(), bytes, "untouched, it saves as it was");
+    let bonus = |field: &str| {
+        let at = [f("sets"), Step::Index(0), f("bonuses"), Step::Index(1)];
+        [&at[..], &[f(field)]].concat()
+    };
+    s.set(&bonus("present"), "false").unwrap();
+    let why = saved(&s).unwrap_err().to_string();
+    assert!(
+        why.contains(
+            "set row 0, bonus 2: it is switched off (present), but it has the text \"STR +5\""
+        ) && why.contains("switch the bonus on, or empty its text. Nothing was saved"),
+        "{why}"
+    );
+    s.set(&bonus("text"), "").unwrap();
+    saved(&s).unwrap();
+
+    s.set(&bonus("present"), "true").unwrap();
+    s.set(&bonus("text"), "0").unwrap();
+    let why = saved(&s).unwrap_err().to_string();
+    assert!(
+        why.contains("set row 0, bonus 2: it is switched on (present), but its text is \"0\"")
+            && why.contains("type the bonus's text, or switch it off. Nothing was saved"),
+        "{why}"
+    );
+    s.set(&bonus("text"), "DEX +5").unwrap();
+    saved(&s).unwrap();
+}

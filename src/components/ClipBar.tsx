@@ -11,8 +11,9 @@ const seconds = (at: number, length: number) => `${at.toFixed(2)} / ${length.toF
 
 /** `of`: the clip; another one starts at its first frame, still. `draw`: shows the clip at a time and answers its length,
  *  both in seconds; the next draw waits for it, and a long one may stop once `live` says nobody does. `frame`: one step. `words`: where the clip is, in words.
- *  `drawn`: moves when the clip itself was changed: its time is drawn again. */
-export function ClipBar({ of, draw, frame = FRAME, words = seconds, drawn }: { of: string; draw: (at: number, live: () => boolean) => Promise<number>; frame?: number; words?: (at: number, length: number) => string; drawn?: unknown }) {
+ *  `drawn`: moves when the clip itself was changed: its time is drawn again. `starts`: another clip starts playing
+ *  instead of standing still on its first frame. */
+export function ClipBar({ of, draw, frame = FRAME, words = seconds, drawn, starts = false }: { of: string; draw: (at: number, live: () => boolean) => Promise<number>; frame?: number; words?: (at: number, length: number) => string; drawn?: unknown; starts?: boolean }) {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [at, setAt] = useState(0);
@@ -26,7 +27,7 @@ export function ClipBar({ of, draw, frame = FRAME, words = seconds, drawn }: { o
   const queue = useRef<Promise<void>>(Promise.resolve());
   const go = (to: number) => (now.current = to, setAt(to), setAsked((n) => n + 1));
 
-  useEffect(() => void (now.current = 0, setAt(0), setLength(null), setPlaying(false)), [of]);
+  useEffect(() => void (now.current = 0, setAt(0), setLength(null), setPlaying(starts)), [of]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     let live = true;
     let next = 0;
@@ -38,6 +39,8 @@ export function ClipBar({ of, draw, frame = FRAME, words = seconds, drawn }: { o
         try {
           const long = await show.current(to, () => live);
           if (!live) return;
+          // A clip made shorter under the bar: the time shown is its new end, drawn again.
+          if (to > long) return step(long);
           now.current = to;
           setAt(to);
           setLength(long);

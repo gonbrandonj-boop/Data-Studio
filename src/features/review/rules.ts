@@ -9,6 +9,16 @@ import type { FileBeside, PairKind } from "../legacy/pairs.ts";
 /** The most changes one review lists; the ones past them stay unsaved. */
 export const MOST = 500;
 
+/**
+ * The words of a save that was refused, by the refusal's `code`. A commit whose answer was lost (`unconfirmed`) may be
+ * in the database: it is never called "not applied". The studio sends no save again by itself, this one least of all:
+ * the person looks at the database first.
+ */
+export function refusedWords(code: string | null, message: string): string {
+  if (code === "unconfirmed") return `It is not known whether the database took this save. Nothing is sent again until you say so. ${message}`;
+  return `Not applied, and your edits are still in the table. ${message}`;
+}
+
 /** What the database holds for a change. `write`: another value, which a save changes; `same`: this value already;
  *  `none`: nothing a save could change, and why; `unknown`: not read, so nothing is said of its value. */
 export type DbSide =
@@ -192,6 +202,19 @@ export function applyWhy(a: Apply, to: Targets, state: { ticked: number; stale: 
   if (!sent(a)) return null;
   if (!state.plan) return "Making the statements";
   return state.writing ? null : `${state.database} is read only: switch Writing on, export the SQL, or untick the database`;
+}
+
+/** Why no plan could be made, as Review says it. The check behind it is the one the database comparison uses, whose
+ *  words name that page's button: here the button that reads everything again is "Make the plan again". */
+export function planWords(why: string): string {
+  return why.replace(/\bCompare again\b/g, "Make the plan again");
+}
+
+/** The link to the server's database ended while it was ticked here: what that means for this save. Null while it
+ *  holds, or when the database was no part of the save. */
+export function linkLost(was: { online: boolean; ticked: boolean }, online: boolean): string | null {
+  if (online || !was.online || !was.ticked) return null;
+  return "The server's database is no longer connected, so it is no part of this save any more. Every change typed is still here: connect it again to send them there, or save the client without it.";
 }
 
 /** What stays unsaved once `a` is applied, in words. */

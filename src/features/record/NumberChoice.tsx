@@ -121,7 +121,7 @@ function Choices({ id, label, box, hits, text, query, active, keyed, point, choo
       ref={list} id={`${id}-list`} popover="manual" role="listbox" aria-label={label}
       // Its scrollbar is pressed without the box losing the keys, which would close the list.
       onMouseDown={(e) => e.preventDefault()}
-      className="fixed inset-auto m-0 overflow-y-auto overscroll-contain rounded-sm border border-line-strong bg-bg-1 p-0 py-1 text-left shadow-lg"
+      className="fixed inset-auto m-0 overflow-y-auto overscroll-contain rounded-sm border border-line-strong bg-bg-1 p-0 py-1 text-left float-shadow"
     >
       {hits.map(([n, name], at) => (
         <li
@@ -131,7 +131,7 @@ function Choices({ id, label, box, hits, text, query, active, keyed, point, choo
         >
           <span className="w-7 shrink-0 text-right font-mono text-xs text-text-2 tabular">{n}</span>
           <span className="min-w-0 flex-1 break-words">
-            {marked(name, query).map((part, i) => (part.hit ? <mark key={i} className="rounded-[2px] bg-gold/30 text-text-0">{part.text}</mark> : <span key={i}>{part.text}</span>))}
+            {marked(name, query).map((part, i) => (part.hit ? <mark key={i} className="rounded-xs bg-gold/30 text-text-0">{part.text}</mark> : <span key={i}>{part.text}</span>))}
           </span>
         </li>
       ))}

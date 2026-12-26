@@ -348,6 +348,7 @@ pub fn on_body(
             reader,
             texture,
             alpha,
+            hold: None,
         });
         Ok::<_, String>(())
     };

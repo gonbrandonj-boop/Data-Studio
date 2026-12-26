@@ -5,6 +5,9 @@ import {
   type ProjectView,
 } from "../lib/api";
 import { CODE_FONTS, CODE_SIZES, setCodeFont, useCodeFont } from "../lib/codeFont";
+import type { Theme } from "../lib/theme.ts";
+import { useMotion } from "../lib/useMotion.ts";
+import { useTheme } from "../lib/useTheme.ts";
 import { OpenFromWindows } from "./legacy/OpenFromWindows";
 import { SahKeys } from "./legacy/SahKeys";
 import { useApp } from "../stores/app";
@@ -36,7 +39,7 @@ function OldClient({ project }: { project: ProjectView }) {
   const setPage = (label: string) =>
     run(async () => {
       const { codePage, changed, kept } = await api.tableSetCodePage(label);
-      useApp.getState().setCodePageAll(codePage, changed);
+      useApp.getState().setCodePageAll(codePage, changed, "project");
       if (kept) useApp.getState().toast("warn", kept);
       return api.projectCurrent();
     });
@@ -69,12 +72,51 @@ function OldClient({ project }: { project: ProjectView }) {
         </select>
         <Button className="w-fit" title="Which code page the texts of each open table fit, and change several tables at once" onClick={() => setSuggest(true)}>Code pages of open tables…</Button>
       </div>
-      <p className="text-2xs text-text-3">The episode is kept with the project; a build still asks which episode to make. The code page is the one the client&rsquo;s names and texts are read and written in.</p>
+      <p className="text-2xs text-text-3">The episode is kept with the project; a build still asks which episode to make. The code page is the one this project&rsquo;s clients are read and written in, unless a client has a page of its own (Code pages of open tables). With none chosen here either, each table opens in the page its texts tell.</p>
       {suggest && (
         <Suspense fallback={<div role="dialog" aria-busy="true" aria-label="Loading Code pages of open tables" />}>
           <CodePages onClose={() => setSuggest(false)} />
         </Suspense>
       )}
+    </Panel>
+  );
+}
+
+const THEMES: { theme: Theme; label: string }[] = [{ theme: "dark", label: "Dark" }, { theme: "light", label: "Light" }];
+
+/** How the studio looks, at the top of the page: the theme and less motion, each kept at once on this PC. The theme
+ *  is also the left rail's button and the command "Switch between light and dark". */
+function Look() {
+  const [theme, setTheme] = useTheme();
+  const [motion, setMotion] = useMotion();
+  return (
+    <Panel title="Look">
+      <div className="grid grid-cols-[150px_1fr] items-center gap-x-3 gap-y-2">
+        <span id="look-theme" className="text-sm text-text-1">Theme</span>
+        <div role="radiogroup" aria-labelledby="look-theme" className="flex gap-1"
+          onKeyDown={(e) => {
+            // One stop for the group, the arrow keys choose: as a group of radio buttons does.
+            if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+            e.preventDefault();
+            const next = theme === "dark" ? "light" : "dark";
+            setTheme(next);
+            e.currentTarget.querySelector<HTMLElement>(`[data-theme="${next}"]`)?.focus();
+          }}>
+          {THEMES.map((t) => (
+            <button key={t.theme} type="button" role="radio" data-theme={t.theme} aria-checked={theme === t.theme} tabIndex={theme === t.theme ? 0 : -1} onClick={() => setTheme(t.theme)}
+              className={cx("h-7 rounded-sm border px-3 text-sm font-medium", theme === t.theme ? "border-gold bg-bg-4 text-text-0" : "border-line-strong bg-bg-2 text-text-1 hover:bg-bg-3")}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <span className="text-sm text-text-1">Motion</span>
+        <div className="flex items-center gap-3">
+          <Switch on={motion === "less"} onChange={(on) => setMotion(on ? "less" : "system")}>
+            Less motion
+          </Switch>
+          <span className="text-2xs text-text-3">Nothing slides or fades, and a 3D preview stands still until you turn it. Also so when Windows is set to show fewer animations.</span>
+        </div>
+      </div>
     </Panel>
   );
 }
@@ -121,6 +163,8 @@ export function Settings() {
   const setAutoSave = useApp((s) => s.setAutoSave);
   return (
     <SettingsPage title="Settings" subtitle={project ? project.manifest.name : "The studio's own, kept on this PC"}>
+        <Look />
+
         {project && <OldClient project={project} />}
 
         <Panel title="Table editor">

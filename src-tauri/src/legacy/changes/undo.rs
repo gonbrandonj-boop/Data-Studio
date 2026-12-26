@@ -73,7 +73,7 @@ pub(crate) fn undo_as(
     let (lost, copies): (Vec<&Staged>, Vec<&Staged>) = gone.iter().partition(|s| s.lost.is_some());
     let aside = match set_aside(&work, &lost) {
         Ok(aside) => aside,
-        Err(e) => return Err(back.undone(e)),
+        Err(e) => return Err(back.undone(state, e)),
     };
     list.changes = kept;
     tidy(&mut list);
@@ -82,7 +82,7 @@ pub(crate) fn undo_as(
             .iter()
             .rev()
             .for_each(|(from, to)| drop(std::fs::rename(to, from)));
-        return Err(back.undone(e));
+        return Err(back.undone(state, e));
     }
     let copies: Vec<String> = (copies.iter())
         .filter_map(|s| s.change.copy().map(|c| c.file.clone()))

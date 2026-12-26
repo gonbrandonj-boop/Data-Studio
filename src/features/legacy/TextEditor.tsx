@@ -1,6 +1,7 @@
 // The text editor of an old client's .txt, .ini, .cfg, .xml, .fx, .lua, .json and .sql files, with a
 // word wrap switch, the changes against the file as read, a note when JSON or XML does not parse, Find (Ctrl+F) and a
-// hex view. A script is shown as text only: nothing here runs it. A file in data.saf saves into the client's change list; one beside
+// hex view. An Excel-style XML config table (data\ExcelXml) opens as a table of its sheets first (WorkbookView), whose
+// changes are changes of this text. A script is shown as text only: nothing here runs it. A file in data.saf saves into the client's change list; one beside
 // data.sah (the "Client folder") is written in place once asked, the old one kept in the client's place. Every line not
 // edited saves back byte for byte, in the file's own encoding; a character it cannot store is refused, naming its line.
 
@@ -16,6 +17,8 @@ import { CodeEditor } from "../../components/CodeEditor";
 import { useFront } from "../../components/paneFocus";
 import { localStamp } from "./extract";
 import HexView from "./HexView";
+import WorkbookView from "./WorkbookView";
+import { readBook } from "./workbook";
 import { CHECKED_CHARACTERS, jsonProblem, problemWords, textLanguage, xmlProblemOf, type TextProblem } from "./text";
 import { SERVER_AT_START } from "./route";
 
@@ -46,6 +49,9 @@ export default function TextEditor({ tabKey, archiveId, at }: { tabKey: string; 
   const [base, setBase] = useState<Base | null>(null);
   const [wrap, setWrap] = useState(true);
   const [hex, setHex] = useState(false);
+  /** The file read as an Excel-style XML table when it was opened: it has a table view, shown first. */
+  const [bookable, setBookable] = useState(false);
+  const [table, setTable] = useState(false);
   const [changes, setChanges] = useState(false);
   const [problem, setProblem] = useState<TextProblem | null>(null);
   const [busy, setBusy] = useState(false);
@@ -69,6 +75,9 @@ export default function TextEditor({ tabKey, archiveId, at }: { tabKey: string; 
         const moved = left?.at !== undefined && left.at !== atKey && left.sha256 === f.sha256;
         setBase(left ? { text: left.text, sha256: left.sha256, seen: moved ? f.seen : left.seen, encoding: left.encoding, page: left.page } : { text: f.text, sha256: f.sha256, seen: f.seen, encoding: f.encoding, page: f.page });
         setText(left ? left.typed : f.text);
+        const book = textLanguage(f.name) === "xml" && !("not" in readBook(left ? left.typed : f.text));
+        setBookable(book);
+        setTable(book);
         if (!left) return;
         useApp.getState().setDraft(tabKey, null, UNSAVED);
         if (left.sha256 !== f.sha256 || left.page !== f.page) useApp.getState().toast("warn", `${f.name} changed since you typed in it${left.sha256 === f.sha256 ? ` (the code page: it now reads as ${f.encoding})` : ""}: a save over it is refused. Copy what you typed, close the tab and open the file again.`, "message");
@@ -85,6 +94,7 @@ export default function TextEditor({ tabKey, archiveId, at }: { tabKey: string; 
     if ((language !== "json" && language !== "xml") || text.length > CHECKED_CHARACTERS) return setProblem(null);
     const timer = window.setTimeout(() => {
       if (language === "json") return setProblem(jsonProblem(text));
+      setBookable(!("not" in readBook(text))); // a text put right as text gets its table view, one broken loses it
       const parsed = new DOMParser().parseFromString(text, "application/xml");
       setProblem(xmlProblemOf(parsed.querySelector("parsererror")?.textContent));
     }, CHECK_AFTER_MS);
@@ -176,25 +186,30 @@ export default function TextEditor({ tabKey, archiveId, at }: { tabKey: string; 
         {!entry && <Badge title={server ? "In the old server's Data folder: a save writes it in place" : "Beside data.sah: a save writes it in place"}>{server ? "Server folder" : "Client folder"}</Badge>}
         {file.readOnly && <Badge tone="warn">Read only</Badge>}
         {dirty && <Badge tone="gold">Unsaved edits</Badge>}
-        {problem && !hex && (
+        {problem && !hex && !(table && bookable) && (
           <Badge tone="warn" title={problemWords(language, problem).title}>
             {problemWords(language, problem).text}
           </Badge>
         )}
         <div className="flex-1" />
-        <Switch on={changes} onChange={setChanges} disabled={hex} title="Show what you typed against the file as it was read: the old lines above the new, each with Put back">
+        {bookable && (
+          <Switch on={table} onChange={setTable} disabled={hex} title="Show the sheets as a table, as the game reads them: row 2 names the columns, the records start at row 3. Off: the file's text">
+            Table
+          </Switch>
+        )}
+        <Switch on={changes} onChange={setChanges} disabled={hex || (table && bookable)} title="Show what you typed against the file as it was read: the old lines above the new, each with Put back">
           Changes
         </Switch>
-        <Switch on={wrap} onChange={setWrap} disabled={hex} title="Long lines wrap at the edge of the editor">
+        <Switch on={wrap} onChange={setWrap} disabled={hex || (table && bookable)} title="Long lines wrap at the edge of the editor">
           Word wrap
         </Switch>
         <Switch on={hex} onChange={setHex} title="Show the file's bytes in hex, as they are saved now">
           Hex
         </Switch>
-        <span className="text-2xs text-text-3">Ctrl+F finds</span>
+        {!(table && bookable) && <span className="text-2xs text-text-3">Ctrl+F finds</span>}
         <div className="mx-1 h-4 w-px bg-line-strong" />
         <Button
-          tone="primary"
+          tone="tinted"
           icon={Save}
           disabled={busy || !dirty || !!file.readOnly}
           onClick={() => void save()}
@@ -212,6 +227,8 @@ export default function TextEditor({ tabKey, archiveId, at }: { tabKey: string; 
       <div className={cx("min-h-0 flex-1", !wrap && "[&_.cm-lineWrapping]:shrink-0! [&_.cm-lineWrapping]:break-normal! [&_.cm-lineWrapping]:whitespace-pre!")}>
         {hex ? (
           <HexView archiveId={archiveId} at={at} />
+        ) : table && bookable ? (
+          <WorkbookView text={text} readOnly={!!file.readOnly} onChange={setText} />
         ) : (
           <CodeEditor value={text} language={language} readOnly={!!file.readOnly} onChange={setText} place={tabKey} against={changes ? base.text : null} />
         )}

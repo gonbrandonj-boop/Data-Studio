@@ -7,7 +7,7 @@ export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
 }
 
-type ButtonTone = "primary" | "default" | "ghost" | "danger";
+type ButtonTone = "primary" | "tinted" | "default" | "ghost" | "danger";
 
 export function Button({
   tone = "default",
@@ -16,19 +16,24 @@ export function Button({
   className,
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: ButtonTone; icon?: LucideIcon }) {
+  // Direction D v31's buttons: the main one is the lit blue (studio.css, .studio-main), one to a place; the ordinary
+  // one a line round the surface's own plane; the quiet one words alone. Under the pointer each takes the hover plane,
+  // pressed it darkens a little, and off it is drawn at 43% (studio.css, .studio-button).
   const tones: Record<ButtonTone, string> = {
-    primary:
-      "bg-gold text-gold-ink border-gold hover:bg-gold-strong hover:border-gold-strong disabled:bg-bg-3 disabled:text-text-3 disabled:border-line",
-    default: "bg-bg-2 text-text-0 border-line-strong hover:bg-bg-3 hover:border-text-3 disabled:text-text-3",
-    ghost: "bg-transparent text-text-1 border-transparent hover:bg-bg-3 hover:text-text-0 disabled:text-text-3",
-    danger: "bg-bg-2 text-err border-line-strong hover:bg-err/10 hover:border-err/60",
+    primary: "studio-main border-transparent",
+    // A document's own save, which keeps its work where the window's review then takes it from: the design's
+    // tinted button (its "Stage" and "Browse files"), so the lit main button stays the one in the title line.
+    tinted: "bg-bg-4 text-gold border-[var(--home-tint-edge)] hover:border-gold",
+    default: "bg-bg-0 text-text-0 border-line-strong hover:bg-bg-3",
+    ghost: "bg-transparent text-text-1 border-transparent hover:bg-bg-3 hover:text-text-0",
+    danger: "bg-bg-0 text-err border-line-strong hover:bg-err/10 hover:border-err/60",
   };
   return (
     <button
       type="button"
       className={cx(
         "studio-button inline-flex h-7 items-center justify-center gap-1.5 rounded-sm border px-2.5 text-sm font-medium whitespace-nowrap",
-        "transition-colors duration-100 disabled:cursor-not-allowed",
+        "transition-colors",
         tone !== "ghost" && "studio-raised",
         tones[tone],
         className,
@@ -67,8 +72,8 @@ export function IconButton({
       aria-label={label}
       title={label}
       className={cx(
-        "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-text-2 transition-colors duration-100",
-        "hover:bg-bg-3 hover:text-text-0 disabled:cursor-not-allowed disabled:text-text-3 disabled:hover:bg-transparent",
+        "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-text-2 transition-colors",
+        "hover:bg-bg-3 hover:text-text-0 disabled:cursor-not-allowed disabled:text-text-3 disabled:hover:bg-transparent disabled:[&>svg]:opacity-45",
         active && "bg-bg-4 text-gold",
         className,
       )}
@@ -113,8 +118,9 @@ export function Switch({
       onClick={() => onChange(!on)}
       className="inline-flex h-7 items-center gap-2 rounded-sm px-1.5 text-sm whitespace-nowrap text-text-1 hover:bg-bg-3 hover:text-text-0 disabled:cursor-not-allowed disabled:text-text-3 disabled:hover:bg-transparent disabled:hover:text-text-3"
     >
-      <span aria-hidden className={cx("relative h-4 w-7 shrink-0 rounded-full border transition-colors", on ? "border-gold bg-gold" : "border-line-strong bg-bg-3")}>
-        <span className={cx("absolute top-px left-px h-3 w-3 rounded-full transition-transform", on ? "translate-x-3 bg-gold-ink" : "bg-text-2")} />
+      {/* The design's switch: 32 by 18, a knob of 14. Off, its track keeps the field's 3:1 edge (index.css). */}
+      <span aria-hidden className={cx("relative h-[18px] w-8 shrink-0 rounded-full border transition-colors", on ? "border-gold bg-gold" : "border-line-strong bg-bg-3")}>
+        <span className={cx("absolute top-px left-px h-3.5 w-3.5 rounded-full transition-transform", on ? "translate-x-3.5 bg-gold-ink" : "bg-text-1")} />
       </span>
       {children}
     </button>
@@ -179,7 +185,7 @@ export function TextInput(props: React.ComponentProps<"input">) {
     <input
       {...props}
       className={cx(
-        "studio-input h-7 rounded-sm border border-line-strong bg-bg-2 px-2 text-sm text-text-0 placeholder:text-text-3",
+        "studio-input h-7 rounded-xs border border-line-strong bg-bg-2 px-2 text-sm text-text-0 placeholder:text-text-3",
         "focus:border-gold/70 focus:outline-none",
         props.className,
       )}
@@ -226,13 +232,15 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="studio-empty flex h-full flex-col items-center justify-center gap-3 overflow-auto px-8 py-4 text-center">
-      <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-md border border-line bg-bg-2 text-gold">
-        <Icon size={25} strokeWidth={1.5} />
+    // Set where reading starts, at the pane's upper left, in the pane's own type: a name, what fills it, the one step.
+    // Not a centred picture: an empty pane of a tool says what to do and gets out of the way.
+    <div className="studio-empty flex h-full flex-col items-start gap-2 overflow-auto px-6 pt-8 pb-4 text-left">
+      <div className="flex items-center gap-2 text-md font-semibold text-text-0">
+        <Icon size={16} strokeWidth={1.6} className="shrink-0 text-text-2" aria-hidden />
+        {title}
       </div>
-      <div className="text-[18px] font-semibold tracking-tight text-text-0">{title}</div>
-      {children && <div className="max-w-md text-sm text-text-2">{children}</div>}
-      {action}
+      {children && <div className="max-w-[68ch] text-sm text-text-2">{children}</div>}
+      {action && <div className="mt-1.5">{action}</div>}
     </div>
   );
 }

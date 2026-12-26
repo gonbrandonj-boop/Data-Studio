@@ -6,11 +6,12 @@
 use serde::Serialize;
 use studio_formats::sdata::ep8_file::Ep8Format;
 use studio_formats::sdata::ep8_translations::{Gap, GapRow, LanguageGaps};
+use studio_formats::tables::text::CodePage;
 use tauri::AppHandle;
 
 use super::route;
 use super::tables::language;
-use crate::commands::tables::code_page;
+use crate::commands::tables::client_page;
 use crate::error::{CommandError, CommandResult};
 use crate::state::AppState;
 
@@ -48,10 +49,11 @@ pub struct RowsPage {
     pub rows: Vec<GapRow>,
 }
 
-/// A text file of the table: its language, its name and its bytes now.
+/// A text file of the table: its language, its name, its entry and its bytes now.
 struct TextNow {
     language: String,
     file: String,
+    entry: usize,
     bytes: Vec<u8>,
 }
 
@@ -68,7 +70,7 @@ fn files_now(
     base: Option<&str>,
 ) -> CommandResult<Option<TableNow>> {
     let archive = state.archive(archive_id)?;
-    let Some(pair) = route::pair_of(&archive.pack, entry, code_page(state))? else {
+    let Some(pair) = route::pair_of(&archive.pack, entry, client_page(state, archive_id))? else {
         return Ok(None);
     };
     if pair.is_text || pair.texts.is_empty() {
@@ -80,6 +82,7 @@ fn files_now(
         texts.push(TextNow {
             language: language(&file),
             file,
+            entry: at,
             bytes: route::bytes_now(state, archive_id, at)?,
         });
     }
@@ -100,6 +103,13 @@ fn files_now(
     Ok(Some((pair.format, data, texts)))
 }
 
+/// The page one language's text file is read in: the one its own table opens in, so one chosen for it by hand first,
+/// and then what its own texts tell; for a file that does not read as a table, the one chosen for it, else the
+/// client's.
+fn page_of_text(state: &AppState, archive_id: u64, text: &TextNow) -> CodePage {
+    route::page_of::reads_in(state, archive_id, text.entry)
+}
+
 pub(super) fn report(
     state: &AppState,
     archive_id: u64,
@@ -112,8 +122,14 @@ pub(super) fn report(
     let Some((first, rest)) = texts.split_first() else {
         return Ok(None);
     };
-    let others: Vec<&[u8]> = rest.iter().map(|t| t.bytes.as_slice()).collect();
-    let Some(found) = format.translations(&data, &first.bytes, &others)? else {
+    // Each language in the page its own file opens in, as the rows are shown ([`rows`]): a text is the same in two
+    // languages when it reads the same, and two files in two pages have other bytes for it.
+    let page_of = |text: &TextNow| page_of_text(state, archive_id, text);
+    let others: Vec<(&[u8], CodePage)> = (rest.iter())
+        .map(|t| (t.bytes.as_slice(), page_of(t)))
+        .collect();
+    let base_now = (first.bytes.as_slice(), page_of(first));
+    let Some(found) = format.translations_in(&data, base_now, &others)? else {
         return Ok(None);
     };
     let named = |text: &TextNow, gaps: LanguageGaps| LanguageReport {
@@ -151,8 +167,10 @@ pub(super) fn rows(
         .find(|t| t.language.eq_ignore_ascii_case(here))
         .ok_or_else(gone)?;
     let page = (offset, limit.min(MOST_ROWS));
+    let page_of = |text: &TextNow| page_of_text(state, archive_id, text);
+    let pages = (page_of(&texts[0]), page_of(other));
     let (total, rows) = format
-        .translation_rows(&data, (&texts[0].bytes, &other.bytes), gap, page)?
+        .translation_rows_in(&data, (&texts[0].bytes, &other.bytes), pages, gap, page)?
         .ok_or_else(gone)?;
     Ok(RowsPage { total, rows })
 }

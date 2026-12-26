@@ -5,10 +5,24 @@ import type { Setup } from "../lib/legacy/setupApi";
 
 export type Tone = "plain" | "ok" | "warn" | "risk" | "unknown";
 /** Where a press on an indicator goes: the client's own page, one of its roots, or a tab of the right drawer. */
-export type Go = "client" | "profile" | "server" | "databases" | "changes";
+/** `here`: what it speaks of is set on the page in front, and a press goes nowhere. */
+/** "recovery": the table it names, else the Checkpoints page. */
+export type Go = "client" | "profile" | "server" | "databases" | "changes" | "waiting" | "recovery" | "here";
+
+/** The table of the tab in front, as far as a save of it goes. */
+export interface FrontTable {
+  title: string;
+  /** The file on the disk it is saved over; null: a table of a client, kept in the client's change list. */
+  file: string | null;
+  editable: boolean;
+  /** Why it takes no edits, when it takes none. */
+  why: string | null;
+}
 
 export interface Indicator {
-  id: "client" | "profile" | "server" | "database" | "guard" | "unsaved";
+  id: "client" | "profile" | "server" | "database" | "guard" | "target" | "unsaved" | "waiting" | "recovery";
+  /** A tab a press brings to the front (the table a recovery line speaks of). */
+  tab?: string;
   text: string;
   tone: Tone;
   /** The explanation, in full. */
@@ -27,6 +41,79 @@ export interface StatusFacts {
   live: boolean | null | undefined;
   /** Open documents with unsaved work. */
   unsaved: number;
+  /** Changes kept in open clients' change lists and not yet written into those clients; left out: none. */
+  waiting?: number;
+  /** The table of the tab in front; null or left out: the tab in front is no table, or one with a save of its own (a map). */
+  table?: FrontTable | null;
+  /** The open tables' unsaved edits, as far as a crash goes; left out: no table holds any. */
+  recovery?: RecoveryFacts;
+}
+
+/** The unsaved edits of the open tables and whether a studio that stops would still have them. A client's table is
+ *  written to a journal as it is edited (src-tauri table_journal.rs); a table opened from a file on the disk has no
+ *  journal. Of tables only: a scene, a model and a clip say their own on their own pages. */
+export interface RecoveryFacts {
+  /** Client tables with unsaved edits whose journal is being written. */
+  kept: number;
+  /** Client tables whose journal cannot be written right now, each with the reason the table gives. */
+  trouble: { title: string; why: string; tab: string }[];
+  /** Tables of a file on the disk with unsaved edits. */
+  unkept: { title: string; tab: string }[];
+}
+
+/** "Recovery" in the status line (Direction D v31 has it beside the counts of unsaved work): on while every unsaved
+ *  edit of a client's table is in its journal, and said plainly where one is not. Null: no table holds unsaved edits. */
+export function recovery(f: RecoveryFacts): Indicator | null {
+  const base = { id: "recovery", go: "recovery" } as const;
+  const names = (list: { title: string }[]) => list.map((t) => t.title).join(", ");
+  const files = f.unkept.length ? ` ${f.unkept.length === 1 ? `${names(f.unkept)} is a table` : `${names(f.unkept)} are tables`} opened from a file on your disk: such a table has no crash recovery, so save it to keep its edits.` : "";
+  if (f.trouble.length) {
+    const first = f.trouble[0]!;
+    return { ...base, tab: first.tab, text: f.trouble.length === 1 ? "Recovery off: 1 table" : `Recovery off: ${f.trouble.length} tables`, tone: "risk", keep: true,
+      title: `The unsaved edits of ${names(f.trouble)} are not being kept against a crash: ${first.why} The edits are in the table and a save writes them; only the copy kept for recovery is missing. The table's own page says how to try again.${files}` };
+  }
+  if (f.unkept.length) {
+    const first = f.unkept[0]!;
+    return { ...base, tab: first.tab, text: f.unkept.length === 1 ? "No recovery: 1 file" : `No recovery: ${f.unkept.length} files`, tone: "warn", keep: true, title: files.trim() };
+  }
+  if (f.kept === 0) return null;
+  return { ...base, text: "Recovery on", tone: "ok", keep: false, title: `The unsaved edits of ${f.kept} open ${f.kept === 1 ? "table are" : "tables are"} written to this PC as they are made. If the studio stops, the table offers them again when it is next opened. Checkpoints keeps the open tables under a name of yours.` };
+}
+
+/** Where a save of the table in front writes, before anything is saved: one place, named. The status line and the
+ *  title line both say it, in these words. */
+export function writeTarget(table: FrontTable, client: { name: string } | null): Indicator {
+  const base = { id: "target", go: "changes" } as const;
+  if (!table.editable) {
+    const why = table.why ? `: ${table.why}` : "";
+    return { ...base, text: "Read only", tone: "plain", keep: false, title: `${table.title} takes no edits here${why}. A save of it writes nothing.` };
+  }
+  if (table.file !== null) {
+    const name = table.file.split(/[\\/]/).pop() || table.file;
+    return { ...base, text: `Save writes ${name}`, tone: "warn", keep: true, title: `Save (Ctrl+S) writes ${table.title} over the file on your disk: ${table.file}` };
+  }
+  const whose = client ? `the change list of ${client.name}` : "its client's change list";
+  return { ...base, text: `Save goes to ${client ? `${client.name}'s` : "the"} change list`, tone: "ok", keep: true, title: `Save (Ctrl+S) keeps ${table.title} in ${whose}. The client's own files are written only by Save on the client. Review changes shows first what would go to the server's file and the database, and sends nothing before you say so.` };
+}
+
+/** Where the page in front writes when it is a client's page or one of its files, not a table: said before anything is
+ *  written. A client's own files are written by one thing alone, Save in its change list (legacy/ClientChanges.tsx),
+ *  which asks first; a file's page keeps its changes there or makes a new file. */
+export function pageTarget(kind: "archive" | "file", client: { name: string; folder?: boolean }): Indicator {
+  const base = { id: "target", go: "changes", keep: true } as const;
+  const own = client.folder ? "the folder" : "the client's own files";
+  if (kind === "archive")
+    return { ...base, text: `Save on this page writes into ${client.name}`, tone: "warn", title: `Changes to ${client.name} wait in its change list on this page. Save there, and nothing else, writes them into ${own}; it asks first and says what it will write.` };
+  return { ...base, text: `${client.name} is written only by Save on its page`, tone: "plain", title: `No button on this page writes into ${own} of ${client.name}. They are written only by Save in the change list on the client's page.` };
+}
+
+/** Where a save of the 3D scene in front writes: its project file, or no file yet. The scene's own page sets it
+ *  (its Project file part), so a press goes nowhere. `file`: the file a save goes to (sceneApi `SceneView.file`). */
+export function sceneTarget(title: string, file: string | null): Indicator {
+  const base = { id: "target", go: "here", keep: true } as const;
+  if (file === null) return { ...base, text: "In no file yet: Save asks where", tone: "unknown", title: `${title} is in no project file. Save (Ctrl+S) asks for one and writes the scene there; nothing is written before that.` };
+  const name = file.split(/[\\/]/).pop() || file;
+  return { ...base, text: `Save writes ${name}`, tone: "warn", title: `Save (Ctrl+S) writes ${title} into its project file on your disk: ${file}` };
 }
 
 function server(setup: Setup | undefined): Indicator {
@@ -71,6 +158,13 @@ export function indicators(facts: StatusFacts): Indicator[] {
     );
     out.push(server(facts.setup), database(facts.setup), guard(facts.live));
   }
+  if (facts.table) out.push(writeTarget(facts.table, client));
   if (facts.unsaved > 0) out.push({ id: "unsaved", text: `${facts.unsaved} unsaved`, tone: "warn", keep: true, go: "changes", title: `${facts.unsaved} open document${facts.unsaved === 1 ? " has" : "s have"} unsaved work. Nothing is written until you save.` });
+  // Saved, and still not in the client: a change list is written into its client by Save on the client's Files page
+  // alone. Without this a saved table reads as done while the game's files are as they were.
+  const kept = facts.recovery ? recovery(facts.recovery) : null;
+  if (kept) out.push(kept);
+  const waiting = facts.waiting ?? 0;
+  if (waiting > 0) out.push({ id: "waiting", text: `${waiting} waiting`, tone: "warn", keep: true, go: "waiting", title: `${waiting} change${waiting === 1 ? " waits" : "s wait"} in a client's change list: saved there, not yet written into the client's own files. Save on the client's Files page writes them; it asks first.` });
   return out;
 }

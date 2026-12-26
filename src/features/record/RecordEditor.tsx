@@ -3,7 +3,9 @@
 // leaving with changes asks, and an editor that goes away some other way leaves its values in a toast that stays.
 
 import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, CopyPlus, History, ListChecks, Search, Waypoints, X } from "lucide-react";
+import { askClone } from "../table/cloneAsk";
+import { formOf as createFormOf } from "../table/create.ts";
 import { api, errorMessage, type ColumnView, type FieldEdit, type GridView, type IconCell, type RowView, type SortKey, type Step, type TableInfo, type TableState } from "../../lib/api";
 import { formatCount } from "../../lib/format";
 import { isEpisode8 } from "../../lib/legacyTables";
@@ -19,9 +21,11 @@ import { readNames } from "../table/ownNames";
 import { useOwnNames } from "../table/ownTypes";
 import { useNpcAsk } from "../table/npcAsk";
 import { typedSet } from "../table/useCellEdit";
+import { draftTyped } from "../table/typedKeep";
+import { keepTyped, typedDone } from "../table/typedSend";
 import { seenAt, type Seen } from "../table/seen";
 import { WAIT, type Run } from "../table/useChange";
-import { cellAt, checkField, fixedLength, columnAt, keyOf, normal, placeKeys, placesOf, put, readField, typeAt, writeField, type Field, type Get, type Write } from "./form.ts";
+import { cellAt, checkField, fixedLength, columnAt, isBound, keyOf, normal, placeKeys, placesOf, put, readField, typeAt, writeField, type Field, type Get, type Write } from "./form.ts";
 import { subtitleOf } from "./forms.ts";
 import { Shop } from "./GameTooltip";
 import { FieldSearch, Groups, idOf, lockReason, rowGroups, type Form } from "./FormFields";
@@ -37,12 +41,19 @@ import { pickFace } from "./npcPick.ts";
 import { portraitText } from "./portrait.ts";
 import { PAIRED } from "../legacy/pairedTables.ts";
 import QuestForm from "./QuestForm";
-import { questGroups } from "./quest.ts";
+import { FLOW, QUEST, questGroups } from "./quest.ts";
 import { useDbRow } from "./useDbRow.ts";
 import { placed, SERVER_GROUPS } from "./monsterGroups.ts";
 import { useMonsterSource } from "./useMonsterSource.ts";
 import { knownPlace, type Around } from "./neighbour.ts";
+import { flushSync } from "react-dom";
 import { useFront } from "../../components/paneFocus";
+import { askShell } from "../../components/shellAsk";
+import { followRef, goNamed } from "../drawer/followRef";
+import { standsInTheWay } from "./giveWay";
+import { askHistory } from "../history/ask";
+import { askReview } from "../review/ask";
+import { usesOfRow } from "../uses/ofRow";
 
 const RecordStage = lazy(() => import("./RecordStage"));
 const CompareChart = lazy(() => import("./CompareChart"));
@@ -82,7 +93,9 @@ const NESTED = 100, BYTES = 200;
 /** The lists inside a row whose values are fields of its form, by its type. */
 const FORM_LISTS: Record<string, string[]> = { Item: ["fixed_record"], ModelRecord: ["animations", "sounds"] };
 /** The types whose model gets nearly half of the window, beside their form. */
-const STAGED = ["Item", "Monster"];
+const STAGED = ["Item", "Monster", "DualLayerClothes", "TransformModel", "TransformWeaponModel", "WeaponSkin"];
+/** The rows that name a model for each faction: their stage has the faction switch. */
+const SIDED = ["TransformWeaponModel", "WeaponSkin"];
 /** The types with another way to edit their lists, and the button that opens it. */
 const ASIDE: Record<string, string> = { SkillGroup: "All levels beside each other", KillStatusCountry: "Copy the other faction…" };
 const PLAYERS_SEE = "What players see";
@@ -108,6 +121,8 @@ interface RecordEditorProps {
   navigate: (path: Step[], scrollTop?: number) => void;
   /** Where to scroll the form when it opens: back from one of its lists. */
   scrollTop?: number;
+  /** Opens the form again on the row at `index` of its list: after a window that took its place has closed. */
+  reopen: (index: number) => void;
   toast: (tone: "ok" | "info" | "warn" | "error", text: string, sticky?: boolean) => void;
   announce: (text: string) => void;
 }
@@ -284,6 +299,18 @@ export default function RecordEditor(p: RecordEditorProps) {
   const write = (f: Field, text: string) => setDraft((d) => put(d, stored, writeField(f, get, text).map((w) => ({ ...w, field: idOf(f), label: f.label, value: text }))));
   const forget = (f: Field) => setTyped((t) => (t.has(idOf(f)) ? new Map([...t].filter(([k]) => k !== idOf(f))) : t));
 
+  // What the form holds and has not applied is kept on every change, so a stop before Apply loses none of it: after a
+  // stop it is shown to be copied, never put in the table by itself.
+  const storedNow = useRef(stored);
+  storedNow.current = stored;
+  useEffect(() => {
+    if (!rec) return;
+    const kept = draftTyped(rowPath, draft.values(), (path) => storedNow.current(path));
+    if (kept.length > 0) keepTyped(tableId, "record", kept);
+    else typedDone(tableId, "record");
+  }, [tableId, rec, rowPath, draft]);
+  useEffect(() => () => typedDone(tableId, "record"), [tableId]);
+
   const bad = [...typed].filter(([, t]) => t.why !== null);
   // A quest has its own form (QuestForm.tsx); the grid keeps forms.ts for its titles.
   // Built again when a value changes, not when only typed text does (a value may change which fields there are).
@@ -295,10 +322,16 @@ export default function RecordEditor(p: RecordEditorProps) {
   const leaveFor = (go: () => void) => request(() => (go(), p.onClose()));
   const modelAt = rec && modelField ? { tableId, list, row: rec.row.index, model: modelField.at.flatMap(placeKeys), client: info.archiveId !== 0 } : null;
   const models = useModelPick(modelAt, edits, seen?.edits, revision, leaveFor);
+  // A transformation's weapon and a weapon skin's row have a model for each faction: the stage draws the one picked,
+  // the Alliance of Light's first.
+  const [furySide, setFurySide] = useState<boolean | null>(null);
+  useEffect(() => setFurySide(null), [tableId, rec?.row.index]);
+  const skinModel = SIDED.includes(rec?.head.typeName ?? "") ? { model: null, fury: furySide, both: true, side: setFurySide } : models.skinModel;
   // What a field shows besides the draft and the typed text: a new `base` draws every field again.
   const base = useMemo(() => ({}), [rec, views, failed, query, own, episode8, info.editable, source?.from, models.choices, models.reading]); // eslint-disable-line react-hooks/exhaustive-deps
   // The fields' handlers stay the same objects, so a field that is not drawn again still acts on the form as it is now.
   const acts = useRef<Form | null>(null);
+  const [left, setLeft] = useState(0); // counts a bound number's box being left
   const steady = useMemo((): Pick<Form, "type" | "settle" | "reset" | "same" | "wait" | "pickIcon" | "pickRef"> => ({
     type: (f, text) => acts.current?.type(f, text),
     settle: (f) => acts.current?.settle(f),
@@ -327,7 +360,9 @@ export default function RecordEditor(p: RecordEditorProps) {
       const why = typed.get(idOf(f))?.why;
       return why ?? keysOf(f).map((k) => (draft.has(k) ? seen?.problems.get(k) : undefined)).find((x) => x !== undefined) ?? null;
     },
-    changed: (f) => typed.has(idOf(f)) ? typed.get(idOf(f))?.text !== readField(f, stored) : keysOf(f).some((k) => draft.has(k)),
+    // A number bound to another's (an item's highest attack, stored as how far it is above the lowest) is changed
+    // when what it shows is: its place alone moves with the other number.
+    changed: (f) => typed.has(idOf(f)) ? typed.get(idOf(f))?.text !== readField(f, stored) : isBound(f) ? readField(f, get) !== readField(f, stored) : keysOf(f).some((k) => draft.has(k)),
     type: (f, text) => {
       if (changing(idOf(f))) return;
       const place = placesOf(f, get)[0];
@@ -340,8 +375,13 @@ export default function RecordEditor(p: RecordEditorProps) {
     },
     settle: (f) => {
       if (typed.get(idOf(f))?.why === null) forget(f);
+      if (isBound(f)) setLeft((n) => n + 1);
     },
     reset: (f) => {
+      // A bound number goes back to what it showed, typed as any other value: its own place put back alone would
+      // leave it wherever the other number has taken it. What cannot be typed now is said on the field.
+      const was = isBound(f) ? readField(f, stored) : undefined;
+      if (was !== undefined) return acts.current?.type(f, was);
       const keys = keysOf(f);
       setDraft((d) => new Map([...d].filter(([k]) => !keys.includes(k))));
       forget(f);
@@ -357,7 +397,14 @@ export default function RecordEditor(p: RecordEditorProps) {
     wait: hold,
     pickIcon: (path) => pick(path),
     pickRef: (path, anchor) => pick(path, anchor),
+    goRef: (path, name, value, target, key) =>
+      request(() => {
+        p.onClose();
+        if (key === undefined) return void followRef(tableId, [...rowPath, ...path.slice(0, -1)], { key: String(path[path.length - 1]), name, target, value, label: null });
+        goNamed(tableId, { target, key }, name, `${name} ${value}`).catch((e: unknown) => toast("error", errorMessage(e)));
+      }),
     openList: (path) => request(() => (p.onClose(), p.navigate([...rowPath, ...path], scroller.current?.scrollTop))),
+    showRow: (row) => void show(row),
     copyToAll: (at, from, skip) => {
       if (changing(keyOf([...at, from]))) return;
       const under = [...draft.values()].filter((w) => keyOf(w.path.slice(0, at.length + 1)) === keyOf([...at, from]));
@@ -376,6 +423,20 @@ export default function RecordEditor(p: RecordEditorProps) {
     rows: info.editable ? { add: addRow, remove: removeRow, grows: (at) => !fixedLength(info.schemaId, at) } : null,
   };
   acts.current = live;
+  // A number refused against another (an item's highest attack typed under its lowest) is read again when the draft
+  // moves: what stands in its box is written once it can be, and until then says the reason it has now. One at a time:
+  // each is checked against the draft as the one before left it. Never while the other number's box has the
+  // keyboard: "120" passes 1 and 12 on its way, and neither is a number to write the waiting one against. It is read
+  // when that box is left (`settle`).
+  useEffect(() => {
+    if (!rec || document.activeElement?.hasAttribute("data-bound")) return;
+    for (const f of groups.flatMap((g) => g.fields)) {
+      const t = isBound(f) ? typed.get(idOf(f)) : undefined;
+      if (!t || t.why === null || checkField(f, get, t.text, typeOf) === t.why) continue;
+      acts.current?.type(f, t.text);
+      break;
+    }
+  }, [draft, left]); // eslint-disable-line react-hooks/exhaustive-deps
   const form: Form | null = live && { ...live, ...steady };
   function pick(path: Step[], anchor?: DOMRect) {
     const at = rec && columnAt(rec.head, views, path);
@@ -461,6 +522,35 @@ export default function RecordEditor(p: RecordEditorProps) {
     clear();
     then();
   };
+  // ---- from the record to the windows on it ---------------------------------------------------------------------------
+  // What closes the form goes through `request`: values not applied are asked about first, so none is lost on the
+  // way. What uses it only reads and lies over the form, which stays as it is beneath.
+
+  const client = useApp((s) => !!s.archives[info.archiveId]?.client);
+  const usesList = client && list.length === 1 ? list[0]! : null;
+  const toUses = rec && usesList !== null ? () => void usesOfRow(tableId, usesList, rec.row.index) : null;
+  const toFind = () => request(() => (p.onClose(), askShell("find")));
+  const here = rec?.row.index;
+  const toReview = client && !info.file && here !== undefined ? () => request(() => (p.onClose(), void askReview(tableId, () => p.reopen(here), useApp.getState().activeTab ?? undefined))) : null;
+  const toHistory = () => request(() => (p.onClose(), askHistory(tableId)));
+  // The Clone window is of the table (table/useRowTemplate.tsx): the form closes for it, so the copy is of values applied.
+  const toClone = rec && info.editable && createFormOf(info.schemaId, list) !== null && here !== undefined ? () => request(() => (p.onClose(), askClone(tableId, here))) : null;
+  // A window over the form that opens something elsewhere (giveWay.ts): the form closes for it when nothing in it
+  // waits to be applied, and stays, with all of it, when something does.
+  const idle = useRef(false);
+  idle.current = changes === 0 && !busy;
+  const closeNow = useRef(p.onClose);
+  closeNow.current = p.onClose;
+  useEffect(
+    () =>
+      standsInTheWay(() => {
+        if (!idle.current || inFlight.current || picks.current > 0) return false;
+        flushSync(() => closeNow.current());
+        return true;
+      }),
+    [],
+  );
+
   const applyAndNext = () => void apply(() => (rec?.next === null || !rec ? p.onClose() : setIndex(rec.next)));
 
   // ---- keys and focus ----------------------------------------------------------------------------------------------------
@@ -470,6 +560,8 @@ export default function RecordEditor(p: RecordEditorProps) {
     if (e.defaultPrevented || document.querySelectorAll('[role="dialog"]').length > 1) return;
     if (e.key === "Escape") return e.preventDefault(), asking ? stay() : close();
     if (e.ctrlKey && e.key === "Enter") return e.preventDefault(), void apply(p.onClose);
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") return e.preventDefault(), toFind();
+    if (e.altKey && !e.ctrlKey && e.key.toLowerCase() === "u" && toUses) return e.preventDefault(), toUses();
     if (e.ctrlKey && (e.key === "PageDown" || e.key === "PageUp")) return e.preventDefault(), void show((e.key === "PageDown" ? rec?.next : rec?.prev) ?? null);
     if (e.key !== "Tab" || !box.current) return;
     const all = [...box.current.querySelectorAll<HTMLElement>("button, input, select, textarea, [role=slider]")].filter((el) => !el.matches(":disabled") && !el.closest("[inert]") && el.offsetParent !== null);
@@ -522,7 +614,7 @@ export default function RecordEditor(p: RecordEditorProps) {
       {/* The padding leaves the sidebar and the tab row in sight: the window lies on the card (App.tsx, Shell.tsx).
           A press beside it takes no focus, or "Stay here" would lose it at once. */}
       <div className="fixed inset-0 z-40 bg-bg-1/60 pt-10 pr-2 pb-2 pl-[228px]" onMouseDown={(e) => e.target === e.currentTarget && (e.preventDefault(), close())}>
-        <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Edit ${name}`} className="flex h-full flex-col overflow-hidden rounded-md border border-line bg-bg-0 shadow-2xl outline-none">
+        <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Edit ${name}`} className="flex h-full flex-col overflow-hidden rounded-md border border-line bg-bg-0 float-shadow outline-none">
           <header className="relative flex shrink-0 items-center gap-4 border-b border-line bg-bg-1 px-5 py-3" style={glow ? { background: `linear-gradient(90deg, color-mix(in oklab, ${glow} var(--glow-head), transparent), transparent 62%)` } : undefined}>
             {row?.icon && (
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-sm border border-line-strong bg-bg-0">
@@ -530,7 +622,7 @@ export default function RecordEditor(p: RecordEditorProps) {
               </div>
             )}
             <div className="min-w-0 flex-1">
-              <h2 className="flex items-center gap-2.5 text-[22px] leading-tight font-semibold tracking-tight text-text-0" title={name}>
+              <h2 className="flex items-center gap-2.5 text-lg leading-tight font-semibold tracking-tight text-text-0" title={name}>
                 {glow && <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-line-strong" style={{ background: glow }} />}
                 <span className="truncate" style={glow ? { color: `color-mix(in oklab, ${glow} var(--glow-name), var(--color-text-0))` } : undefined}>{name || "…"}</span>
               </h2>
@@ -538,6 +630,13 @@ export default function RecordEditor(p: RecordEditorProps) {
             </div>
             <div className="flex items-center gap-3">
               {rec?.position != null && <span className="text-xs whitespace-nowrap text-text-2 tabular"><strong className="font-medium text-text-0">{formatCount(rec.position + 1)}</strong> of {formatCount(rec.matched)}</span>}
+              <div role="group" aria-label="This record elsewhere" className="flex divide-x divide-line rounded-sm border border-line bg-bg-0">
+                {toUses && <IconButton icon={Waypoints} label="What uses it, what it uses, and what a change reaches (Alt+U)" disabled={loading} onClick={toUses} />}
+                <IconButton icon={Search} label="Find (Ctrl+K): closes this form first" onClick={toFind} />
+                {toReview && <IconButton icon={ListChecks} label={info.state.dirty ? "Review this table's unsaved changes, then come back here" : "Review changes: this table has none that are not saved"} disabled={!info.state.dirty || loading} onClick={toReview} />}
+                <IconButton icon={History} label="History: this table's named snapshots" onClick={toHistory} />
+                {toClone && <IconButton icon={CopyPlus} label="Clone this record: the copy is shown before it is made. Closes this form first" disabled={loading} onClick={toClone} />}
+              </div>
               <div role="group" aria-label="Browse records" className="flex divide-x divide-line rounded-sm border border-line bg-bg-0">
                 <IconButton icon={ChevronLeft} label="Previous row (Ctrl+PageUp)" disabled={rec?.prev == null || loading} onClick={() => show(rec?.prev ?? null)} />
                 <IconButton icon={ChevronRight} label="Next row (Ctrl+PageDown)" disabled={rec?.next == null || loading} onClick={() => show(rec?.next ?? null)} />
@@ -556,7 +655,7 @@ export default function RecordEditor(p: RecordEditorProps) {
                 <aside aria-label="Preview" className={cx("flex shrink-0 flex-col border-r border-line", staged ? "w-[clamp(440px,47%,820px)]" : isCharacterFile(info.schemaId) ? "w-[52%]" : "w-[360px]")}>
                   {npc && <p className="shrink-0 border-b border-line px-4 py-2 text-xs text-text-1">{NPC_BODY}</p>}
                   <Suspense fallback={<div className="min-h-0 flex-1" />}>
-                    <RecordStage tableId={tableId} list={list} index={rec.row.index} edits={models.stage ?? seen?.edits ?? NO_EDITS} skinModel={models.skinModel} own={isCharacterFile(info.schemaId)} revision={revision} glow={glow} beside={tip && <Shop tip={tip} />} />
+                    <RecordStage tableId={tableId} list={list} index={rec.row.index} edits={models.stage ?? seen?.edits ?? NO_EDITS} skinModel={skinModel} own={isCharacterFile(info.schemaId)} revision={revision} glow={glow} beside={tip && <Shop tip={tip} />} />
                   </Suspense>
                   {npc && (
                     <NpcPortrait
@@ -593,7 +692,7 @@ export default function RecordEditor(p: RecordEditorProps) {
                       }}
                     >
                       <option value="" disabled>Jump to group</option>
-                      {[...groups.map((g) => g.name), ...(seeBelow ? [PLAYERS_SEE] : [])].map((group) => (
+                      {[...groups.flatMap((g) => (rec?.head.typeName === "Quest" && g.name === QUEST && form?.query === "" ? [g.name, FLOW] : [g.name])), ...(seeBelow ? [PLAYERS_SEE] : [])].map((group) => (
                         <option key={group} value={group}>{group}</option>
                       ))}
                     </select>
@@ -631,7 +730,7 @@ export default function RecordEditor(p: RecordEditorProps) {
                   )}
                   {seeBelow && (
                     <section data-group={PLAYERS_SEE} data-preview className="scroll-mt-2 py-4">
-                      <h3 className="mb-3 text-[15px] font-semibold text-text-0">{PLAYERS_SEE}</h3>
+                      <h3 className="mb-3 text-md font-semibold text-text-0">{PLAYERS_SEE}</h3>
                       <Shop tip={seeBelow} />
                     </section>
                   )}

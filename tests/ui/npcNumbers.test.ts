@@ -51,7 +51,7 @@ test("a check with wrong NPC numbers does not say that all is well", () => {
 
 test("every delete of the NPC list goes through the question", () => {
   const actions = readFileSync(new URL("../../src/features/table/useTableActions.ts", import.meta.url), "utf8");
-  assert.match(actions, /tableRemoveRows\([^)]*\)\.catch\([^\n]*askAboutGap/);
+  assert.match(actions, /tableRemoveRows\([^)]*\)\.catch\(\(e: unknown\) => \{\s+if \(!isImpact\(e\)\) return askAboutGap\(e, tableId, rows\);/);
   const form = readFileSync(new URL("../../src/features/record/FormFields.tsx", import.meta.url), "utf8");
   assert.match(form, /!at\.list\.oneNumber\?\.includes\(at\.column\.key\)\) return KEY;/, "Type and Type ID may be typed in the form: the Key follows");
 });

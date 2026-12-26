@@ -7,6 +7,7 @@ import "@fontsource/ibm-plex-sans/600.css";
 import "@fontsource-variable/jetbrains-mono";
 import "./styles/index.css";
 import { App } from "./App";
+import { applyMotion, savedMotion } from "./lib/motion.ts";
 import { applyTheme, savedTheme } from "./lib/theme.ts";
 
 /** The address of the window `data-studio.exe --test-gizmos` opens and never shows (features/selftest/run.ts). */
@@ -23,6 +24,7 @@ if (selfTest !== null) {
     .catch((e: unknown) => console.error("the self-test's report was not taken", e));
 } else {
   applyTheme(savedTheme());
+  applyMotion(savedMotion());
   if (root) {
     createRoot(root).render(
       <StrictMode>

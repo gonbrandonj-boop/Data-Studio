@@ -8,7 +8,7 @@ use tauri::AppHandle;
 use crate::commands::tables::{TableState, shown_at, state_of, with_doc};
 use crate::error::{CommandError, CommandResult};
 use crate::state::AppState;
-use crate::undo_group::tie_tables;
+use crate::undo_group::Together;
 
 /// What `table_batch` would change in the same rows; changes nothing. Refused as it would be: a table that cannot be
 /// saved, or a map of the world that moved since its rows were shown.
@@ -116,30 +116,24 @@ pub(crate) fn many(
         let plan = doc.session.batch_preview(list, rows, column, op);
         plan.map_err(|e| no(&e.to_string()))?;
     }
+    // In every table or in none, also for a studio that stops part way: no journal is told of a part before all
+    // are made ([`Together`]).
+    let mut together = Together::begin(state, &mut tables, of.iter().map(|b| b.table_id));
     let (mut done, mut changed) = (Vec::new(), Vec::new());
     for BatchTable { table_id, rows, .. } in of {
-        let Some(doc) = tables.get_mut(table_id) else {
-            continue;
-        };
-        match doc.session.batch(list, rows, column, op) {
+        let made = together.step(&mut tables, *table_id, |doc| {
+            Ok(doc.session.batch(list, rows, column, op)?)
+        });
+        match made {
             Ok(0) => done.push((*table_id, 0)),
             Ok(value) => {
                 done.push((*table_id, value));
                 changed.push(*table_id);
             }
-            Err(e) => {
-                for id in changed {
-                    if let Some(doc) = tables.get_mut(&id) {
-                        doc.session.undo()?;
-                    }
-                }
-                return Err(e.into());
-            }
+            Err(why) => return Err(together.give_up(&mut tables, why)),
         }
     }
-    if changed.len() > 1 {
-        tie_tables(state, &mut tables, "Batch edit", &changed);
-    }
+    together.done(state, &mut tables, "Batch edit", &changed);
     tracing::info!("{column} {op} in {} table(s)", changed.len());
     let state = |(table_id, value)| {
         let doc = tables.get(&table_id)?;

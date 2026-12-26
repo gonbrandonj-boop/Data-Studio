@@ -41,7 +41,7 @@ export function gridKey(e: KeyLike): GridAction | null {
     if (key === "z") return { type: e.shiftKey ? "redo" : "undo" };
     if (key === "y") return { type: "redo" };
     if (key === "s") return e.shiftKey ? null : { type: "save" }; // with Shift: Save all (components/SaveAll)
-    if (key === "f") return { type: "find" };
+    if (key === "f") return e.shiftKey ? null : { type: "find" }; // with Shift: Properties' field search (RecordPanel)
     if (key === "h") return { type: "replace" };
     if (key === "g") return { type: "findNext", back: e.shiftKey };
     if (key === " ") return { type: "selectCol" };
@@ -57,6 +57,8 @@ export function gridKey(e: KeyLike): GridAction | null {
   if (e.altKey) {
     if (e.key === "Enter") return { type: "inspect" };
     if (e.key === "ArrowDown") return { type: "pick" };
+    // Direction D v31's "record actions": the menu of the row in front, which holds every action the row has.
+    if (e.key === "." && !e.shiftKey) return { type: "menu" };
     return e.key === "ArrowLeft" ? { type: "back" } : null;
   }
   if (e.key === " ") return e.shiftKey ? { type: "selectRow" } : { type: "toggle" };

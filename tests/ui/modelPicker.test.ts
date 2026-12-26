@@ -244,7 +244,7 @@ test("a weapon skin's Model picks per faction from its weapon's catalog and writ
   assert.match(hook, /invoke<TableState>\("legacy_skin_model_set"/);
   assert.match(hook, /track\(id, useApp\.getState\(\)\.runAfterSave\(id, write, true/);
   const editor = readFileSync(new URL("../../src/features/record/RecordEditor.tsx", import.meta.url), "utf8");
-  assert.ok(editor.includes("skinModel={models.skinModel}"));
+  assert.ok(editor.includes(": models.skinModel;") && editor.includes("skinModel={skinModel}"));
   // The write sends the keys the Rust side takes, and is registered.
   const rust = readFileSync(new URL("../../src-tauri/src/commands/model_choices.rs", import.meta.url), "utf8");
   assert.match(hook, /\{ item, skinTableId: id, column, model \}/);

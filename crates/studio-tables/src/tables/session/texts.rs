@@ -6,7 +6,8 @@ use super::{
     resolve, show_codepage, show_utf8,
 };
 use crate::sdata::ep8_texts::LanguageFile;
-use crate::tables::text::is_hex_form;
+use crate::tables::page_fit;
+use crate::tables::text::{CodePage, is_hex_form};
 
 fn has_letter(text: &str) -> bool {
     text.chars().any(char::is_alphabetic)
@@ -18,7 +19,21 @@ impl Session {
     /// text without a letter where the table's has one , a text that is none in the code page, one for a bonus
     /// the set does not have, and one for rows of the same key that have different texts now.
     pub fn texts_plan(&self, list: &[Step], name: &str, file: &[u8]) -> Result<ImportPlan> {
-        Ok(self.plan_texts(list, name, file)?.0)
+        self.texts_plan_in(list, name, file, None)
+    }
+
+    /// [`Session::texts_plan`] for a file whose code page somebody chose (`told`: for the file by hand, or for all
+    /// tables): its texts are read in that page, whatever they would say themselves. With none told, they are read in
+    /// the page they settle, else in this table's. The plan says when the page is a guess, or is a told one and the
+    /// texts settle another ([`ImportPlan::page_unsure`]).
+    pub fn texts_plan_in(
+        &self,
+        list: &[Step],
+        name: &str,
+        file: &[u8],
+        told: Option<CodePage>,
+    ) -> Result<ImportPlan> {
+        Ok(self.plan_texts(list, name, file, told)?.0)
     }
 
     /// Imports the file as [`Session::texts_plan`] planned it, as one undo step; refused, changing nothing, unless `token`
@@ -30,7 +45,20 @@ impl Session {
         file: &[u8],
         token: &str,
     ) -> Result<usize> {
-        let (plan, edits) = self.plan_texts(list, name, file)?;
+        self.texts_previewed_in(list, name, file, None, token)
+    }
+
+    /// [`Session::texts_previewed`] of a plan made by [`Session::texts_plan_in`] with the same `told`: a page chosen
+    /// for the file since the preview is another reading of it, and is refused as stale.
+    pub fn texts_previewed_in(
+        &mut self,
+        list: &[Step],
+        name: &str,
+        file: &[u8],
+        told: Option<CodePage>,
+        token: &str,
+    ) -> Result<usize> {
+        let (plan, edits) = self.plan_texts(list, name, file, told)?;
         if token != plan.token {
             return Err(refuse(STALE));
         }
@@ -42,10 +70,38 @@ impl Session {
         list: &[Step],
         name: &str,
         bytes: &[u8],
+        told: Option<CodePage>,
     ) -> Result<(ImportPlan, Vec<Edit>)> {
         self.require_editable()?;
         let (schema, root, page) = (self.schema(), &self.doc.root, self.code_page);
         let file = LanguageFile::read(name, bytes, self.doc.schema_id, list)?;
+        // The page the file itself is written in: the one chosen for it, else the one its own texts settle (another
+        // language's file is not always in this table's page), else this table's. Its texts are read in it, and
+        // written here in this table's. With nothing chosen and nothing settled the table's page is a guess unless it
+        // is the one answer of the file's texts; a settled page is one where some texts look written in another; and a
+        // chosen page is one when the texts settle another, which shows them in other letters.
+        let own_texts = (file.rows.iter()).flat_map(|(_, texts)| texts.iter().map(Vec::as_slice));
+        let advice = page_fit::advise(own_texts);
+        let (theirs, unsure) = match (told, advice.settled()) {
+            (Some(told), Some(_)) => (told, !advice.fits.iter().any(|f| f.pages.contains(&told))),
+            (Some(told), None) => (told, false),
+            (None, Some(settled)) => (settled, advice.foreign > 0),
+            (None, None) => {
+                let shown = advice.reads(page) && advice.fits.len() == 1;
+                (page, advice.texts > 0 && !shown)
+            }
+        };
+        // A text of the file as it is typed into this table; `None` when it is none in the file's page, or this
+        // table's page has no letters for it.
+        let typed = |text: &[u8]| -> Option<String> {
+            if theirs == page || text.is_ascii() {
+                return page.decode_exact(text).map(|_| show_codepage(text, page));
+            }
+            let shown = theirs.decode_exact(text)?;
+            let held = page.encode_exact(&shown).ok()?;
+            (page.decode_exact(&held).as_deref() == Some(&shown) && !is_hex_form(&shown))
+                .then_some(shown)
+        };
         let rows = file.table_rows(schema, root)?;
         let key_of = |key: &[i64]| {
             let key: Vec<String> = key.iter().map(i64::to_string).collect();
@@ -62,7 +118,7 @@ impl Session {
             note: (c.to.len() > 1).then(|| "and name_text".to_owned()),
         });
         let sample = file.rows.iter().take(SAMPLE_ROWS).map(|(key, texts)| {
-            let texts = texts.iter().map(|t| show_codepage(t, page));
+            let texts = texts.iter().map(|t| show_codepage(t, theirs));
             std::iter::once(key_of(key)).chain(texts).collect()
         });
         let mut plan = ImportPlan {
@@ -78,7 +134,9 @@ impl Session {
             more_problems: 0,
             skipped: Vec::new(),
             sample: sample.collect(),
-            token: self.token_of(bytes, &format!("{list:?}|{name}")),
+            token: self.token_of(bytes, &format!("{list:?}|{name}|{}", theirs.label())),
+            code_page: Some(theirs.label().to_owned()),
+            page_unsure: unsure,
         };
         let mut no_row = ImportSkipped::new("Keys with no row in this table (no row is added)");
         let mut empty = ImportSkipped::new(
@@ -110,8 +168,9 @@ impl Session {
                     };
                     let cell = self.table_cell(table, i);
                     let new = match cell.kind {
-                        CellKind::Utf8 => show_utf8(file.unicode(text, page).as_bytes()),
-                        _ => show_codepage(text, page),
+                        CellKind::Utf8 => show_utf8(file.unicode(text, theirs).as_bytes()),
+                        // One this table cannot hold is left out below, before anything is written.
+                        _ => typed(text).unwrap_or_else(|| show_codepage(text, page)),
                     };
                     let same = cell.text == new || blank && cell.text.trim().is_empty();
                     if !same {
@@ -126,13 +185,13 @@ impl Session {
                     empty.add(place());
                     continue;
                 }
-                if page.decode_exact(text).is_none() {
+                if typed(text).is_none() {
                     foreign.add(place());
                     continue;
                 }
                 // Text in the hex form cannot be read in this code page: it may be a name.
                 let named = |own: &String| has_letter(own) || is_hex_form(own);
-                if !has_letter(&page.decode_lossy(text)) && own.iter().any(named) {
+                if !has_letter(&theirs.decode_lossy(text)) && own.iter().any(named) {
                     empty.add(place());
                     continue;
                 }

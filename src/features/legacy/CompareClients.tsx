@@ -122,7 +122,7 @@ export default function CompareClients({ archiveId, onClose }: { archiveId: numb
         )}
         {found && (
           <>
-            <p className="pt-1 text-[17px] font-semibold tracking-tight text-text-0 tabular" aria-live="polite">{clientSums(found)}</p>
+            <p className="pt-1 text-lg font-semibold tracking-tight text-text-0 tabular" aria-live="polite">{clientSums(found)}</p>
             <p className="text-xs text-text-2">These results reflect the files when the comparison began. Compare again after edits.</p>
             {HOWS.map(({ how, label, hint, count }) =>
               count(found) === 0 ? null : (

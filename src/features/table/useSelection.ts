@@ -23,7 +23,9 @@ interface SelectionArgs {
   scrollTo: (row: number, col: number) => void;
   /** Tiles per row in tile mode, null in the grid: selections are then whole rows and the keys move by tiles. */
   tiles: number | null;
-  /** Switches to the grid on this row. */
+  /** The height of one row of tiles with its gap, where it is not the tiles' own (the record view's list). */
+  tileStep?: number | null;
+  /** Switches to the grid on this row; in the record view, goes to its fields. */
   openRow: (position: number) => void;
   /** The record editor (useRecordEditor), where the list has one. */
   editRow: ((position: number) => void) | null;
@@ -65,9 +67,11 @@ export function useSelection(a: SelectionArgs) {
     focusGrid();
     setSel((s) => selectRows(e.shiftKey && s ? s.anchor.row : position, position));
   };
-  const onTileDown = (e: React.MouseEvent, position: number) => {
+  // Not the whole event: the record view's list selects on the release of a press that was no drag (TileView.tsx).
+  // `pressed` false: the button is up again by then, so no run of rows is being selected by the moves that follow.
+  const onTileDown = (e: Pick<React.MouseEvent, "button" | "shiftKey" | "ctrlKey" | "metaKey">, position: number, pressed = true) => {
     if (e.button !== 0) return;
-    drag.current = "rows";
+    drag.current = pressed ? "rows" : null;
     focusGrid();
     const ctrl = e.ctrlKey || e.metaKey;
     setSel((s) => (e.shiftKey && s ? selectRows(s.anchor.row, position) : ctrl && s ? { ...addRange(s, { row: position, col: 0 }), mode: "rows" } : selectRows(position, position)));
@@ -148,9 +152,10 @@ export function useSelection(a: SelectionArgs) {
           return e.key === "Tab" && i === at ? undefined : to(i, act.grow); // Tab past the ends leaves the grid
         }
         case "page":
-          return to(tileMove(at, act.dir * pageRows(scrollRef.current?.clientHeight ?? 0, TILE_HEIGHT + TILE_GAP), 0, per, n), act.grow);
+          return to(tileMove(at, act.dir * pageRows(scrollRef.current?.clientHeight ?? 0, a.tileStep ?? TILE_HEIGHT + TILE_GAP), 0, per, n), act.grow);
         case "edge":
-          return to(tileEdge(at, (act.row ?? act.col) as "first" | "last", act.row === null, per, n), act.grow);
+          // In one column (the record view's list) a row of tiles is one row: Home and End go to the list's ends.
+          return to(tileEdge(at, (act.row ?? act.col) as "first" | "last", act.row === null && per > 1, per, n), act.grow);
         case "edit": // Enter or F2 opens the grid on this row; typed text does nothing
           if (act.replaceWith !== undefined) return;
           e.preventDefault();

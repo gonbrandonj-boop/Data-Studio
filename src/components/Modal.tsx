@@ -1,20 +1,18 @@
-import { useEffect, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { useApp } from "../stores/app";
+import { useFocusTrap } from "./ui/focusTrap";
 import { Button, cx } from "./ui/primitives";
 
 /** Kept free left of a window, over the sidebar: the messages go there and must lie over none of its controls. */
 const BESIDE = 228;
 
 export function Modal({ title, onClose, children, footer, width = 520 }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const box = useRef<HTMLDivElement>(null);
+  useFocusTrap(box, onClose);
   return (
-    <div className="studio-scrim fixed inset-0 z-40 flex items-center bg-black/60 text-left" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-modal="true" aria-label={title} className="studio-modal flex max-h-[85vh] flex-col rounded-md border border-line-strong bg-bg-0" style={{ width, marginLeft: `max(${BESIDE}px, calc(50vw - ${width / 2}px))`, maxWidth: `calc(100vw - ${BESIDE + 8}px)` }}>
+    <div className="studio-scrim fixed inset-0 z-40 flex items-center text-left" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className="studio-modal flex outline-none max-h-[85vh] flex-col border border-line-strong bg-bg-0" style={{ width, marginLeft: `max(${BESIDE}px, calc(50vw - ${width / 2}px))`, maxWidth: `calc(100vw - ${BESIDE + 8}px)` }}>
         <header className="flex min-h-12 shrink-0 items-center justify-between gap-3 border-b border-line py-2 pr-2.5 pl-4">
           <span className="text-sm font-semibold text-text-0">{title}</span>
           <button type="button" aria-label="Close" className="flex h-7 w-7 items-center justify-center rounded-sm text-text-2 hover:bg-bg-3 hover:text-text-0" onClick={onClose}>

@@ -40,15 +40,16 @@ export default function ClientFolder({ archiveId, onOpen }: { archiveId: number;
   if (!files.length) return <EmptyState icon={FolderOpen} title="No files beside data.sah" />;
 
   return (
-    <div className="flex min-h-full flex-col overflow-hidden rounded-md border border-line">
-      <div className="studio-toolstrip flex items-center gap-2 border-b border-line px-3 py-2 text-2xs font-medium text-text-2" aria-hidden>
+    // One list, edge to edge: a head line as a table's, then a line to each file.
+    <div className="flex min-h-full flex-col">
+      <div className="sticky top-0 z-10 flex h-[31px] items-center gap-2 border-b border-line bg-[var(--grid-head)] px-4 text-2xs font-semibold text-text-1" aria-hidden>
         <span className="flex-1">File name · {files.length}</span>
         <span>Size</span>
         <span className="w-16 text-right">Open as</span>
       </div>
-      <ul className="divide-y divide-line" aria-label="Files beside data.sah">
+      <ul className="divide-y divide-line border-b border-line" aria-label="Files beside data.sah">
         {files.map((f) => (
-          <li key={f.name} className="group flex min-h-10 items-center gap-2 px-3 text-xs hover:bg-bg-3 focus-within:bg-bg-3">
+          <li key={f.name} className="group flex min-h-8 items-center gap-2 px-4 text-xs hover:bg-bg-3 focus-within:bg-bg-3">
             <button
               type="button"
               className="flex min-w-0 flex-1 items-center gap-2 py-2 text-left focus-visible:outline-offset-[-2px]"

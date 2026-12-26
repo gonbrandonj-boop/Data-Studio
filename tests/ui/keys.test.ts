@@ -68,6 +68,9 @@ test("menu keys", () => {
   assert.deepEqual(gridKey(k("F10", { shiftKey: true })), { type: "menu" });
   assert.deepEqual(gridKey(k("ContextMenu")), { type: "menu" });
   assert.equal(gridKey(k("F10")), null);
+  // Direction D v31's record actions: Alt+. opens the same menu of the row in front.
+  assert.deepEqual(gridKey(k(".", { altKey: true })), { type: "menu" });
+  assert.equal(gridKey(k(".", { altKey: true, shiftKey: true })), null);
 });
 test("Alt+Enter inspects the record", () => {
   assert.deepEqual(gridKey(k("Enter", { altKey: true })), { type: "inspect" });

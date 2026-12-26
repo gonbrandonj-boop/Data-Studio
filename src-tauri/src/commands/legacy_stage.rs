@@ -10,11 +10,12 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use studio_formats::legacy::hold;
 use studio_formats::legacy::looks::{self, Part};
 use studio_formats::legacy::uses::in_ani6;
 use studio_formats::legacy::{self, Reader, ani, mesh, reader_of};
 use studio_formats::model::{
-    AssemblyPart, PreviewModel, assemble, asset_ref, sample, to_right_handed,
+    AssemblyPart, HeldAt, PreviewModel, assemble_held, asset_ref, sample, to_right_handed,
 };
 use studio_formats::tables::looks::{Body, ItemLook};
 use studio_formats::tables::session::{FieldEdit, Session};
@@ -22,10 +23,9 @@ use studio_formats::tables::{Path as ListPath, Step, TableDocument};
 use tauri::AppHandle;
 use tauri::ipc::Response;
 
-use crate::commands::legacy_models::{describe, locate, read};
+use crate::commands::legacy_models::{describe, locate, read, shown_now};
 use crate::commands::models::{Decoded, ModelDoc, ModelInfo, model_info, read_bytes};
 use crate::commands::table_assets::{atlas_paths, first_atlas_png};
-use crate::commands::tables::code_page;
 use crate::commands::tables::with_doc;
 use crate::error::{CommandError, CommandResult};
 use crate::legacy::ani6;
@@ -33,9 +33,19 @@ use crate::legacy::row_files::entry_now;
 use crate::state::on_state;
 use crate::state::{AppState, OpenArchive};
 
+#[cfg(test)]
+mod costume_row_tests;
+#[cfg(test)]
+mod held_tests;
 pub(crate) mod kept;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod transform_row_tests;
+#[cfg(test)]
+mod transform_weapon_tests;
+#[cfg(test)]
+mod weapon_skin_row_tests;
 
 /// What an old client's row draws: its meshes in the client `archive_id`, the first one's entry and name, the alpha
 /// byte the stage draws by, what kind of thing it is (the stage turns a held weapon one way, a body another) and
@@ -60,12 +70,19 @@ pub struct ClientTarget {
     pub bodies: Vec<Body>,
     /// Of an item worn on a body, why this body draws nothing (`parts` empty), in words: the look and the bodies stay.
     pub refused: Option<String>,
+    /// A weapon or shield drawn held: the character that holds it (`kind` is `equipped`). Its `clips` are then the
+    /// one it stands ready in, first, and those it attacks with; `bodies`, the characters that may hold it.
+    pub held_by: Option<Body>,
+    /// The row is a weapon's or a shield's: the page may ask for it in a character's hand.
+    pub can_hold: bool,
 }
 
 /// The model an old client's item or monster row draws, read from the client the table was opened from. `draft`: the
 /// record editor's values, as if they were written. `body`: of an item worn on a body, the one picked to wear it.
-/// `skin`: of a weapon skin, the model the model picker looks at and the faction it is drawn for.
+/// `skin`: of a weapon skin, the model the model picker looks at and the faction it is drawn for. `held`: a weapon
+/// or shield drawn in the hand of a character (`body`, else the first that may hold it) instead of alone.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn legacy_table_model(
     app: AppHandle,
     table_id: u64,
@@ -74,11 +91,19 @@ pub async fn legacy_table_model(
     draft: Option<Vec<FieldEdit>>,
     body: Option<Body>,
     skin: Option<SkinLook>,
+    held: Option<bool>,
 ) -> CommandResult<ClientTarget> {
     on_state(&app, move |state| {
         let draft = draft.unwrap_or_default();
         let skin = skin.unwrap_or_default();
-        looked_at(state, table_id, &list, row, &draft, body, skin)
+        match held {
+            // A row no hand holds is drawn as it is: the page keeps the wish from row to row.
+            Some(true) => match held_at(state, table_id, &list, row, &draft, body, skin)? {
+                Some(held) => Ok(held),
+                None => looked_at(state, table_id, &list, row, &draft, body, skin),
+            },
+            _ => looked_at(state, table_id, &list, row, &draft, body, skin),
+        }
     })
     .await
 }
@@ -149,6 +174,13 @@ pub async fn legacy_clip_open(
     on_state(&app, move |state| open_clip(state, archive_id, entry)).await
 }
 
+/// The open clip view `model_id` given its clip as it is now ([`clip_view`]): a view shows a clip document's steps
+/// by asking this after each.
+#[tauri::command]
+pub async fn legacy_clip_reshow(app: AppHandle, model_id: u64) -> CommandResult<ModelInfo> {
+    on_state(&app, move |state| reshow_clip(state, model_id)).await
+}
+
 /// An icon atlas of the old client `archive_id` as PNG: `interface\icon\<file>`, else `fallback` (the client loads the
 /// fallback only into a slot `file` left empty).
 #[tauri::command]
@@ -191,8 +223,10 @@ pub(crate) fn client_table(
         .tables()
         .values()
         .any(|d| d.archive_id == archive_id && d.entry == entry);
-    // An open table is read as it is now; any other is the same while the client and its change list are.
-    let page = format!("{:?}", code_page(state));
+    // An open table is read as it is now; any other is the same while the client and its change list are, and while
+    // the page it is read in before its own texts are asked is: one chosen for the table by hand, else its client's.
+    let now = crate::legacy::route::page_of::of_table(state, archive_id, entry);
+    let page = format!("{:?} {:?}", now.page, now.from);
     let key = (!open)
         .then(|| kept::Key::of(state, archive, archive_id, entry, page))
         .flatten();
@@ -202,8 +236,9 @@ pub(crate) fn client_table(
         .map_err(|e| format!("{path} does not read: {e}"))
 }
 
-/// The client tables kept once read: a body's lists, a costume table and a monster table, for a few clients.
-static TABLES: kept::Kept<TableDocument> = kept::Kept::new(32);
+/// The client tables kept once read: the bodies' lists (a costume is drawn from a list per part of each body that
+/// wears it, about 80 for one faction), a costume table and a monster table, for a few clients.
+static TABLES: kept::Kept<TableDocument> = kept::Kept::new(128);
 /// The meshes kept once read: a few bodies' parts.
 static MESHES: kept::Kept<legacy::Opened> = kept::Kept::new(64);
 
@@ -215,6 +250,19 @@ pub(crate) fn table_at(
     entry: usize,
 ) -> Result<TableDocument, String> {
     with_table(state, archive, archive_id, entry, |s| s.doc.clone())
+}
+
+/// [`table_at`], and the code page its texts are shown in: an open table's own, else the one it opens in
+/// ([`crate::legacy::route::page_of`]). A reader that shows a table's names shows them in this page, as the table does.
+pub(crate) fn table_told(
+    state: &AppState,
+    archive: &Arc<OpenArchive>,
+    archive_id: u64,
+    entry: usize,
+) -> Result<(TableDocument, studio_formats::tables::text::CodePage), String> {
+    with_table(state, archive, archive_id, entry, |s| {
+        (s.doc.clone(), s.code_page)
+    })
 }
 
 /// What `look` reads in the client's table at `entry` as it is now: an open one with its edits, else the change list's
@@ -264,25 +312,8 @@ pub(crate) fn looked_at(
     body: Option<Body>,
     skin: SkinLook,
 ) -> CommandResult<ClientTarget> {
-    let (archive_id, wanted, own) = wanted(state, table_id, list, row, draft)?;
+    let (archive_id, mut wanted, own) = asked(state, table_id, list, row, draft, skin)?;
     let archive = client(state, archive_id)?;
-    let mut wanted = wanted.map_err(not_drawn)?;
-    // A skin both factions use is drawn as the faction asked for sees it; one of a faction, as that one.
-    if let (Some(fury), looks::Wanted::Skin { skin: of, .. }) = (skin.fury, &mut wanted)
-        && of.both
-    {
-        of.fury = fury;
-    }
-    // A skin's model looked at in the picker, before its DBWeaponSkinData row holds it.
-    if let (Some(record), looks::Wanted::Skin { table, .. }) = (skin.model, &wanted) {
-        if record == 0 {
-            return Err(not_drawn(
-                "a skin's model 0 draws the equipped weapon's own model, and the skin none",
-            ));
-        }
-        let table = table.clone();
-        wanted = looks::Wanted::Weapon { table, record };
-    }
     // The body picked, any of them; one the game lets not wear the
     // item (`Body::may_wear`) is drawn as picked, and said so.
     let mut foreign = false;
@@ -298,19 +329,33 @@ pub(crate) fn looked_at(
         foreign = !bodies.contains(&body);
         *on = body;
     }
-    // A body part list's own row is drawn from the list as the record editor has it, draft and all.
+    // A body part list's own row is drawn from the list as the record editor has it, draft and all; a costume
+    // table's own row from that table, whichever of the two costume tables the game of this client reads: while a
+    // costume table that is not Episode 8's own is the one open, Episode 8's is not there for the look and the open
+    // one stands for the older file, so the row is found as that file keeps its rows.
     let mut tables = |path: &str| match &own {
         Some((title, doc)) if path.eq_ignore_ascii_case(looks::in_client(title)) => {
             Ok(Some(doc.clone()))
         }
+        Some((_, doc)) if doc.schema_id == *b"DLCL" && path == looks::EP8_COSTUMES => Ok(None),
+        Some((_, doc)) if doc.schema_id == *b"DLCL" && path == looks::COSTUMES => {
+            Ok(Some(doc.clone()))
+        }
         _ => client_table(state, &archive, archive_id, path),
     };
+    // Whether the page may ask for it in a character's hand ([`held_at`]).
+    let title = with_doc(state, table_id, |doc| Ok(doc.title.clone()))?;
+    let can_hold = hand_holds(&wanted, looks::in_client(&title));
     let drawn =
         resolve(state, &archive, archive_id, &wanted, &mut tables).and_then(|mut target| {
+            target.can_hold = can_hold;
             bones_fit(state, &archive, archive_id, &target)?;
             target
                 .notes
                 .extend(foreign.then(|| NOT_A_WEARER.to_owned()));
+            target
+                .notes
+                .extend(costume_notes(state, &archive, &own, row));
             Ok(target)
         });
     // An item worn on a body keeps its look and the bodies that may wear it when this body refuses it, so the page's
@@ -323,25 +368,196 @@ pub(crate) fn looked_at(
                 body,
                 bodies: Some(bodies),
             },
-        ) => Ok(ClientTarget {
+        ) => {
+            // With nothing drawn the page shows the refusal alone: what explains it is said in it.
+            let mut why = vec![e.message];
+            why.extend(foreign.then(|| NOT_A_WEARER.to_owned()));
+            why.extend(looks::row_gaps(&look, &body, &mut tables));
+            why.extend(costume_notes(state, &archive, &own, row));
+            Ok(ClientTarget {
+                archive_id,
+                entry: 0,
+                title: String::new(),
+                alpha: None,
+                kind: kind_of(&look),
+                parts: Vec::new(),
+                notes: Vec::new(),
+                clips: Vec::new(),
+                worn: true,
+                look: Some((look, body)),
+                bodies,
+                refused: Some(why.join(" ")),
+                held_by: None,
+                can_hold,
+            })
+        }
+        (drawn, _) => drawn,
+    }
+}
+
+/// Whether what `wanted` draws is something a hand holds ([`held_at`]): a weapon's or a shield's row, or a row of a
+/// weapon or shield table itself (`own`: the open table's path in the client).
+fn hand_holds(wanted: &looks::Wanted, own: &str) -> bool {
+    match wanted {
+        looks::Wanted::Own { kind: "held", .. } => hold::is_held(own),
+        looks::Wanted::Weapon { table, .. }
+        | looks::Wanted::Skin { table, .. }
+        | looks::Wanted::Sided { table, .. } => hold::is_held(table),
+        _ => false,
+    }
+}
+
+/// The words for a character picked to hold an item that the game lets not hold it.
+const NOT_A_HOLDER: &str = "In the game, a character of this race, sex and class cannot equip this item: it is shown \
+     in this one's hand only because it was picked.";
+
+/// [`looked_at`] for a weapon or a shield drawn in the hand of a character, as the game draws it equipped
+/// ([`looks::held_on`]): on `body`, else on the first character that may hold it. `None`: the row is nothing a hand
+/// holds.
+pub(crate) fn held_at(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    row: usize,
+    draft: &[FieldEdit],
+    body: Option<Body>,
+    skin: SkinLook,
+) -> CommandResult<Option<ClientTarget>> {
+    let (archive_id, wanted, _) = asked(state, table_id, list, row, draft, skin)?;
+    let archive = client(state, archive_id)?;
+    let at = [list, &[Step::Index(row)]].concat();
+    // Who may hold it, and the open table's path in the client (its title).
+    let (bodies, title) = with_doc(state, table_id, |doc| {
+        let ask = |s: &Session| {
+            let schema_id = s.rules.map_or("", |r| r.schema_id);
+            looks::holders(schema_id, &s.doc.schema, &s.doc.root, list, row)
+        };
+        Ok((doc.session.with_draft(&at, draft, ask).0, doc.title.clone()))
+    })?;
+    let by = body.or(bodies.first().copied()).unwrap_or_default();
+    let mut tables = |path: &str| client_table(state, &archive, archive_id, path);
+    // A weapon or shield table's own row is held as an item's row of that table is.
+    let own = looks::in_client(&title);
+    if !hand_holds(&wanted, own) {
+        return Ok(None);
+    }
+    let drawn = match &wanted {
+        looks::Wanted::Own { drawn, .. } => looks::held_item(drawn.clone(), own, &by, &mut tables),
+        _ => looks::held_on(&wanted, &by, &mut tables),
+    };
+    let foreign = !bodies.contains(&by);
+    let about = ("equipped", None, bodies.clone());
+    let held = drawn.map_err(not_drawn).and_then(|drawn| {
+        let mut target = settle(state, &archive, archive_id, drawn, about, Some(by))?;
+        // The hand is a bone of each motion: one that moves fewer bones has no hand. Only the headers are read.
+        // Without the one it stands in nothing is drawn; an attack without it is left out, and said.
+        let hand = (target.parts.iter())
+            .filter_map(|p| p.hold)
+            .map(|h| usize::from(h.bone))
+            .max();
+        if let Some(hand) = hand {
+            let mut kept = Vec::new();
+            for (i, clip) in std::mem::take(&mut target.clips).into_iter().enumerate() {
+                let at = (ani::HEAD, ani::bones as Bones);
+                let read = bones_of(state, &archive, archive_id, &clip, at, |e| {
+                    format!("{clip}: {e}")
+                });
+                // An attack whose file does not read is left out like one the client lacks; the motion it stands
+                // in must read.
+                let bones = match read {
+                    Ok(bones) => bones,
+                    Err(e) if i > 0 => {
+                        target.notes.push(format!("{}: it is left out.", e.message));
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                };
+                let why = format!(
+                    "{clip} moves {bones} bones and the game holds this item at bone {hand} of the motion"
+                );
+                match (bones > hand, i) {
+                    (true, _) => kept.push(clip),
+                    (false, 0) => return Err(not_drawn(why)),
+                    (false, _) => target.notes.push(format!("{why}: it is left out.")),
+                }
+            }
+            target.clips = kept;
+        }
+        target
+            .notes
+            .extend(foreign.then(|| NOT_A_HOLDER.to_owned()));
+        Ok(target)
+    });
+    // A character that cannot hold it keeps the page's choice of another: who was asked and who may, with the reason
+    // in place of the parts (as an item no body wears: `looked_at`).
+    Ok(Some(held.unwrap_or_else(|e| {
+        let mut why = vec![e.message];
+        why.extend(foreign.then(|| NOT_A_HOLDER.to_owned()));
+        ClientTarget {
             archive_id,
             entry: 0,
             title: String::new(),
             alpha: None,
-            kind: kind_of(&look),
+            kind: "equipped",
             parts: Vec::new(),
             notes: Vec::new(),
             clips: Vec::new(),
             worn: true,
-            look: Some((look, body)),
+            look: None,
             bodies,
-            refused: Some(match foreign {
-                true => format!("{} {NOT_A_WEARER}", e.message),
-                false => e.message,
-            }),
-        }),
-        (drawn, _) => drawn,
+            refused: Some(why.join(" ")),
+            held_by: Some(by),
+            can_hold: true,
+        }
+    })))
+}
+
+/// What the row asks for and the archive its table was opened from ([`wanted`]), a weapon skin and a row with a
+/// model for each faction as `skin` says they are drawn ([`legacy_table_model`]). Refused in words when the row
+/// draws nothing.
+fn asked(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    row: usize,
+    draft: &[FieldEdit],
+    skin: SkinLook,
+) -> CommandResult<(u64, looks::Wanted, Own)> {
+    let (archive_id, wanted, own) = wanted(state, table_id, list, row, draft)?;
+    let mut wanted = wanted.map_err(not_drawn)?;
+    // A skin both factions use is drawn as the faction asked for sees it; one of a faction, as that one.
+    if let (Some(fury), looks::Wanted::Skin { skin: of, .. }) = (skin.fury, &mut wanted)
+        && of.both
+    {
+        of.fury = fury;
     }
+    // A row with a model for each faction is drawn as the faction asked for sees it: the Alliance of Light's
+    // unless told.
+    let sided = match &wanted {
+        looks::Wanted::Sided { table, sides } => {
+            let record = sides[usize::from(skin.fury == Some(true))].clone();
+            let table = table.clone();
+            Some(looks::Wanted::Weapon {
+                table,
+                record: record.map_err(not_drawn)?,
+            })
+        }
+        _ => None,
+    };
+    if let Some(weapon) = sided {
+        wanted = weapon;
+    }
+    // A skin's model looked at in the picker, before its DBWeaponSkinData row holds it.
+    if let (Some(record), looks::Wanted::Skin { table, .. }) = (skin.model, &wanted) {
+        if record == 0 {
+            return Err(not_drawn(
+                "a skin's model 0 draws the equipped weapon's own model, and the skin none",
+            ));
+        }
+        let table = table.clone();
+        wanted = looks::Wanted::Weapon { table, record };
+    }
+    Ok((archive_id, wanted, own))
 }
 
 /// The words for a body picked that the game lets not wear the item.
@@ -434,6 +650,38 @@ fn bones_of(
 /// The table's own path and document, the draft in it.
 type Own = Option<(String, Arc<TableDocument>)>;
 
+/// What a costume table's own row `row` is drawn with that the game would not draw so: another record with its
+/// costume model, which the game takes instead (an earlier one in the older file, a later one in Episode 8's table),
+/// and Episode 8's own costume table beside this one.
+fn costume_notes(state: &AppState, archive: &OpenArchive, own: &Own, row: usize) -> Vec<String> {
+    let Some((title, doc)) = own.as_ref().filter(|(_, doc)| doc.schema_id == *b"DLCL") else {
+        return Vec::new();
+    };
+    let newer = looks::EP8_COSTUMES;
+    let is_newer = looks::in_client(title).eq_ignore_ascii_case(newer);
+    let mut notes = Vec::new();
+    if let Some(taken) = looks::costume_taken(&doc.schema, &doc.root, row, is_newer) {
+        let side = if is_newer { "after" } else { "before" };
+        notes.push(format!(
+            "Row {taken} of this table has the same costume model {side} this one: the game takes that row, and it \
+             is the one drawn."
+        ));
+    }
+    let taken = looks::costume_taken(&doc.schema, &doc.root, row, is_newer).unwrap_or(row);
+    if let Some(face) = looks::costume_face(&doc.schema, &doc.root, taken).filter(|_| is_newer) {
+        notes.push(format!(
+            "Face is {face} in the row the game takes, and the game does not read that column of this table: a \
+             character in a costume keeps its own face. Face 0 is drawn here."
+        ));
+    }
+    if !is_newer && entry_now(state, archive, newer).is_some() {
+        notes.push(format!(
+            "This client's game reads {newer} for its costumes, not this file: the row is drawn as this file has it."
+        ));
+    }
+    notes
+}
+
 /// What row `row` of the list `list` of the open table `table_id` asks for, the draft in it, and the archive the table
 /// was opened from; and a body part list's own document, which the row is drawn from.
 pub(crate) fn wanted(
@@ -450,7 +698,8 @@ pub(crate) fn wanted(
             let schema_id = s.rules.map_or("", |r| r.schema_id);
             let wanted =
                 looks::wanted(schema_id, &doc.title, &s.doc.schema, &s.doc.root, list, row);
-            let own = (schema_id == "MLT_").then(|| (doc.title.clone(), Arc::new(s.doc.clone())));
+            let own = matches!(schema_id, "MLT_" | "DLCL")
+                .then(|| (doc.title.clone(), Arc::new(s.doc.clone())));
             (wanted, own)
         };
         let (wanted, own) = doc.session.with_draft(&at, draft, ask).0;
@@ -466,7 +715,35 @@ pub(crate) fn resolve(
     wanted: &looks::Wanted,
     tables: &mut looks::Tables<'_>,
 ) -> CommandResult<ClientTarget> {
-    let mut drawn = looks::drawn(wanted, tables).map_err(not_drawn)?;
+    let drawn = looks::drawn(wanted, tables).map_err(not_drawn)?;
+    let about = match wanted {
+        looks::Wanted::Weapon { .. } | looks::Wanted::Skin { .. } | looks::Wanted::Sided { .. } => {
+            ("held", None, Vec::new())
+        }
+        looks::Wanted::Look { look, body, bodies } => (
+            kind_of(look),
+            bodies.as_ref().map(|_| (*look, *body)),
+            bodies.clone().unwrap_or_default(),
+        ),
+        looks::Wanted::Own { kind, .. } => (*kind, None, Vec::new()),
+    };
+    settle(state, archive, archive_id, drawn, about, None)
+}
+
+/// The stage's name for what is drawn, an item's look and the body it is worn on, and the bodies the page may draw
+/// it on instead.
+type About = (&'static str, Option<(ItemLook, Body)>, Vec<Body>);
+
+/// The files of `drawn`, each checked in the client `archive`, as the stage's target. `held_by`: a weapon or shield
+/// in the hand of that character ([`held_at`]), whose first clip, the one it stands in, the client must have.
+fn settle(
+    state: &AppState,
+    archive: &OpenArchive,
+    archive_id: u64,
+    mut drawn: looks::Drawn,
+    (kind, look, bodies): About,
+    held_by: Option<Body>,
+) -> CommandResult<ClientTarget> {
     let mut notes = drawn.notes;
     // An `.ALT`'s clips, a body's or its own row's, are where the client's game takes them (ps0032 0x40891d).
     if drawn.worn || drawn.parts.is_empty() {
@@ -476,7 +753,16 @@ pub(crate) fn resolve(
         let first = drawn.clips.first();
         notes.extend(first.and_then(|path| ani6::words(state, archive, path)));
     }
-    let missing = |path: &str| not_drawn(format!("{path} is not in this client"));
+    // A file the change list adds is drawn once the client is saved: files are read by their place in the client.
+    let waits = |path: &str| crate::legacy::clone_skin::waits(state, archive_id, path);
+    let missing = |path: &str| {
+        not_drawn(match waits(path) {
+            true => format!(
+                "{path} is a new file in the change list: it is drawn once the client is saved"
+            ),
+            false => format!("{path} is not in this client"),
+        })
+    };
     let mut entry = None;
     let mut parts = Vec::with_capacity(drawn.parts.len());
     for (i, mut part) in drawn.parts.into_iter().enumerate() {
@@ -501,10 +787,16 @@ pub(crate) fn resolve(
             if drawn.textures_needed {
                 return Err(missing(&texture));
             }
-            notes.push(format!(
-                "{texture} is not in this client, so {} is drawn white.",
-                part.mesh
-            ));
+            notes.push(match waits(&texture) {
+                true => format!(
+                    "{texture} is a new file in the change list: {} is drawn white until the client is saved.",
+                    part.mesh
+                ),
+                false => format!(
+                    "{texture} is not in this client, so {} is drawn white.",
+                    part.mesh
+                ),
+            });
         }
         parts.push(part);
     }
@@ -521,6 +813,7 @@ pub(crate) fn resolve(
     // A clip of the body's actions the client lacks (an entity's are all `needed`): the game reads the clip of every
     // motion it loads and draws no body when one is missing; a motion it
     // does not load needs none. Noted, and the row is drawn without it.
+    let stands_in = held_by.and(drawn.clips.first().cloned());
     let (clips, gone): (Vec<String>, Vec<String>) = drawn
         .clips
         .into_iter()
@@ -536,15 +829,12 @@ pub(crate) fn resolve(
                 ),
             }),
     );
-    let (kind, look, bodies) = match wanted {
-        looks::Wanted::Weapon { .. } | looks::Wanted::Skin { .. } => ("held", None, Vec::new()),
-        looks::Wanted::Look { look, body, bodies } => (
-            kind_of(look),
-            bodies.as_ref().map(|_| (*look, *body)),
-            bodies.clone().unwrap_or_default(),
-        ),
-        looks::Wanted::Own { kind, .. } => (*kind, None, Vec::new()),
-    };
+    // What a character holds is placed by a bone of the motion it stands in: without that clip there is no hand.
+    if let Some(ready) = stands_in.filter(|clip| !clips.contains(clip)) {
+        return Err(not_drawn(format!(
+            "{ready}, the motion the game stands in with this item, is not in this client"
+        )));
+    }
     // An action's clip is its own page: the clip itself.
     if kind == "clip" && parts.is_empty() {
         let clip = clips.first().ok_or_else(|| match gone.first() {
@@ -575,6 +865,9 @@ pub(crate) fn resolve(
         look,
         bodies,
         refused: None,
+        // Only a table's row is asked for in a hand ([`looked_at`]); what is held already can be.
+        can_hold: held_by.is_some(),
+        held_by,
     })
 }
 
@@ -583,7 +876,7 @@ fn kind_of(look: &ItemLook) -> &'static str {
     match look {
         ItemLook::Armour { .. } => "armour",
         ItemLook::Hair { .. } => "hair",
-        ItemLook::Costume { .. } => "costume",
+        ItemLook::Costume { .. } | ItemLook::Transform { .. } => "costume",
         ItemLook::Cloak { .. } => "cloak",
         ItemLook::Pet { .. } => "pet",
         ItemLook::Mount { .. } => "mount",
@@ -600,20 +893,24 @@ fn collar(mesh: &str) -> bool {
 }
 
 /// Each part read by its reader from the client: the parts to put together, the alpha byte per mesh, each part's
-/// layout, and the first part's entry and reader.
+/// layout, and the first part's entry and reader. `held`: by part, where one a character holds is drawn.
 struct ReadParts {
     assembly: Vec<AssemblyPart>,
+    held: Vec<Option<HeldAt>>,
     alphas: Vec<u8>,
     layouts: Vec<String>,
     first: (usize, Reader),
 }
 
-/// `parts` read from the client `archive`, as the client reads each.
+/// `parts` read from the client `archive`, as the client reads each. `edited`: for a model view, which draws an item
+/// mesh that is being edited as its document shows it; not for poses a map keeps for its crowd, which are of the
+/// files themselves.
 fn read_parts(
     state: &AppState,
     archive: &Arc<OpenArchive>,
     archive_id: u64,
     parts: &[Part],
+    edited: bool,
 ) -> CommandResult<ReadParts> {
     // The client draws 1 to 10 parts of a model (`LoadEntityModelAt`).
     if parts.len() > 10 {
@@ -624,6 +921,15 @@ fn read_parts(
     }
     let mut assembly = Vec::with_capacity(parts.len());
     let (mut alphas, mut layouts, mut first) = (Vec::new(), Vec::new(), None);
+    // A part a character holds is drawn at its hand's bone of the pose (`looks::held_on`).
+    let held = (parts.iter())
+        .map(|part| {
+            part.hold.map(|hold| HeldAt {
+                bone: usize::from(hold.bone),
+                local: hold.local(),
+            })
+        })
+        .collect();
     for part in parts {
         // The reader comes from the path, as the client gives it; the UI's choice is not taken on trust.
         let reader = reader_of(&part.mesh)
@@ -632,10 +938,21 @@ fn read_parts(
         let entry = entry_now(state, archive, &part.mesh)
             .ok_or_else(|| not_drawn(format!("{} is not in this client", part.mesh)))?;
         first.get_or_insert((entry, reader));
-        let key = kept::Key::of(state, archive, archive_id, entry, format!("{reader:?}"));
-        let opened = MESHES
-            .or_read(key, || read(state, archive, archive_id, entry, reader, 0))
-            .map_err(|e| not_drawn(format!("{}: {}", part.mesh, e.message)))?;
+        // A file whose document shows a step or a preview is read from the document each time and never kept: what
+        // is kept is the file alone, so a preview is never drawn once its document is gone, and the meshes typed
+        // through do not push the kept ones out.
+        let shown = match edited {
+            true => shown_now(state, archive, archive_id, entry, reader, 0),
+            false => None,
+        };
+        let opened = match shown {
+            Some(shown) => shown.map(Arc::new),
+            None => {
+                let key = kept::Key::of(state, archive, archive_id, entry, format!("{reader:?}"));
+                MESHES.or_read(key, || read(state, archive, archive_id, entry, reader, 0))
+            }
+        }
+        .map_err(|e| not_drawn(format!("{}: {}", part.mesh, e.message)))?;
         let opened = legacy::Opened::clone(&opened);
         alphas.extend(std::iter::repeat_n(part.alpha, opened.model.meshes.len()));
         layouts.push(opened.layout);
@@ -649,6 +966,7 @@ fn read_parts(
     let first = first.ok_or_else(|| not_drawn("it names no mesh"))?;
     Ok(ReadParts {
         assembly,
+        held,
         alphas,
         layouts,
         first,
@@ -664,11 +982,13 @@ pub(crate) fn open_parts(
     let archive = client(state, archive_id)?;
     let ReadParts {
         assembly,
+        held,
         alphas,
         layouts,
         first: (entry, reader),
-    } = read_parts(state, &archive, archive_id, parts)?;
-    let mut model = assemble(&assembly, None, false).map_err(|e| not_drawn(e.to_string()))?;
+    } = read_parts(state, &archive, archive_id, parts, true)?;
+    let mut model =
+        assemble_held(&assembly, None, false, &held).map_err(|e| not_drawn(e.to_string()))?;
     to_right_handed(&mut model);
     let textures = model
         .textures
@@ -700,6 +1020,9 @@ fn read_clip(
 ) -> CommandResult<studio_formats::model::Animation> {
     let entry = entry_now(state, archive, path)
         .ok_or_else(|| not_drawn(format!("{path} is not in this client")))?;
+    if let Some(clip) = crate::legacy::clip_doc::shown(state, archive, archive_id, entry) {
+        return Ok(clip);
+    }
     let bytes = read_bytes(archive, entry, state.staged_replacement(archive_id, entry))?;
     ani::read(&bytes).map_err(|e| not_drawn(format!("{path}: {e}")))
 }
@@ -735,9 +1058,9 @@ pub(crate) fn pose_parts(
         return Err(not_row());
     }
     let animation = read_clip(state, &archive, archive_id, clip)?;
-    let read = read_parts(state, &archive, archive_id, parts)?;
+    let read = read_parts(state, &archive, archive_id, parts, true)?;
     let pose = sample(&animation, seconds);
-    let mut model = assemble(&read.assembly, Some(&pose), worn)
+    let mut model = assemble_held(&read.assembly, Some(&pose), worn, &read.held)
         .map_err(|e| not_drawn(format!("with {clip}: {e}")))?;
     to_right_handed(&mut model);
     let mut models = state.models();
@@ -755,6 +1078,68 @@ pub(crate) fn pose_parts(
     }
     d.decoded = Decoded::Model(Box::new(model));
     Ok(animation.duration_seconds)
+}
+
+/// Reads the parts the open view `model_id` was opened with again, each as its document has it now, and draws them
+/// as stored (in no clip's pose): the same view, drawn anew.
+#[tauri::command]
+pub async fn legacy_model_reshow_parts(
+    app: AppHandle,
+    model_id: u64,
+    archive_id: u64,
+    parts: Vec<Part>,
+) -> CommandResult<ModelInfo> {
+    on_state(&app, move |state| {
+        reshow_parts(state, model_id, archive_id, &parts)
+    })
+    .await
+}
+
+/// [`legacy_model_reshow_parts`] on the app state.
+pub(crate) fn reshow_parts(
+    state: &AppState,
+    model_id: u64,
+    archive_id: u64,
+    parts: &[Part],
+) -> CommandResult<ModelInfo> {
+    let archive = client(state, archive_id)?;
+    let not_open = || CommandError::not_found(format!("model {model_id} is not open"));
+    let not_these = || {
+        CommandError::new(
+            "invalid_input",
+            "these parts are not the ones this model was opened with",
+        )
+    };
+    // Refused before any file is read.
+    if !is_row(
+        state.models().get(&model_id).ok_or_else(not_open)?,
+        archive_id,
+    ) {
+        return Err(not_these());
+    }
+    let read = read_parts(state, &archive, archive_id, parts, true)?;
+    let mut model = assemble_held(&read.assembly, None, false, &read.held)
+        .map_err(|e| not_drawn(e.to_string()))?;
+    to_right_handed(&mut model);
+    let mut models = state.models();
+    let d = models.get_mut(&model_id).ok_or_else(not_open)?;
+    let Decoded::Model(old) = &d.decoded else {
+        return Err(not_these());
+    };
+    // Only the parts it was opened with: never another document's meshes or textures.
+    let names = |m: &PreviewModel| m.meshes.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+    if !is_row(d, archive_id) || names(old) != names(&model) || old.textures != model.textures {
+        return Err(not_these());
+    }
+    d.decoded = Decoded::Model(Box::new(model));
+    describe(
+        state,
+        model_id,
+        d,
+        &archive,
+        read.first.1,
+        &read.layouts.join("; "),
+    )
 }
 
 /// The most bytes [`clip_poses`] answers with: a body with more vertices is given fewer poses.
@@ -778,11 +1163,11 @@ pub(crate) fn clip_poses(
 ) -> CommandResult<Vec<u8>> {
     let archive = client(state, archive_id)?;
     let animation = read_clip(state, &archive, archive_id, clip)?;
-    let read = read_parts(state, &archive, archive_id, parts)?;
+    let read = read_parts(state, &archive, archive_id, parts, false)?;
     let at = |frame: u32| -> CommandResult<PreviewModel> {
         // The game's frame `frame` is `frame / 30` seconds in (`sample`).
         let pose = sample(&animation, frame as f32 / animation.fps);
-        let mut model = assemble(&read.assembly, Some(&pose), false)
+        let mut model = assemble_held(&read.assembly, Some(&pose), false, &read.held)
             .map_err(|e| not_drawn(format!("with {clip}: {e}")))?;
         to_right_handed(&mut model);
         Ok(model)
@@ -834,22 +1219,29 @@ pub(crate) fn clip_poses(
     Ok(out)
 }
 
-/// [`legacy_clip_open`] on the app state.
-pub(crate) fn open_clip(
+/// The clip at `entry` of the old client `archive_id` as a view plays it now: its document's, where one has steps
+/// that are not in the change list, else the file the list holds.
+fn clip_view(
     state: &AppState,
     archive_id: u64,
     entry: usize,
-) -> CommandResult<ModelInfo> {
+    id: u64,
+) -> CommandResult<(ModelDoc, ModelInfo)> {
     let archive = client(state, archive_id)?;
     if entry >= archive.pack.entries().len() {
         return Err(CommandError::not_found(format!(
             "entry {entry} is not in this client"
         )));
     }
-    let bytes = read_bytes(&archive, entry, state.staged_replacement(archive_id, entry))?;
     let title = archive.pack.display_name(entry);
-    let animation = ani::read(&bytes)
-        .map_err(|e| CommandError::new("invalid_input", format!("{title}: {e}")))?;
+    let animation = match crate::legacy::clip_doc::shown(state, &archive, archive_id, entry) {
+        Some(clip) => clip,
+        None => {
+            let bytes = read_bytes(&archive, entry, state.staged_replacement(archive_id, entry))?;
+            ani::read(&bytes)
+                .map_err(|e| CommandError::new("invalid_input", format!("{title}: {e}")))?
+        }
+    };
     let layout = ani::layout(&animation);
     let doc = ModelDoc {
         archive_id,
@@ -861,12 +1253,43 @@ pub(crate) fn open_clip(
         alphas: Vec::new(),
         look: false,
     };
-    let id = state.next_id();
     let mut info = model_info(id, &doc, &|e| archive.pack.display_name(e));
     "ANI".clone_into(&mut info.schema_id);
     layout.clone_into(&mut info.layout);
     info.notes.extend(ani6::words(state, &archive, &doc.title));
+    Ok((doc, info))
+}
+
+/// [`legacy_clip_open`] on the app state.
+pub(crate) fn open_clip(
+    state: &AppState,
+    archive_id: u64,
+    entry: usize,
+) -> CommandResult<ModelInfo> {
+    let id = state.next_id();
+    let (doc, info) = clip_view(state, archive_id, entry, id)?;
     state.models().insert(id, doc);
+    Ok(info)
+}
+
+/// [`legacy_clip_reshow`] on the app state.
+pub(crate) fn reshow_clip(state: &AppState, id: u64) -> CommandResult<ModelInfo> {
+    let lone_clip = |d: &ModelDoc| !d.look && matches!(d.decoded, Decoded::Animation(_));
+    let not_a_clip = || CommandError::not_found("this view is no open clip: open the file again");
+    let (archive_id, entry) = {
+        let docs = state.models();
+        let d = docs
+            .get(&id)
+            .filter(|d| lone_clip(d))
+            .ok_or_else(not_a_clip)?;
+        (d.archive_id, d.entry)
+    };
+    let (doc, info) = clip_view(state, archive_id, entry, id)?;
+    let mut docs = state.models();
+    let d = (docs.get_mut(&id))
+        .filter(|d| lone_clip(d) && d.archive_id == archive_id && d.entry == entry)
+        .ok_or_else(not_a_clip)?;
+    *d = doc;
     Ok(info)
 }
 

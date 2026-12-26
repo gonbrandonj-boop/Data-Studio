@@ -412,17 +412,49 @@ fn compare(list: &List, row: usize, there: Option<&str>, out: &mut FromServer) {
 /// The number of the list's first row in the database of connection `index`. All of `Mobs` is read for it once for each
 /// edit of the list ([`db::Session::first`]).
 fn first_in(state: &AppState, id: u64, index: usize, list: &List) -> CommandResult<usize> {
+    first_known(state, id, index, list)?.ok_or_else(|| unmatched("the database"))
+}
+
+/// [`first_in`], with `None` when the database proves neither number.
+fn first_known(
+    state: &AppState,
+    id: u64,
+    index: usize,
+    list: &List,
+) -> CommandResult<Option<usize>> {
     let (_, session) = db::opened(state, id, index)?;
     let session = &mut db::lock(&session);
-    let first = match session.first {
+    Ok(match session.first {
         Some((at, first)) if at == list.at => first,
         _ => {
             let first = first_of(session, &list.rows)?;
             session.first = Some((list.at, first));
             first
         }
-    };
-    first.ok_or_else(|| unmatched("the database"))
+    })
+}
+
+/// The number of the first row of the open client's monster list `id`: as the database of connection `index` proves
+/// it, when one is given; without one, as the list itself tells ([`first_by_itself`]). `None` when nothing proves it:
+/// a row may then be its neighbour's monster.
+pub(crate) fn first_row(
+    state: &AppState,
+    id: u64,
+    index: Option<usize>,
+) -> CommandResult<Option<usize>> {
+    let list = list_of(state, id, 0)?;
+    match (list.client, index) {
+        (Some((client, _)), Some(index)) => first_known(state, client, index, &list),
+        _ => Ok(first_by_itself(&list.rows)),
+    }
+}
+
+/// The number of a list's first row with no database to tell: 0 when that row is no monster a map holds, level 0 and
+/// no HP, as the game's own lists begin (their monster 0: "Error Monster" in the official files, or an empty row).
+/// `None` for a list that begins with a monster: it may be one written without monster 0, whose rows count from 1.
+fn first_by_itself(rows: &[ex::ClientRow]) -> Option<usize> {
+    let [level, hp] = [0, 1].map(|at| rows.first().and_then(|r| r.told[at]));
+    (!rows.is_empty() && level.unwrap_or(0) == 0 && hp.unwrap_or(0) == 0).then_some(0)
 }
 
 /// [`ex::first_number`] of `list` beside all of `Mobs`.
@@ -652,4 +684,36 @@ fn file(
     let there = String::from_utf8_lossy(&m.name[..m.name.len().saturating_sub(1)]);
     compare(list, row, Some(&there), out);
     Ok(())
+}
+
+#[cfg(test)]
+mod first_tests {
+    use super::*;
+
+    fn row(name: &str, level: i64, hp: Option<i64>) -> ex::ClientRow {
+        ex::ClientRow {
+            name: name.to_owned(),
+            values: Vec::new(),
+            told: [Some(level), hp, None, None],
+        }
+    }
+
+    #[test]
+    fn a_list_tells_its_first_number_only_when_it_begins_with_no_monster() {
+        // The official files' monster 0, by any name, and an empty row.
+        assert_eq!(
+            first_by_itself(&[row("Error Monster", 0, Some(0))]),
+            Some(0)
+        );
+        assert_eq!(
+            first_by_itself(&[row("", 0, Some(0)), row("Wolf", 38, Some(4321))]),
+            Some(0)
+        );
+        // A project's own layout has the level only.
+        assert_eq!(first_by_itself(&[row("", 0, None)]), Some(0));
+        // A list that begins with a monster may count from 1: nothing here proves which.
+        assert_eq!(first_by_itself(&[row("Wolf", 38, Some(4321))]), None);
+        assert_eq!(first_by_itself(&[row("Ghost", 0, Some(10))]), None);
+        assert_eq!(first_by_itself(&[]), None);
+    }
 }

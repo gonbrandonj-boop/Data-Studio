@@ -56,6 +56,42 @@ fn a_copy_over_a_row_of_the_type_keeps_that_rows_number_and_is_one_undo_step() {
 }
 
 #[test]
+fn a_copy_over_a_row_carries_the_record_bytes_no_column_holds() {
+    // Byte 130 of an item's record (a mount's speed) is in no column: the copy has the copied item's.
+    let raw = |row: usize| {
+        let step = [
+            Step::Index(row),
+            Step::Field("fixed_record".into()),
+            Step::Index(130),
+        ];
+        [at("items"), step.to_vec()].concat()
+    };
+    let record = |s: &Session, row: usize| -> Vec<String> {
+        let v = s.view(&raw(row)[..3], 0, 200, "", None, None).unwrap();
+        v.rows.iter().map(|r| r.cells[0].text.clone()).collect()
+    };
+    let (mut s, ..) = open("Item.SData", &item_file());
+    s.set(&raw(0), "7").unwrap();
+    s.mark_saved();
+    let (sword, before) = (record(&s, 0), record(&s, 1));
+    assert_ne!(before[130], "7");
+    s.copy_over(&at("items"), 0, 1, 1 << 8 | 3, "Blade")
+        .unwrap();
+    let after = record(&s, 1);
+    for (at, now) in after.iter().enumerate() {
+        match at {
+            0 | 1 | 14 | 15 => assert_eq!(now, &before[at], "byte {at} stays the row's own"),
+            _ => assert_eq!(now, &sword[at], "byte {at} is the copied item's"),
+        }
+    }
+    assert_eq!(record(&s, 0), sword, "the copied item is as it was");
+    assert_eq!(s.unsaved(), 1, "one step");
+    s.undo().unwrap();
+    assert_eq!(record(&s, 1), before);
+    assert!(!s.dirty());
+}
+
+#[test]
 fn a_copy_is_refused_into_another_type_another_item_than_shown_itself_or_without_a_name() {
     let (mut s, ..) = open("Item.SData", &item_file());
     let items = at("items");

@@ -20,6 +20,7 @@ use studio_formats::file_name::fold;
 use studio_formats::sdata::ep8_file::Ep8Format;
 use studio_formats::sdata::file;
 use studio_formats::tables::legacy_layout::{self, LAYOUT};
+use studio_formats::tables::text::CodePage;
 use studio_formats::tables::{Issue, LayoutStore, TableDocument};
 use studio_formats::tables::{legacy_lists, raw_file};
 use tauri::AppHandle;
@@ -27,7 +28,7 @@ use tauri::AppHandle;
 use super::changes::{self, Change, ChangeList, ClientChanges, Imported, Which};
 use super::hold::part_of;
 use super::route::{self, Pair};
-use crate::commands::tables::{StageResult, code_page, state_of, with_doc};
+use crate::commands::tables::{StageResult, client_page, state_of, with_doc};
 use crate::error::{CommandError, CommandResult};
 use crate::state::{AppState, OpenArchive, TableDoc};
 
@@ -95,7 +96,7 @@ pub(crate) fn fit_after_save(
     archive: &OpenArchive,
     list: &ChangeList,
 ) -> CommandResult<()> {
-    let (pack, page) = (&archive.pack, code_page(state));
+    let (pack, page) = (&archive.pack, client_page(state, id));
     let mut checked: Vec<usize> = Vec::new();
     let replaced = || {
         (list.changes.iter().filter(|s| s.lost.is_none())).filter_map(|s| match &s.change {
@@ -202,13 +203,16 @@ pub struct ClientTables {
     /// An Episode 8 client: its `BinarySData` holds the game's tables.
     pub ep8: bool,
     pub tables: Vec<ClientTable>,
+    /// The client's message file (`sysmsg-uni.txt`), when it has one: its texts open as a sheet
+    /// ([`super::translate`]).
+    pub messages: Option<usize>,
 }
 
 /// The tables of the old client open as `id`, by path: each the copy the game reads (`changes::find_file`), Episode
 /// 8's text files listed with their tables.
 pub(crate) fn list(state: &AppState, id: u64) -> CommandResult<ClientTables> {
     let archive = state.archive(id)?;
-    let page = code_page(state).label();
+    let page = client_page(state, id).label();
     // Read before the list is made: a change staged meanwhile makes the next list again.
     let copies = super::rebase::staged_copies(state, id);
     let kept = || KEPT_LISTS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -256,7 +260,7 @@ pub(crate) fn list_read(
     bytes_of: &dyn Fn(usize) -> CommandResult<Vec<u8>>,
 ) -> CommandResult<ClientTables> {
     let archive = state.archive(id)?;
-    let (pack, page) = (&archive.pack, code_page(state));
+    let (pack, page) = (&archive.pack, client_page(state, id));
     let index = archive.pack.client().index();
     let files = index.files();
     // Of each name, the copy `changes::find_file` finds: the later one.
@@ -321,7 +325,12 @@ pub(crate) fn list_read(
         });
     }
     tables.sort_by_key(|t| t.path.to_ascii_lowercase());
-    Ok(ClientTables { ep8, tables })
+    let messages = super::client_map::entry_named(&archive.pack, super::translate_messages::FILE);
+    Ok(ClientTables {
+        ep8,
+        tables,
+        messages,
+    })
 }
 
 /// The client's tables ([`list`]).
@@ -358,17 +367,21 @@ type Bytes<'a> = (&'a [u8], &'a [u8]);
 /// The text files `others` (entry and bytes) of the other languages of the table `format`, made to fit its save from
 /// `saved.0` to `saved.1` (each the data file and the saved language's texts, [`Ep8Format::other_language`]): a [`Part`]
 /// of each that changes, and its name (`shown`). Refused, with the file's name, when one cannot take the rows the save
-/// added or removed, or, of quests, would not fit them after it.
+/// added or removed, or, of quests, would not fit them after it. `typed_in` is the page the saved table's texts were
+/// typed in, and `page_of` the page each other file is read in: a new row's texts are written in that file's own page,
+/// and the save is refused when it has no letters for one.
 fn other_languages(
     format: Ep8Format,
     saved: (Bytes<'_>, Bytes<'_>),
     others: &[(usize, Vec<u8>)],
+    (typed_in, page_of): (CodePage, &dyn Fn(usize) -> CodePage),
     store: &LayoutStore,
     shown: &dyn Fn(usize) -> String,
 ) -> CommandResult<(Vec<Part>, Vec<String>)> {
     let (mut parts, mut grown) = (Vec::new(), Vec::new());
     for (at, bytes) in others {
-        let made = format.other_language(saved.0, saved.1, bytes).map_err(|e| {
+        let pages = (typed_in, page_of(*at));
+        let made = format.other_language_in(saved.0, saved.1, bytes, pages).map_err(|e| {
             refuse(format!(
                 "{} cannot take the rows this save adds or removes: {e}. Nothing was staged, and your edits stay here.",
                 shown(*at)
@@ -714,6 +727,45 @@ fn client_table(state: &AppState, doc: &TableDoc) -> Option<(u64, usize)> {
     (client && own).then_some((doc.archive_id, doc.entry))
 }
 
+/// Why the page another language's text file is read in may be wrong.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Guess {
+    /// Nobody chose one, and its own texts do not settle one.
+    Untold,
+    /// A page may be kept for it by hand, and that could not be read.
+    Unread,
+    /// Its own texts settle the page, and some of them look written in another.
+    Mixed,
+}
+
+impl Guess {
+    fn of(told: route::page_of::Told, unread: bool) -> Option<Self> {
+        told.unsure.then_some(match told.from {
+            _ if unread => Self::Unread,
+            route::page_of::PageFrom::Texts => Self::Mixed,
+            _ => Self::Untold,
+        })
+    }
+
+    /// What a save that changed the rows of `files` says of their page. It may only have removed some, so it does not
+    /// say that a text was written.
+    fn said(self, files: &str) -> String {
+        let why = match self {
+            Self::Untold => "is a guess: nothing chose one, and its own texts do not tell one",
+            Self::Unread => {
+                "is a guess: a page may be chosen for it by hand, and that choice could not be read"
+            }
+            Self::Mixed => {
+                "may be wrong for some of its texts: they tell that page, but some of them look written in another"
+            }
+        };
+        format!(
+            "The code page of {files} {why}. The texts of new rows go into it in that page: open it and see that they \
+             read right"
+        )
+    }
+}
+
 /// Saves the table `table_id` when it is an Episode 8 table read from an old client with its text file: its data file,
 /// that text file, and each other language's text file the rows it added or removed reach ([`other_languages`]), staged as
 /// one change ([`stage_held`]); `None` for any other table, and for one whose files are not
@@ -727,9 +779,28 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<Sta
     };
     let archive = state.archive(id)?;
     let work = changes::work_of(state, &archive)?;
+    let page = with_doc(state, table_id, |doc| Ok(doc.session.code_page))?;
+    // The page each other language's file is read in, which its own texts may tell, and why it may be wrong: asked before the list is held, since it reads those files as the list has them. One whose page could not be
+    // asked is left as it is by a save that would not change it, and refuses one that would (below): its page is not
+    // known, and a new row's texts are never written into it as this table's bytes.
+    type Asked = Result<(CodePage, Option<Guess>), String>;
+    let other_pages: HashMap<usize, Asked> = match route::pair_of(&archive.pack, entry, page) {
+        Ok(Some(pair)) => (pair.texts.iter().skip(1))
+            .map(|&at| {
+                let unread = route::page_of::choice_unread(state, id, at);
+                let asked = route::page_of::opens_in(state, id, at);
+                let asked = asked.map(|(page, told)| (page, Guess::of(told, unread)));
+                (at, asked.map_err(|e| e.message))
+            })
+            .collect(),
+        _ => HashMap::new(),
+    };
+    let page_of_other = |at: usize| match other_pages.get(&at) {
+        Some(Ok((page, _))) => *page,
+        _ => page,
+    };
     // The list first, then the documents: the order the list's save and Undo take them in.
     let _held = changes::hold(&work)?;
-    let page = with_doc(state, table_id, |doc| Ok(doc.session.code_page))?;
     let Some(pair) = route::pair_of(&archive.pack, entry, page)? else {
         return Ok(None);
     };
@@ -789,9 +860,39 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<Sta
         pair.format,
         (before, (data.as_slice(), texts.as_slice())),
         &others,
+        (page, &page_of_other),
         &store,
         &shown,
     )?;
+    // A file this save would change, whose page could not be asked: refused by its name, before anything is staged.
+    for part in &more {
+        if let Some(Err(why)) = other_pages.get(&part.entry) {
+            return Err(refuse(format!(
+                "{} would get the rows this save adds or removes, but the code page it is written in could not be \
+                 told ({why}). Nothing was staged, and your edits stay here.",
+                shown(part.entry)
+            )));
+        }
+    }
+    // The files this save changed in a page that may be wrong, by why it may be: said with their names.
+    let guessed = |why: Guess| -> Vec<String> {
+        (more.iter())
+            .filter_map(|part| match other_pages.get(&part.entry) {
+                Some(Ok((page, Some(of)))) if *of == why => {
+                    Some(format!("{} ({})", shown(part.entry), page.label()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    // Said before anything else: a window that has room for one warning shows the first.
+    let guesses: Vec<String> = [Guess::Untold, Guess::Unread, Guess::Mixed]
+        .into_iter()
+        .filter_map(|why| {
+            let files = guessed(why);
+            (!files.is_empty()).then(|| why.said(&and_list(&files)))
+        })
+        .collect();
     let pair_files = [(pair.data, &data, &data_now), (text, &texts, &texts_now)];
     let changed: Vec<_> = pair_files
         .iter()
@@ -849,6 +950,10 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<Sta
         ));
         notes.extend(gap);
     }
+    // Said in the table's journal before the files are written (`crate::table_journal`).
+    state
+        .journals
+        .saving(table_id, pair_sha(&data, &texts), revision);
     let (files, staged) =
         match stage_held(state, id, &archive, &work, list, (parts, Vec::new()), None)? {
             None => {
@@ -864,7 +969,7 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<Sta
                 (files, Some(pair_sha(&data, &texts)))
             }
         };
-    warnings.splice(0..0, notes.into_iter().map(note));
+    warnings.splice(0..0, guesses.into_iter().chain(notes).map(note));
     tracing::info!(
         "table staged with its texts in the old client's change list as one change: {}",
         files.join(", ")

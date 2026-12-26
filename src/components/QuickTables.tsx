@@ -1,6 +1,6 @@
 // Quick edit's body: a search over every table of the client in front and, by the same search Find uses
 // (features/findMore.ts `clientRecords`), its records by name or number; the pins; and that client's most edited tables.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Pin as PinIcon, Search } from "lucide-react";
 import { errorMessage } from "../lib/api";
@@ -9,7 +9,7 @@ import { pin } from "../lib/openPin";
 import type { Pin } from "../lib/pins";
 import { openClientTable, storedLanguage } from "../features/legacy/ClientTables";
 import type { Found } from "../features/findMore";
-import { asked } from "../features/findRules";
+import { asked, SEARCH_AFTER_MS } from "../features/findRules";
 import { frontClient } from "../features/legacy/shownRoots";
 import { useApp } from "../stores/app";
 import { TABLE_NAMED } from "../lib/recordRules";
@@ -63,12 +63,16 @@ export default function QuickTables({ from, run, review, onRows }: Props) {
   // The client's records the text names, by the search Find uses; an answer for text typed over is dropped.
   const { scope, text } = useMemo(() => asked(query), [query]);
   const [records, setRecords] = useState<{ for: string; rows: Found[]; more: boolean; problem?: string; reading?: boolean } | null>(null);
+  const searching = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
     const q = query.trim();
     if (archiveId === null || !q || scope === "command" || scope === "file") return setRecords(null);
     let live = true;
     const timer = setTimeout(() => {
-      void import("../features/findMore")
+      // One search at a time, as in Find: it waits for the last one, and text typed over meanwhile is not searched.
+      const search = () => (live ? import("../features/findMore") : Promise.reject(new Error("typed over")));
+      searching.current = searching.current
+        .then(search)
         .then(async (m) => {
           const now = await m.clientRecords(scope, text, false, archiveId);
           if (live) setRecords({ for: q, rows: now.records, more: now.more, problem: now.problem, reading: now.late });
@@ -76,8 +80,8 @@ export default function QuickTables({ from, run, review, onRows }: Props) {
           const read = await m.clientRecords(scope, text, true, archiveId);
           if (live) setRecords({ for: q, rows: read.records, more: read.more, problem: read.problem });
         })
-        .catch((e: unknown) => live && setRecords({ for: q, rows: [], more: false, problem: errorMessage(e) }));
-    }, 150);
+        .catch((e: unknown) => void (live && setRecords({ for: q, rows: [], more: false, problem: errorMessage(e) })));
+    }, SEARCH_AFTER_MS);
     return () => (live = false, clearTimeout(timer));
   }, [archiveId, query, scope, text]);
   const named = records?.for === query.trim() ? records : null; // never those of another text: Enter would open one
@@ -150,8 +154,9 @@ export default function QuickTables({ from, run, review, onRows }: Props) {
             {found.length > MOST_FOUND && note(`${found.length - MOST_FOUND} more: type more of the name`)}
             {!!named?.rows.length && <h2 className="mt-2 px-2.5 py-1 text-xs font-medium text-text-0">Records</h2>}
             {named?.rows.slice(0, MOST_RECORDS).map((r, i) => (
-              <button key={i} type="button" title={`Edit ${r.name} here`} className={ROW} onClick={() => show(r)}>
+              <button key={i} type="button" title={`Edit ${r.name} here${r.where ? `\n${r.where}` : ""}`} aria-label={`${r.name}, ${r.kind} ${r.id}${r.why ? `, found by ${r.why}` : ""}${r.where ? `, in ${r.where}` : ""}`} className={ROW} onClick={() => show(r)}>
                 <span className="min-w-0 flex-1 truncate">{r.name}</span>
+                {r.why && <span className="shrink-0 rounded-sm border border-line px-1 text-2xs text-text-3">{r.why}</span>}
                 <span className="shrink-0 font-mono text-xs text-text-2">{r.id}</span>
                 <span className="w-20 shrink-0 truncate text-right text-xs text-text-3">{r.kind}</span>
               </button>

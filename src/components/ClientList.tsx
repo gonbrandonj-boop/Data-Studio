@@ -2,7 +2,7 @@
 // chevron only folds; the name brings the client to the front where it was last. What is folded, the names given here,
 // the pins and the order are the store's `clients` (clientsRules.ts), kept between runs by each client's place: none
 // of it touches a tab, an edit, a connection or which client is in front.
-import { lazy, Suspense, useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { ChevronRight, Database, Folder, FolderOpen, ListChecks, Map as MapIcon, Package, Pin, Server, Sparkles, Table2, TriangleAlert, type LucideIcon } from "lucide-react";
 import type { ArchiveView } from "../lib/api";
 import { errorMessage } from "../lib/api";
@@ -27,11 +27,20 @@ import {
   pin,
   rename,
   rowStep,
+  profileChip,
   rowTitle,
   sectionsOf,
   shownName,
   step,
   MOST_NAME,
+  TAGS,
+  TAG_LABEL,
+  clientMatches,
+  group,
+  groupOf,
+  groupsOf,
+  tag,
+  tagOf,
   type Section,
 } from "./clientsRules";
 import type { ClientAct, ClientMenuAt } from "./ClientMenu";
@@ -117,19 +126,29 @@ interface RowProps {
   row: Row;
   front: boolean;
   wide: boolean;
-  renaming: boolean;
+  /** What of the client is being typed or chosen in its own row: its name here, its group, its colour tag. */
+  editing: Editing | null;
+  /** The groups in use, offered while a group is typed. */
+  groups: readonly string[];
   drop: "before" | "after" | undefined;
   onMenu: (at: ClientMenuAt) => void;
-  onRenamed: (name: string | null) => void;
+  /** What was typed or chosen; null: left as it was (Escape). For a tag: its name, or "" for none. */
+  /** `value` null: left as it was. `back`: the keyboard goes back to the client's name (a key ended it); false when
+   *  the keyboard or the pointer went elsewhere by itself, where it stays. */
+  onEdited: (what: Editing, value: string | null, back: boolean) => void;
   onHeld: (e: PointerEvent<HTMLButtonElement>, identity: string) => void;
 }
 
-function ClientRow({ row, front, wide, renaming, drop, onMenu, onRenamed, onHeld }: RowProps) {
+type Editing = "name" | "group" | "tag";
+
+function ClientRow({ row, front, wide, editing, groups, drop, onMenu, onEdited, onHeld }: RowProps) {
   const { id, identity, tab, archive } = row;
   const kept = useApp((s) => s.clients);
   const unsaved = useApp((s) => unsavedTabs(s).filter((t) => t.archiveId === id).length);
   const setup = useSetups((s) => s[id]);
   const pagesId = useId();
+  // A box ended by a key is ended once: the loss of the keyboard that follows says nothing more.
+  const ended = useRef(false);
   const facts = archive.client;
   const pages = !!facts;
   // The collapsed rail has no room for a chevron: it shows the pages of the client in front, as it did.
@@ -138,7 +157,12 @@ function ClientRow({ row, front, wide, renaming, drop, onMenu, onRenamed, onHeld
   const pinned = isPinned(kept, identity);
   const marks = marksOf({ unsaved, profile: !facts || !!facts.profile, cutOff: facts?.cutOff.length ?? 0, setup });
   const connected = setup?.connections.filter((c) => c.state !== "offline").length ?? 0;
-  const title = rowTitle(name, archive.path, facts ? (facts.profile?.name ?? null) : "Archive", marks, pinned);
+  // Its format profile, as the design's row carries it; the tooltip says it in full.
+  const chip = profileChip(facts?.profile?.name);
+  const tagged = tagOf(kept, identity);
+  const inGroup = groupOf(kept, identity);
+  const title = rowTitle(name, archive.path, facts ? (facts.profile?.name ?? null) : "Archive", marks, pinned, { tag: tagged, group: inGroup });
+  const groupsId = useId();
   const toggle = () => {
     const s = useApp.getState();
     s.setClients(fold(s.clients, identity, !isFolded(s.clients, identity)));
@@ -175,21 +199,62 @@ function ClientRow({ row, front, wide, renaming, drop, onMenu, onRenamed, onHeld
           ) : (
             <span className="w-6 shrink-0" />
           ))}
-        {renaming ? (
-          <input
-            autoFocus
-            defaultValue={name}
-            maxLength={MOST_NAME}
-            aria-label={`Display name of ${tab.title}`}
-            className="h-7 min-w-0 flex-1 rounded-xs border border-gold bg-bg-0 px-1.5 text-sm text-text-0 outline-none"
-            onFocus={(e) => e.currentTarget.select()}
-            onBlur={(e) => onRenamed(e.currentTarget.value)}
+        {editing === "name" || editing === "group" ? (
+          <>
+            <input
+              autoFocus
+              defaultValue={editing === "name" ? name : (inGroup ?? "")}
+              maxLength={MOST_NAME}
+              list={editing === "group" ? groupsId : undefined}
+              placeholder={editing === "group" ? "Group name; empty for none" : undefined}
+              aria-label={editing === "name" ? `Display name of ${tab.title}` : `Group of ${name}: a name, or empty for none`}
+              className="h-7 min-w-0 flex-1 rounded-xs border border-gold bg-bg-0 px-1.5 text-sm text-text-0 outline-none"
+              onFocus={(e) => ((ended.current = false), e.currentTarget.select())}
+              onBlur={(e) => !ended.current && onEdited(editing, e.currentTarget.value, false)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                // A name being composed (an IME's candidate) is not ended by its Enter or its Escape.
+                if (e.nativeEvent.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return;
+                ended.current = true;
+                onEdited(editing, e.key === "Enter" ? e.currentTarget.value : null, true);
+              }}
+            />
+            {editing === "group" && <datalist id={groupsId}>{groups.map((g) => <option key={g} value={g} />)}</datalist>}
+          </>
+        ) : editing === "tag" ? (
+          // The tags by name, each with its colour beside it; the one it has is marked. Escape leaves it as it was.
+          <div
+            role="radiogroup"
+            aria-label={`Colour tag of ${name}`}
+            className="flex h-7 min-w-0 flex-1 items-center gap-0.5 px-1"
             onKeyDown={(e) => {
               e.stopPropagation();
-              if (e.key === "Enter") onRenamed(e.currentTarget.value);
-              else if (e.key === "Escape") onRenamed(null);
+              if (e.key === "Escape") return ((ended.current = true), onEdited("tag", null, true));
+              const all = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=radio]")];
+              const at = all.indexOf(document.activeElement as HTMLElement);
+              const to = e.key === "ArrowRight" || e.key === "ArrowDown" ? at + 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? at - 1 : -2;
+              if (to !== -2) (e.preventDefault(), all[(to + all.length) % all.length]?.focus());
             }}
-          />
+            onFocus={() => (ended.current = false)}
+            onBlur={(e) => !ended.current && !e.currentTarget.contains(e.relatedTarget) && onEdited("tag", null, false)}
+          >
+            {([null, ...TAGS] as const).map((t) => (
+              <button
+                key={t ?? "none"}
+                type="button"
+                role="radio"
+                aria-checked={tagged === t}
+                autoFocus={tagged === t}
+                tabIndex={tagged === t ? 0 : -1}
+                aria-label={t ? TAG_LABEL[t] : "No tag"}
+                title={t ? TAG_LABEL[t] : "No tag"}
+                onClick={() => ((ended.current = true), onEdited("tag", t ?? "", true))}
+                className={cx("flex h-6 w-6 shrink-0 items-center justify-center rounded-xs border hover:bg-bg-3", tagged === t ? "border-gold" : "border-transparent")}
+              >
+                {t ? <span className="client-tag" data-tag={t} /> : <span className="text-2xs text-text-2">–</span>}
+              </button>
+            ))}
+          </div>
         ) : (
           <button
             type="button"
@@ -204,7 +269,9 @@ function ClientRow({ row, front, wide, renaming, drop, onMenu, onRenamed, onHeld
           >
             <Folder size={15} strokeWidth={1.75} className="shrink-0" />
             <span className="min-w-0 flex-1 truncate">{name}</span>
+            {chip && wide && <span className="client-chip" aria-hidden>{chip}</span>}
             <span className="client-marks flex shrink-0 items-center gap-1">
+              {tagged && <span role="img" aria-label={`Tag: ${TAG_LABEL[tagged]}`} className="client-tag" data-tag={tagged} />}
               {pinned && <Pin size={11} aria-label="Pinned" className="text-text-3" />}
               {connected > 0 && !marks.writing && <Database size={11} aria-label={`${connected} database connection${connected === 1 ? "" : "s"} open`} className="text-ok" />}
               {marks.warnings.length > 0 && <TriangleAlert size={12} aria-label={marks.warnings.join(". ")} className={marks.writing ? "text-err" : "text-warn"} />}
@@ -231,7 +298,16 @@ export function ClientList({ wide }: { wide: boolean }) {
   const kept = useApp((s) => s.clients);
   const active = useApp((s) => s.activeTab);
   const [menu, setMenu] = useState<ClientMenuAt | null>(null);
-  const [renaming, setRenaming] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ identity: string; what: Editing } | null>(null);
+  // What is typed above the list: it hides the clients it does not ask for, and changes nothing of them.
+  const [asked, setAsked] = useState("");
+  // A client opened while the list is narrowed is seen: the box is emptied, so what was just opened is never missing.
+  const open = useApp((s) => s.tabs.filter((t) => t.kind === "archive").length);
+  const [was, setWas] = useState(open);
+  if (open !== was) {
+    setWas(open);
+    if (open > was) setAsked("");
+  }
   const [drop, setDrop] = useState<{ identity: string; after: boolean } | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const held = useRef<{ identity: string; y: number; moving: boolean } | null>(null);
@@ -270,6 +346,13 @@ export function ClientList({ wide }: { wide: boolean }) {
   }, [front]);
 
   if (!rows.length) return null;
+  // The box that narrows the list is of the wide rail: with the rail collapsed, where it has no room, nothing is hidden by it.
+  const query = wide ? asked.trim() : "";
+  const listed = query
+    ? rows.filter((r) => clientMatches(query, { name: shownName(kept, r.identity, r.tab.title), own: r.tab.title, path: r.archive.path, profile: r.archive.client?.profile?.name ?? null, tag: tagOf(kept, r.identity), group: groupOf(kept, r.identity) }))
+    : rows;
+  // The clients on screen: one place up or down is a place among these, so a move is always seen.
+  const among = listed.map((r) => r.identity);
   const set = (next: typeof kept) => next !== kept && useApp.getState().setClients(next);
   const rowOf = (identity: string) => rows.find((r) => r.identity === identity);
   const focusName = (identity: string) => requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-client="${CSS.escape(identity)}"] [data-client-name]`)?.focus());
@@ -282,9 +365,11 @@ export function ClientList({ wide }: { wide: boolean }) {
     else if (a === "others") set(foldOthers(kept, identity, shown));
     else if (a === "unfoldAll") set(foldAll(kept, shown, false));
     else if (a === "foldAll") set(foldAll(kept, shown, true));
-    else if (a === "rename") setRenaming(identity);
+    else if (a === "rename") setEditing({ identity, what: "name" });
+    else if (a === "group") setEditing({ identity, what: "group" });
+    else if (a === "tag") setEditing({ identity, what: "tag" });
     else if (a === "pin") set(pin(kept, identity, !isPinned(kept, identity)));
-    else if (a === "up" || a === "down") (set(step(kept, shown, identity, a === "up" ? -1 : 1)), focusName(identity));
+    else if (a === "up" || a === "down") (set(step(kept, shown, identity, a === "up" ? -1 : 1, among)), focusName(identity));
     else if (a === "reveal") void setupApi.showFolder(row.id).catch((e: unknown) => s.toast("error", `The folder was not shown: ${errorMessage(e)}`));
     else if (a === "copy")
       void navigator.clipboard.writeText(row.archive.path).then(
@@ -317,7 +402,7 @@ export function ClientList({ wide }: { wide: boolean }) {
     else if (todo === "fold") set(fold(kept, identity, true));
     else if (todo === "child") group.querySelector<HTMLElement>(".client-pages [data-row]")?.focus();
     else if (todo === "parent") group.querySelector<HTMLElement>("[data-client-name]")?.focus();
-    else if (todo === "rename") setRenaming(identity);
+    else if (todo === "rename") setEditing({ identity, what: "name" });
     else act(todo, identity);
   };
 
@@ -339,6 +424,8 @@ export function ClientList({ wide }: { wide: boolean }) {
     const h = held.current;
     if (!h) return;
     if (!h.moving) {
+      // Let go outside the list before it moved: nothing is held any more, and a later pass over the list carries nothing.
+      if (!(e.buttons & 1)) return void (held.current = null);
       if (Math.abs(e.clientY - h.y) < DRAG_START) return;
       h.moving = true;
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -359,12 +446,26 @@ export function ClientList({ wide }: { wide: boolean }) {
   };
 
   const menuRow = menu ? rowOf(menu.identity) : undefined;
-  const peers = menuRow ? shown.filter((x) => isPinned(kept, x) === isPinned(kept, menuRow.identity)) : [];
+  // The clients it may stand beside: the pinned ones, or those of its group (clientsRules.ts `moveWhy`).
+  const peers = menuRow ? among.filter((x) => x === menuRow.identity || !moveWhy(kept, menuRow.identity, x)) : [];
+  const inUse = groupsOf(kept, shown);
   // Its own name's rows, then each unfolded client's pages: what the list would need to show all of itself.
   const count = rows.reduce((n, r) => n + 1 + (r.archive.client && !isFolded(kept, r.identity) ? sectionsOf({ client: true, unsaved: 0 }).length : 0), 0);
   return (
     <>
-      <h2 className="nav-heading shrink-0">Clients</h2>
+      <h2 className="nav-heading shrink-0">Clients{rows.length > 1 && <span className="tabular font-medium tracking-normal text-text-2">{query ? `${listed.length} of ${rows.length}` : rows.length}</span>}</h2>
+      {/* With several clients open, a box that narrows the list by name, path, profile, tag or group. */}
+      {wide && (rows.length > 1 || query !== "") && (
+        <input
+          type="search"
+          value={asked}
+          onChange={(e) => setAsked(e.target.value)}
+          onKeyDown={(e) => e.key === "Escape" && asked !== "" && (e.stopPropagation(), setAsked(""))}
+          placeholder="Filter clients"
+          aria-label="Filter the open clients by name, path, profile, tag or group"
+          className="client-filter mb-1 h-7 w-full shrink-0 rounded-xs border border-line bg-bg-0 px-2 text-xs text-text-0 placeholder:text-text-3"
+        />
+      )}
       <div
         ref={list}
         role="group"
@@ -379,23 +480,42 @@ export function ClientList({ wide }: { wide: boolean }) {
         // The click that ends a carry activates nothing.
         onClickCapture={(e) => moved.current && ((moved.current = false), e.stopPropagation(), e.preventDefault())}
       >
-        {rows.map((row) => (
-          <ClientRow
-            key={row.identity}
-            row={row}
-            front={row.identity === front}
-            wide={wide}
-            renaming={renaming === row.identity}
-            drop={drop?.identity === row.identity ? (drop.after ? "after" : "before") : undefined}
-            onMenu={setMenu}
-            onRenamed={(name) => {
-              setRenaming(null);
-              if (name !== null) set(rename(kept, row.identity, name === row.tab.title ? "" : name));
-              focusName(row.identity);
-            }}
-            onHeld={onHeld}
-          />
-        ))}
+        {listed.length === 0 && <p role="status" className="px-2 py-1.5 text-xs text-text-2">No open client is called that, or has that path, profile, tag or group.</p>}
+        {listed.map((row, i) => {
+          // A heading where a group begins, below the pinned clients and those in no group.
+          const heads = wide && !isPinned(kept, row.identity) ? groupOf(kept, row.identity) : null;
+          const before = listed[i - 1];
+          const starts = heads !== null && (!before || isPinned(kept, before.identity) || groupOf(kept, before.identity) !== heads);
+          return (
+            <Fragment key={row.identity}>
+              {starts && (
+                <h3 className="client-group-name mt-1 flex h-6 shrink-0 items-center gap-1.5 px-2 text-2xs font-semibold tracking-wide text-text-3 uppercase">
+                  <span className="min-w-0 truncate">{heads}</span>
+                  <span className="tabular font-medium tracking-normal">{listed.filter((r) => !isPinned(kept, r.identity) && groupOf(kept, r.identity) === heads).length}</span>
+                </h3>
+              )}
+              <ClientRow
+                row={row}
+                front={row.identity === front}
+                wide={wide}
+                editing={editing?.identity === row.identity ? editing.what : null}
+                groups={inUse}
+                drop={drop?.identity === row.identity ? (drop.after ? "after" : "before") : undefined}
+                onMenu={setMenu}
+                onEdited={(what, value, back) => {
+                  setEditing(null);
+                  if (value !== null) {
+                    if (what === "name") set(rename(kept, row.identity, value === row.tab.title ? "" : value));
+                    else if (what === "group") set(group(kept, row.identity, value));
+                    else set(tag(kept, row.identity, TAGS.find((t) => t === value) ?? null));
+                  }
+                  if (back) focusName(row.identity);
+                }}
+                onHeld={onHeld}
+              />
+            </Fragment>
+          );
+        })}
       </div>
       {menu && menuRow && (
         <Suspense fallback={null}>
@@ -411,6 +531,8 @@ export function ClientList({ wide }: { wide: boolean }) {
               up: peers.indexOf(menuRow.identity) > 0,
               down: peers.indexOf(menuRow.identity) < peers.length - 1,
               auto: kept.auto,
+              tag: tagOf(kept, menuRow.identity),
+              group: groupOf(kept, menuRow.identity),
             }}
             onAct={(a) => act(a, menu.identity)}
             onClose={() => setMenu(null)}

@@ -284,7 +284,8 @@ pub(super) fn read(stored: &[u8]) -> &[u8] {
     readable(stored).unwrap_or_default()
 }
 
-/// The bytes to store for `name`: `base` when it reads the same. Refused when the client would read something else.
+/// The bytes to store for `name`: `base` when it reads the same; else the name, closed as `base` was
+/// ([`closing_zeros`]). Refused when the client would read something else.
 pub(super) fn stored(name: Vec<u8>, base: &[u8], at: impl FnOnce() -> String) -> Result<Vec<u8>> {
     if read(base) == name {
         return Ok(base.to_vec());
@@ -292,7 +293,24 @@ pub(super) fn stored(name: Vec<u8>, base: &[u8], at: impl FnOnce() -> String) ->
     if read(&name) != name {
         return Err(no_file_name(&at(), &name));
     }
-    Ok(name)
+    let closed = [name.as_slice(), closing_zeros(base)].concat();
+    Ok(if closed.len() <= MAX_NAME {
+        closed
+    } else {
+        name
+    })
+}
+
+/// The zero bytes a stored name ends with, when nothing else follows its text: the names of a `.MLT` and a `.ITM`
+/// file carry one, a `.MON` file's none. A name typed over one is closed the same way, so the file keeps its own
+/// form and the old name typed again gives the old bytes.
+fn closing_zeros(base: &[u8]) -> &[u8] {
+    let tail = &base[crate::sdata::fields::cut(base).len()..];
+    if tail.iter().all(|&b| b == 0) {
+        tail
+    } else {
+        &[]
+    }
 }
 
 pub(super) fn no_file_name(at: &str, name: &[u8]) -> FormatError {

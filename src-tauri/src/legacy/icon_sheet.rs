@@ -1,4 +1,4 @@
-//! One icon of a client's icon sheet: replaced by a picture, or saved as a PNG.
+//! One icon of a client's icon sheet: replaced by a picture file or by a picture taken of a model, or saved as a PNG.
 //!
 //! A sheet (`interface\icon\<file>`) holds many icons in a grid, and many rows can show the same one. A replacement
 //! writes over that one cell only ([`region::write_region`]): the other icons keep their bytes. It is one Replace of
@@ -51,15 +51,19 @@ pub struct IconReplaced {
 const MAX_PICTURE: u64 = 96 << 20;
 
 /// A sheet of the client: its entry, its name as the client shows it, its bytes now and its size in pixels.
-struct Sheet {
-    entry: usize,
-    name: String,
-    bytes: Vec<u8>,
-    size: (u32, u32),
+pub(super) struct Sheet {
+    pub(super) entry: usize,
+    pub(super) name: String,
+    pub(super) bytes: Vec<u8>,
+    pub(super) size: (u32, u32),
 }
 
 /// The sheet the game draws `cell` from, in its order (the file, then its fallback): the first that reads.
-fn sheet_of(state: &AppState, archive_id: u64, cell: &SheetCell) -> CommandResult<Sheet> {
+pub(super) fn sheet_of(
+    state: &AppState,
+    archive_id: u64,
+    cell: &SheetCell,
+) -> CommandResult<Sheet> {
     let archive = state.archive(archive_id)?;
     let paths = atlas_paths(&cell.file, cell.fallback.as_deref())?;
     if let Some(problem) = paths.iter().find_map(|p| asset_ref(p.as_bytes()).problem) {
@@ -120,15 +124,10 @@ pub(crate) async fn replace_icon(
     picture: &Path,
     seen: Option<&str>,
 ) -> CommandResult<IconReplaced> {
-    let Sheet {
-        entry,
-        name: sheet,
-        bytes: base,
-        size,
-    } = sheet_of(state, archive_id, &cell)?;
-    let rect = rect_of(&cell, size)?;
+    // Key material is never read as a picture, whatever its name says (own_format.rs does the same).
+    super::import::refuse_key(picture)?;
     let (from, shown) = (picture.to_path_buf(), picture.display().to_string());
-    let (base_sha, written) = blocking(move || {
+    put_icon(state, archive_id, cell, seen, move |rect| {
         // A picture for one icon: a file past this is no icon's picture, and is not read into memory to find out.
         let length = std::fs::metadata(&from)
             .map_err(|e| CommandError::new("io", format!("{shown}: {e}")))?
@@ -148,7 +147,74 @@ pub(crate) async fn replace_icon(
                 rect.width, rect.height
             ));
         }
-        let rgba = region::fit(rgba, (w, h), (rect.width, rect.height))?;
+        Ok((region::fit(rgba, (w, h), (rect.width, rect.height))?, notes))
+    })
+    .await
+}
+
+/// The longest side of the picture a model's view sends for an icon.
+const MAX_VIEW_SIDE: u32 = 512;
+
+/// The icon `cell` of the client `archive_id` replaced by a picture taken of a model: `rgba`, a square `side` pixels
+/// wide, see-through around the model. It is made the icon's size and kept as [`replace_icon`] keeps a file's.
+#[tauri::command]
+pub async fn legacy_icon_from_view(
+    state: State<'_, AppState>,
+    archive_id: u64,
+    cell: SheetCell,
+    side: u32,
+    rgba: Vec<u8>,
+    seen: Option<String>,
+) -> CommandResult<IconReplaced> {
+    icon_from_view(&state, archive_id, cell, side, rgba, seen.as_deref()).await
+}
+
+pub(crate) async fn icon_from_view(
+    state: &AppState,
+    archive_id: u64,
+    cell: SheetCell,
+    side: u32,
+    rgba: Vec<u8>,
+    seen: Option<&str>,
+) -> CommandResult<IconReplaced> {
+    let whole = (1..=MAX_VIEW_SIDE).contains(&side) && rgba.len() == (side as usize).pow(2) * 4;
+    if !whole {
+        return Err(refuse(
+            "The picture of the model did not arrive whole: nothing was changed.",
+        ));
+    }
+    if rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
+        return Err(refuse(
+            "Nothing of the model is in the picture: nothing was changed.",
+        ));
+    }
+    put_icon(state, archive_id, cell, seen, move |rect| {
+        Ok((
+            region::fit(rgba, (side, side), (rect.width, rect.height))?,
+            Vec::new(),
+        ))
+    })
+    .await
+}
+
+/// One icon's pixels put in its sheet and kept as one Replace of the sheet in the client's change list. `picture`
+/// answers the icon's RGBA at the size of `rect`, with what is to be said of it; it runs off the main thread.
+async fn put_icon(
+    state: &AppState,
+    archive_id: u64,
+    cell: SheetCell,
+    seen: Option<&str>,
+    picture: impl FnOnce(Rect) -> CommandResult<(Vec<u8>, Vec<String>)> + Send + 'static,
+) -> CommandResult<IconReplaced> {
+    let Sheet {
+        entry,
+        name: sheet,
+        bytes: base,
+        size,
+    } = sheet_of(state, archive_id, &cell)?;
+    let rect = rect_of(&cell, size)?;
+    let (base_sha, written) = blocking(move || {
+        let (rgba, mut notes) = picture(rect)?;
         let mut written = region::write_region(&base, rect, &rgba)?;
         // By what the game draws, the largest level: written twice, the smallest levels' blocks can still differ.
         if region::read_level0(&written.bytes)?.2 == region::read_level0(&base)?.2 {

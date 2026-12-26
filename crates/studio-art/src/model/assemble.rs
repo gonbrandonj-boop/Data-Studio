@@ -1,6 +1,7 @@
 //! Several meshes shown as the one model the client draws them as: a character's parts, a monster's, mount's or wing's.
 
-use super::skin::skin_to;
+use super::math::{Mat4, multiply};
+use super::skin::{SkinnedGeometry, skin_to};
 use super::{Pose, PreviewMesh, PreviewModel, Skin, TextureRef, update_bounds};
 use crate::error::{FormatError, Result};
 
@@ -22,10 +23,70 @@ pub(super) fn bones_used(skin: &Skin) -> usize {
         .map_or(0, |joint| usize::from(*joint) + 1)
 }
 
+/// Where a part a character holds is drawn: with `local`, then bone `bone` of the pose, in no skin.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeldAt {
+    pub bone: usize,
+    pub local: Mat4,
+}
+
+/// A mesh's vertices drawn rigidly with `at.local * pose[at.bone]` (row vectors), as an old client's game draws what
+/// a hand holds (EP5 004288b0: the bone's matrix in the pose, before any inverse bind). A normal turns with the
+/// matrix's 3x3, as a skinned one does. A pose without that bone is refused; a bone its clip leaves undefined draws
+/// nothing, as a vertex skinned to one is not drawn.
+fn rigid(mesh: &PreviewMesh, pose: &Pose, at: &HeldAt) -> Result<SkinnedGeometry> {
+    let joint = pose.joints.get(at.bone).ok_or_else(|| {
+        FormatError::invalid(format!(
+            "the clip moves {} bones and the hand is its bone {}",
+            pose.joints.len(),
+            at.bone
+        ))
+    })?;
+    let m = multiply(&at.local, &joint.global);
+    let seen = m.iter().all(|x| x.is_finite());
+    let count = mesh.positions.len() / 3;
+    let mut positions = Vec::with_capacity(count * 3);
+    for p in mesh.positions.as_chunks::<3>().0 {
+        for c in 0..3 {
+            positions.push(match seen {
+                true => p[0] * m[c] + p[1] * m[4 + c] + p[2] * m[8 + c] + m[12 + c],
+                false => f32::NAN,
+            });
+        }
+    }
+    let mut normals = Vec::with_capacity(mesh.normals.len());
+    for n in mesh.normals.as_chunks::<3>().0 {
+        for c in 0..3 {
+            normals.push(n[0] * m[c] + n[1] * m[4 + c] + n[2] * m[8 + c]);
+        }
+    }
+    Ok(SkinnedGeometry {
+        positions,
+        normals,
+        indices: if seen {
+            mesh.indices.clone()
+        } else {
+            Vec::new()
+        },
+        hidden_vertices: if seen { 0 } else { count },
+    })
+}
+
 /// Puts `parts` together, every skinned mesh posed by `pose` (all in client space). `worn`: a mesh keeps only the
 /// palette its vertices use, as the client cuts a character's; an entity's pose must have a bone for the whole palette. Without a
 /// pose, and for a cloak's cloth, the vertices stay as stored.
 pub fn assemble(parts: &[AssemblyPart], pose: Option<&Pose>, worn: bool) -> Result<PreviewModel> {
+    assemble_held(parts, pose, worn, &[])
+}
+
+/// [`assemble`], some parts held by the character the others are: part `i` with `held[i]` is drawn at its bone of
+/// the pose ([`HeldAt`]); without a pose it stays as stored, like every part.
+pub fn assemble_held(
+    parts: &[AssemblyPart],
+    pose: Option<&Pose>,
+    worn: bool,
+    held: &[Option<HeldAt>],
+) -> Result<PreviewModel> {
     let first = &parts
         .first()
         .ok_or_else(|| FormatError::invalid("there is no part to draw"))?
@@ -43,7 +104,8 @@ pub fn assemble(parts: &[AssemblyPart], pose: Option<&Pose>, worn: bool) -> Resu
         vertex_animation: None,
         notes: Vec::new(),
     };
-    for part in parts {
+    for (i, part) in parts.iter().enumerate() {
+        let at = held.get(i).copied().flatten();
         if part.model.cull_back_faces != Some(true) {
             out.cull_back_faces = Some(false);
         }
@@ -57,8 +119,9 @@ pub fn assemble(parts: &[AssemblyPart], pose: Option<&Pose>, worn: bool) -> Resu
                 })
         });
         for mesh in &part.model.meshes {
-            let posed = match (pose, &part.model.skeleton, &mesh.skin) {
-                (Some(pose), Some(skeleton), Some(skin)) => {
+            let posed = match (pose, at, &part.model.skeleton, &mesh.skin) {
+                (Some(pose), Some(at), ..) => Some(rigid(mesh, pose, &at)?),
+                (Some(pose), None, Some(skeleton), Some(skin)) => {
                     let used = match worn {
                         true => bones_used(skin).min(skeleton.joints.len()),
                         false => skeleton.joints.len(),
@@ -194,6 +257,53 @@ mod tests {
         // The cloth draws both sides, so the model does.
         assert_eq!(m.cull_back_faces, Some(false));
         assert!(m.notes.is_empty());
+    }
+
+    #[test]
+    fn a_held_part_is_drawn_at_its_bone_of_the_pose_and_the_body_is_skinned_as_before() {
+        // The hand is bone 1, raised by 5; what it holds is turned a quarter round Z first: +X becomes +Y.
+        let mut turn = IDENTITY;
+        (turn[0], turn[1], turn[4], turn[5]) = (0.0, 1.0, -1.0, 0.0);
+        let hand = Some(HeldAt {
+            bone: 1,
+            local: turn,
+        });
+        let mut blade = part("blade", 0, None);
+        blade.model.meshes[0].normals = [1.0, 0.0, 0.0].repeat(3);
+        let parts = [part("upper", 2, None), blade];
+        let m = assemble_held(&parts, Some(&pose()), true, &[None, hand]).unwrap();
+        // The body as `assemble` poses it; the blade's (1, 0, 0) at (0, 1 + 5, 0), its normal turned with it.
+        assert_eq!(m.meshes[0].positions[1], 5.0);
+        assert_eq!(m.meshes[1].positions[..6], [0.0, 5.0, 0.0, 0.0, 6.0, 0.0]);
+        assert_eq!(m.meshes[1].normals[..3], [0.0, 1.0, 0.0]);
+        assert_eq!(m.meshes[1].indices, [0, 1, 2]);
+        // Without a pose it stays as stored, with the same meshes: the view is the same document, posed or not.
+        let still = assemble_held(&parts, None, true, &[None, hand]).unwrap();
+        assert_eq!(
+            still.meshes[1].positions[..6],
+            [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+        );
+        assert_eq!(still.meshes.len(), m.meshes.len());
+        // A clip without the hand's bone is refused in words; a bone the clip leaves undefined draws nothing.
+        let far = Some(HeldAt {
+            bone: 7,
+            local: IDENTITY,
+        });
+        let why = assemble_held(&parts, Some(&pose()), true, &[None, far]).unwrap_err();
+        assert!(why.to_string().contains("bone 7"), "{why}");
+        let mut lost = pose();
+        lost.joints[1].global[12] = f32::NAN;
+        let unposed = HeldAt {
+            bone: 1,
+            local: IDENTITY,
+        };
+        let none = assemble_held(&parts[1..], Some(&lost), true, &[Some(unposed)]).unwrap();
+        assert!(none.meshes[0].indices.is_empty());
+        // `assemble` is the same with nothing held.
+        assert_eq!(
+            assemble(&parts, Some(&pose()), true).unwrap().meshes[1].positions[..3],
+            [0.0, 0.0, 0.0]
+        );
     }
 
     #[test]

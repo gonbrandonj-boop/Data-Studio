@@ -90,15 +90,19 @@ test("a search starts soon enough after a key that its results are painted withi
   // docs/PERFORMANCE.md: the search itself and its painting took about 35 ms at the 95th percentile's worst (46 ms), so the
   // wait before it may be 50 ms at most.
   const MOST_WAIT_MS = 50;
-  const wait = (file: string, name: string): number => {
-    const source = readFileSync(file, "utf8");
-    const value = new RegExp(`^const ${name} = (\\d+);$`, "m").exec(source);
+  /** The wait `name`, set in `file`, and waited in each of `users` (Find and Quick edit share one). */
+  const wait = (file: string, name: string, users: readonly string[]): number => {
+    const value = new RegExp(`^(?:export )?const ${name} = (\\d+);$`, "m").exec(readFileSync(file, "utf8"));
     assert.ok(value, `${file} names ${name}`);
-    assert.match(source, new RegExp(`\\}?, ${name}\\);`), `${file} waits ${name}`);
+    for (const user of users) assert.match(readFileSync(user, "utf8"), new RegExp(`\\}?, ${name}\\);`), `${user} waits ${name}`);
     return Number(value[1]);
   };
-  for (const [file, name] of [["src/features/Find.tsx", "SEARCH_AFTER_MS"], ["src/features/table/useViews.ts", "FILTER_AFTER_MS"]] as const) {
-    const ms = wait(file, name);
+  const waits = [
+    ["src/features/findRules.ts", "SEARCH_AFTER_MS", ["src/features/Find.tsx", "src/components/QuickTables.tsx"]],
+    ["src/features/table/useViews.ts", "FILTER_AFTER_MS", ["src/features/table/useViews.ts"]],
+  ] as const;
+  for (const [file, name, users] of waits) {
+    const ms = wait(file, name, users);
     assert.ok(ms > 0 && ms <= MOST_WAIT_MS, `${name} is ${ms} ms`);
   }
 });

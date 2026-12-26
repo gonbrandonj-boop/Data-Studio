@@ -163,6 +163,7 @@ export class Stage {
     this.controls.addEventListener("change", this.paint);
     this.sizes = new ResizeObserver(() => {
       if (!host.clientWidth || !host.clientHeight) return;
+      this.renderer.setPixelRatio(window.devicePixelRatio || 1); // the screen's scale may have changed with the size
       this.renderer.setSize(host.clientWidth, host.clientHeight);
       this.camera.aspect = host.clientWidth / host.clientHeight;
       this.camera.updateProjectionMatrix();

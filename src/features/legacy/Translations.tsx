@@ -17,7 +17,7 @@ interface Shown { language: string; gap: Gap; offset: number }
 
 const short = (tag: string): string => languageOf(tag)?.name ?? (tag || "no language");
 
-export default function Translations({ archiveId, table, label, language, onOpen, onClose }: {
+export default function Translations({ archiveId, table, label, language, onOpen, onEdit, onClose }: {
   archiveId: number;
   table: ClientTable;
   label?: string;
@@ -25,6 +25,8 @@ export default function Translations({ archiveId, table, label, language, onOpen
   language: string;
   /** Opens the table in the language of that code. */
   onOpen: (code: string) => void;
+  /** Opens the table's texts as a sheet, its languages side by side, to type into. */
+  onEdit?: () => void;
   onClose: () => void;
 }) {
   const [base, setBase] = useState<string | null>(() => table.texts.find((t) => languageOf(t.language)?.code === language)?.language ?? null);
@@ -92,6 +94,7 @@ export default function Translations({ archiveId, table, label, language, onOpen
                 </select>
               </label>
               <p className="text-xs text-text-2">{baseSummary(report)}</p>
+              {onEdit && <Button icon={SquarePen} className="ml-auto" title="Every text of the table, its languages side by side, to translate or correct" onClick={onEdit}>Edit the texts</Button>}
             </div>
             {report.others.length === 0 ? (
               <p className="text-sm text-text-1">This table has one text file: there is no other language to compare it with.</p>

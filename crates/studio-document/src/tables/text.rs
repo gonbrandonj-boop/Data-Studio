@@ -21,6 +21,8 @@ pub const CODE_PAGES: &[(&str, &str)] = &[
     ("Shift_JIS", "Japanese (932)"),
     ("GBK", "Simplified Chinese (936)"),
     ("Big5", "Traditional Chinese (950)"),
+    // No old client is known to write it; a table someone converted is read in it all the same.
+    ("UTF-8", "Unicode (UTF-8)"),
 ];
 
 /// A code page for `[ubyte]` text.

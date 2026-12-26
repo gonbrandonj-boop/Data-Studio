@@ -110,7 +110,8 @@ pub(crate) fn to_doc(file: &SetItemFile, schema: &Schema) -> Result<Table> {
 }
 
 /// SetItem.SData for the table document `root`. A text the base reads the same at its row keeps its stored bytes.
-/// Refused: a bonus whose text is `0` or `0.0`, which the client reads as no bonus.
+/// Refused: a bonus whose text is `0` or `0.0`, which the client reads as no bonus, and a text at a place that is
+/// switched off, which no file keeps.
 pub(crate) fn from_doc(
     schema: &Schema,
     root: &Table,
@@ -130,15 +131,28 @@ pub(crate) fn from_doc(
         let mut bonuses = [const { Vec::new() }; PARTS];
         for (b, bonus) in held.iter().enumerate() {
             let text = bytes_of(schema, bonus, "text")?;
-            let text = (int_of(schema, bonus, "present")? != 0).then_some(text.as_slice());
+            let on = int_of(schema, bonus, "present")? != 0;
+            // The file keeps no text of a place that is off: said here, in the words of the switch, before the
+            // check of what a file can hold names the text alone.
+            if !on && !text.is_empty() {
+                return Err(FormatError::invalid(format!(
+                    "set row {i}, bonus {}: it is switched off (present), but it has the text \"{}\", which the file \
+                     would not keep: switch the bonus on, or empty its text. Nothing was saved",
+                    b + 1,
+                    String::from_utf8_lossy(&text)
+                )));
+            }
+            let text = on.then_some(text.as_slice());
             bonuses[b] = match (previous.map(|p| &p.bonuses[b]), text) {
                 (Some(stored), _) if bonus_text(stored) == text => stored.clone(),
                 (_, Some(t)) => [t, &[0]].concat(),
                 (_, None) => Vec::new(),
             };
             if bonus_text(&bonuses[b]) != text {
+                // Only a bonus switched on can come here: its text is one the client takes for an empty place.
                 return Err(FormatError::invalid(format!(
-                    "set row {i}, bonus {}: the client reads the text {} as no bonus",
+                    "set row {i}, bonus {}: it is switched on (present), but its text is \"{}\", which the client \
+                     reads as no bonus: type the bonus's text, or switch it off. Nothing was saved",
                     b + 1,
                     String::from_utf8_lossy(text.unwrap_or_default())
                 )));

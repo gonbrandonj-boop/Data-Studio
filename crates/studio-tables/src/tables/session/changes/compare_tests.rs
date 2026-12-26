@@ -341,3 +341,134 @@ fn compare_timing() {
             .unwrap()
     });
 }
+
+/// The same bytes in both files, read in two pages: where they show two texts that is a difference, taken as the text
+/// the other file shows. Bytes the other page reads no text in are one too, and there is nothing to take. Made-up names.
+#[test]
+fn equal_bytes_that_read_as_two_texts_are_a_difference() {
+    let page = |label: &str| CodePage::from_label(label).unwrap();
+    let (gbk, korean) = (page("GBK"), page("EUC-KR"));
+    let stored = korean.encode_exact("大王").unwrap();
+    let with = |to: &[u8]| {
+        let (mut s, ..) = open("Item.SData", &item_file());
+        bytes(&mut s.doc, 259, "name_text", to);
+        s
+    };
+    let mut s = with(&stored);
+    s.code_page = gbk;
+    assert_ne!(gbk.decode_exact(&stored).as_deref(), Some("大王"));
+    let same = s.beside_in(with(&stored).doc, gbk).unwrap();
+    assert!(told(&s, &same).is_empty(), "one page: no difference");
+    let other = s.beside_in(with(&stored).doc, korean).unwrap();
+    let known = s.differences(&other, 0);
+    let list = s.compare_with(&other, &known, 0, 9, &NoNames).changes;
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(
+        (&list[0].field[..], &list[0].was[..]),
+        ("name_text", "大王")
+    );
+    let line = &list[0];
+    s.use_from(&other, Some(&known), s.revision(), line.kind, &line.path)
+        .unwrap();
+    assert!(told(&s, &other).is_empty(), "{:?}", told(&s, &other));
+
+    // `É` and `p`: the first is half a letter in EUC-KR, and `p` is no other half.
+    let mut s = with(b"\xC9p");
+    s.code_page = page("windows-1252");
+    let other = s.beside_in(with(b"\xC9p").doc, korean).unwrap();
+    let known = s.differences(&other, 0);
+    let list = s.compare_with(&other, &known, 0, 9, &NoNames).changes;
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(list[0].now, "Ép");
+    let line = &list[0];
+    let refused = s.use_from(&other, Some(&known), s.revision(), line.kind, &line.path);
+    let why = refused.unwrap_err().to_string();
+    assert!(
+        why.contains("same bytes") && why.contains("EUC-KR"),
+        "{why}"
+    );
+    assert!(!s.can_undo());
+}
+
+/// A file read in its own code page ([`Session::beside_in`]): a text both show alike is no difference, a line or a
+/// row taken is the text the other file shows, in this table's bytes, and a text this table's page has no letters
+/// for is refused with nothing changed. Made-up names.
+#[test]
+fn a_file_read_in_another_code_page_gives_its_texts_as_it_shows_them() {
+    let page = |label: &str| CodePage::from_label(label).unwrap();
+    let (gbk, korean) = (page("GBK"), page("EUC-KR"));
+    let items = path(&["items"]);
+    let name = |row: usize| path(&["items", &row.to_string(), "name_text"]);
+    let row_of = |s: &Session, key: &str| {
+        (0..9)
+            .find(|&i| s.row_key(&items, i).as_deref() == Some(key))
+            .unwrap()
+    };
+    let (mut s, ..) = open("Item.SData", &item_file());
+    let (mut other, ..) = open("Item.SData", &item_file());
+    (s.code_page, other.code_page) = (gbk, korean);
+    // 大王 is in both pages, with other bytes in each; Korean's own letters are in EUC-KR alone.
+    s.set(&name(row_of(&s, "257")), "大王").unwrap();
+    other.set(&name(row_of(&other, "257")), "大王").unwrap();
+    other.set(&name(row_of(&other, "259")), "大王").unwrap();
+    other
+        .set(&name(row_of(&other, "769")), "기사의 검")
+        .unwrap();
+    let new = other
+        .insert_row(&items, None, Some(row_of(&other, "257")))
+        .unwrap();
+    other.set(&name(new), "大王").unwrap();
+    let other = s.beside_in(other.doc, korean).unwrap();
+    assert!(s.still_beside_in(&other) && !s.still_beside(&other));
+
+    let lines = told(&s, &other);
+    assert_eq!(
+        lines.len(),
+        3,
+        "the name both show alike is none: {lines:?}"
+    );
+    let known = s.differences(&other, 0);
+    let list = s.compare_with(&other, &known, 0, 9, &NoNames).changes;
+    let line = |was: &str| {
+        let is = |c: &&Change| c.kind == ChangeKind::Cell && c.was == was;
+        list.iter().find(is).unwrap_or_else(|| panic!("{lines:?}"))
+    };
+
+    // Korean's letters are refused, by the text and both pages, and nothing changes.
+    let before = s.doc.root.clone();
+    let refused = line("기사의 검");
+    let why = s
+        .use_from(
+            &other,
+            Some(&known),
+            s.revision(),
+            refused.kind,
+            &refused.path,
+        )
+        .unwrap_err()
+        .to_string();
+    for part in ["기사의 검", "EUC-KR", "GBK", "name_text"] {
+        assert!(why.contains(part), "{part}: {why}");
+    }
+    assert!(s.doc.root == before);
+
+    // The text both pages have is taken as GBK's bytes, and is no difference after.
+    let taken = line("大王");
+    s.use_from(&other, Some(&known), s.revision(), taken.kind, &taken.path)
+        .unwrap();
+    let stored = |s: &mut Session, key: u64| match slot(&mut s.doc, key, "name_text") {
+        Some(Value::Vector(Vector::Scalars { bytes, .. })) => bytes.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(stored(&mut s, 259), gbk.encode_exact("大王").unwrap());
+
+    // The row only the other file has comes with its name in GBK too.
+    let known = s.differences(&other, 0);
+    let list = s.compare_with(&other, &known, 0, 9, &NoNames).changes;
+    let row = list.iter().find(|c| c.kind == ChangeKind::Removed).unwrap();
+    s.use_from(&other, Some(&known), s.revision(), row.kind, &row.path)
+        .unwrap();
+    let left = told(&s, &other);
+    assert_eq!(left.len(), 1, "Korean's name alone: {left:?}");
+    assert!(left[0].contains("기사의 검"), "{left:?}");
+}

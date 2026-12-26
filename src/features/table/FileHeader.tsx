@@ -18,6 +18,7 @@ import { shortFormat } from "./copyFormats";
 import { AboutList } from "./LocationBar";
 import { NewRow, RowActions, RowCount, type ToolbarProps } from "./Toolbar";
 import { stepWords } from "./undoGroup";
+import { UNSURE } from "./pageAdvice";
 import { askReview } from "../review/ask";
 
 const MoreMenu = lazy(() => import("./MoreMenu"));
@@ -33,6 +34,8 @@ const MonsterWindows = lazy(() => import("../legacy/MonsterWindows"));
 /** A client's cloak lists (.PC, .CTL, .DAT). */
 const CLOAK_FILES = ["CPRO", "CTEX", "EMBL"];
 const TONE = { ok: "ok", gold: "gold", info: "info", error: "err", muted: "neutral" } as const;
+/** Undo and Redo while they have nothing to do: drawn as an icon button that is off, and still holding the keyboard. */
+const HELD = "aria-disabled:cursor-not-allowed aria-disabled:text-text-3 aria-disabled:hover:bg-transparent aria-disabled:[&>svg]:opacity-45";
 
 export function FileHeader(
   p: ToolbarProps & {
@@ -82,12 +85,25 @@ export function FileHeader(
   const beside = /texts from (.+)$/.exec(info.format)?.[1];
   const also = beside ? ` and ${beside}` : "";
   const where = [info.title, info.file ?? pack].filter(Boolean).join("\n");
-  const staged = info.fromStaged && <Badge tone="info" title="Opened from, or saved to, the client's change list">Changed</Badge>;
+  const staged = info.fromStaged && (
+    <Badge tone="info" title="This is the copy in the client's change list, not yet written into the client's own files. Save on the client's page writes it there">
+      {/* The whole words where the head has room for them (it is a container: TableEditor.tsx). */}
+      <span className="@max-[1199px]:hidden">In the change list</span>
+      <span className="@min-[1200px]:hidden">Change list</span>
+    </Badge>
+  );
+  const autoSaveWords = info.file
+    ? "A table opened from a file of its own is saved when you press Save"
+    : !autoSave
+      ? "Auto-save is off: your edits are saved when you press Save (More → Auto-save)"
+      : status.tone === "error"
+        ? "The last save did not work. The next one comes 2 seconds after your next edit, when you close this table or switch tabs, or when you press Save"
+        : "This table is saved 2 seconds after your last edit, and when you close it or switch tabs (More → Auto-save)";
   return (
-    <div data-tight={room} className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-bg-0 px-3 max-[1439px]:gap-1.5">
+    <div data-tight={room} className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-bg-0 px-3 @max-[1199px]:gap-1.5">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
-          <span className="truncate text-lg leading-7 font-semibold tracking-tight text-text-0" title={where} data-selectable>
+          <span className="truncate text-md leading-5 font-semibold tracking-tight text-text-0" title={where} data-selectable>
             {title}
           </span>
           <AboutList info={info} head={p.head} path={p.path} navigate={p.navigate} />
@@ -100,7 +116,7 @@ export function FileHeader(
               onClick={saveCopy}
             >
               <Badge>
-                {shortFormat(info)} <ChevronDown size={10} className="ml-1 max-[1439px]:hidden" />
+                {shortFormat(info)} <ChevronDown size={10} className="ml-1 @max-[1199px]:hidden" />
               </Badge>
             </button>
           )}
@@ -119,42 +135,32 @@ export function FileHeader(
         </div>
       )}
       <div role="group" aria-label="History" className="flex shrink-0 gap-0.5">
-        <IconButton icon={Undo2} label={info.state.undoWhy ?? stepWords("Undo", info.state.undoGroup)} disabled={!info.state.canUndo || busy} onClick={p.undo} />
-        <IconButton icon={Redo2} label={stepWords("Redo", info.state.redoGroup)} disabled={!info.state.canRedo || busy} onClick={p.redo} />
+        {/* Off, they stay in the page as they are (`aria-disabled`): a button switched off by `disabled` while its own
+            step runs, or after the last step, drops the keyboard onto nothing. */}
+        <IconButton icon={Undo2} label={info.state.undoWhy ?? stepWords("Undo", info.state.undoGroup)} aria-disabled={!info.state.canUndo || busy || undefined} className={HELD} onClick={() => void (info.state.canUndo && !busy && p.undo())} />
+        <IconButton icon={Redo2} label={stepWords("Redo", info.state.redoGroup)} aria-disabled={!info.state.canRedo || busy || undefined} className={HELD} onClick={() => void (info.state.canRedo && !busy && p.redo())} />
       </div>
       {info.editable && <NewRow {...p} />}
       {info.editable && (
         <>
-          <div className="flex w-[162px] shrink-0 flex-col items-start gap-0.5">
+          {/* One line for the state: saved or not, then only what differs from the usual (auto-save on, a copy that is
+              in the change list). "Auto-save off" is the usual and is said by the state's own tooltip, not on the page. */}
+          <div className="flex shrink-0 items-center gap-1.5 text-2xs whitespace-nowrap" title={autoSaveLocked ?? autoSaveWords}>
             {info.state.dirty ? (
               <button type="button" className="flex cursor-pointer items-center hover:[&>span]:border-gold/40" onClick={p.showChanges} title={`${status.title}\nShow what changed since the last save`}>
                 <Badge tone={TONE[status.tone]}>{status.text}</Badge>
               </button>
             ) : (
-              <Badge tone={TONE[status.tone]} title={status.title}>
+              <Badge tone={TONE[status.tone]} title={`${status.title}\n${autoSaveLocked ?? autoSaveWords}`}>
                 {status.text}
               </Badge>
             )}
-            <div className="flex h-[18px] items-center gap-1.5 text-2xs">
-              <span
-                className={autoSave && status.tone !== "error" ? "text-ok" : "text-text-2"}
-                title={
-                  autoSaveLocked ??
-                  (!autoSave
-                    ? "Your edits are saved when you press Save (More → Auto-save)"
-                    : status.tone === "error"
-                      ? "The last save did not work. The next one comes 2 seconds after your next edit, when you close this table or switch tabs, or when you press Save"
-                      : "This table is saved 2 seconds after your last edit, and when you close it or switch tabs (More → Auto-save)")
-                }
-              >
-                {info.file ? "Saved by hand" : autoSave ? "Auto-save on" : "Auto-save off"}
-              </span>
-              {staged}
-            </div>
+            {autoSave && !info.file && <span className={status.tone !== "error" ? "text-ok" : "text-text-2"}>Auto-save on</span>}
+            {staged}
           </div>
           {!info.file && !isServerMap(info.schemaId) && (
             <Button
-              className="max-[1799px]:hidden"
+              className="@max-[1559px]:hidden"
               disabled={busy || !info.state.dirty}
               onClick={() => askReview(info.tableId)}
               title={info.state.dirty ? "Each change beside the client's file, the server and its database: choose which to save, and where" : "No edits to review"}
@@ -164,9 +170,9 @@ export function FileHeader(
           )}
           <Button
             data-find
-            tone="primary"
+            tone="tinted"
             icon={Save}
-            className="max-[1439px]:[&>svg]:hidden"
+            className="@max-[1199px]:[&>svg]:hidden"
             disabled={busy || !(info.state.dirty || half)}
             onClick={() => void onStage()}
             title={half ? "Save the server map, and keep the client's map edits of this tab in the client's change list (Ctrl+S)" : !info.state.dirty ? "No edits to save" : info.file ? `Save over ${info.file}${also} (Ctrl+S)` : "Keep it in the client's change list; Save on the client writes it into data.sah and data.saf (Ctrl+S)"}
@@ -175,10 +181,15 @@ export function FileHeader(
           </Button>
         </>
       )}
+      {info.pageUnsure && (
+        <Button tone="ghost" className="text-warn" title={UNSURE} onClick={dialog(setCodePages, "open the code pages")}>
+          Check code page
+        </Button>
+      )}
       {formats && (
         <Button
           tone="ghost"
-          className="max-[1439px]:hidden"
+          className="@max-[1199px]:hidden"
           data-format-button
           aria-expanded={formatAt !== null}
           aria-haspopup="dialog"

@@ -96,6 +96,12 @@ pub struct ImportPlan {
     pub skipped: Vec<ImportSkipped>,
     pub sample: Vec<Vec<String>>,
     pub token: String,
+    /// For a language file: the code page its texts were read in (`sample` shows them in it). `None` for a file of
+    /// rows, which is text already.
+    pub code_page: Option<String>,
+    /// Whether that page is a guess: nobody chose one for the file, and its own texts do not settle one, or settle
+    /// one in which some of them look written in another. The sample then shows whether they read right.
+    pub page_unsure: bool,
 }
 
 pub(super) const STALE: &str =
@@ -344,6 +350,8 @@ impl Session {
                 .map(|(_, r)| r.clone())
                 .collect(),
             token: self.import_token(list, text, format, asked, mapping, add),
+            code_page: None,
+            page_unsure: false,
         };
         if let Some(line) = open_quote {
             plan.problem(

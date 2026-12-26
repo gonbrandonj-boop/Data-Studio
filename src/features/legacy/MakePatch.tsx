@@ -38,7 +38,7 @@ function PlanFacts({ plan, extracted }: { plan: PatchPlan; extracted: boolean })
   return (
     <div className="flex flex-col gap-2 text-xs">
       <p className="text-text-1">
-        {formatCount(plan.count)} files ({formatBytes(plan.bytes)}) changed since {plan.since}.
+        {formatCount(plan.count)} {plan.count === 1 ? "file" : "files"} ({formatBytes(plan.bytes)}) changed since {plan.since}.
       </p>
       {plan.count > 0 && <Names names={plan.files} count={plan.count} />}
       {plan.deletedCount > 0 && (
@@ -64,6 +64,8 @@ export default function MakePatch({ archiveId, onClose }: { archiveId: number; o
   const [starting, setStarting] = useState(false);
   const job = useApp((s) => (started ? s.jobs[started.jobId] : undefined));
   const extracted = useApp((s) => s.archives[archiveId]?.client?.folder === true);
+  // The window says whose changes it packs: with several clients open, "Make patch" alone names none.
+  const client = useApp((s) => s.archives[archiveId]?.client?.name ?? "");
   const finished = job?.finished;
   const number = numberFrom(numberText);
   const why = makeWhy(source, plan, earlier, folder, into, number);
@@ -123,7 +125,7 @@ export default function MakePatch({ archiveId, onClose }: { archiveId: number; o
 
   return (
     <Modal
-      title="Make patch"
+      title={client ? `Make patch of ${client}` : "Make patch"}
       width={620}
       onClose={onClose}
       footer={

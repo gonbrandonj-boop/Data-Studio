@@ -99,11 +99,17 @@ test("the tables page lists the sets, names the damaged quests read only, and op
   assert.match(home, /<ClientTables archiveId=\{archiveId\} \/>/);
 });
 
-test("the Client menu and the visible shortcuts both open Tables at narrow widths", () => {
+// The pages of a client are listed once, in the rail (docs/REDESIGN.md, D2): the client's own line says where it is
+// and holds the three menus, and the Client menu still opens Tables at any width.
+test("the Client menu opens Tables; the client's line says where it is and lists no page a second time", () => {
   const tables = rootItems("client", { server: null, connections: [] }).find((i) => i.action === "tables");
   assert.deepEqual(tables, { action: "tables", label: "Tables", why: null });
   const home = read("src/features/legacy/LegacyHome.tsx");
-  assert.match(home, /@max-\[710px\]:basis-full[^>]+>\s*\{leaves\[root\]\}/);
-  assert.match(home, /onClick=\{\(\) => show\("client", "tables"\)\}>\s*Tables/);
   assert.match(home, /else if \(action === "tables"\) show\("client", "tables"\);/);
+  assert.match(home, /<ol aria-label="Where you are"/);
+  assert.match(home, /\? \[\{ text: PAGE_NAME\[beside \?\? "files"\] \}\]/);
+  assert.match(home, /aria-haspopup="menu" aria-expanded=\{menu\?\.root === r\} title=\{`\$\{label\} menu`\} onClick=\{openMenu\(r\)\} onContextMenu=\{openMenu\(r\)\}/);
+  assert.doesNotMatch(home, /function Leaf\(|leaves\[root\]/);
+  // The rail is where a page is chosen: it asks this page, which shows it.
+  assert.match(read("src/components/ClientList.tsx"), /else usePageAsk\.setState\(\{ asked: \{ id, to \} \}\);/);
 });

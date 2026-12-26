@@ -225,6 +225,12 @@ pub struct LegacyText {
     pub read_only: Option<String>,
 }
 
+/// Whether `page` is what reads `bytes`: a file with no byte order mark that is not XML and not plain UTF-8. Only then
+/// does another page show other letters for the same bytes.
+pub fn read_in_page(bytes: &[u8], page: CodePage) -> bool {
+    matches!(form_of(bytes, page), (0, Form::Page(_)))
+}
+
 /// The encoding [`decode_legacy_text`] reads `bytes` in, in its words, and what chose it when no byte order mark did.
 pub fn encoding_words(bytes: &[u8], page: CodePage) -> String {
     let (mark, form) = form_of(bytes, page);
@@ -268,6 +274,30 @@ pub fn encode_legacy_text(original: &[u8], page: CodePage, text: &str) -> Result
     }
     let body = encoded(text, form).ok_or_else(|| refused_character(text, mark, form))?;
     Ok([&original[..mark], &body].concat())
+}
+
+/// How many bytes each of `texts` takes in the encoding of the file `original` (read in `page` without a byte order
+/// mark), or the characters of it that encoding cannot store, each once. For measuring a text before it is saved:
+/// nothing is written.
+pub fn text_lens(
+    original: &[u8],
+    page: CodePage,
+    texts: &[&str],
+) -> Vec<std::result::Result<usize, Vec<char>>> {
+    let (_, form) = form_of(original, page);
+    let one = |text: &&str| match encoded(text, form) {
+        Some(bytes) => Ok(bytes.len()),
+        None => {
+            let (mut buf, mut unheld) = ([0u8; 4], Vec::new());
+            for c in text.chars() {
+                if encoded(c.encode_utf8(&mut buf), form).is_none() && !unheld.contains(&c) {
+                    unheld.push(c);
+                }
+            }
+            Err(unheld)
+        }
+    };
+    texts.iter().map(one).collect()
 }
 
 /// [`encode_legacy_text`] in the encoding the editor read the file in (`read_as`, in words), so that every line not edited

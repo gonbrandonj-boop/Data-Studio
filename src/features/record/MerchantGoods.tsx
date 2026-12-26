@@ -129,7 +129,7 @@ export function ItemSlots({ form, f, items, addSlot, leave, shape = TYPE_AND_ID,
   return (
     <section data-group={words.group} data-field={String(path[0])} className="@container scroll-mt-2 border-b border-line py-4">
       <div className="mb-3 flex items-center gap-3">
-        <h3 className="text-[15px] font-semibold text-text-0">{words.group}</h3>
+        <h3 className="text-md font-semibold text-text-0">{words.group}</h3>
         <span className="text-xs text-text-2">{view ? `${view.count} ${words.slot.toLowerCase()}s${hidden > 0 ? `, the first ${slots.length} shown` : ""}, ${slots.filter(hasItem).length} of those ${words.item}` : ""}</span>
         <button type="button" title="Add or remove slots in the table" onClick={() => form.openList(path)} className="ml-auto inline-flex items-center gap-1 text-xs text-text-2 hover:text-gold-strong">
           <ListTree size={12} />
@@ -210,7 +210,7 @@ export function ItemSlots({ form, f, items, addSlot, leave, shape = TYPE_AND_ID,
         </div>
       )}
       {drag && (
-        <div ref={ghost} aria-hidden="true" style={{ translate: drag.translate }} className="pointer-events-none fixed top-0 left-0 z-50 max-w-64 truncate rounded-sm border border-gold bg-bg-1 px-2 py-1 text-xs text-text-0 shadow-xl">
+        <div ref={ghost} aria-hidden="true" style={{ translate: drag.translate }} className="pointer-events-none fixed top-0 left-0 z-50 max-w-64 truncate rounded-sm border border-gold bg-bg-1 px-2 py-1 text-xs text-text-0 float-shadow">
           {drag.name}
         </div>
       )}

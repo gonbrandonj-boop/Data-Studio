@@ -4,7 +4,7 @@ import type { GridView, Step } from "../../lib/api";
 import type { Field, Get, Group, Place } from "./form.ts";
 import { formatCount } from "../../lib/format.ts";
 import { parseInteger, rangeOf } from "../table/numbers.ts";
-import { placesOf, readField } from "./form.ts";
+import { placesOf, readField, storedField } from "./form.ts";
 import { itemCategory, itemKind, WEAPONS } from "./item.ts";
 
 export type Peer = { index: number; name: string; level: number; value: number };
@@ -47,10 +47,13 @@ export function peersOf(view: GridView, stat: Stat): Peer[] {
     .filter((p) => p.value > 0);
 }
 
-/** The form's field that holds the value: by its place in the record, or by its column when the row has no record. */
+/** The form's field that holds the value: by its place in the record, or by its column when the row has no record.
+ *  As the row stores it (`storedField`): the dot moves the item's attack and leaves its spread, so the highest attack
+ *  goes with it, as the chart's line says. */
 export function statField(groups: Group[], get: Get, stat: Stat): Field | undefined {
   const at = (is: (p: Place) => boolean) => groups.flatMap((g) => g.fields).find((f) => f.at.some(is) && readField(f, get) !== undefined);
-  return at((p) => !Array.isArray(p) && p.list === "fixed_record" && p.byte === BYTE[stat]) ?? at((p) => Array.isArray(p) && p.length === 1 && p[0] === stat);
+  const f = at((p) => !Array.isArray(p) && p.list === "fixed_record" && p.byte === BYTE[stat]) ?? at((p) => Array.isArray(p) && p.length === 1 && p[0] === stat);
+  return f && storedField(f);
 }
 
 /** The lowest and the highest number the dot writes: what every place of the field takes. `type`: as in `checkField`. */

@@ -7,13 +7,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use studio_formats::file_name::{decode_ansi, encode_ansi};
-use studio_formats::legacy::looks::in_client;
+use studio_formats::legacy::looks::{EP8_COSTUMES, in_client};
 use studio_formats::legacy::uses::{mask_of, other_ani};
 use studio_formats::tables::characters::{item_uses, stem};
 use studio_formats::tables::files::{Drawn, Uses, named, picks, sheets};
 use studio_formats::tables::icons::atlas_path;
 use studio_formats::tables::model_choices::{Records, Source, records};
-use studio_formats::tables::text::CodePage;
 use studio_formats::tables::{Path, Step, TableDocument};
 use tauri::AppHandle;
 
@@ -21,10 +20,12 @@ use super::links::{
     BrokenLink, EVENT, IdleFile, LinkCheck, Place, SHOWN, Unread, UnusedFile, at_row,
 };
 use super::start;
+
+pub(crate) mod uses;
 use crate::commands::legacy_models::ids_of;
-use crate::commands::legacy_stage::{client, table_at};
-use crate::commands::tables::code_page;
+use crate::commands::legacy_stage::{client, table_told};
 use crate::error::CommandResult;
+use crate::legacy::route::page_of::{PageAt, TablePages};
 use crate::legacy::tables::{TableSet, list};
 use crate::legacy::{ani6, changes};
 use crate::state::{AppState, OpenArchive};
@@ -121,7 +122,7 @@ fn named_by(rows: usize) -> String {
 /// Looks at `input`, its files found by `find`; `None` once `cancel` says so.
 fn compare(
     input: Input,
-    page: CodePage,
+    pages: impl PageAt,
     find: Find,
     cancel: &AtomicBool,
     tell: &mut dyn FnMut(usize, usize),
@@ -135,7 +136,10 @@ fn compare(
     // Those that only rows nothing draws name, and the first list that does.
     let mut idle: BTreeMap<String, (String, usize)> = BTreeMap::new();
     let docs: Vec<&TableDocument> = input.tables.iter().map(|t| &t.2).collect();
-    let uses = Uses::read(&docs, input.sdata)?;
+    let newer = |at: usize| {
+        (input.tables.get(at)).is_some_and(|t| in_client(&t.1).eq_ignore_ascii_case(EP8_COSTUMES))
+    };
+    let uses = Uses::read(&docs, input.sdata, &newer)?;
     let mut listed: Vec<String> = Vec::new();
     // The models that no list has, by the table that names them: the first row and how many.
     let mut unlisted: BTreeMap<(usize, String, usize), (Path, usize)> = BTreeMap::new();
@@ -397,6 +401,8 @@ fn compare(
     let share = (SHOWN / of_tables.clone().count().max(1)).max(20);
     for rows in of_tables {
         let (place, _, doc) = &input.tables[rows[0].table];
+        // Its rows are named as the table itself shows them.
+        let page = pages.at(place.entry);
         for line in rows.iter().take(share) {
             let table = out.tables.len();
             let row = at_row(doc, page, table, line.path.clone(), line.why.clone());
@@ -424,6 +430,8 @@ pub(super) struct ClientTables {
     pub(super) moved: HashMap<usize, Option<String>>,
     /// How many there are.
     count: usize,
+    /// The code page each was read in.
+    pub(super) pages: TablePages,
 }
 
 /// The tables of the client `id` whose path `wanted` says yes to; `None` once it was cancelled.
@@ -440,6 +448,7 @@ pub(super) fn client_tables(
         .map(|(entry, path)| (*entry, path.as_deref().map(shown)))
         .collect();
     let (mut tables, mut unread) = (Vec::new(), Vec::new());
+    let mut pages = TablePages::of_client(state, id);
     let mut all = list(state, id)?.tables;
     all.retain(|t| moved.get(&t.entry) != Some(&None));
     all.retain(|t| matches!(t.set, TableSet::Game | TableSet::Other) && wanted(&t.path));
@@ -455,8 +464,9 @@ pub(super) fn client_tables(
             entry: table.entry,
             ..Place::default()
         };
-        match table_at(state, archive, id, table.entry) {
-            Ok(doc) => {
+        match table_told(state, archive, id, table.entry) {
+            Ok((doc, page)) => {
+                pages.read_in(table.entry, page);
                 let now = moved.get(&table.entry).cloned().flatten();
                 let path = now.unwrap_or_else(|| in_client(&table.path).to_owned());
                 tables.push((place, path, doc));
@@ -472,6 +482,7 @@ pub(super) fn client_tables(
         unread,
         moved,
         count,
+        pages,
     }))
 }
 
@@ -482,6 +493,36 @@ pub(crate) fn check_client(
     cancel: &AtomicBool,
     tell: &mut dyn FnMut(usize, usize),
 ) -> CommandResult<Option<LinkCheck>> {
+    with_client(state, id, cancel, tell, |input, pages, find, rest| {
+        compare(input, pages, find, cancel, rest)
+    })
+}
+
+/// The files each row of the client `id` names and where each is, for "what this uses" and "what uses this file"
+/// ([`uses`]): the same tables, the same names and the same way of finding a file as [`check_client`].
+pub(crate) fn client_links(
+    state: &AppState,
+    id: u64,
+    cancel: &AtomicBool,
+) -> CommandResult<Option<uses::FileLinks>> {
+    with_client(state, id, cancel, &mut |_, _| {}, |input, _, find, _| {
+        uses::links(input, id, find, cancel)
+    })
+}
+
+/// Reads the client's tables and hands them to `then` with the way a file of the client is found by its name.
+fn with_client<T>(
+    state: &AppState,
+    id: u64,
+    cancel: &AtomicBool,
+    tell: &mut dyn FnMut(usize, usize),
+    then: impl FnOnce(
+        Input,
+        &TablePages,
+        Find,
+        &mut dyn FnMut(usize, usize),
+    ) -> CommandResult<Option<T>>,
+) -> CommandResult<Option<T>> {
     let archive = client(state, id)?;
     // Where the files are once the change list is saved, as the tables are read with it too.
     let staged = changes::looked_at(&archive, &changes::work_of(state, &archive)?)?.changes;
@@ -491,6 +532,7 @@ pub(crate) fn check_client(
         unread,
         moved,
         count,
+        pages,
     }) = client_tables(state, (id, &archive), &after, &|_| true, cancel, tell)?
     else {
         return Ok(None);
@@ -544,7 +586,7 @@ pub(crate) fn check_client(
         Ok(names.iter().map(at).collect())
     };
     let mut rest = |done: usize, of: usize| tell(count + done * count / of.max(1), 2 * count);
-    compare(input, code_page(state), &find, cancel, &mut rest)
+    then(input, &pages, &find, &mut rest)
 }
 
 fn summary(check: &LinkCheck) -> String {

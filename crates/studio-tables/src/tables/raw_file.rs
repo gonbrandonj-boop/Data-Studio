@@ -788,3 +788,5 @@ fn put(out: &mut Vec<u8>, numbers: &[u32]) {
 mod format_real_tests;
 #[cfg(test)]
 mod format_tests;
+#[cfg(test)]
+mod list_edit_tests;

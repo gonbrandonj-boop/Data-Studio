@@ -65,6 +65,20 @@ pub struct Sample {
     pub row: usize,
     pub key: u64,
     pub name: Option<String>,
+    /// An item's `special`: what it does when used. The form offers the rows of one use (a random box) by it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub special: Option<u64>,
+}
+
+/// Where a new row's values come from, as its form names it.
+#[derive(Debug, Clone, Copy)]
+pub enum NewRowFrom<'a> {
+    /// An empty row.
+    Empty,
+    /// A copy of the row at this place of the list.
+    Row(usize),
+    /// A kept template (`Session::template`); `older`: of Episode 4's and 5's items.
+    Kept { template: &'a Template, older: bool },
 }
 
 /// An item type and how many items it has.
@@ -73,6 +87,10 @@ pub struct Sample {
 pub struct Kind {
     pub kind: u64,
     pub count: usize,
+    /// The uses (`special`) its items have other than none, each with how many items: the form lists the types that
+    /// hold a use it creates by (a random box).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub specials: Vec<(u64, usize)>,
 }
 
 /// The lists that have a creation form.
@@ -99,10 +117,18 @@ impl Thing {
 }
 
 /// Where a new row's values come from.
-enum Source {
+pub(super) enum Source {
     Empty,
     Row(usize),
     Kept(Box<Table>),
+}
+
+/// A new row before it is made ([`Session::drafted`]).
+pub(super) struct Drafted {
+    pub id: u64,
+    pub at: usize,
+    pub insert: Edit,
+    pub edits: Vec<FieldEdit>,
 }
 
 impl Session {
@@ -158,6 +184,7 @@ impl Session {
                 row,
                 key: (ids.as_ref()).map_or(row as u64 + first, |ids| ids[row]),
                 name: self.name_of(list, t),
+                special: None,
             };
             return Ok(NewRowPlan {
                 id: next.unwrap_or(len as u64 + first),
@@ -171,11 +198,18 @@ impl Session {
         }
         let kind = item_type(like)?;
         let keys = self.scalars_of(list, "key")?;
-        let mut kinds = BTreeMap::new();
-        for k in &keys {
-            *kinds.entry(k >> 8).or_insert(0) += 1;
+        // A list without the column (none of the game's) has no uses to tell.
+        let specials = self.scalars_of(list, "special").ok();
+        let special = |row: usize| specials.as_ref().and_then(|s| s.get(row).copied());
+        let mut kinds: BTreeMap<u64, (usize, BTreeMap<u64, usize>)> = BTreeMap::new();
+        for (row, k) in keys.iter().enumerate() {
+            let of = kinds.entry(k >> 8).or_default();
+            of.0 += 1;
+            if let Some(use_) = special(row).filter(|s| *s != 0) {
+                *of.1.entry(use_).or_default() += 1;
+            }
         }
-        let taken = kinds.get(&kind).copied().unwrap_or(0);
+        let taken = kinds.get(&kind).map_or(0, |k| k.0);
         let free = ITEM_IDS.count().saturating_sub(taken);
         let id = match free {
             0 => kind << 8,
@@ -191,6 +225,7 @@ impl Session {
                     row,
                     key,
                     name: self.name_of(list, t),
+                    special: special(row),
                 })
         };
         Ok(NewRowPlan {
@@ -202,7 +237,11 @@ impl Session {
                 .collect(),
             kinds: kinds
                 .into_iter()
-                .map(|(kind, count)| Kind { kind, count })
+                .map(|(kind, (count, specials))| Kind {
+                    kind,
+                    count,
+                    specials: specials.into_iter().collect(),
+                })
                 .collect(),
             newer: true,
             of: String::new(),
@@ -220,8 +259,23 @@ impl Session {
         copy: Option<usize>,
         name: &str,
     ) -> Result<usize> {
+        self.create_row_with(list, like, key, copy, name, &[])
+    }
+
+    /// [`Session::create_row`] with `edits`, values typed for the new row, written in the same undo step as
+    /// [`Session::set_fields`] writes them: a value that identifies the row, or is given twice (the name is given
+    /// already), is refused and nothing is added.
+    pub fn create_row_with(
+        &mut self,
+        list: &[Step],
+        like: Option<u64>,
+        key: Option<u64>,
+        copy: Option<usize>,
+        name: &str,
+        edits: &[FieldEdit],
+    ) -> Result<usize> {
         let source = copy.map_or(Source::Empty, Source::Row);
-        self.create(list, like, key, source, name)
+        self.create(list, like, key, source, name, edits)
     }
 
     /// [`Session::create_row`] with the values of a template (`Session::template`) of this table and item type.
@@ -239,7 +293,41 @@ impl Session {
             _ => 0,
         };
         let row = self.kept_row(list, kind, template, older)?;
-        self.create(list, like, key, Source::Kept(Box::new(row)), name)
+        self.create(list, like, key, Source::Kept(Box::new(row)), name, &[])
+    }
+
+    /// [`Session::create_row_with`] from any start a form names (`from`): a row, a kept template or an empty row.
+    pub fn create_new(
+        &mut self,
+        list: &[Step],
+        like: Option<u64>,
+        key: Option<u64>,
+        from: NewRowFrom<'_>,
+        name: &str,
+        edits: &[FieldEdit],
+    ) -> Result<usize> {
+        let source = self.source(list, like, from)?;
+        self.create(list, like, key, source, name, edits)
+    }
+
+    /// The start `from` names, read: a template is refused here when it is of another table or item type.
+    pub(super) fn source(
+        &self,
+        list: &[Step],
+        like: Option<u64>,
+        from: NewRowFrom<'_>,
+    ) -> Result<Source> {
+        Ok(match from {
+            NewRowFrom::Empty => Source::Empty,
+            NewRowFrom::Row(row) => Source::Row(row),
+            NewRowFrom::Kept { template, older } => {
+                let kind = match self.thing(list)? {
+                    Thing::Item => item_type(like)?,
+                    _ => 0,
+                };
+                Source::Kept(Box::new(self.kept_row(list, kind, template, older)?))
+            }
+        })
     }
 
     fn create(
@@ -249,8 +337,31 @@ impl Session {
         key: Option<u64>,
         source: Source,
         name: &str,
+        extra: &[FieldEdit],
     ) -> Result<usize> {
         self.require_editable()?;
+        let Drafted {
+            at, insert, edits, ..
+        } = self.drafted(list, like, key, source, name, extra)?;
+        self.keep_keys(&insert)?;
+        let row = [list, &[Step::Index(at)]].concat();
+        self.insert_then(at, insert, |s| {
+            let group = (0..edits.len()).map(|i| s.draft_edit(&row, &edits, i));
+            Ok(Edit::Group(group.collect::<Result<_>>()?))
+        })
+    }
+
+    /// What making a new row comes to, with nothing changed yet: its key or id, its place, the insert, and the values
+    /// written into it after (its name, then `extra`).
+    pub(super) fn drafted(
+        &self,
+        list: &[Step],
+        like: Option<u64>,
+        key: Option<u64>,
+        source: Source,
+        name: &str,
+        extra: &[FieldEdit],
+    ) -> Result<Drafted> {
         let name = name.trim();
         if name.is_empty() {
             return Err(refuse("give it a name"));
@@ -263,13 +374,14 @@ impl Session {
             Source::Row(row) => self.rows_of(list)?.get(*row),
             Source::Kept(t) => Some(&**t),
         };
-        let edits = self.name_edits(list, thing, from, name)?;
+        let mut edits = self.name_edits(list, thing, from, name)?;
+        edits.extend(extra.iter().cloned());
         let (at, insert) = self.new_row(list, thing, &plan, like, key, source)?;
-        self.keep_keys(&insert)?;
-        let row = [list, &[Step::Index(at)]].concat();
-        self.insert_then(at, insert, |s| {
-            let group = (0..edits.len()).map(|i| s.draft_edit(&row, &edits, i));
-            Ok(Edit::Group(group.collect::<Result<_>>()?))
+        Ok(Drafted {
+            id: key.unwrap_or(plan.id),
+            at,
+            insert,
+            edits,
         })
     }
 

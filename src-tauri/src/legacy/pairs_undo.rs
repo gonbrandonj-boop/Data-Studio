@@ -11,6 +11,7 @@ use studio_formats::archive::folder_write::FolderLock;
 use studio_formats::crypto::sha256;
 
 use super::changes::{Change, Staged, refuse};
+use super::route::file_pages;
 use super::{server, text};
 use crate::error::{CommandError, CommandResult};
 use crate::file_io::shown;
@@ -94,9 +95,19 @@ impl TakenBack {
     }
 
     /// The list was not written: each server file takes the bytes the paired save wrote again.
-    pub(super) fn undone(self, e: CommandError) -> CommandError {
+    pub(super) fn undone(self, state: &AppState, e: CommandError) -> CommandError {
+        let mut pages = String::new();
+        let mut again = |file: &Path, bytes: &[u8]| -> bool {
+            file_pages::writing(state, file, bytes);
+            let put = text::write_in_place(folder(file), file, bytes).is_ok();
+            if put && let Some(why) = file_pages::written(state, file, bytes) {
+                pages.push(' ');
+                pages.push_str(&why);
+            }
+            put
+        };
         let failed: Vec<String> = (self.put.iter())
-            .filter(|(file, bytes)| text::write_in_place(folder(file), file, bytes).is_err())
+            .filter(|(file, bytes)| !again(file, bytes))
             .map(|(file, _)| shown(file))
             .collect();
         let words = match failed.is_empty() {
@@ -108,7 +119,7 @@ impl TakenBack {
                 failed.join(", ")
             ),
         };
-        CommandError::new(e.code, format!("{} {words}", e.message))
+        CommandError::new(e.code, format!("{} {words}{pages}", e.message))
     }
 }
 
@@ -183,18 +194,27 @@ fn both(state: &AppState, servers: &[PairedServer], named: &str) -> CommandResul
         })?;
         ready.push((p, now, old));
     }
+    // What could not be kept of a page chosen by hand for a file, in words.
+    let mut pages = String::new();
     for (p, now, old) in ready {
+        // Said before the write, so that another studio opening the file meanwhile leaves its kept page.
+        file_pages::writing(state, &p.file, &old);
         if let Err(e) = text::write_in_place(folder(&p.file), &p.file, &old) {
             let e = CommandError::new(
                 e.code,
                 format!("{}: nothing was undone.", e.message.trim_end_matches('.')),
             );
-            return Err(back.undone(e));
+            return Err(back.undone(state, e));
+        }
+        // The studio wrote it: a code page chosen by hand for the file, opened as a table, stays its page.
+        if let Some(why) = file_pages::written(state, &p.file, &old) {
+            pages.push(' ');
+            pages.push_str(&why);
         }
         back.put.push((p.file.clone(), now));
     }
     back.note = Some(format!(
-        "Both files are back as they were: {named} took its kept bytes again. {}",
+        "Both files are back as they were: {named} took its kept bytes again. {}{pages}",
         server::AT_START
     ));
     Ok(back)

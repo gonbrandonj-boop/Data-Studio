@@ -81,3 +81,25 @@ export function pinnedRow(record: NonNullable<Pin["record"]>, name: string, head
   const can = own.length ? own : keyed;
   return can.length > 1 ? "unsure" : (can[0] ?? "gone");
 }
+
+/** The pinned records of one list of the table `table` pins. */
+export const pinsOfList = (all: Pin[], table: Pin, list: string): Pin[] => all.filter((p) => p.record?.list === list && samePin({ ...p, record: null }, { ...table, record: null }));
+
+/** Whether `row` is one of `pins` (the pins of its list): by its key, or in a list whose rows keep their place by its
+ *  place and its name (another row stands there once rows moved). */
+export function isPinnedRow(pins: Pin[], head: GridView, row: RowView): boolean {
+  if (pins.length === 0) return false;
+  const k = keyOf(head, row);
+  return !!k && pins.some((p) => p.record?.field === k.field && p.record.key.toLowerCase() === k.key.toLowerCase() && (k.field !== null || p.name === row.name));
+}
+
+/** The column and the numbers a filter takes to leave a list's pinned rows alone (`id@5|9`), or why no filter does. */
+export function pinnedFilter(pins: Pin[]): { key: string; value: string } | { why: string } {
+  const records = pins.flatMap((p) => (p.record ? [p.record] : []));
+  const field = records[0]?.field;
+  if (field === undefined) return { why: "No row of this list is pinned: press the star beside a row's name first" };
+  if (field === null || records.some((r) => r.field !== field)) return { why: "The rows of this list are known by their place, which no filter asks for: its pinned rows are in Quick Edit (Ctrl+E)" };
+  const keys = [...new Set(records.map((r) => r.key))];
+  if (keys.some((k) => !/^\d+$/.test(k))) return { why: "The rows of this list are known by a text, which this filter does not take: its pinned rows are in Quick Edit (Ctrl+E)" };
+  return { key: field, value: keys.sort((a, b) => Number(a) - Number(b)).join("|") };
+}

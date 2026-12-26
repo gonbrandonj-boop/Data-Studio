@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import type { CellKind, CellView, ColumnView, GridView, Step } from "../../src/lib/api.ts";
 import { otherFields, put, readField, within, writeField, type Write } from "../../src/features/record/form.ts";
 import { formOf } from "../../src/features/record/forms.ts";
-import { levelRows, pasted, withBreaks } from "../../src/features/record/levelRows.ts";
+import { barsOf, firstDrawn, levelRows, numbersOf, pasted, spanSaid, withBreaks } from "../../src/features/record/levelRows.ts";
 import { differences } from "../../src/features/record/factionDiff.ts";
 
 const cell = (text: string, kind: CellKind = "integer"): CellView => ({ text, kind, absent: false, editable: true });
@@ -20,12 +20,12 @@ const textIn = (list: GridView) => ([, row, key, item]: Step[]) => {
 };
 
 test("every value of a skill's form is one row, and an edit of level 7 is level 7's alone", () => {
-  const levels = grid("Skill", [col("level"), col("mp_cost"), col("unknown04")], Array.from({ length: 9 }, (_, i) => [cell(String(i + 1)), cell("10"), cell("0")]));
+  const levels = grid("Skill", [col("level"), col("mp_cost"), col("tactic_zone_bound")], Array.from({ length: 9 }, (_, i) => [cell(String(i + 1)), cell("10"), cell("0")]));
   const stored = textIn(levels);
   const form = formOf("Skill", () => undefined);
   const groups = [...form, { name: "Other values", fields: otherFields(form, levels.columns) }];
   const rows = levelRows(groups, levels, "");
-  assert.deepEqual(rows.map((r) => [r.group, r.field.label]), [["Cost and time", "MP cost"], ["Other values", "Level"], ["Other values", "Unknown04"]], "only what the level has");
+  assert.deepEqual(rows.map((r) => [r.group, r.field.label]), [["Cost and time", "MP cost"], ["Other values", "Level"], ["Other values", "Tactic zone bound"]], "only what the level has");
   assert.deepEqual(levelRows(groups, levels, "mp").map((r) => r.field.label), ["MP cost"]);
   const seventh = within(["levels", 6], rows[0]!.field);
   const draft = put(new Map<string, Write>(), stored, writeField(seventh, stored, "25"));
@@ -76,4 +76,43 @@ test("all levels take the whole window, and their table scrolls inside it so its
   const table = read("SkillLevels.tsx");
   assert.match(table, /min-h-0 flex-1 overflow-auto/);
   assert.doesNotMatch(table, /100vh/, "a guessed height hid the bar below the window");
+});
+
+test("a value is drawn over the levels only where every level's is a number, and the first drawn is one that moves", () => {
+  assert.deepEqual(numbersOf(["5", "16", undefined, "27"]), [5, 16, null, 27], "a level without the value is a gap, not a nought");
+  assert.equal(numbersOf(["5", "Lv2"]), null, "a text is not drawn");
+  assert.equal(numbersOf(["0", "0", undefined]), null, "noughts alone draw nothing");
+  assert.deepEqual(numbersOf(["-3", "1.5"]), [-3, 1.5]);
+  const rows = [
+    { name: "Name", numbers: null },
+    { name: "Level exists", numbers: [1, 2, 3] },
+    { name: "Skill points", numbers: [2, 2, 2] },
+    { name: "Required level", numbers: [5, 16, 27] },
+    { name: "MP cost", numbers: [10, 12, 14] },
+  ];
+  assert.equal(firstDrawn(rows, null), 3, "not the levels' own count, not a value that never moves");
+  assert.equal(firstDrawn(rows, "MP cost"), 4, "the one last chosen, by its name");
+  assert.equal(firstDrawn(rows, "Name"), 3, "a name that cannot be drawn is not taken");
+  assert.equal(firstDrawn(rows.slice(0, 3), null), 1, "with none that moves otherwise, the first that can be drawn");
+  assert.equal(firstDrawn([rows[0]!], null), -1);
+});
+
+test("a bar is as tall as its number beside the largest, and the header says where the value starts and ends", () => {
+  assert.deepEqual(barsOf([65, 91, 120, 154, 200]), [33, 46, 60, 77, 100]);
+  assert.deepEqual(barsOf([0, null, 1, 1000]), [0, 0, 3, 100], "a number that is not 0 always shows");
+  assert.deepEqual(barsOf([-50, 25]), [100, 50], "by size");
+  assert.deepEqual(barsOf([null, null]), [0, 0]);
+  assert.equal(spanSaid([5, 16, 27, 0], [true, true, true, false]), "5 to 27 over 3 levels", "a level that does not exist is left out");
+  assert.equal(spanSaid([2, 2], [true, true]), "2 at each of 2 levels");
+  assert.equal(spanSaid([1200], [true]), "1,200 at its one level");
+  assert.equal(spanSaid([null], [true]), "No level that exists has this value");
+});
+
+test("the progression draws the draft and writes nothing", () => {
+  const levels = readFileSync(new URL("../../src/features/record/SkillLevels.tsx", import.meta.url), "utf8");
+  assert.match(levels, /const shown = \(f: Field\) => form\.typed\.get\(idOf\(f\)\)\?\.text \?\? readField\(f, form\.get\);/, "a typed number moves its bar");
+  assert.match(levels, /field\.control \|\| field\.options \|\| names\(row\) \? null : numbersOf\(/, "a flag, a picture, a choice and a number that names something are not amounts");
+  const chart = readFileSync(new URL("../../src/features/record/LevelProgression.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(chart, /form\.|\.type\(|settle\(/, "it has no hand on the form");
+  assert.match(chart, /onClick=\{\(\) => p\.pick\(drawn\.row, i\)\}/);
 });

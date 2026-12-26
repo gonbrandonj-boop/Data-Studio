@@ -98,20 +98,20 @@ const RULES: &[Rule] = &[
     rule("legacy-dat", "Emblem list (.DAT under cloak\\emblem); any other .DAT is kept as it is", C::Other, S::Editable, &["dat"]),
     rule("legacy-mlx", "Costume set list (.MLX)", C::Other, S::Editable, &["mlx"]),
     rule("legacy-cur", "Windows cursor (.CUR)", C::Other, S::Editable, &["cur"]),
-    rule("legacy-3dc", "Character mesh or cloak cloth (.3DC)", C::Model, S::ReadOnly, &["3dc"]),
-    rule("legacy-3do", "Item mesh (.3DO)", C::Model, S::ReadOnly, &["3do"]),
+    rule("legacy-3dc", "Character mesh or cloak cloth (.3DC)", C::Model, S::Editable, &["3dc"]),
+    rule("legacy-3do", "Item mesh (.3DO)", C::Model, S::Editable, &["3do"]),
     rule("legacy-smod", "Building mesh (.SMOD)", C::Model, S::ReadOnly, &["smod"]),
     rule("legacy-vani", "Vertex animation (.VANI)", C::Model, S::ReadOnly, &["vani"]),
-    rule("legacy-dg", "Dungeon mesh (.DG)", C::World, S::ReadOnly, &["dg"]),
-    rule("legacy-ani", "Animation clip (.ANI)", C::Model, S::ReadOnly, &["ani"]),
+    rule("legacy-dg", "Dungeon mesh (.DG)", C::World, S::Editable, &["dg"]),
+    rule("legacy-ani", "Animation clip (.ANI)", C::Model, S::Editable, &["ani"]),
     rule("legacy-eft", "Effect (.EFT)", C::Effect, S::ReadOnly, &["eft"]),
     rule("legacy-3de", "Effect mesh (.3DE)", C::Effect, S::ReadOnly, &["3de"]),
     rule("legacy-seff", "Emitter file (.SEFF)", C::Effect, S::ReadOnly, &["seff"]),
     Rule { magic: &[b"FLD\0", b"DUN\0"], ..rule("legacy-wld", "Map (.WLD)", C::World, S::Editable, &["wld"]) },
     rule("legacy-zon", "Tactics zones (.ZON)", C::World, S::Editable, &["zon"]),
-    rule("legacy-wtr", "Water (.WTR)", C::World, S::ReadOnly, &["wtr"]),
+    rule("legacy-wtr", "Water (.WTR)", C::World, S::Editable, &["wtr"]),
     rule("legacy-mani", "Moving-object motion (.MANI)", C::World, S::ReadOnly, &["mani"]),
-    rule("legacy-env", "Environment (.ENV)", C::World, S::ReadOnly, &["env"]),
+    rule("legacy-env", "Environment (.ENV)", C::World, S::Editable, &["env"]),
     rule("legacy-ini", "Settings file (.ini)", C::Other, S::Editable, &["ini"]),
     rule("legacy-cfg", "Settings file (.cfg)", C::Other, S::Editable, &["cfg"]),
     rule("legacy-txt", "Text file (.txt)", C::Other, S::Editable, &["txt"]),
@@ -157,9 +157,68 @@ pub fn classify(path: &str, head: Option<&[u8]>) -> FormatInfo {
     }
 }
 
+/// Each rule's extensions and its level, in the rules' order: what [`table`] has a row for.
+pub fn kinds() -> impl Iterator<Item = (&'static [&'static str], SupportLevel)> {
+    RULES.iter().map(|r| (r.extensions, r.support))
+}
+
+/// Where the table [`table`] makes stands in `docs/FORMAT_MATRIX.md`: between these two lines.
+pub const TABLE_START: &str =
+    "<!-- registry:start (made by studio_formats::registry::table; do not edit by hand) -->";
+pub const TABLE_END: &str = "<!-- registry:end -->";
+
+/// Every kind of file the studio knows by its name, as a Markdown table: what the studio itself answers when it is
+/// asked what a file is ([`classify`]). The document holds this table as the code gives it, and a test keeps it so.
+pub fn table() -> String {
+    let level = |s: SupportLevel| match s {
+        S::Recognized => "kept as it is, never read",
+        S::ReadOnly => "read, not written",
+        S::Editable => "read and written",
+    };
+    let mut out =
+        String::from("| Files | What the studio calls it | In the studio |\n|---|---|---|\n");
+    for r in RULES {
+        let files: Vec<String> = r.extensions.iter().map(|e| format!("`.{e}`")).collect();
+        let label = r.label.replace('|', "/");
+        out.push_str(&format!(
+            "| {} | {} | {} |\n",
+            files.join(" "),
+            label,
+            level(r.support)
+        ));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The table in `docs/FORMAT_MATRIX.md` is the one the code gives: a level changed here and not there, or a
+    /// format added here and not there, fails. To bring the document up to date, put what this test prints between
+    /// the two marker lines.
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn the_table_in_the_format_document_is_the_one_the_code_gives() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/FORMAT_MATRIX.md");
+        let doc = std::fs::read_to_string(path).expect("docs/FORMAT_MATRIX.md");
+        let doc = doc.replace("\r\n", "\n");
+        let from = doc
+            .find(TABLE_START)
+            .expect("the start marker is in the document")
+            + TABLE_START.len();
+        let to = doc
+            .find(TABLE_END)
+            .expect("the end marker is in the document");
+        let made = table();
+        assert_eq!(
+            doc[from..to].trim(),
+            made.trim(),
+            "the document's table is not the code's:\n{made}"
+        );
+        // Every row says one of the three levels, and every rule is a row.
+        assert_eq!(made.lines().count(), RULES.len() + 2);
+    }
 
     #[test]
     fn every_extension_of_a_client_is_known() {

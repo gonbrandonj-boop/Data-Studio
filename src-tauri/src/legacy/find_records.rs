@@ -14,7 +14,7 @@ use tauri::AppHandle;
 use crate::error::CommandResult;
 use crate::state::AppState;
 
-use super::map_names::{Named, OwnNames, naming};
+use super::map_names::{Named, OwnNames, Standing, naming};
 
 /// Hits of one search of one client: Find shows fewer.
 const MOST: usize = 60;
@@ -33,6 +33,8 @@ pub enum By {
     Word,
     /// Its name holds the text, or every word of it.
     Part,
+    /// A word of its name is what was typed but for a slip of the hand ([`near`]).
+    Near,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -56,6 +58,8 @@ pub struct Records {
     pub failed: Option<String>,
     /// The kinds asked for that no table of this client names.
     pub missing: Vec<Target>,
+    /// How the table of each kind found stands: whether a hit is of what is saved.
+    pub standing: Vec<(Target, Standing)>,
 }
 
 /// How `name` answers `query`, which is lower case with single spaces and not empty.
@@ -77,7 +81,77 @@ pub(crate) fn by_name(name: &str, query: &str) -> Option<By> {
         return Some(By::Word);
     }
     let every_word = || query.split(' ').all(|word| lower.contains(word));
-    (lower.contains(query) || every_word()).then_some(By::Part)
+    if lower.contains(query) || every_word() {
+        return Some(By::Part);
+    }
+    near(&lower, query).then_some(By::Near)
+}
+
+/// The fewest letters a typed word has for a slip in it to be forgiven, and for two.
+const ONE_SLIP_FROM: usize = 4;
+const TWO_SLIPS_FROM: usize = 8;
+
+/// The slips between `a` and `b`, at most `most`: a letter wrong, missing or added, or two next to each other
+/// swapped. `None` for more.
+fn slips(a: &[char], b: &[char], most: usize) -> Option<usize> {
+    if a.len().abs_diff(b.len()) > most {
+        return None;
+    }
+    // Three rows of the table of distances: a swap looks two back.
+    let mut before: Vec<usize> = vec![0; b.len() + 1];
+    let mut last: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut row = vec![i; b.len() + 1];
+        for j in 1..=b.len() {
+            let same = a[i - 1] == b[j - 1];
+            row[j] = (last[j] + 1)
+                .min(row[j - 1] + 1)
+                .min(last[j - 1] + usize::from(!same));
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                row[j] = row[j].min(before[j - 2] + 1);
+            }
+        }
+        if row.iter().all(|d| *d > most) {
+            return None;
+        }
+        before = last;
+        last = row;
+    }
+    Some(last[b.len()]).filter(|d| *d <= most)
+}
+
+/// Whether `lower`, a name in lower case, is what `query` asks for but for a slip of the hand: every typed word is in
+/// the name, or is a word of it (or the start of one) with one slip for 4 to 7 letters, two for 8 and more. A word of
+/// three letters or fewer is taken as typed: one letter of it changed is another word. So is a number: one digit of
+/// it changed is another number.
+pub(crate) fn near(lower: &str, query: &str) -> bool {
+    let words: Vec<Vec<char>> = (lower.split(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .map(|w| w.chars().collect())
+        .collect();
+    let mut slipped = false;
+    let every = query.split(' ').all(|typed| {
+        if lower.contains(typed) {
+            return true;
+        }
+        let typed: Vec<char> = typed.chars().collect();
+        if !typed.iter().any(|c| c.is_alphabetic()) {
+            return false;
+        }
+        let most = match typed.len() {
+            n if n >= TWO_SLIPS_FROM => 2,
+            n if n >= ONE_SLIP_FROM => 1,
+            _ => return false,
+        };
+        let is = |word: &Vec<char>| {
+            // The whole word, or as much of it as was typed: a name is found before it is typed out.
+            let start = &word[..word.len().min(typed.len())];
+            slips(&typed, word, most).is_some() || slips(&typed, start, most).is_some()
+        };
+        slipped = true;
+        words.iter().any(is)
+    });
+    every && slipped
 }
 
 /// The names a search looks through: a client's kept names, or a test's.
@@ -164,7 +238,7 @@ pub(crate) fn find_records(
     kinds: &[Target],
     keys: &[(Target, u64)],
     text: &str,
-    read: bool,
+    (read, exact): (bool, bool),
 ) -> CommandResult<Records> {
     state.archive(id)?;
     let kinds: Vec<Target> = (kinds.iter().copied())
@@ -177,8 +251,20 @@ pub(crate) fn find_records(
         own.now(state)
     };
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let (hits, more) = search(&names, &kinds, keys, &text.to_lowercase(), MOST);
+    let (mut hits, mut more) = search(&names, &kinds, keys, &text.to_lowercase(), MOST);
+    if exact {
+        // Asked for as it is written: the number, or the whole name. Nothing near it.
+        let all = hits.len();
+        hits.retain(|hit| matches!(hit.by, By::Key | By::Whole));
+        more &= hits.len() == all;
+    }
     let late = names.late();
+    let mut found: Vec<Target> = hits.iter().map(|hit| hit.target).collect();
+    found.dedup();
+    let standing = (kinds.iter())
+        .filter(|kind| found.contains(kind))
+        .filter_map(|&kind| Some((kind, state.map_names.standing(state, id, kind)?)))
+        .collect();
     let covered = |kind: &Target| late || names.covers(*kind);
     Ok(Records {
         hits,
@@ -186,12 +272,14 @@ pub(crate) fn find_records(
         late,
         failed: names.failed(),
         missing: kinds.into_iter().filter(|k| !covered(k)).collect(),
+        standing,
     })
 }
 
 /// The records of the open old client `id` that `keys` name (a kind and the key the client makes of its number) or
 /// whose name holds `text`, among `kinds`. `read`: the names not read yet, or changed since, are read first, which
 /// takes a second or two the first time; without it the search is of what is kept and [`Records::late`] says so.
+/// `exact`: only a record whose number was asked for or whose whole name the text is.
 #[tauri::command]
 pub async fn legacy_find_records(
     app: AppHandle,
@@ -200,9 +288,11 @@ pub async fn legacy_find_records(
     keys: Vec<(Target, u64)>,
     text: String,
     read: bool,
+    exact: Option<bool>,
 ) -> CommandResult<Records> {
     crate::state::on_state(&app, move |state| {
-        find_records(state, id, &kinds, &keys, &text, read)
+        let how = (read, exact.unwrap_or(false));
+        find_records(state, id, &kinds, &keys, &text, how)
     })
     .await
 }
@@ -314,6 +404,108 @@ mod tests {
             [(Target::Item, 259, By::Key), (Target::Item, 260, By::Start)]
         );
         assert!(found(&all, &[], "").is_empty(), "nothing asked");
+    }
+
+    /// A slip of the hand still finds the name, after every name that holds what was typed: a letter wrong, missing,
+    /// added or two swapped, one such for a word of 4 to 7 letters, two for 8 and more. A short word is taken as typed.
+    #[test]
+    fn a_slip_of_the_hand_still_finds_the_name_and_comes_last() {
+        assert_eq!(
+            by_name("Long Sword", "swrod"),
+            Some(By::Near),
+            "two swapped"
+        );
+        assert_eq!(by_name("Long Sword", "sward"), Some(By::Near), "one wrong");
+        assert_eq!(by_name("Long Sword", "swrd"), Some(By::Near), "one missing");
+        assert_eq!(by_name("Long Sword", "swoord"), Some(By::Near), "one added");
+        assert_eq!(
+            by_name("Long Sword", "lnog sword"),
+            Some(By::Near),
+            "one word of two"
+        );
+        assert_eq!(
+            by_name("Swordfish Steak", "swrodf"),
+            Some(By::Near),
+            "the start of a word"
+        );
+        assert_eq!(
+            by_name("Swordfish Steak", "swrodfihs"),
+            Some(By::Near),
+            "two for a long word"
+        );
+        assert_eq!(
+            by_name("Silver Powder", "sliverr"),
+            None,
+            "two in seven letters"
+        );
+        assert_eq!(
+            by_name("Silver Powder", "slivr"),
+            None,
+            "two slips in five letters"
+        );
+        assert_eq!(
+            by_name("Wolf", "wof"),
+            None,
+            "three letters are taken as typed"
+        );
+        assert_eq!(by_name("Heal", "seal"), Some(By::Near));
+        assert_eq!(
+            by_name("Long Sword", "sward axe"),
+            None,
+            "every word must answer"
+        );
+        assert_eq!(
+            by_name("Épée longue", "épéa"),
+            Some(By::Near),
+            "not ASCII only"
+        );
+        let item = [Target::Item];
+        assert_eq!(
+            found(&item, &[], "swrod"),
+            [
+                (Target::Item, 259, By::Near),
+                (Target::Item, 257, By::Near),
+                (Target::Item, 260, By::Near),
+                (Target::Item, 258, By::Near),
+            ],
+            "the shorter name first, as for every reason"
+        );
+        // What holds the text as typed comes before what is only near it.
+        let both = found(&[Target::Monster, Target::PlayerSkill], &[], "heal");
+        assert_eq!(both, [(Target::PlayerSkill, 5, By::Whole)]);
+        let near = found(&[Target::Monster, Target::PlayerSkill], &[], "wolg");
+        assert_eq!(
+            near,
+            [
+                (Target::Monster, 257, By::Near),
+                (Target::Monster, 300, By::Near)
+            ],
+            "Werewolf holds no word that starts so"
+        );
+    }
+
+    #[test]
+    fn a_number_is_taken_as_typed() {
+        assert!(
+            near("[1000]etin", "1000 etni"),
+            "the word slipped, the number is as typed"
+        );
+        assert!(!near("[1000]etin", "1005 etni"), "the number is in no name");
+        assert!(!near("[1000]etin", "1005"));
+        assert!(!near("100 pieces of noah's report", "1005"));
+        assert!(near("long sword", "swrod"));
+    }
+
+    #[test]
+    fn slips_are_counted_up_to_the_most_and_no_further() {
+        let c = |s: &str| s.chars().collect::<Vec<_>>();
+        assert_eq!(slips(&c("sword"), &c("sword"), 1), Some(0));
+        assert_eq!(slips(&c("swrod"), &c("sword"), 1), Some(1));
+        assert_eq!(slips(&c("sowrd"), &c("sword"), 2), Some(1));
+        assert_eq!(slips(&c("swd"), &c("sword"), 1), None);
+        assert_eq!(slips(&c("swd"), &c("sword"), 2), Some(2));
+        assert_eq!(slips(&c(""), &c("ab"), 2), Some(2));
+        assert_eq!(slips(&c("abcdef"), &c("ghijkl"), 2), None);
     }
 
     #[test]

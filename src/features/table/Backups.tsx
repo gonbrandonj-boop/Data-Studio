@@ -48,12 +48,12 @@ export default function Backups({ info, onClose }: { info: TableInfo; onClose: (
       const s = useApp.getState();
       // A map's portal choices that wait are known here only.
       if (!discard && heldChoices([tableId], s.pending).length) return askEdits(b);
-      const done = await invoke<{ file: string; kept: string }>("table_put_back", { tableId, backup: b.path, discard });
+      const done = await invoke<{ file: string; kept: string; pageNotKept: string | null }>("table_put_back", { tableId, backup: b.path, discard });
       const open = useApp.getState().tables[tableId];
       if (open) s.setTableState(tableId, { ...open.state, dirty: false });
       s.setPending(choicesKey(tableId), null);
       s.closeTab(`table:${tableId}`, true); // this window goes with it: what comes after is a toast
-      s.toast("ok", `${b.of} is put back. What it held is kept in ${done.kept}`);
+      s.toast(done.pageNotKept ? "warn" : "ok", `${b.of} is put back. What it held is kept in ${done.kept}${done.pageNotKept ? `. ${done.pageNotKept}` : ""}`);
       void s.openTable(0, 0, undefined, done.file, undefined, undefined, `${b.of} is put back, but did not open: `);
     } catch (e) {
       if (isCommandError(e) && e.code === "unsaved") return askEdits(b);

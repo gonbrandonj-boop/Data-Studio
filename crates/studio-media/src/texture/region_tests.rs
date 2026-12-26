@@ -443,7 +443,13 @@ fn an_icon_is_as_high_as_it_is_wide_whatever_the_sheets_height() {
     assert_eq!(at((32, 32), 1, (0, 0)).unwrap(), (0, 0, 32, 32));
     // A larger sheet of the same grid has larger icons.
     assert_eq!(at((256, 1024), 4, (1, 1)).unwrap(), (64, 64, 64, 64));
-    for (sheet, columns) in [((130, 512), 4), ((128, 100), 4), ((128, 512), 0)] {
+    for (sheet, columns) in [
+        ((130, 512), 4),
+        ((128, 100), 4),
+        ((128, 512), 0),
+        ((0, 0), 4),
+        ((0, 64), 4),
+    ] {
         let e = at(sheet, columns, (0, 0)).unwrap_err().to_string();
         assert!(e.contains("not a whole number of square icons"), "{e}");
     }

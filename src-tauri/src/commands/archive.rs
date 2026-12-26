@@ -181,6 +181,8 @@ pub(crate) fn close(state: &AppState, id: u64) -> CommandResult<()> {
         .remove(&id);
     state.drop_archive_documents(id);
     state.map_names.forget(id);
+    state.graphs.forget(id);
+    crate::legacy::route::page_of::forget(state, id);
     state.bump_change_generation();
     Ok(())
 }

@@ -62,8 +62,9 @@ pub fn open(
 ) -> Result<(Vec<u8>, SDataFormat)> {
     let kind = kind_of(name, bytes).ok_or_else(|| {
         FormatError::invalid(format!(
-            "{name}: a table is known by its file name, which starts as one of {}",
-            Kind::ALL.map(Kind::file_name).join(", ")
+            "{name}: a table is known by its file name, which starts as one of {}. This file is {}.",
+            Kind::ALL.map(Kind::file_name).join(", "),
+            super::unknown::words(name, bytes)
         ))
     })?;
     let body = plain(kind, bytes)?;
@@ -233,7 +234,13 @@ impl SDataFormat {
         };
         let file = kind.file_name();
         let (table, _) = open(file, &bytes, doc.layout_id, layouts, page)?;
-        nothing_lost(file, doc, &table, layouts, page)?;
+        nothing_lost(file, doc, &table, layouts, page).map_err(|lost| {
+            // A mall name the client would cut: the refusal says which, the limit and the way out.
+            match super::cash::too_long(notes, page).filter(|_| kind == Kind::Cash) {
+                Some(why) => FormatError::invalid(format!("{lost}. Why: {why}")),
+                None => lost,
+            }
+        })?;
         Ok(bytes)
     }
 }

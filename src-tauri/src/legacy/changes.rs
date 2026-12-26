@@ -26,7 +26,10 @@ pub(crate) use super::hold::hold;
 use super::hold::{Held, unnamed};
 use super::pairs_undo::{PairedRow, PairedServer, PairedUndo};
 use super::places;
-pub(crate) use super::rebase::{AfterSave, FoundAgain, Which, after_save, staged_copy};
+pub(crate) use super::rebase::{
+    AfterSave, FoundAgain, ListedEntries, Which, after_save, listed_entries, staged_copies,
+    staged_copy,
+};
 use super::rebase::{
     banner, copy_words, held_in, refuse_deleted, same_copy, tidy, went_with_deletes,
 };
@@ -37,7 +40,7 @@ mod step;
 mod swap;
 mod undo;
 mod view;
-pub(crate) use step::{ListStep, copy_of};
+pub(crate) use step::{ListStep, StepFile, copy_of, put_back, write_copy_of};
 pub(crate) use swap::{Before, Swap};
 #[cfg(test)]
 pub(crate) use undo::undo;

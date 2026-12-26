@@ -204,6 +204,8 @@ fn choose_and_unlink_keep_the_connections_and_each_reads_offline() {
         server: None,
         connections: vec![connection.clone()],
         monster_source: None,
+        code_page: None,
+        table_pages: Default::default(),
     };
     std::fs::write(
         setup_file(&profile, &sah),

@@ -8,8 +8,10 @@ use studio_media::texture;
 use studio_sah::sah;
 use studio_tables::{sdata, world};
 
+pub mod edit;
 pub mod effect;
 pub mod legacy;
 pub mod model;
+pub mod scene;
 
 use studio_tables::tables;

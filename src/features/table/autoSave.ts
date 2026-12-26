@@ -191,7 +191,3 @@ export function behindSave(saving: (key: number) => Promise<unknown> | undefined
 /** The newer of two states of one table: a save's answer can come after that of an edit made later. */
 export const newestState = <T extends { revision: number }>(known: T, got: T): T => (got.revision < known.revision ? known : got);
 
-/** An .SData file keeps the code page it was opened with: its names are read and written in that one. */
-export function fixedCodePage(t: { file: string | null; format: string }): boolean {
-  return t.file !== null && t.format.startsWith(".SData");
-}

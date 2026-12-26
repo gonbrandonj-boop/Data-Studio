@@ -40,7 +40,8 @@ export default function ScaleServer({ archiveId, tableId, percent, rounding, row
   const [offered, setOffered] = useState<string[] | null>(null);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  /** `of`: the choice whose read failed; without one it is the columns' and stays. */
+  const [problem, setProblem] = useState<{ text: string; of?: string } | null>(null);
   const [read, setRead] = useState<Read | null>(null);
   const [kept, setKept] = useState<string | null>(null);
   const live = useRef(true);
@@ -56,7 +57,7 @@ export default function ScaleServer({ archiveId, tableId, percent, rounding, row
       const mob = await dbApi.mobOf(tableId, index, first);
       const [monster, beside] = await Promise.all([dbApi.monster(archiveId, index, mob), dbApi.beside(tableId, index, [first])]);
       if (on) setOffered(serverNumbers(monster, beside.columns));
-    })().catch((e: unknown) => on && setProblem(errorMessage(e)));
+    })().catch((e: unknown) => on && setProblem({ text: errorMessage(e) }));
     return () => void (on = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per connection: the columns are the table's, not a row's
   }, [archiveId, tableId, index]);
@@ -67,6 +68,7 @@ export default function ScaleServer({ archiveId, tableId, percent, rounding, row
   );
   const choice = scale ? JSON.stringify([scale, range]) : "";
   const shown = read?.choice === choice ? read : null;
+  const failed = problem && (problem.of === undefined || problem.of === choice) ? problem.text : null;
 
   if (index < 0) return <p className="border-t border-line pt-2 text-text-2">EXP, gold and drop rates are only in the server's database: connect it (Databases, in the client's list) to scale them with these rows.</p>;
 
@@ -100,7 +102,7 @@ export default function ScaleServer({ archiveId, tableId, percent, rounding, row
       }
       if (live.current) setRead(next);
     } catch (e) {
-      if (live.current) setProblem(errorMessage(e));
+      if (live.current) setProblem({ text: errorMessage(e), of: choice });
     } finally {
       if (live.current) setBusy(null);
     }
@@ -132,10 +134,10 @@ export default function ScaleServer({ archiveId, tableId, percent, rounding, row
             <span className="truncate text-text-0">{c === RATES ? "Drop rates (places in use)" : c}</span>
           </label>
         ))}
-        {!offered && !problem && <p className="col-span-3 text-text-2">Reading the server's columns…</p>}
+        {!offered && !failed && <p className="col-span-3 text-text-2">Reading the server's columns…</p>}
       </div>
       <p className="text-text-2">A rate is scaled as the database keeps it; the studio does not know the largest rate your server takes, so read the values below before keeping them.</p>
-      {problem && <p className="break-words text-err" role="alert">{problem}</p>}
+      {failed && <p className="break-words text-err" role="alert">{failed}</p>}
       {busy && <p className="text-text-1" aria-live="polite">{busy}</p>}
       {shown && !busy && (
         <>

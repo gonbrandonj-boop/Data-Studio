@@ -43,7 +43,7 @@ export function OperationProgress({ job, label, children }: { job: Job | undefin
       </p>
       <div role="progressbar" aria-label={label} aria-valuenow={percent} className="h-1 overflow-hidden rounded-full bg-bg-3">
         <div
-          className={cx("h-full rounded-full bg-current transition-[width] duration-200", percent === undefined && !end && "motion-safe:animate-pulse")}
+          className={cx("h-full rounded-full bg-current transition-[width] duration-(--motion)", percent === undefined && !end && "motion-safe:animate-pulse")}
           style={{ width: percent === undefined ? (end ? 0 : "25%") : `${percent}%` }}
         />
       </div>

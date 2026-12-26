@@ -463,8 +463,12 @@ fn keep_undo(place: &Place<'_>, planned: &Planned, beside: &std::path::Path) -> 
 
 /// The client's change list and table before a save staged the table: what [`put_back`] gives back.
 struct Before {
+    /// The client the table is of: a put-back needs no open table to find it.
+    id: u64,
     work: PathBuf,
     entry: usize,
+    /// The changes the stage added to the list, by id: a put-back takes back these and no other.
+    staged: Vec<u64>,
     list: ChangeList,
     /// The copies of the list's replacements of the table's entry, which the stage takes the place of.
     copies: Vec<(String, Vec<u8>)>,
@@ -515,29 +519,68 @@ fn stage_client(
             .collect::<CommandResult<Vec<_>>>()?;
         (list, copies)
     };
-    let staged = match client {
-        ClientSide::Picked { only } => crate::commands::tables::stage_only(state, table_id, only)?,
-        ClientSide::Whole | ClientSide::Left => crate::commands::tables::stage(state, table_id)?,
+    let (staged, left) = match client {
+        ClientSide::Picked { only } => {
+            crate::commands::tables::stage_picked(state, table_id, only)?
+        }
+        ClientSide::Whole | ClientSide::Left => {
+            (crate::commands::tables::stage(state, table_id)?, None)
+        }
     };
-    Ok(Some(Before {
+    // Read at once, while the list still holds what the stage just wrote; a change a person imported is never it.
+    let staged_now = changes::hold(&work).and_then(|_held| changes::current(&archive, &work));
+    let staged_ids = staged_now.map_or_else(
+        |_| Vec::new(),
+        |now| {
+            let new = (now.changes.iter()).filter(|s| !list.changes.iter().any(|b| b.id == s.id));
+            let own = new.filter(|s| s.change.copy().is_some_and(|c| c.from.is_none()));
+            own.map(|s| s.id).collect()
+        },
+    );
+    let before = Before {
+        id,
         work,
         entry,
+        staged: staged_ids,
         list,
         copies,
         on_disk,
         from_staged,
         saved,
         left: staged.state.revision,
-    }))
+    };
+    // The client's file is staged, and the table was edited meanwhile: the save stops here, before the database is
+    // sent anything, and the stage is taken back, so no place holds half of it. What could not be taken back is said.
+    if let Some(why) = left {
+        let back = match put_back(state, table_id, before) {
+            Ok(()) => "The client's change list was put back as it was.".to_owned(),
+            Err(kept) => kept.message,
+        };
+        return Err(CommandError::new(
+            why.code,
+            format!("{}. Nothing was sent to the database. {back}", why.message),
+        ));
+    }
+    Ok(Some(before))
 }
 
 /// Puts the client's change list back as it was before the save staged the table, and the table as unsaved; refused in
 /// words, leaving the staged change, when the list changed otherwise meanwhile.
 fn put_back(state: &AppState, table_id: u64, before: Before) -> CommandResult<()> {
-    let (id, _) = client_of(state, table_id)?;
-    let archive = state.archive(id)?;
-    let _held = changes::hold(&before.work)?;
-    let now = changes::current(&archive, &before.work)?;
+    // Whatever stops the list from being put back, the staged change is still in it: said, never left to be found.
+    let stays = |e: CommandError| {
+        CommandError::new(
+            e.code,
+            format!(
+                "The client's staged change could not be taken back and stays in its change list ({}): undo it there \
+                 if it should not be saved.",
+                e.message
+            ),
+        )
+    };
+    let archive = state.archive(before.id).map_err(stays)?;
+    let _held = changes::hold(&before.work).map_err(stays)?;
+    let now = changes::current(&archive, &before.work).map_err(stays)?;
     let mine = |s: &changes::Staged| matches!(s.change, changes::Change::Replace { entry, .. } if entry == before.entry);
     let new: Vec<&changes::Staged> = (now.changes.iter())
         .filter(|s| !before.list.changes.iter().any(|b| b.id == s.id))
@@ -545,8 +588,21 @@ fn put_back(state: &AppState, table_id: u64, before: Before) -> CommandResult<()
     // The stage takes the place of the table's earlier replacement only; anything else gone was changed by another.
     let others_kept =
         (before.list.changes.iter()).all(|b| mine(b) || now.changes.iter().any(|s| s.id == b.id));
+    // A table staged as several files together (an Episode 8 table with its texts) is not taken back from here: the
+    // files it took the place of were not all kept.
+    if before.staged.len() > 1 {
+        return Err(refuse(format!(
+            "This table is staged as {} files together, which this save does not take back by itself: its staged \
+             change stays in the client's change list. Undo it there if it should not be saved.",
+            before.staged.len()
+        )));
+    }
+    // Another change of the same file made meanwhile (an import over it) is not this save's to take back; and a
+    // staged change undone in the list meanwhile leaves nothing of this save's to take back.
+    let staged_there = (before.staged.iter()).all(|id| now.changes.iter().any(|s| s.id == *id));
     if new.len() > 1
-        || !new.iter().all(|s| mine(s))
+        || !staged_there
+        || !new.iter().all(|s| mine(s) && before.staged.contains(&s.id))
         || !others_kept
         || now.index_sha256 != before.list.index_sha256
     {
@@ -558,29 +614,35 @@ fn put_back(state: &AppState, table_id: u64, before: Before) -> CommandResult<()
     for (file, bytes) in &before.copies {
         let path = before.work.join(changes::COPIES).join(file);
         if !path.exists() {
-            write_atomically(&path, bytes)?;
+            write_atomically(&path, bytes).map_err(|e| stays(e.into()))?;
         }
     }
     let list = ChangeList {
         next: now.next.max(before.list.next),
         ..before.list
     };
-    changes::write(&before.work, &list)?;
+    changes::write(&before.work, &list).map_err(stays)?;
     let gone: Vec<String> = (new.iter())
         .filter_map(|s| s.change.copy().map(|c| c.file.clone()))
         .collect();
     changes::remove_copies(&before.work, &gone);
-    with_doc(state, table_id, |doc| {
+    // A table closed meanwhile has nothing left to mark: the list is as it was, which is all there is to put back.
+    let marked = with_doc(state, table_id, |doc| {
         doc.on_disk = before.on_disk;
         doc.from_staged = before.from_staged;
         // Where the table was edited meanwhile, what was saved is not known from the mark any more.
         let (mark, then) = before.saved;
         let own = before.left == then || before.left == then + TAKEN_AND_GIVEN;
-        if own && doc.session.revision() >= before.left {
+        // Edited at all since the stage, and the mark is not trusted: an equal depth of undo steps can be other steps.
+        if own && doc.session.revision() == before.left {
             doc.session.saved_again(mark);
         } else {
             doc.session.mark_unsaved();
         }
         Ok(())
-    })
+    });
+    match marked {
+        Err(e) if e.code != "not_found" => Err(e),
+        _ => Ok(()),
+    }
 }

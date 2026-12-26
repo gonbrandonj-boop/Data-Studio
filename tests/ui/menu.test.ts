@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { menuFor, type MenuContext } from "../../src/features/table/menu.ts";
+import { readFileSync } from "node:fs";
+import { groupOf, menuFor, type MenuContext } from "../../src/features/table/menu.ts";
 
 const base: MenuContext = {
   editable: true, readOnlyReason: "", growable: true, identity: "uniqueKey", identityReason: "Rows are identified by key.",
@@ -19,6 +20,20 @@ test("a cell menu offers editing and the clipboard", () => {
   assert.deepEqual(actions(embedded), ["edit", "copy", "cut", "paste", "clear", "copyRecords", "copyRecordsJson"]);
   assert.deepEqual(embedded.absent, []);
 });
+test("a menu's actions stand in kinds: a line is drawn where the kind changes, and Alt+. opens the row's menu", () => {
+  const kinds = (m: ReturnType<typeof menuFor>) => m.items.map((i) => groupOf(i.action));
+  assert.deepEqual(kinds(menuFor("cell", base)), [1, 2, 2, 2, 2, 2, 2, 1]);
+  assert.deepEqual(kinds(menuFor("column", base)), [6, 6, 6, 7, 7, 7, 7]);
+  const row = menuFor("row", { ...base, editor: true, model: true, uses: true, create: true });
+  assert.deepEqual(row.items.map((i) => `${groupOf(i.action)} ${i.action}`), [
+    "1 editor", "2 selectRow", "2 copyRecords", "2 copyRecordsJson", "2 pasteRecords", "2 pasteNew", "3 insertAbove", "3 insertBelow", "3 duplicate", "3 clone", "3 keepTemplate", "3 deleteRows", "3 erase", "1 inspect", "1 uses", "1 model",
+  ]);
+  const menu = readFileSync("src/features/table/ContextMenu.tsx", "utf8");
+  assert.match(menu, /className="studio-pop fixed z-50 /, "the shared menu plane");
+  assert.match(menu, /n > 0 && i\.group !== undefined && i\.group !== items\[n - 1\]\?\.group && "menu-divided"/);
+  assert.match(readFileSync("src/features/table/useMenuActions.ts", "utf8"), /items: items\.map\(\(i\) => \(\{ \.\.\.i, group: groupOf\(i\.action\) \}\)\)/);
+});
+
 test("a position-numbered list has no insert above or below, and says why", () => {
   const m = menuFor("row", { ...base, identity: "position", identityReason: "Rows are numbered by position: new rows go at the end and only rows at the end can be removed." });
   assert.deepEqual(actions(m), ["selectRow", "copyRecords", "copyRecordsJson", "pasteRecords", "pasteNew", "duplicate", "deleteRows", "erase", "inspect"]);
@@ -120,4 +135,30 @@ test("any other list of records offers Compare for its rows, named as what they 
     assert.match(why(8)!, /7 monsters at most: the one the others are compared with, and 6 others/);
     assert.equal(menuFor(target, { ...base, rows: 2 }).items.find((i) => i.action === "compare")?.label, "Compare rows…");
   }
+});
+
+test("Clone and Keep as a template are offered for one row of a list with a Create new form, and nowhere else", () => {
+  const base: MenuContext = { editable: true, readOnlyReason: "", growable: true, identity: null, identityReason: null, cellEditable: true, drill: false, pinned: false, sorted: false, canRemove: true, removeReason: "", oneRow: true, record: true, pick: null, model: false };
+  const labels = (target: "row" | "cell" | "range", c: MenuContext) => menuFor(target, c).items.map((i) => i.label);
+  for (const target of ["row", "cell"] as const) {
+    assert.ok(!labels(target, base).includes("Clone…") && !labels(target, base).includes("Keep as a template…"), `${target}: a list without the form offers neither`);
+    const withForm = labels(target, { ...base, create: true });
+    assert.ok(withForm.includes("Clone…") && withForm.includes("Keep as a template…"), target);
+  }
+  assert.ok(!labels("range", { ...base, create: true }).includes("Clone…"), "not on a range");
+  // Several rows: each says why it is not offered. A read-only table keeps templates and refuses the clone.
+  const many = menuFor("row", { ...base, create: true, oneRow: false }).absent;
+  assert.deepEqual(many.filter((a) => /Clone|template/.test(a.label)).map((a) => a.reason), ["Clone needs one selected row", "A template is kept of one selected row"]);
+  const readOnly = menuFor("row", { ...base, create: true, editable: false, readOnlyReason: "This file is read-only" });
+  assert.ok(readOnly.items.some((i) => i.label === "Keep as a template…"));
+  assert.deepEqual(readOnly.absent.find((a) => a.label === "Clone…")?.reason, "This file is read-only");
+});
+
+test("Put a template here is of an item list's one row, in a table that takes edits", () => {
+  const base: MenuContext = { editable: true, readOnlyReason: "", growable: false, identity: null, identityReason: null, cellEditable: true, drill: false, pinned: false, sorted: false, canRemove: false, removeReason: "", oneRow: true, record: true, pick: null, model: false, create: true };
+  const has = (c: MenuContext) => menuFor("row", c).items.some((i) => i.label === "Put a template here…");
+  assert.ok(!has(base), "a skill's or a monster's list has none");
+  assert.ok(has({ ...base, putTemplate: true }), "offered where the list cannot grow: that is what it is for");
+  assert.equal(menuFor("row", { ...base, putTemplate: true, oneRow: false }).absent.find((a) => a.label === "Put a template here…")?.reason, "A template is written over one selected row");
+  assert.equal(menuFor("row", { ...base, putTemplate: true, editable: false, readOnlyReason: "This file is read-only" }).absent.find((a) => a.label === "Put a template here…")?.reason, "This file is read-only");
 });

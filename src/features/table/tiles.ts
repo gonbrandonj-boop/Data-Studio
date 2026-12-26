@@ -1,6 +1,8 @@
 // Tile view geometry and moves. Pure: no imports, no React.
 
 export const TILE_WIDTH = 216, TILE_HEIGHT = 72, TILE_GAP = 8;
+/** The record view's list (Direction D v31's item document): one column 275 wide, a row 58 high, no gap. */
+export const COLUMN_WIDTH = 275, COLUMN_ROW = 58;
 
 /** Whole tiles that fit `width`, at least one. */
 export const perRowFor = (width: number, tile: number, gap: number): number => Math.max(1, Math.floor((width + gap) / (tile + gap)));

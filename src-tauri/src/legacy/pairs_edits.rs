@@ -93,8 +93,17 @@ impl Edit {
         }
     }
 
+    /// Whether the edit holds a text past plain letters that was taken from a table, not typed: such a text is the
+    /// letters its table showed in the code page it was read in, and is another text in a table read in another.
+    pub(super) fn text_as_read(&self) -> bool {
+        match &self.put {
+            Put::Typed(_) => false,
+            Put::Used(raw) => raw.past_plain(),
+        }
+    }
+
     /// The edit in words, for one that could not be applied.
-    fn words(&self) -> String {
+    pub(super) fn words(&self) -> String {
         let view = self.view();
         let side = match self.side {
             Side::Client => "the client's",

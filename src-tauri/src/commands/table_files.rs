@@ -19,6 +19,8 @@ use tauri::AppHandle;
 use crate::commands::tables::{TableInfo, TableState, info, state_of, with_doc};
 use crate::error::{CommandError, CommandResult};
 use crate::file_io::{name_of, read, shown, write_new};
+use crate::legacy::route::file_pages;
+use crate::legacy::route::page_of::{self, Told};
 use crate::project::{Project, comparable, refuse_export_into, refuse_inside_client};
 use crate::server_maps;
 use crate::state::{AppState, TableDoc};
@@ -41,6 +43,15 @@ impl FileFormat {
             Self::Raw | Self::ServerMap => None,
             Self::SData(f) => Some(f.page),
             Self::Ep8(f) => Some(f.page),
+        }
+    }
+
+    /// The same format with its names read and written in `page`; a character file has none.
+    pub(crate) fn in_page(self, page: CodePage) -> Self {
+        match self {
+            Self::Raw | Self::ServerMap => self,
+            Self::SData(f) => Self::SData(SDataFormat { page, ..f }),
+            Self::Ep8(f) => Self::Ep8(Ep8Format { page, ..f }),
         }
     }
 
@@ -126,6 +137,13 @@ impl TableFile {
     fn uses(&self, path: &Path) -> bool {
         self.files().any(|f| f.path == path)
     }
+
+    /// The file the table's texts are in: the text file an Episode 8 table opened with, else the table's own file. A
+    /// page chosen for the table by hand is kept for that file ([`file_pages`]), whichever of the two the table was
+    /// opened from.
+    pub(crate) fn texts_file(&self) -> &DiskFile {
+        self.texts.as_ref().unwrap_or(&self.data)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -158,7 +176,15 @@ pub(crate) fn open_file(state: &AppState, path: &Path) -> CommandResult<TableInf
     if let Some((id, doc)) = state.tables().iter().find(|(_, d)| uses(d)) {
         return Ok(info(*id, doc));
     }
-    let (session, file) = read_file(state, &path)?;
+    // Read again when the project's code page, or the project, changed while it was read: it would keep the page of
+    // before, which the change could not give a table that was not open yet.
+    let (session, file, page_told) = loop {
+        let generation = state.change_generation();
+        let read = read_file_told(state, &path)?;
+        if state.change_generation() == generation {
+            break read;
+        }
+    };
     let mut tables = state.tables();
     if let Some((id, doc)) = tables.iter().find(|(_, d)| uses(d)) {
         return Ok(info(*id, doc));
@@ -179,6 +205,7 @@ pub(crate) fn open_file(state: &AppState, path: &Path) -> CommandResult<TableInf
         read_as: None,
         file: Some(file),
         database: Default::default(),
+        page_told,
     };
     tracing::info!("table file opened: {}", doc.title);
     let out = info(id, &doc);
@@ -189,14 +216,30 @@ pub(crate) fn open_file(state: &AppState, path: &Path) -> CommandResult<TableInf
 
 /// The table file at `path`, of any kind that opens from disk.
 pub(super) fn read_file(state: &AppState, path: &Path) -> CommandResult<(Session, TableFile)> {
+    let (session, file, _) = read_file_told(state, path)?;
+    Ok((session, file))
+}
+
+/// [`read_file`], and what the table says of the page it opened in.
+fn read_file_told(state: &AppState, path: &Path) -> CommandResult<(Session, TableFile, Told)> {
     if server_maps::is_map(path) {
-        return server_maps::read(state, DiskFile::open(path.to_owned())?);
+        let (session, file) = server_maps::read(state, DiskFile::open(path.to_owned())?)?;
+        return Ok((session, file, Told::default()));
     }
-    read_table(state, path)
+    read_table_told(state, path)
 }
 
 /// The table in the file at `path`.
 pub(crate) fn read_table(state: &AppState, path: &Path) -> CommandResult<(Session, TableFile)> {
+    let (session, file, _) = read_table_told(state, path)?;
+    Ok((session, file))
+}
+
+/// [`read_table`], and what the table says of the page it opened in. With no project's page, the file's own texts are
+/// asked ([`page_of::of_texts`]): an `.SData`, whose names are decoded as it opens, is read in Windows-1252, which keeps
+/// every byte, and read again in the page its texts settle; a character file keeps its texts as bytes and only shows
+/// them in that page.
+fn read_table_told(state: &AppState, path: &Path) -> CommandResult<(Session, TableFile, Told)> {
     // A cloak list is written back into its client only, never as a file of its own.
     let list = raw_file::schema_of_path(&path.to_string_lossy());
     if list.is_some_and(|id| studio_formats::tables::legacy_lists::rules_of(&id).is_some()) {
@@ -205,7 +248,7 @@ pub(crate) fn read_table(state: &AppState, path: &Path) -> CommandResult<(Sessio
             "{name} is an old client's cloak list: open it from its client, or from a folder of its extracted files"
         )));
     }
-    let (store, page) = crate::legacy::route::file(state, path)?;
+    let (store, now) = crate::legacy::route::file(state, path)?;
     let name = name_of(path);
     let wrong =
         |e: studio_formats::FormatError| CommandError::new("invalid_data", format!("{name}: {e}"));
@@ -213,22 +256,96 @@ pub(crate) fn read_table(state: &AppState, path: &Path) -> CommandResult<(Sessio
         .extension()
         .and_then(|e| e.to_str())
         .and_then(raw_file::schema_of);
-    let (table, data, texts, format) = match raw {
-        Some(schema_id) => {
-            let data = DiskFile::open(path.to_owned())?;
-            let table = raw_file::open(schema_id, &data.original, LAYOUT, &store);
-            (table.map_err(wrong)?, data, None, FileFormat::Raw)
-        }
-        None => open_sdata(path, LAYOUT, &store, page)?,
+    type Read = (Session, DiskFile, Option<DiskFile>, FileFormat);
+    let read_in = |page: CodePage| -> CommandResult<Read> {
+        let (table, data, texts, format) = match raw {
+            Some(schema_id) => {
+                let data = DiskFile::open(path.to_owned())?;
+                let table = raw_file::open(schema_id, &data.original, LAYOUT, &store);
+                (table.map_err(wrong)?, data, None, FileFormat::Raw)
+            }
+            None => open_sdata(path, LAYOUT, &store, page)?,
+        };
+        let mut session = Session::open(&table, &store, page).map_err(wrong)?;
+        checked(&mut session, format, path);
+        Ok((session, data, texts, format))
     };
-    let mut session = Session::open(&table, &store, page).map_err(wrong)?;
-    match format {
-        FileFormat::SData(f) => {
-            ep8_checks::of_file(&mut session, Some(f), &path.to_string_lossy());
+    let plain = CodePage::default();
+    // A page chosen by hand comes first. It is kept for the file the table's texts are in
+    // ([`TableFile::texts_file`]), for as long as that file has the bytes it had then: a file of that path with other
+    // bytes is another file, and the choice is kept no more. Which file that is, is told before anything is read (an
+    // Episode 8 table's text file, else the file asked for) and looked at again in what was read.
+    let asked = file_pages::kept_as(path);
+    let likely = match raw {
+        Some(_) => None,
+        None => match ep8_files(&asked, plain) {
+            Ok(Some((_, data, texts))) => Some(file_pages::kept_as(&texts.unwrap_or(data))),
+            _ => None,
+        },
+    };
+    let own = (likely.as_ref() != Some(&asked)).then(|| asked.clone());
+    // The kept choices do not read just now: this file may have a page chosen by hand that cannot be asked. It
+    // opens in what else tells its page, said as one that may be shown wrong.
+    let mut unread = false;
+    for kept_as in likely.into_iter().chain(own) {
+        let Some((page, stamps)) = file_pages::chosen(state, &kept_as) else {
+            unread |= file_pages::may_be_chosen(state, &kept_as);
+            continue;
+        };
+        let (session, data, texts, format) = read_in(page)?;
+        let of_texts = texts.as_ref().unwrap_or(&data);
+        // Read otherwise than was told (an old file under an Episode 8 name): the choice is another table's.
+        if file_pages::kept_as(&of_texts.path) != kept_as {
+            continue;
         }
-        FileFormat::Ep8(_) => ep8_checks::of_file(&mut session, None, ""),
-        _ => {}
+        let stamp = file_pages::stamp(&of_texts.original);
+        if stamps.contains(&stamp) {
+            // A choice an earlier save could not keep on is kept on now. When it cannot be still, that save said so,
+            // and the log has it again.
+            if stamps.iter().any(|s| *s != stamp) {
+                let _ = file_pages::saved(state, &kept_as, stamp);
+            }
+            let file = TableFile {
+                data,
+                texts,
+                format,
+                layouts: store,
+                project: state.project().ok().map(Arc::new),
+                names: None,
+            };
+            let told = Told {
+                from: page_of::PageFrom::Table,
+                unsure: false,
+            };
+            return Ok((session, file, told));
+        }
+        // Only as it was found: a studio that is saving the file just now keeps its choice.
+        if let Err(e) = file_pages::outdated(state, &kept_as, &stamps) {
+            tracing::warn!(
+                "a kept code page of a file that changed was not taken away: {}",
+                e.message
+            );
+        }
     }
+    let ((session, data, texts, format), told) = if !now.from.told() {
+        let told = Told {
+            from: now.from,
+            unsure: false,
+        };
+        (read_in(now.page)?, told)
+    } else if raw.is_some() {
+        let mut read = read_in(now.page)?;
+        let (page, told) = page_of::of_texts(now, read.0.page_texts(None).as_ref());
+        read.0.code_page = page;
+        (read, told)
+    } else {
+        let read = read_in(plain)?;
+        let (page, told) = page_of::of_texts(now, read.0.page_texts(Some(plain)).as_ref());
+        match page == plain {
+            true => (read, told),
+            false => (read_in(page)?, told),
+        }
+    };
     let file = TableFile {
         data,
         texts,
@@ -237,7 +354,22 @@ pub(crate) fn read_table(state: &AppState, path: &Path) -> CommandResult<(Sessio
         project: state.project().ok().map(Arc::new),
         names: None,
     };
-    Ok((session, file))
+    let told = Told {
+        unsure: told.unsure || unread,
+        ..told
+    };
+    Ok((session, file, told))
+}
+
+/// The checks a file's own form adds to its table ([`ep8_checks`]).
+pub(crate) fn checked(session: &mut Session, format: FileFormat, path: &Path) {
+    match format {
+        FileFormat::SData(f) => {
+            ep8_checks::of_file(session, Some(f), &path.to_string_lossy());
+        }
+        FileFormat::Ep8(_) => ep8_checks::of_file(session, None, ""),
+        _ => {}
+    }
 }
 
 fn full(path: &Path) -> CommandResult<PathBuf> {
@@ -312,6 +444,12 @@ fn open_sdata(
         }
     }
     let data = DiskFile::open(path.to_owned())?;
+    // A file no table goes by, which names its own columns: Episode 8's form, by those.
+    if let Some(format) = Ep8Format::of_bytes(&name, &data.original, page) {
+        let table = format.open(&data.original, None, layout, store);
+        let table = table.map_err(|e| wrong(e.to_string()))?;
+        return Ok((table, data, None, FileFormat::Ep8(format)));
+    }
     match sdata::file::open(&name, &data.original, layout, store, page) {
         Ok((table, format)) => Ok((table, data, None, FileFormat::SData(format))),
         Err(e) => Err(wrong(match newer {
@@ -454,6 +592,17 @@ pub(crate) fn save_file(state: &AppState, table_id: u64) -> CommandResult<FileSa
     };
     warnings.splice(0..0, new_rows.into_iter().chain(notes).map(note));
     let before: Vec<Arc<[u8]>> = file.files().map(|f| f.original.clone()).collect();
+    // Not said for a save that is about to be refused: said, it would take the place of what another studio said
+    // for the write that changed the file, and that studio's kept page would be taken for another file's.
+    for each in file.files() {
+        require_unchanged(each)?;
+    }
+    // Said before the write: another studio that opens the file the texts are in before this save gave the page
+    // kept for it by hand its new stamp finds that page, and takes nothing away.
+    match (&file.texts, &texts) {
+        (Some(of_texts), Some(new)) => file_pages::writing(state, &of_texts.path, new),
+        _ => file_pages::writing(state, &file.texts_file().path, &data),
+    }
     let texts = file.texts.as_mut().zip(texts);
     let written = write_over(
         std::iter::once((&mut file.data, data))
@@ -465,6 +614,11 @@ pub(crate) fn save_file(state: &AppState, table_id: u64) -> CommandResult<FileSa
     let backups = file.files().filter_map(|f| f.backup.as_deref());
     let backups: Vec<PathBuf> = backups.map(|b| shown(b).into()).collect();
     let name = file.data.shown();
+    // A page kept by hand for the file the texts are in stays its page: that file has other bytes now, written by the
+    // studio itself.
+    let kept_as = file_pages::kept_as(&file.texts_file().path);
+    let stamp_now = (written.is_ok()).then(|| file_pages::stamp(&file.texts_file().original));
+    let app = state;
     let state = with_doc(state, table_id, |doc| {
         // A file that holds the edits after a failed save: undoing them must leave something to save.
         let same = |(f, was): (&DiskFile, &Arc<[u8]>)| Arc::ptr_eq(&f.original, was);
@@ -478,6 +632,17 @@ pub(crate) fn save_file(state: &AppState, table_id: u64) -> CommandResult<FileSa
         doc.session.mark_saved_at(revision);
         Ok(state_of(&doc.session))
     })?;
+    // Said first: the window shows the first warning in full and counts the others.
+    if let Some(message) = stamp_now.and_then(|stamp| file_pages::saved(app, &kept_as, stamp)) {
+        warnings.insert(
+            0,
+            Issue {
+                severity: "warning",
+                message,
+                path: Vec::new(),
+            },
+        );
+    }
     tracing::info!("table file saved: {name}; as opened: {backups:?}");
     Ok(FileSaved {
         state,
@@ -723,3 +888,5 @@ mod ep8_alone_tests;
 mod held_tests;
 #[cfg(test)]
 mod old_forms_tests;
+#[cfg(test)]
+mod own_columns_tests;

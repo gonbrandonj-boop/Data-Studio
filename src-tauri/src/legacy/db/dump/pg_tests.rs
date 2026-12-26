@@ -112,7 +112,7 @@ impl Server {
             .join("\n")
     }
 
-    fn connection(&self, database: &str) -> Connection {
+    pub(super) fn connection(&self, database: &str) -> Connection {
         Connection {
             engine: Engine::Postgres,
             host: "127.0.0.1".into(),

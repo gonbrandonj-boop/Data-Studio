@@ -8,6 +8,7 @@ import { useApp } from "../../stores/app";
 import { combineFilter, typedProblem, withKeys, type Chip, type FilterProblem } from "./filters";
 import type { ColumnLayout, Density } from "./layout";
 import { ownSearch, useOwn } from "./ownShown";
+import { useModeAsk } from "./modeAsk";
 import { lastView, listKey } from "./usePlace";
 import { builtinViews, BY_KIND, DEFAULT_LAYOUT, focusLayout, newViewId, readLayout, sameLayout, shownColumns, toSaved, viewKey, withColumns, withQuick, type View, type ViewLayout } from "./views";
 
@@ -97,6 +98,14 @@ export function useViews(a: ViewsArgs) {
     setApplied(pathId);
   }, [applied, pathId, ofKey, columns, views, show]);
 
+  // A view the table was asked to open in (the rail's Items and Monsters: the record view), taken once.
+  const askedMode = useModeAsk((s) => s[info.tableId]);
+  useEffect(() => {
+    if (!askedMode || applied !== pathId) return;
+    setWork((w) => ({ ...w, mode: askedMode }));
+    useModeAsk.setState({ [info.tableId]: undefined });
+  }, [askedMode, applied, pathId, info.tableId]);
+
   useEffect(() => {
     const t = setTimeout(() => setExpr(work.expression), FILTER_AFTER_MS);
     return () => clearTimeout(t);
@@ -180,6 +189,8 @@ export function useViews(a: ViewsArgs) {
     density: work.density,
     setDensity,
     mode: work.mode,
+    /** The list these are the views of: a head of another list (a moment after the path changed) is not this one's. */
+    path,
     setMode,
     layoutFor,
     setColumnLayout,

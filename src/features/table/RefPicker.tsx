@@ -125,7 +125,7 @@ export default function RefPicker(p: {
   const words = refWords(noun);
   const status = problem ?? (query.trim() === "" && !files ? words.empty : found === null || found.for !== query ? "Searching…" : hits.length === 0 ? `No ${noun} named “${query.trim()}”` : hits.length >= FILES_SHOWN ? "Type part of a name to see fewer" : `${hits.length} found`);
   return (
-    <div ref={box} role="dialog" aria-label={`${words.pick} for ${column.key}`} onKeyDown={onKey} className="fixed z-50 flex flex-col gap-2 rounded-sm border border-line-strong bg-bg-1 p-2 text-xs shadow-lg" style={{ left, top, width: WIDTH }}>
+    <div ref={box} role="dialog" aria-label={`${words.pick} for ${column.key}`} onKeyDown={onKey} className="fixed z-50 flex flex-col gap-2 rounded-sm border border-line-strong bg-bg-1 p-2 text-xs float-shadow" style={{ left, top, width: WIDTH }}>
       <TextInput autoFocus value={query} onChange={(e) => (setQuery(e.target.value), setAt(0))} placeholder={words.placeholder} aria-label={`Search ${noun} names`} aria-activedescendant={hits[at] ? `ref-pick-${at}` : undefined} />
       {narrow && <p className="text-text-2">{narrow.words}</p>}
       <p className="text-text-3" aria-live="polite">{status}</p>

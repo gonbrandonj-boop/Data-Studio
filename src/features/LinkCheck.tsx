@@ -12,6 +12,7 @@ import { Modal } from "../components/Modal";
 import { FOLD, OperationProgress } from "./legacy/OperationUI";
 import { checkKey, openLine, startCheck, useChecks } from "./checks/store";
 import { askNpc } from "./table/npcAsk";
+import { askRepair } from "./repair/ask";
 
 /** Opens the table and asks how the NPC numbers of the line's type are repaired (table/NpcNumbers.tsx). */
 async function repair(table: LinkTable, link: BrokenLink): Promise<void> {
@@ -74,6 +75,7 @@ export default function LinkCheck({ archiveId, kind, onClose }: { archiveId: num
       footer={
         <>
           <Button tone="ghost" onClick={onClose} title={running ? "The check goes on under Jobs" : undefined}>Close</Button>
+          {kind === "links" && check && check.found > 0 && <Button onClick={() => (onClose(), askRepair({ archiveId }))} title="Lists the records that are named and are not there, and shows every change before it is written">Repair…</Button>}
           {running ? (
             <Button tone="danger" onClick={() => void api.jobCancel(jobId)}>Cancel the check</Button>
           ) : (

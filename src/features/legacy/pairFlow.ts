@@ -39,7 +39,17 @@ export interface PairState {
   stale: string | null;
   /** The edits the last apply could not apply, in words. */
   left: string[];
+  /** The code page both files' texts are read and written in: the one the client's table opens in. */
+  codePage?: string;
+  /** Nothing settled that page: texts past plain letters may be shown, and so written, wrong. */
+  pageUnsure?: boolean;
 }
+
+/** What the pair says when its code page is a guess, or null. Texts typed here go into two files in that page. */
+export const pageGuess = (state: Pick<PairState, "codePage" | "pageUnsure">): string | null =>
+  state.pageUnsure && state.codePage
+    ? `Nothing settles the code page of this table, so both files are read and written as ${state.codePage}. If names read wrong here, close this, open the client's table and choose its code page there first.`
+    : null;
 
 export interface PairOpened {
   pair: number;
@@ -113,6 +123,16 @@ export function pendingWords(edits: number, typing: Typing | null): string | nul
 }
 
 export const samePath = (a: Step[], b: Step[]) => a.length === b.length && a.every((s, i) => s === b[i]);
+
+/** Where the picked cell's row stands among the rows shown now: found by the row's own step in the pick's path, never
+ *  by where it stood when it was picked. A filter, another page or a value used moves the rows under a pick, and what
+ *  is shown, typed or used beside it must be that row's. -1 when the row is not among those shown, or the pick is of
+ *  another list. */
+export function pickedRow(rows: readonly { step: Step }[], list: Step[], picked: Pick<Picked, "path">): number {
+  if (picked.path.length <= list.length || !samePath(picked.path.slice(0, list.length), list)) return -1;
+  const step = picked.path[list.length];
+  return rows.findIndex((r) => r.step === step);
+}
 
 interface FlowDeps {
   /** The tab's key: its calls run in turn. */

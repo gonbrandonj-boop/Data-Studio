@@ -1,21 +1,23 @@
-// An old client's mesh: a .3DC, .3DO, .SMOD, .VANI or .DG read as the client reads it, seen from
-// outside (turn lock), in first person or in third; its Box, Copy as text, another texture
+// An old client's mesh: a .3DC, .3DO, .SMOD, .VANI or .DG read as the client reads it, drawn in the viewer a
+// row's model is drawn in, seen from outside (turn lock), in first person or in third; its Box, Copy as text, another texture
 // and, for a .3DC or .3DO, the client's other readers; what names it, and a new file of it in the other
 // layout or scaled (MeshFile). Loaded on first use (route.ts).
 
-import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import "../media.css";
-import { Box, CircleAlert, ClipboardCopy, Info, Lock, Unlock } from "lucide-react";
-import * as THREE from "three";
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { Box, CircleAlert, ClipboardCopy, Grid3x3, Info, Lock, Unlock } from "lucide-react";
 import { api, errorMessage, type MeshBuffers, type ModelInfo } from "../../lib/api";
+import { meshDocApi } from "../../lib/legacy/meshDocApi";
 import { modelsApi, type LegacyModel as Opened, type MeshReader } from "../../lib/legacy/modelsApi";
 import { useApp } from "../../stores/app";
 import { Badge, Button, EmptyState, IconButton } from "../../components/ui/primitives";
-import { alphaCut } from "../../components/alphaCut.ts";
+import { ModelViewport, type ViewFloor, type ViewOptions, type ViewWalk } from "../../components/ModelViewport";
 import { ClipBar } from "../../components/ClipBar";
 import { useFront } from "../../components/paneFocus";
 import { FRAME, frameAt } from "../../components/clipTime.ts";
+import { latestOnly } from "./meshDoc";
+import { GRID_CELLS, LOOKS, countsOf, gridCell, lookFrom, sidesOf, type Look } from "./viewGuides";
+import { viewMeshes } from "../modelParts";
 import { MeshFile } from "./MeshFile";
 import MlxSets from "./MlxSets";
 import { isLegacyMlx } from "./meshNames";
@@ -85,10 +87,10 @@ function MeshPage({ tabKey, archiveId, entry }: { tabKey: string; archiveId: num
       </EmptyState>
     );
   if (!opened) return <div className="p-6 text-sm text-text-2">Reading…</div>;
-  return <MeshPane key={opened.info.modelId} opened={opened} archiveId={archiveId} entry={entry} readerChoice={choice(opened.byPath, opened.reader)} />;
+  return <MeshPane key={opened.info.modelId} opened={opened} tabKey={tabKey} archiveId={archiveId} entry={entry} readerChoice={choice(opened.byPath, opened.reader)} />;
 }
 
-function MeshPane({ opened, archiveId, entry, readerChoice }: { opened: Opened; archiveId: number; entry: number; readerChoice: ReactNode }) {
+function MeshPane({ opened, tabKey, archiveId, entry, readerChoice }: { opened: Opened; tabKey: string; archiveId: number; entry: number; readerChoice: ReactNode }) {
   const [info, setInfo] = useState<ModelInfo>(opened.info);
   const [buffers, setBuffers] = useState<MeshBuffers[] | null>(null);
   const [textures, setTextures] = useState<Texture[]>([]);
@@ -96,6 +98,10 @@ function MeshPane({ opened, archiveId, entry, readerChoice }: { opened: Opened; 
   const [camera, setCamera] = useState<Camera>("outside");
   const [turnLock, setTurnLock] = useState(false);
   const [box, setBox] = useState(false);
+  const [guides, setGuides] = useState(true);
+  // The look asked for last, and a count that makes asking for the same one again move the camera again.
+  const [aim, setAim] = useState<{ to: Look; n: number }>({ to: "fit", n: 0 });
+  const counts = useMemo(() => (buffers ? countsOf(buffers) : null), [buffers]);
   const [path, setPath] = useState("");
   const [failure, setFailure] = useState<string | null>(null);
   const [alpha, setAlpha] = useState<number | null>(null);
@@ -166,6 +172,22 @@ function MeshPane({ opened, archiveId, entry, readerChoice }: { opened: Opened; 
       toast("error", `Not copied: ${errorMessage(e)}`);
     }
   };
+  // The file's document changed what it shows (a step, a preview, an undo): the same view draws it, where it looks.
+  // One drawing at a time, and the newest last: one that ends late never leaves an earlier mesh on screen.
+  const reshow = useMemo(
+    () =>
+      latestOnly(async () => {
+        try {
+          setInfo(await meshDocApi.reshow(id));
+          setBuffers(await api.modelFrame(id, null));
+          drawn.current = null; // the mesh on screen is the document's first frame, whatever frame was drawn before
+          setFailure(null);
+        } catch (e) {
+          setFailure(errorMessage(e));
+        }
+      }),
+    [id],
+  );
   const retexture = async (e: FormEvent) => {
     e.preventDefault();
     try {
@@ -177,7 +199,7 @@ function MeshPane({ opened, archiveId, entry, readerChoice }: { opened: Opened; 
   };
 
   return (
-    <div ref={pane} className="flex h-full min-h-0 flex-col">
+    <div ref={pane} className="@container flex h-full min-h-0 flex-col">
       <div className="media-header">
         <div className="media-file">
           <Box size={20} strokeWidth={1.6} />
@@ -196,142 +218,87 @@ function MeshPane({ opened, archiveId, entry, readerChoice }: { opened: Opened; 
             <option value="third">Third person</option>
           </select>
           <IconButton icon={turnLock ? Lock : Unlock} label={turnLock ? "Turn lock on: the view does not turn round" : "Turn lock off"} active={turnLock} disabled={camera !== "outside"} onClick={() => setTurnLock((t) => !t)} />
+          <IconButton icon={Grid3x3} label={guides ? "Hide the ground grid and the axes" : "Show the ground grid and the file's axes (X red, Y green, Z blue)"} active={guides} onClick={() => setGuides((g) => !g)} />
           <IconButton icon={Info} label="Box (Ctrl+I)" data-find active={box} onClick={() => setBox((b) => !b)} />
           <Button data-find icon={ClipboardCopy} onClick={() => void copy()}>
             Copy as text
           </Button>
         </div>
       </div>
-      <form className="media-tools text-xs text-text-2" onSubmit={(e) => void retexture(e)}>
-        <label htmlFor="legacy-texture-path">Another texture</label>
-        <input id="legacy-texture-path" className="studio-input h-7 min-w-36 flex-1 rounded-sm border border-line-strong bg-bg-2 px-2 text-sm text-text-0" placeholder="Its path in the client, as Item\DDS\01161.dds" value={path} onChange={(e) => setPath(e.target.value)} />
-        <Button type="submit" disabled={!path.trim()}>
-          Show
-        </Button>
-        {frames > 1 && (
+      {frames > 1 && (
+        <div className="media-tools text-xs text-text-2">
           <ClipBar of={String(id)} draw={drawFrame} frame={frameSeconds} words={(at) => `Frame ${frameAt(at, frames, frameSeconds) + 1} of ${frames}`} />
-        )}
-      </form>
-      <MeshFile archiveId={archiveId} entry={entry} reader={opened.reader} byPath={opened.byPath} layout={info.layout} path={info.title} />
-      <div className="relative min-h-0 flex-1">
-        {failure ? (
-          <EmptyState icon={CircleAlert} title="This mesh cannot be shown">
-            {failure}
-          </EmptyState>
-        ) : (
-          buffers && <Scene info={info} alpha={alpha} buffers={buffers} textures={textures} camera={camera} turnLock={turnLock} page={pane} />
-        )}
-        {box && (
-          <div className="studio-hud absolute top-3 left-3 max-h-[calc(100%-1.5rem)] max-w-[calc(100%-1.5rem)] overflow-auto rounded-sm px-3 py-2 font-mono text-xs leading-relaxed text-text-1" role="status" data-selectable>
-            {boxLines(info).map((l) => (
-              <div key={l}>{l}</div>
-            ))}
-          </div>
-        )}
-        {camera !== "outside" && (
-          <div className="studio-hud pointer-events-none absolute bottom-3 left-3 rounded-sm px-3 py-2 text-xs text-text-1">Drag to look · WASD or arrows to walk · E / Q to rise or descend</div>
-        )}
-      </div>
-      {info.notes.length > 0 && (
-        <ul className="max-h-24 overflow-auto border-t border-line px-3 py-1.5 text-xs text-text-2">
-          {info.notes.map((n) => (
-            <li key={n}>{n}</li>
-          ))}
-        </ul>
+        </div>
       )}
+      {/* The view, and beside it what can be done with the file: under the view where the page is narrow. */}
+      <div className="flex min-h-0 flex-1 flex-col @min-[640px]:flex-row">
+        <div className="relative min-h-[45%] min-w-0 flex-1">
+          {failure ? (
+            <EmptyState icon={CircleAlert} title="This mesh cannot be shown">
+              {failure}
+            </EmptyState>
+          ) : (
+            buffers && <View info={info} alpha={alpha} buffers={buffers} textures={textures} camera={camera} turnLock={turnLock} guides={guides} aim={aim} page={pane} />
+          )}
+          {!failure && camera === "outside" && (
+            <div role="group" aria-label="Look from" className="media-segments absolute top-3 right-3">
+              {LOOKS.map((l) => (
+                <button key={l.id} type="button" title={l.title} aria-label={l.title} className="h-6 min-w-7 rounded-xs px-1.5 text-xs text-text-1 hover:text-text-0" onClick={() => setAim((was) => ({ to: l.id, n: was.n + 1 }))}>
+                  {l.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {!failure && counts && (
+            <div className="studio-hud pointer-events-none absolute right-3 bottom-3 rounded-sm px-2 py-1 font-mono text-2xs text-text-1 tabular" role="status" data-view-counts>
+              {counts.vertices.toLocaleString("en-US")} {counts.vertices === 1 ? "vertex" : "vertices"} · {counts.triangles.toLocaleString("en-US")} {counts.triangles === 1 ? "triangle" : "triangles"}{sidesOf(info.bounds) ? ` · ${sidesOf(info.bounds)}` : ""}
+            </div>
+          )}
+          {box && (
+            <div className="studio-hud absolute top-3 left-3 max-h-[calc(100%-1.5rem)] max-w-[calc(100%-1.5rem)] overflow-auto rounded-sm px-3 py-2 font-mono text-xs leading-relaxed text-text-1" role="status" data-selectable>
+              {boxLines(info).map((l) => (
+                <div key={l}>{l}</div>
+              ))}
+            </div>
+          )}
+          {camera !== "outside" && (
+            <div className="studio-hud pointer-events-none absolute bottom-3 left-3 rounded-sm px-3 py-2 text-xs text-text-1">Drag to look · WASD or arrows to walk · E / Q to rise or descend</div>
+          )}
+        </div>
+        <aside aria-label="This mesh" className="min-h-0 shrink-0 overflow-y-auto border-t border-line bg-bg-0 @max-[639px]:max-h-[45%] @min-[640px]:w-[272px] @min-[640px]:border-t-0 @min-[640px]:border-l @min-[860px]:w-[312px]">
+          <form aria-label="Texture" className="border-b border-line px-3 py-2.5 text-xs text-text-2" onSubmit={(e) => void retexture(e)}>
+            <label htmlFor="legacy-texture-path" className="mb-2 block text-xs font-semibold text-text-0">Another texture</label>
+            <div className="flex items-center gap-1.5">
+              <input id="legacy-texture-path" className="studio-input h-7 min-w-0 flex-1 rounded-sm border border-line-strong bg-bg-2 px-2 font-mono text-xs text-text-0" placeholder="Item\DDS\01161.dds" title="Its path in the client, as Item\DDS\01161.dds" value={path} onChange={(e) => setPath(e.target.value)} />
+              <Button type="submit" disabled={!path.trim()}>
+                Show
+              </Button>
+            </div>
+          </form>
+          <MeshFile archiveId={archiveId} entry={entry} reader={opened.reader} byPath={opened.byPath} layout={info.layout} path={info.title} doc={{ holder: tabKey, modelId: id, shown: () => void reshow(), texture: info.meshes[0]?.texture ?? null }} root={pane} />
+          {info.notes.length > 0 && (
+            <section aria-label="How the client draws it" className="px-3 py-2.5 text-xs text-text-2">
+              <h3 className="mb-2 text-xs font-semibold text-text-0">How the client draws it</h3>
+              <ul className="space-y-1.5" data-selectable>
+                {info.notes.map((n) => (
+                  <li key={n}>{n}</li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </aside>
+      </div>
     </div>
   );
 }
 
-/** The meshes as three.js draws them: textured where a texture was found, shaded otherwise. */
-function build(info: ModelInfo, alpha: number | null, buffers: MeshBuffers[], textures: Texture[]): THREE.Group {
-  const group = new THREE.Group();
-  buffers.forEach((b, i) => {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(b.positions, 3));
-    if (b.normals) g.setAttribute("normal", new THREE.BufferAttribute(b.normals, 3));
-    if (b.uvs) g.setAttribute("uv", new THREE.BufferAttribute(b.uvs, 2));
-    g.setIndex(new THREE.BufferAttribute(b.indices, 1));
-    if (!b.normals) g.computeVertexNormals();
-    const summary = info.meshes[i];
-    const t = summary?.texture !== null && summary?.texture !== undefined ? textures[summary.texture] : null;
-    const map = t ? new THREE.DataTexture(t.rgba, t.width, t.height, THREE.RGBAFormat) : null;
-    if (map) {
-      map.colorSpace = THREE.SRGBColorSpace;
-      map.flipY = false;
-      map.needsUpdate = true;
-    }
-    const side = info.cullBackFaces === true ? THREE.FrontSide : THREE.DoubleSide;
-    const material = summary?.unlit
-      ? new THREE.MeshBasicMaterial({ map, side, color: map ? 0xffffff : 0xb8b2a6 })
-      : new THREE.MeshStandardMaterial({ map, side, color: map ? 0xffffff : 0xb8b2a6, roughness: 0.85, alphaTest: alphaCut(alpha ?? undefined, Boolean(t?.alpha)) });
-    group.add(new THREE.Mesh(g, material));
-  });
-  return group;
-}
-
-function dispose(group: THREE.Group) {
-  group.traverse((o) => {
-    if (!(o instanceof THREE.Mesh)) return;
-    o.geometry.dispose();
-    const m = o.material as THREE.MeshStandardMaterial;
-    m.map?.dispose();
-    m.dispose();
-  });
-}
-
-function Scene({ info, alpha, buffers, textures, camera, turnLock, page }: { info: ModelInfo; alpha: number | null; buffers: MeshBuffers[]; textures: Texture[]; camera: Camera; turnLock: boolean; page: RefObject<HTMLDivElement | null> }) {
+/** The keys of a walk through the mesh, held while they are down: only for this page, and never while typing. */
+function useWalkKeys(page: RefObject<HTMLDivElement | null>, camera: Camera): RefObject<Keys> {
   const front = useFront();
-  const host = useRef<HTMLDivElement | null>(null);
-  const world = useRef<{ scene: THREE.Scene; view: THREE.PerspectiveCamera; orbit: OrbitControls; marker: THREE.Mesh; group: THREE.Group | null } | null>(null);
-  const walker = useRef<Walker>(startOf(info.bounds));
   const keys = useRef<Keys>({ ...NO_KEYS });
-  const mode = useRef<Camera>(camera);
+  const mode = useRef(camera);
   mode.current = camera;
-  const bounds = info.bounds;
-  const size = bounds ? Math.max(...bounds[1].map((h, i) => h - bounds[0][i]!), 1) : 2;
-
-  // The renderer, scene, cameras and input: made once per mesh pane.
   useEffect(() => {
-    const el = host.current;
-    if (!el) return;
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(window.devicePixelRatio);
-    el.appendChild(renderer.domElement);
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0c0c0f);
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x404048, 1.6));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-    sun.position.set(1, 2, 1.5);
-    scene.add(sun);
-    const view = new THREE.PerspectiveCamera(50, 1, size / 1000, size * 50);
-    const orbit = new OrbitControls(view, renderer.domElement);
-    // The cone's tip looks down -z, where a walker with yaw 0 looks.
-    const marker = new THREE.Mesh(new THREE.ConeGeometry(size / 80, size / 30, 12).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xe2bf76 }));
-    scene.add(marker);
-    world.current = { scene, view, orbit, marker, group: null };
-
-    const resize = () => {
-      const { clientWidth: w, clientHeight: h } = el;
-      renderer.setSize(w, h);
-      view.aspect = w / Math.max(h, 1);
-      view.updateProjectionMatrix();
-    };
-    const observer = new ResizeObserver(resize);
-    observer.observe(el);
-    resize();
-
-    let dragging: { x: number; y: number } | null = null;
-    const down = (e: PointerEvent) => {
-      el.focus({ preventScroll: true }); // keys go to the view the user pointed at, not the tree focused before
-      if (mode.current !== "outside") dragging = { x: e.clientX, y: e.clientY };
-    };
-    const move = (e: PointerEvent) => {
-      if (!dragging) return;
-      walker.current = look(walker.current, e.clientX - dragging.x, e.clientY - dragging.y);
-      dragging = { x: e.clientX, y: e.clientY };
-    };
-    const up = () => (dragging = null);
     const held = (on: boolean) => (e: KeyboardEvent) => {
       const k = keyOf(e.code);
       if (!k || !front() || mode.current === "outside" || !forView(e.target, page.current) || (e.target as HTMLElement | null)?.closest("input, select, textarea")) return;
@@ -340,84 +307,46 @@ function Scene({ info, alpha, buffers, textures, camera, turnLock, page }: { inf
     };
     const press = held(true);
     const release = held(false);
-    renderer.domElement.addEventListener("pointerdown", down);
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
     window.addEventListener("keydown", press);
     window.addEventListener("keyup", release);
-
-    let last = performance.now();
-    let frameId = requestAnimationFrame(function tick(now) {
-      const seconds = Math.min((now - last) / 1000, 0.1);
-      last = now;
-      if (mode.current === "outside") {
-        orbit.update();
-      } else {
-        walker.current = step(walker.current, keys.current, seconds, size / 4);
-        const third = mode.current === "third";
-        const { from, at } = eye(walker.current, third, size / 10);
-        view.position.set(...from);
-        view.lookAt(...at);
-        marker.position.set(walker.current.x, walker.current.y, walker.current.z);
-        marker.rotation.set(0, walker.current.yaw, 0);
-      }
-      marker.visible = mode.current === "third";
-      renderer.render(scene, view);
-      frameId = requestAnimationFrame(tick);
-    });
     return () => {
-      cancelAnimationFrame(frameId);
-      observer.disconnect();
-      renderer.domElement.removeEventListener("pointerdown", down);
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       window.removeEventListener("keydown", press);
       window.removeEventListener("keyup", release);
-      orbit.dispose();
-      if (world.current?.group) dispose(world.current.group);
-      marker.geometry.dispose();
-      (marker.material as THREE.Material).dispose();
-      renderer.dispose();
-      renderer.domElement.remove();
-      world.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // The meshes, again whenever a frame or a texture arrives.
-  useEffect(() => {
-    const w = world.current;
-    if (!w) return;
-    if (w.group) {
-      w.scene.remove(w.group);
-      dispose(w.group);
-    }
-    w.group = build(info, alpha, buffers, textures);
-    w.scene.add(w.group);
-  }, [info, alpha, buffers, textures]);
-
-  // Outside: fitted to the box; the turn lock keeps the azimuth where it is.
-  useEffect(() => {
-    const w = world.current;
-    if (!w || camera !== "outside") return;
-    const [lo, hi] = bounds ?? [[-1, -1, -1], [1, 1, 1]];
-    const centre = new THREE.Vector3((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2);
-    w.orbit.target.copy(centre);
-    w.view.position.copy(centre).add(new THREE.Vector3(size * 0.9, size * 0.6, size * 1.2));
-    w.orbit.update();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [camera]);
-  useEffect(() => {
-    const orbit = world.current?.orbit;
-    if (!orbit) return;
-    const now = orbit.getAzimuthalAngle();
-    orbit.minAzimuthAngle = turnLock ? now : -Infinity;
-    orbit.maxAzimuthAngle = turnLock ? now : Infinity;
-    orbit.enabled = camera === "outside";
-  }, [turnLock, camera]);
   useEffect(() => {
     if (camera !== "outside") keys.current = { ...NO_KEYS };
   }, [camera]);
+  return keys;
+}
 
-  return <div ref={host} tabIndex={-1} className="absolute inset-0 outline-none" aria-label="Mesh view" />;
+/** The mesh in the viewer every model is drawn in (components/ModelViewport.tsx), with what a file's view adds: the
+ *  ground under the mesh and the file's own axes, looks along them, the turn lock, and a walk in first or third person. */
+function View({ info, alpha, buffers, textures, camera, turnLock, guides, aim, page }: { info: ModelInfo; alpha: number | null; buffers: MeshBuffers[]; textures: Texture[]; camera: Camera; turnLock: boolean; guides: boolean; aim: { to: Look; n: number }; page: RefObject<HTMLDivElement | null> }) {
+  const bounds = info.bounds;
+  const size = bounds ? Math.max(...bounds[1].map((h, i) => h - bounds[0][i]!), 1) : 2;
+  // The ground the mesh stands on and the file's own axes (X red, Y green, Z blue, from the file's origin): what a
+  // move or a turn typed beside the view is measured against. Drawn only; nothing of the file is read from them.
+  const floor = useRef<ViewFloor>({ cell: gridCell(size), cells: GRID_CELLS, at: bounds ? [(bounds[0][0]! + bounds[1][0]!) / 2, bounds[0][1]!, (bounds[0][2]! + bounds[1][2]!) / 2] : [0, 0, 0], axes: size * 0.3 });
+  const meshes = useMemo(() => viewMeshes(info, buffers, textures), [info, buffers, textures]);
+  const options = useMemo<ViewOptions>(() => ({ wireframe: false, grid: guides, textured: true, doubleSided: info.cullBackFaces !== true }), [guides, info.cullBackFaces]);
+  const from = useMemo(() => ({ from: lookFrom(aim.to, size), n: aim.n }), [aim, size]);
+  const keys = useWalkKeys(page, camera);
+  const walker = useRef<Walker>(startOf(bounds));
+  const walk = useMemo<ViewWalk | null>(() => {
+    if (camera === "outside") return null;
+    const third = camera === "third";
+    return {
+      mark: size / 30,
+      turn: (dx, dy) => void (walker.current = look(walker.current, dx, dy)),
+      tick: (seconds) => {
+        walker.current = step(walker.current, keys.current, seconds, size / 4);
+        const { from, at } = eye(walker.current, third, size / 10);
+        return { from, at, body: third ? { at: [walker.current.x, walker.current.y, walker.current.z], yaw: walker.current.yaw } : null };
+      },
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [camera, size]);
+  return <ModelViewport meshes={meshes} options={options} alphaMode={alpha ?? undefined} fitKey={String(info.modelId)} floor={floor.current} aim={from} turnLock={turnLock} walk={walk} />;
 }

@@ -33,6 +33,8 @@ export interface Shown {
   grid: string;
   client: string;
   database: string;
+  /** The database holds no value there at all (a NULL), shown in `database` as an empty text. */
+  databaseNull?: boolean;
   /** Why "Use this value" does not take it. */
   noImport: string | null;
   /** Why a save does not write it. */

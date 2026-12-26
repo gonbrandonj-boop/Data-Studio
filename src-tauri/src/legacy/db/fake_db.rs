@@ -23,6 +23,7 @@ use crate::legacy::setup::Connection;
 use crate::state::AppState;
 
 /// One table of the fake: its columns (name, type; `RowID` numbered by the database) and rows, as text.
+#[derive(Clone)]
 pub(super) struct Table {
     pub name: &'static str,
     pub columns: Vec<(&'static str, &'static str)>,
@@ -498,6 +499,36 @@ pub(super) fn fixture_of(
 }
 
 impl Fixture {
+    /// One more connection of the client, to another server `host` that holds the same tables: its place among the
+    /// client's connections, and its database.
+    pub fn also(&self, host: &str) -> (usize, Arc<Mutex<Db>>) {
+        let tables = self.db.lock().unwrap().tables.clone();
+        let db = Arc::new(Mutex::new(Db {
+            tables,
+            ..Db::default()
+        }));
+        *HANDED.lock().unwrap() = Some(db.clone());
+        let other = Connection {
+            host: host.into(),
+            ..windows()
+        };
+        let connected = connect(
+            &self.state,
+            self.id,
+            other.clone(),
+            None,
+            fake_db,
+            Security::Checked,
+            &AtomicBool::new(false),
+            |_| {},
+            || {},
+        );
+        assert!(connected.unwrap().is_some());
+        let view = crate::legacy::setup::setup_of(&self.state, self.id).unwrap();
+        let at = view.connections.iter().position(|c| c.connection == other);
+        (at.unwrap(), db)
+    }
+
     pub fn set(&self, row: usize, column: &str, value: &str) {
         let path = [
             Step::Field(self.list.into()),
@@ -531,6 +562,11 @@ impl Fixture {
 
     pub fn list(&self) -> ChangeList {
         changes::read(&self.work()).unwrap()
+    }
+
+    /// Writing on for the connection at `index` ([`Fixture::also`]).
+    pub fn also_writing(&self, index: usize) {
+        super::set_writing(&self.state, self.id, index, true).unwrap();
     }
 
     pub fn writing(&self, on: bool) {

@@ -44,14 +44,22 @@ fn item_sdata() -> Vec<u8> {
 
 /// An Episode 6 `Item.SData`, enveloped, with one item named `name`.
 pub(super) fn item_sdata_named(name: &[u8]) -> Vec<u8> {
-    let mut fixed = vec![0u8; EP64_RECORD];
-    (fixed[0], fixed[1], fixed[4]) = (1, 1, 5);
+    items_named(&[name.to_vec()])
+}
+
+/// An Episode 6 `Item.SData`, enveloped, with one item of type 1 for each of `names`, in order.
+pub(super) fn items_named(names: &[Vec<u8>]) -> Vec<u8> {
+    let record = |(n, name): (usize, &Vec<u8>)| {
+        let mut fixed = vec![0u8; EP64_RECORD];
+        (fixed[0], fixed[1], fixed[4]) = (1, n as u8 + 1, 5);
+        ItemRecord {
+            texts: [[&name[..], b"\0"].concat(), Vec::new()],
+            fixed,
+        }
+    };
     let items = ItemFile {
         record: EP64_RECORD,
-        groups: vec![vec![ItemRecord {
-            texts: [[name, b"\0"].concat(), Vec::new()],
-            fixed,
-        }]],
+        groups: vec![names.iter().enumerate().map(record).collect()],
     };
     envelope::seal(&items.write()).unwrap()
 }

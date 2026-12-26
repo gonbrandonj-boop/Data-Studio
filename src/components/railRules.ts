@@ -27,6 +27,10 @@ export function isLetter(e: Pick<ShortcutKey, "key" | "code">, letter: string): 
  *  drawer's. */
 export const isRailKey = (e: ShortcutKey): boolean => e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && !e.isComposing && !e.repeat && isLetter(e, "b");
 
+/** Ctrl+Alt+D shows or hides the Records list, once a press: the design's key for its record editors. The caller
+ *  leaves AltGr out, which is Ctrl+Alt on Windows. */
+export const isRecordsKey = (e: ShortcutKey): boolean => e.ctrlKey && e.altKey && !e.shiftKey && !e.metaKey && !e.isComposing && !e.repeat && isLetter(e, "d");
+
 /** A collapsed row's label: the one it names itself (`data-label`), else its first words. `texts`: the text of each of
  *  its children in order, a shortcut's keys among them. */
 export function labelOf(row: { label: string | undefined; texts: readonly string[] }): string | null {

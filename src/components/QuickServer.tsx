@@ -34,7 +34,7 @@ export default function QuickServer({ archiveId, tableId, row, name, query }: { 
   const chosen = chosenConnection(setup, useDbChoice((s) => s.pick[archiveId]));
   const index = chosen?.index ?? -1;
   const saved = useDbChoice((s) => s.saved);
-  const [read, setRead] = useState<{ row: number; monster: Monster; paired: string[] } | null>(null);
+  const [read, setRead] = useState<{ row: number; monster: Monster; paired: string[]; at: number } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const draft = useServerDrafts((s) => (read ? s.drafts[archiveId]?.[read.monster.mob] : undefined));
 
@@ -45,7 +45,7 @@ export default function QuickServer({ archiveId, tableId, row, name, query }: { 
     (async () => {
       const mob = await dbApi.mobOf(tableId, index, row);
       const [monster, beside] = await Promise.all([dbApi.monster(archiveId, index, mob), dbApi.beside(tableId, index, [row])]);
-      if (live) setRead({ row, monster, paired: beside.columns });
+      if (live) setRead({ row, monster, paired: beside.columns, at: Date.now() });
     })().catch((e: unknown) => live && (setRead(null), setProblem(errorMessage(e))));
     return () => void (live = false);
   }, [archiveId, tableId, row, index, saved]);
@@ -58,11 +58,11 @@ export default function QuickServer({ archiveId, tableId, row, name, query }: { 
   const columns = serverColumns(read.monster, read.paired, query);
   const q = query.trim().toLowerCase();
   const places = !q || "drop places".includes(q) || q.startsWith("drop") ? read.monster.drops : [];
-  const type = (column: string, value: string) => keep(archiveId, { ...now, monster: read.monster, typed: { ...now.typed, [column]: value } });
+  const type = (column: string, value: string) => keep(archiveId, { ...now, monster: read.monster, readAt: read.at, typed: { ...now.typed, [column]: value } });
   const drop = (place: number, part: "grade" | "rate", value: string, held: { grade: string | null; rate: string | null }) => {
     const typed = now.drops[place];
     const was: TypedDrop = typed && typed !== "clear" ? typed : { grade: held.grade ?? "", rate: held.rate ?? "" };
-    keep(archiveId, { ...now, monster: read.monster, drops: { ...now.drops, [place]: { ...(was as { grade: string; rate: string }), [part]: value } } });
+    keep(archiveId, { ...now, monster: read.monster, readAt: read.at, drops: { ...now.drops, [place]: { ...(was as { grade: string; rate: string }), [part]: value } } });
   };
   const waiting = draftEdits(now).length;
   return (

@@ -1,7 +1,7 @@
 // Rows of one table beside each other: one column a row, one row a field of their forms (compareRows.ts). Opened from a
 // grid's row menu (items, monsters, skills and every other list of records), an item's record editor and a merchant's
-// goods. Reads only: what is not saved yet counts, as the table holds it, and the record editor's own draft is laid over
-// its row.
+// goods. Reads only (compareRead.ts): what is not saved yet counts, as the table holds it, and the record editor's own
+// draft is laid over its row.
 //
 // An item is held by its key, any other row by its place in its list (compareKinds.ts): where rows were added or
 // removed and a place may hold another row by then, its column is taken out and said, never shown as if it were the
@@ -20,10 +20,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftToLine, ChevronsLeft, Database, Layers, ListChecks, Plus, SquarePen, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { api, errorMessage, type FieldEdit, type GridView, type Identity, type RowView, type Step } from "../../lib/api";
+import { api, errorMessage, type FieldEdit, type RowView, type Step } from "../../lib/api";
 import { dbApi } from "../../lib/legacy/dbApi";
 import { useDbChoice } from "../../lib/legacy/dbChoice";
-import { isEpisode8 } from "../../lib/legacyTables";
 import { useApp } from "../../stores/app";
 import { Button, cx, IconButton, Switch } from "../../components/ui/primitives";
 import { Modal } from "../../components/Modal";
@@ -32,98 +31,29 @@ import { MOST_COMPARED } from "../table/menu.ts";
 import { useAnnounce } from "../table/Announcer";
 import { rowKey } from "../table/common";
 import { IconSprite } from "../table/IconSprite";
-import { ownOf, type OwnNames } from "../table/ownShown";
+import { ownOf } from "../table/ownShown";
 import { readOwn } from "../table/ownTypes";
-import { readNames } from "../table/ownNames";
-import { seenAt, type Seen } from "../table/seen";
 import { typedSet } from "../table/useCellEdit";
 import type { Run } from "../table/useChange";
-import { cellAt, columnAt, isId, keyOf, typeAt, type Get } from "./form.ts";
-import { subtitleOf } from "./forms.ts";
+import type { Get } from "./form.ts";
 import { a, elsewhere, fileName, ITEMS, LEVELS, mayBeAnother, mostSaid, sameEntry, titleOf, type Kind } from "./compareKinds.ts";
-import { asText, cellWords, compareRows, differsFromFirst, itemNumber, takeMany, takeValue, type CompareCell, type Compared, type CompareRow, type Given } from "./compareRows.ts";
+import { NOTHING, readAll, type Read } from "./compareRead.ts";
+import { asText, cellWords, compareRows, differsFromFirst, itemNumber, takeMany, takeValue, type CompareCell, type CompareRow, type Given } from "./compareRows.ts";
 import { byTable, colId, colName, itemEntry, otherClients, type Col } from "./compareSources.ts";
 import { heldGet } from "./dbRow.ts";
 import { GiveMany } from "./GiveMany";
 import { heldDoc } from "./heldDoc.ts";
-import { rowGroups } from "./FormFields";
 import type { ItemsOf } from "./goods.ts";
 import { NAME_COLORS } from "./item.ts";
 import { ItemList } from "./ItemList";
 import { RowList } from "./RowList";
 
-const RECORD: Step[] = ["fixed_record"];
-const BYTES = 200; // an item's record is 134 bytes
 const NAMES_WIDTH = 200, ITEM_WIDTH = 176;
 /** The table the rows are of; `schemaId`: whether the old server's database has a table beside it. */
 type TableOf = ItemsOf & { schemaId?: string };
-/** `key`: what its column holds on to (an item's key, another row's place). `at`: where its values are written (the
- *  row, or a skill's level). `count`, `seen`: that list as it was when the row was read, so that a value is never
- *  written into another row. `identity`, `shape`: of the list the row is in. `note`: what its column says under its
- *  name. */
-interface Read {
-  key: number; index: number; row: RowView; number: string; item: Compared; at: { list: Step[]; step: Step }; count: number; seen: Seen;
-  identity: Identity | null; shape: number; levels?: number; note?: string;
-}
+/** A row as it was read (compareRead.ts), in its column. */
 interface Loaded extends Read { id: string; col: Col }
 type Held = ReturnType<typeof heldDoc>;
-const NOTHING: Pick<Compared, "groups" | "get" | "nameOf"> = { groups: [], get: () => undefined, nameOf: () => undefined };
-
-/** The rows with these keys, wherever they are now; one that is gone is left out. */
-async function readAll(table: ItemsOf, own: OwnNames, list: Step[], kind: Kind, level: number, keys: number[], draft?: { key: number; edits: FieldEdit[] }): Promise<Read[]> {
-  if (keys.length === 0) return [];
-  if (kind.by === "index") {
-    const each = () => Promise.all(keys.map((place) => api.tableView(table.tableId, list, place, 1, "", [])));
-    let views = await each();
-    if (views.some((v) => v.namesLate) && (await readNames(table.tableId))) views = await each();
-    return Promise.all(views.flatMap((head, i) => {
-      const row = head.rows[0];
-      return row && row.index === keys[i] ? [read(table, own, head, list, row, [], kind, level)] : [];
-    }));
-  }
-  const page = () => api.tableView(table.tableId, list, 0, 500, `key@${keys.join("|")}`, []);
-  let head = await page();
-  // A table no tab shows (another client's, a merchant's items) has not read its client's names yet: a number with no
-  // name beside the same number named would read as a difference.
-  if (head.namesLate && (await readNames(table.tableId))) head = await page();
-  const rows = keys.flatMap((key) => head.rows.find((r) => rowKey(head, r) === key) ?? []);
-  return Promise.all(rows.map((row) => read(table, own, head, list, row, draft?.key === rowKey(head, row) ? draft.edits : [], kind, level)));
-}
-
-/** A row's form and values, with `edits` laid over it; `now`: the row as it would be. */
-async function formOf({ tableId, archiveId }: ItemsOf, head: GridView, list: Step[], row: RowView, edits: FieldEdit[]): Promise<{ item: Compared; now: RowView }> {
-  const at = [...list, row.step];
-  const views = new Map<string, GridView>();
-  if (head.columns.some((c) => c.key === RECORD[0])) views.set(keyOf(RECORD), await api.tableView(tableId, [...at, ...RECORD], 0, BYTES, "", []));
-  // What the row would be: its name, icon and the names of what it points at.
-  const now = edits.length ? (await api.tableDraft(tableId, at, edits)).row : row;
-  const draft = new Map(edits.map((e) => [keyOf(e.path), e.text]));
-  const get: Get = Object.assign((path: Step[]) => draft.get(keyOf(path)) ?? cellAt(head.columns, row.cells, views, path)?.text, { episode8: isEpisode8(useApp.getState(), { archiveId }) });
-  const fixed = (path: Step[]) => {
-    const at = columnAt(head, views, path);
-    return !at || isId(at.column) || !at.column.editable || head.protectedFields.includes(String(path[0]));
-  };
-  return { item: { groups: rowGroups(head, get), get, nameOf: (path) => cellAt(head.columns, now.cells, views, path)?.label, typeOf: (path) => typeAt(head, views, path), fixed }, now };
-}
-
-/** One row. A skill is read as its level at the place `level`. */
-async function read(table: ItemsOf, own: OwnNames, head: GridView, list: Step[], row: RowView, edits: FieldEdit[], kind: Kind, level: number): Promise<Read> {
-  const base = { key: kind.by === "key" ? rowKey(head, row) : row.index, index: row.index, identity: head.identity, shape: head.shape };
-  if (kind.levels) {
-    const inner = [...list, row.step, ...LEVELS];
-    const levels = await api.tableView(table.tableId, inner, level, 1, "", []);
-    const one = levels.rows[0];
-    const whole = { ...base, row, at: { list: inner, step: level }, count: levels.count, seen: seenAt(levels), levels: levels.count };
-    // Which skill it is, as its own row says it ("Skill 2").
-    const skill = subtitleOf(head.typeName, (path) => cellAt(head.columns, row.cells, new Map(), path)?.text) || `Row ${row.index}`;
-    if (!one || one.index !== level) return { ...whole, number: skill, item: NOTHING, note: `It has no level at place ${level + 1}` };
-    const { item } = await formOf(table, levels, inner, one, []);
-    return { ...whole, at: { list: inner, step: one.step }, number: `${skill}, level ${item.get(["level"]) ?? level + 1}`, item };
-  }
-  const { item, now } = await formOf(table, head, list, row, edits);
-  const number = kind.by === "key" ? itemNumber(Number(item.get(["key"]) ?? 0), own) : subtitleOf(head.typeName, item.get) || `Row ${row.index}`;
-  return { ...base, row: now, number, item, at: { list, step: row.step }, count: head.count, seen: seenAt(head) };
-}
 
 /** The row `base` as the old server's database has it: the same form, with the values the database keeps. A database
  *  that cannot be asked is said in the column, and no value is shown. */

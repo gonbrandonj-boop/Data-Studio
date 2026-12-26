@@ -45,15 +45,25 @@ fn said(words: &str) -> String {
     }
 }
 
-/// A file changed elsewhere since the pair read it: the save is refused, the edits wait to be applied to the files
-/// as they are now or dropped.
-fn stale(pair: &mut Pair, code: &'static str, words: String) -> CommandError {
+/// A file, or the page its texts are read in, changed elsewhere since the pair read it: the save is refused, the edits
+/// wait to be applied to the files as they are now or dropped.
+pub(super) fn stale(pair: &mut Pair, code: &'static str, words: String) -> CommandError {
     let words = format!("{words} {EDITS_STAY}");
     pair.stale = Some(words.clone());
     CommandError::new(code, words)
 }
 
 pub(super) fn save_pair(state: &AppState, pair: &mut Pair) -> CommandResult<PairSaved> {
+    save_pair_told(state, pair, &|_| {})
+}
+
+/// [`save_pair`]; `told` is given the client's bytes just before the first of them is written anywhere, for a table
+/// whose journal must know of a save before its bytes exist.
+pub(super) fn save_pair_told(
+    state: &AppState,
+    pair: &mut Pair,
+    told: &dyn Fn(&[u8]),
+) -> CommandResult<PairSaved> {
     let (shown_client, name) = (pair.shown.clone(), pair.name.clone());
     // an edit may have made a row another row on one side.
     same_layout(&pair.client, &pair.server).map_err(|why| {
@@ -152,6 +162,7 @@ pub(super) fn save_pair(state: &AppState, pair: &mut Pair) -> CommandResult<Pair
     let staged = match client {
         true => {
             let n = changes::reserve(&mut list);
+            told(&mine);
             let mut copy = changes_table::copy(&work, n, &mine)?;
             // Marked paired, so its row says so and its Undo asks first.
             copy.paired = kept.as_ref().map(|kept| PairedServer {
@@ -167,12 +178,21 @@ pub(super) fn save_pair(state: &AppState, pair: &mut Pair) -> CommandResult<Pair
     let gone = |n: u64| {
         let _ = std::fs::remove_file(hold::part_of(&work, n));
     };
+    if server {
+        // Said before the write, so that another studio opening the server's file meanwhile leaves its kept page.
+        route::file_pages::writing(state, &file, &theirs);
+    }
     if server && let Err(e) = text::write_in_place(&folder, &file, &theirs) {
         staged.iter().for_each(|(n, _)| gone(*n));
         return Err(CommandError::new(
             e.code,
             format!("{} {EDITS_STAY}", said(&e.message)),
         ));
+    }
+    if server {
+        // The studio wrote it: a code page chosen by hand for the server's file, opened as a table, stays its page.
+        // When that could not be kept, the save's words say so.
+        notes.extend(route::file_pages::written(state, &file, &theirs));
     }
     let view = match staged {
         None => None,
@@ -198,7 +218,7 @@ pub(super) fn save_pair(state: &AppState, pair: &mut Pair) -> CommandResult<Pair
                 Ok(view) => Some(view),
                 Err(e) => {
                     gone(n);
-                    return Err(put_back(server, &folder, pair, kept.as_deref(), e));
+                    return Err(put_back(state, server, &folder, pair, kept.as_deref(), e));
                 }
             }
         }
@@ -254,6 +274,7 @@ fn io(path: &Path, e: std::io::Error) -> CommandError {
 /// The change list refused the client's file (`e`) after the server's was written: the server's bytes as they were are
 /// put back, so neither changed.
 fn put_back(
+    state: &AppState,
     server: bool,
     folder: &Path,
     pair: &Pair,
@@ -264,14 +285,19 @@ fn put_back(
     if !server {
         return CommandError::new(e.code, format!("{why} {EDITS_STAY}"));
     }
+    route::file_pages::writing(state, &pair.file, &pair.server_was);
     match text::write_in_place(folder, &pair.file, &pair.server_was) {
-        Ok(()) => CommandError::new(
-            e.code,
-            format!(
-                "{why} The server's {name} was put back as it was: {}",
-                EDITS_STAY.to_lowercase()
-            ),
-        ),
+        Ok(()) => {
+            let page = route::file_pages::written(state, &pair.file, &pair.server_was);
+            CommandError::new(
+                e.code,
+                format!(
+                    "{why} The server's {name} was put back as it was: {}{}",
+                    EDITS_STAY.to_lowercase(),
+                    page.map(|why| format!(" {why}")).unwrap_or_default()
+                ),
+            )
+        }
         Err(back) => CommandError::new(
             "io",
             format!(

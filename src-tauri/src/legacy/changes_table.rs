@@ -65,7 +65,7 @@ pub(crate) fn stage(state: &AppState, table_id: u64) -> CommandResult<Option<Sta
 }
 
 /// The entry's file `was` with the session's values, in the form it was read in, and the notes about that file.
-fn own_bytes(
+pub(super) fn own_bytes(
     session: &Session,
     was: &[u8],
     form: &route::Form,
@@ -94,6 +94,24 @@ fn own_bytes(
         notes.retain(|n| studio_formats::sdata::file::on_save(n));
     }
     Ok((bytes, notes))
+}
+
+/// The file of the client's table at `entry`, which is open in no tab, after `edit`: what its save would write, from
+/// the bytes the change list has for it now (else the client's). Nothing is staged here. A table kept in two files,
+/// or read only, refuses in its own words ([`route::Form::write`]).
+pub(crate) fn edited(
+    state: &AppState,
+    id: u64,
+    archive: &std::sync::Arc<OpenArchive>,
+    entry: usize,
+    edit: impl FnOnce(&mut Session) -> studio_formats::error::Result<()>,
+) -> CommandResult<Vec<u8>> {
+    let was = route::bytes_now(state, id, entry)?;
+    let name = archive.pack.display_name(entry);
+    let (mut session, form) = route::Entry::of(state, id, archive, entry)?.open(was.clone())?;
+    edit(&mut session).map_err(|e| refuse(format!("{name}: {e}")))?;
+    let store = legacy_layout::store()?;
+    Ok(own_bytes(&session, &was, &form, &store)?.0)
 }
 
 /// An old client's table, its file as the change list shows it (`Item\Item.SData`), the entry's bytes and the
@@ -413,6 +431,13 @@ fn replace(
     };
     let staged = bytes != was;
     if staged {
+        // Said in the table's journal before the bytes are written: a studio that stops after them knows which of its
+        // steps they hold.
+        if own {
+            state
+                .journals
+                .saving(table_id, sha256(&bytes), session.revision());
+        }
         let n = changes::reserve(&mut list);
         let copy = copy(&work, n, &bytes)?;
         let which = Which::at(&index.files(), entry);

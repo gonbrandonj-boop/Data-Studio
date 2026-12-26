@@ -6,6 +6,7 @@ import { api, type RowView, type ColumnView, type Step, type TableInfo } from ".
 import { isCharacterFile } from "../lib/tableNames";
 import { useApp } from "../stores/app";
 import { FileHeader } from "./table/FileHeader";
+import { StepsKept, typingIn } from "./table/StepsKept";
 import { clientKey } from "../lib/drafts";
 import { FilterChips } from "./table/FilterChips";
 import { Grid, type GridProps } from "./table/Grid";
@@ -26,7 +27,7 @@ import { useRowIndexes } from "./table/useRowIndexes";
 import { useSel } from "./table/useSel";
 import { useTileMode } from "./table/useTileMode";
 import { stopCompare, useCompared } from "./table/compared";
-import { backFrom, cellPath as cellPathOf, NAMED_NUMBER_COL, NUMBER_COL, stepsEqual, type Editing } from "./table/common";
+import { backFrom, cellPath as cellPathOf, NAMED_NUMBER_COL, NUMBER_COL, stepsEqual, TIGHT, WORD, type Editing } from "./table/common";
 import { useReplace, type BatchOpen } from "./table/useReplace";
 import { DENSITY, dropColumn, ROW_HEAD, setWidth } from "./table/layout";
 import { useNpcAsk } from "./table/npcAsk";
@@ -42,10 +43,10 @@ import { useVirtualGrid } from "./table/useVirtualGrid";
 import { QUICK_LISTS, viewKey } from "./table/views";
 import { useTableActions } from "./table/useTableActions";
 import { useSave } from "./table/useSave";
-import { RecordPanel } from "./table/RecordPanel";
+import { materialNames, RecordPanel } from "./table/RecordPanel";
 import { useRecordPanel } from "./table/useRecordPanel";
 import { useTransfer } from "./table/useTransfer";
-import { usePick } from "./table/usePick";
+import { stagedList, usePick } from "./table/usePick";
 import { useShortcuts } from "./table/useShortcuts";
 import { useStage, type Stage } from "./table/useStage";
 import { useRecordEditor } from "./record/useRecordEditor";
@@ -93,6 +94,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
   const [revision, setRevision] = useState(0);
   const { sel, selRef, setSel } = useSel();
   const [editing, setEditing] = useState<Editing | null>(null);
+  if (editing) typingIn(editing, tableId);
   const [batchOpen, setBatchOpen] = useState<BatchOpen>(false), [dbOpen, setDbOpen] = useState(false), [changesOpen, setChangesOpen] = useState(false), [grades, setGrades] = useState(false);
   const npcAsk = useNpcAsk((s) => s.ask);
   const other = useCompared((s) => s.names[tableId]);
@@ -125,7 +127,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
   const { display, widths, pinnedCount, offsets, groups, fit } = useColumns({ columns, typeName: head?.typeName ?? "", isList, layout, setLayout, labelled: labelled.columns, loaded });
   const displayKey = display.join();
   const bounds = useMemo(() => ({ rows: total, cols: display.length }), [total, display.length]);
-  const tm = useTileMode(views, isList);
+  const tm = useTileMode(views, isList, stagedList(info, head));
   const hasNames = isList && labelled.names;
   const numberCol = layout.widths[ROW_HEAD] ?? (hasNames ? NAMED_NUMBER_COL : NUMBER_COL) + (isList && head?.iconField ? 40 : 0) + (head?.rows.some((r) => r.form) ? 60 : 0); // dragged, or fits a sprite or a model row's form
   useIconAtlases(tableId); // one atlas fetch per file and client index, kept across tab switches; failures asked again when archives change
@@ -143,7 +145,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
   const rowIdentity = useRowIdentity({ tableId, path, filter, sort: sortKeys, bounds, names });
   const change = useChange({ tableId, setRevision, selRef, setSel, rowIdentity, toast });
   const { busy, setBusy, inFlight} = change;
-  const { showRow } = useFocusRow({ tableId, focus, setFocus, head, row, path, navigate, toast, isList, viewsReady: views.ready, focusView, display, displayKey, text, filter, sort, revision, setSel, setEditing, scrollToRow, focusGrid: () => scrollRef.current?.focus({ preventScroll: true }) });
+  const { showRow } = useFocusRow({ tableId, focus, setFocus, head, row, path, navigate, toast, isList, viewsReady: views.ready, focusView, display, displayKey, text, filter, sort, revision, sel, setSel, setEditing, scrollToRow, focusGrid: () => scrollRef.current?.focus({ preventScroll: true }) });
   const st = useStage({ stage, info, path, navigate, filter, sort, revision, sel, selRef, setSel, row, change, showRow, setFocus });
   const { run } = st;
   usePlace({ tableId, path, head, filter, sort, row, focus, scrollRef, selRef, setSel, toast, stage: st }); // after useFocusRow, which clears the selection
@@ -225,7 +227,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
   });
 
   const sc = useShortcuts();
-  const pk = usePick({ info, path, head, display, sel, rowAt: row, run, toast, announce, focusGrid: () => scrollRef.current?.focus({ preventScroll: true }) });
+  const pk = usePick({ info, path, head, display, sel, rowAt: row, run, toast, announce, focusGrid: () => scrollRef.current?.focus({ preventScroll: true }), rowIndexes });
   const rec = useRecordEditor({
     info, head, path, filter, sort, models: pk.stage, drops: pk.drops, display, row, rowIndexes, run, navigate, toast, announce,
     onShow: (p) => (setSel(select({ row: p, col: selRef.current?.active.col ?? 0 })), scrollToRow(p)),
@@ -243,7 +245,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
 
   const { copy, cut, copyRecords, pasteText, pasteRecordsText, armPasteNew } = useClipboard({ info, columns, insertAt, path, filter, sortKeys, sel, bounds, display, names, seen, scrollRef, clear, run, toast });
   const menu = useContextMenu({
-    info, typeName: head?.typeName ?? "", identity, canGrow, canRemove, sel, rowCount: span.count, sort, tiles: tm.tiles !== null, scrollRef, pick: pk.pick, pickKind: pk.kind, openModel: pk.openModel, models: pk.models, rowFiles: pk.rowFiles, glb: pk.glb, drops: pk.drops,
+    info, path, isList, typeName: head?.typeName ?? "", identity, canGrow, canRemove, sel, rowCount: span.count, sort, tiles: tm.tiles !== null, scrollRef, pick: pk.pick, pickKind: pk.kind, openModel: pk.openModel, models: pk.models, rowFiles: pk.rowFiles, glb: pk.glb, drops: pk.drops, uses: pk.uses,
     columns, display, bounds, row, columnLayout: layout, setColumnLayout: setLayout, fit, setSel, setSort, setAdding,
     startEdit, copy, cut, copyRecords, pasteText, pasteRecordsText, clear, erase, insertRow, removeRows, openBatch: (materials) => setBatchOpen(materials ? "materials" : true), inspect, editRow: rec.open, toast, compareItems: rec.compare,
   });
@@ -259,8 +261,8 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
     filterBox: filterRef,
     rowHeight,
     scrollTo: scrollToCell,
-    tiles: tm.tiles,
-    openRow: (row) => (tm.setMode("grid"), showRow(row)),
+    tiles: tm.tiles, tileStep: tm.step,
+    openRow: (row) => (tm.column ? rp.inspect() : (tm.setMode("grid"), showRow(row))),
     editRow: rec.open,
     startEdit,
     toggle,
@@ -294,17 +296,18 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="@container flex h-full min-h-0 flex-col">
       <FileHeader
         {...bar} isList={isList && !st.on} path={path} navigate={navigate} status={save.status} autoSave={save.autoSave} autoSaveLocked={save.autoSaveLocked} setAutoSave={save.setAutoSave}
         onValidate={issues.check} showChanges={() => setChangesOpen(true)} onStage={() => save.stage()} copying={save.copying} setCopying={save.setCopying}
         grades={grades} setGrades={setGrades} run={run}
       />
+      <StepsKept info={info} run={run} toast={toast} saveCopy={() => save.setCopying(true)} />
       {st.body({ save: saveNow, undo, redo, shortcuts: sc.show }) ?? <>
       <Toolbar
         {...bar}
-        tools={<>{stage?.tools}{paired && <Button tone="ghost" icon={Database} onClick={() => setDbOpen(true)} title="This table beside the old server's database">Database</Button>}{paired && <Suspense fallback={null}><DbMarks tableId={tableId} archiveId={info.archiveId} revision={info.state.revision} onOpen={() => setDbOpen(true)} /></Suspense>}</>}
-        quick={quick && <Suspense fallback={<div className="flex-1" />}><QuickBar list={quick} chips={chips} setChips={setChips} archiveId={info.archiveId} itemTypes={info.itemTypes} onGrades={quick === "ITEM:items" && info.editable ? () => setGrades(true) : null} /></Suspense>}
+        tools={<>{stage?.tools}{paired && <Button tone="ghost" icon={Database} className={TIGHT} onClick={() => setDbOpen(true)} title="Database: this table beside the old server's database"><span className={WORD}>Database</span></Button>}{paired && <Suspense fallback={null}><DbMarks tableId={tableId} archiveId={info.archiveId} revision={info.state.revision} onOpen={() => setDbOpen(true)} /></Suspense>}</>}
+        quick={quick && <Suspense fallback={<div className="flex-1" />}><QuickBar tableId={tableId} list={quick} chips={chips} setChips={setChips} archiveId={info.archiveId} itemTypes={info.itemTypes} onGrades={quick === "ITEM:items" && info.editable ? () => setGrades(true) : null} /></Suspense>}
       />
 
       {isList && (ownChips.length > 0 || adding !== null) && <FilterChips columns={columns} chips={ownChips} setChips={(c) => setChips([...chips.filter((x) => !ownChips.includes(x)), ...c])} adding={adding} setAdding={setAdding} />}
@@ -313,7 +316,7 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
 
       <div className="flex min-h-0 flex-1">
       {tm.tiles !== null ? (
-        <TileView scrollRef={scrollRef} title={info.title} gridId={tm.gridId} total={total} row={row} load={load} sel={sel} bounds={bounds} search={head?.search ?? []} onPerRow={tm.onPerRow} onTileDown={onTileDown} onTileOpen={onTileOpen} onTileEnter={onTileEnter} onMenu={menu.onMenu} />
+        <TileView column={tm.column} columns={columns} info={info} head={head} scrollRef={scrollRef} title={info.title} gridId={tm.gridId} total={total} row={row} load={load} sel={sel} bounds={bounds} search={head?.search ?? []} onPerRow={tm.onPerRow} onTileDown={onTileDown} onTileOpen={onTileOpen} onTileEnter={onTileEnter} onMenu={menu.onMenu} sort={sort} setSort={setSort} showChanges={() => setChangesOpen(true)} chips={chips} setChips={setChips} />
       ) : (
       <GridHost
         scroller={scroller}
@@ -356,11 +359,11 @@ function Editor({ info, stage }: { info: TableInfo; stage: Stage | undefined }) 
         cellPath={cellPath}
       />
       )}
-      {rp.open && inspect && (
+      {(rp.open || tm.column) && inspect && (
         <RecordPanel
-          info={info} row={sel ? row(sel.active.row) : undefined} stage={pk.stage} revision={tablesRevision} columns={columns} identityField={known.identityField} search={head?.search ?? []}
+          info={info} row={sel ? row(sel.active.row) : undefined} waiting={!!sel && sel.active.row < total && !row(sel.active.row)} stage={pk.stage && !tm.column} docked={tm.column} ways={{ model: pk.openModel, icon: !!head?.iconField, grid: () => (tm.setMode("grid"), sel && showRow(sel.active.row, true)), menu: (e) => sel && menu.onMenu(e, "row", sel.active.row, sel.active.col), show: (index) => void api.tablePositions(tableId, path, filter, sortKeys, [index]).then(([at]) => (at == null ? toast("info", "That row is not among the rows shown: clear the filter to go to it") : showRow(at)), () => toast("error", "That row could not be looked up in the list shown. Try again")), run, models: pk.canModel }} revision={tablesRevision} columns={columns} head={head} identityField={known.identityField} search={head?.search ?? []}
           rows={{ list: path, count: head?.count ?? 0 }} run={run} pick={pk.pick} iconField={head?.iconField} cellPath={cellPath} navigate={navigate} panelRef={rp.ref}
-          onClose={rp.close} onEditing={rp.setEditing} focusGrid={rp.focusGrid} announce={announce} toast={toast}
+          onClose={rp.close} onEditing={rp.setEditing} focusGrid={rp.focusGrid} announce={announce} toast={toast} save={{ run: () => void save.stage(), busy }} undo={undo} editor={rec.open && sel ? () => rec.open?.(sel.active.row) : null} more={materialNames(head?.typeName ?? "", columns, () => setBatchOpen("materials"))}
         />
       )}
       </div>

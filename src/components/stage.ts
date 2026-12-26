@@ -3,10 +3,11 @@
 
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { AS_LIT, litAs, type Studio } from "./stageStudio.ts";
 
 const LOOK = {
   light: { key: "#ffffff", keyI: 3.1, rim: "#ffffff", rimI: 2.2, rim2: "#ffe9df", rim2I: 1.6, env: 1, exposure: 1.22, shadow: 0.2 },
-  dark: { key: "#ffffff", keyI: 3, rim: "#ffffff", rimI: 4, rim2: "#ecb53c", rim2I: 3, env: 0.85, exposure: 1.2, shadow: 0.42 },
+  dark: { key: "#ffffff", keyI: 3, rim: "#ffffff", rimI: 4, rim2: "#8fbaf5", rim2I: 3, env: 0.85, exposure: 1.2, shadow: 0.42 },
 };
 
 /** The stage camera's field of view, in degrees. */
@@ -18,6 +19,13 @@ const isFlat = (s: Size, held: boolean): boolean => held && s.y < Math.min(s.x, 
 
 /** How steeply the camera looks down: its height for each step back. */
 export const riseOf = (size: Size, held: boolean): number => (isFlat(size, held) ? 1.4 : 0.09);
+
+/** An angle brought into -π to π: a model that turned by itself has gone round many times, and the turntable says
+ *  how far it stands from where a fit put it. Half a turn stays on the side it was reached from. */
+export const halfTurns = (radians: number): number => {
+  const once = ((radians + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+  return once === -Math.PI && radians > 0 ? Math.PI : once;
+};
 
 /** How far the camera stands so that the model stays whole while it turns. */
 export function distanceOf(size: Size, aspect: number, held: boolean): number {
@@ -42,13 +50,15 @@ export function drawnBox(rgba: Uint8ClampedArray, width: number): { x: number; y
 }
 
 export interface StageLight {
-  setLook: (theme: "light" | "dark") => void;
+  /** `studio`: how the lamps are arranged and how bright the picture is (stageStudio.ts); left out, the stage's own. */
+  setLook: (theme: "light" | "dark", studio?: Studio) => void;
   /** Puts the floor at `at`, for a model of this size. */
   place: (at: THREE.Vector3, size: THREE.Vector3) => void;
   dispose: () => void;
 }
 
-export function stageLight(renderer: THREE.WebGLRenderer, scene: THREE.Scene): StageLight {
+/** `afloat`: what is drawn stands in the air (a model's parts drawn apart), and no floor takes its shadow. */
+export function stageLight(renderer: THREE.WebGLRenderer, scene: THREE.Scene, afloat = false): StageLight {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
   const maker = new THREE.PMREMGenerator(renderer);
@@ -72,12 +82,13 @@ export function stageLight(renderer: THREE.WebGLRenderer, scene: THREE.Scene): S
   const floor = new THREE.Mesh(new THREE.CircleGeometry(6, 64), new THREE.ShadowMaterial());
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
+  floor.visible = !afloat;
   rig.add(floor);
   scene.add(rig);
 
   return {
-    setLook: (theme) => {
-      const l = LOOK[theme];
+    setLook: (theme, studio = AS_LIT) => {
+      const l = litAs(LOOK[theme], studio);
       key.color.set(l.key);
       key.intensity = l.keyI;
       rim.color.set(l.rim);
@@ -87,6 +98,7 @@ export function stageLight(renderer: THREE.WebGLRenderer, scene: THREE.Scene): S
       scene.environmentIntensity = l.env;
       renderer.toneMappingExposure = l.exposure;
       floor.material.opacity = l.shadow;
+      rig.rotation.y = Number.isFinite(studio.turn) ? ((studio.turn ?? 0) * Math.PI) / 180 : 0;
     },
     place: (at, size) => {
       const k = Math.max(size.y, size.x * 0.8, size.z * 0.62, 1e-3) / 2;

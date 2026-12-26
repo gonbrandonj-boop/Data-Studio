@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { MAX_SPLIT, MIN_AREA, MIN_SPLIT, areaOf, fitsTwo, behindAfter, canGoBeside, fromKept, moved, pruned, resized, shownIn, takesKeys, toKeep, type Layout } from "../../src/components/panes.ts";
+import { leastWidth } from "../../src/features/table/quick.ts";
+import { MAX_SPLIT, MIN_AREA, MIN_SPLIT, areaOf, fitsTwo, behindAfter, canGoBeside, fromKept, moved, pruned, resized, shownAll, shownIn, stood, takesKeys, toKeep, type Layout } from "../../src/components/panes.ts";
 
 const tab = (key: string, kind = "table") => ({ key, kind });
 const TABS = [tab("dashboard", "dashboard"), tab("archive:1", "archive"), tab("table:5"), tab("table:6"), tab("asset:1:7", "asset")];
@@ -114,8 +115,8 @@ test("a map tab is never on screen with another: in front it has the window, beh
   assert.equal(shown[1], "table:6");
   assert.notEqual(shown[0], "table:9");
   assert.equal(shown[0], "asset:1:7", "the first area's last tab that is no map");
-  assert.match(readFileSync("src/App.tsx", "utf8"), /shownIn\(tabs, activeTab, layout, alone\)/);
-  assert.match(readFileSync("src/components/Shell.tsx", "utf8"), /shownIn\(tabs, activeTab, layout, alone\)/);
+  assert.match(readFileSync("src/App.tsx", "utf8"), /shownAll\(tabs, activeTab, layout, alone\)/);
+  assert.match(readFileSync("src/components/Shell.tsx", "utf8"), /shownAll\(tabs, activeTab, layout, alone\)/);
 });
 
 test("a window too narrow for two usable areas shows the tab in front alone, and nothing is moved", () => {
@@ -131,11 +132,54 @@ test("a window too narrow for two usable areas shows the tab in front alone, and
   assert.deepEqual(shownIn(TABS, "table:5", two), ["table:5", "table:6"], "wider again: as it was");
   const store = read("src/stores/app.ts");
   assert.match(store, /return \(key: string\) => narrow \|\| maps\.has\(key\);/);
-  assert.match(store, /if \(to === 1 && get\(\)\.narrow\) return "The window is too narrow for two tabs side by side: make it wider first";/);
+  assert.match(store, /if \(to >= 1 && get\(\)\.narrow\) return "The window is too narrow for two tabs side by side: make it wider first";/);
+  assert.match(store, /if \(shape !== "one" && s\.narrow\) return \{ why: "The window is too narrow for two tabs side by side: make it wider first" \};/, "an arrangement of several areas too");
   assert.match(read("src/App.tsx"), /setRoom\(whole\.getBoundingClientRect\(\)\.width\)/);
   assert.match(store, /const narrow = !fitsTwo\(width\), roomy = fitsDrawer\(width, 2\);/);
   assert.match(read("src/styles/studio.css"), /\.studio-area-shared \{\s+overflow: hidden;\s+\}/, "an area draws nothing over the other one");
   assert.match(read("src/styles/studio.css"), /\.studio-area-shared \[data-tight\] \{\s+flex-wrap: wrap;/, "a tool that does not fit goes to a second line");
   assert.match(read("src/App.tsx"), /\(two \|\| beside\) && "studio-area-shared"/, "beside the drawer too");
-  assert.match(read("src/App.tsx"), /const drawer = wanted && \(!two \|\| roomy\);/, "the drawer's room goes to the two areas unless the window holds all three");
+  // Seen 2026-12-24 with four areas and a divider at its limit (an area 285 px wide): the quick filters were cut off.
+  assert.match(read("src/styles/studio.css"), /\.studio-area-shared \[data-tight\] \.quick-bar \{\s+flex-wrap: wrap;/, "the quick filters go to a second line as well");
+  assert.match(read("src/features/table/QuickBar.tsx"), /className="quick-bar flex min-w-\[min\(var\(--least\),100%\)\] flex-1 items-center gap-2 text-xs @max-\[859px\]:min-w-\[min\(var\(--least-narrow\),100%\)\]"/, "never wider than the area it is in");
+  // Seen 2026-12-25 in one area at 1100 and 1024 with Armor chosen (three filters more): the filters lay over the
+  // tools beside them and the view switch left the window. Their least width is counted as they are drawn, the search
+  // box gives way first, and what still does not fit goes to a second line in any area.
+  assert.deepEqual([leastWidth(1, 1, true, 0), leastWidth(1, 4, true, 0), leastWidth(0, 2, false, 1), leastWidth(0, 0, false, 0)], [356, 644, 256, 0]);
+  assert.equal(leastWidth(1, 4, true, 0, true), 548, "where the strip of kinds is one drop-down it counts as one");
+  assert.match(read("src/features/table/QuickBar.tsx"), /"--least": `\$\{leastWidth\(tabs\.length, filters\.length - tabs\.length, onGrades !== null, stray\.length\)\}px`, "--least-narrow": `\$\{leastWidth\(tabs\.length, filters\.length - tabs\.length, onGrades !== null, stray\.length, true\)\}px`/);
+  assert.match(read("src/styles/studio.css"), /\n\[data-tight\]:has\(> \.quick-bar\) \{\s+flex-wrap: wrap;\s+height: auto;/);
+  assert.match(read("src/features/table/Toolbar.tsx"), /p\.quick \? "max-w-\[200px\] min-w-\[130px\] flex-\[1_1_130px\]"/, "the search box gives way before a second line is taken");
+  assert.match(read("src/features/table/Toolbar.tsx"), /<div data-tools-end className="ml-auto flex shrink-0 items-center gap-2 empty:hidden">\s+\{isList && <ViewsMenu/, "the tools at the right end go to the second line together, and stay at the right");
+  assert.match(read("src/features/table/QuickBar.tsx"), /const MENU = "max-w-28 flex-\[1_1_88px\]";/, "a drop-down is counted at its least, so the filters are one line wherever they fit");
+  assert.match(read("src/features/TableEditor.tsx"), /className=\{TIGHT\} onClick=\{\(\) => setDbOpen\(true\)\} title="Database: [^"]+"><span className=\{WORD\}>Database<\/span>/, "in a narrow window the word gives way, as Filter's does");
+  assert.match(read("src/App.tsx"), /const drawer = wanted && \(!wide \|\| !two \|\| roomy\);/, "a drawer at a side gives its room to the two areas unless the window holds all three");
+});
+
+test("a workspace opened again as it stood: its areas, what each shows, the dividers", () => {
+  const tabs = [tab("dashboard", "dashboard"), tab("archive:1", "archive"), tab("t1"), tab("t2"), tab("t3"), tab("t4"), tab("t5")];
+  const to = (at: number, keys: string[], insert = false) => ({ at, insert, keys });
+  // Two areas: the other one's tab by `behind`, as two areas always did, and one above the other when it was so.
+  const two = stood(one, [to(1, ["t2", "t3"])], ["t1", "t2"], { split: 0.3, stack: true });
+  assert.deepEqual(two, { side: ["t2", "t3"], behind: "t2", split: 0.3, stack: true });
+  assert.deepEqual(shownAll(tabs, "t1", two), ["t1", "t2", null, null]);
+  // Four: each area shows the tab it showed, whichever has the focus.
+  const four = stood(one, [to(1, ["t2"]), to(2, ["t3"]), to(3, ["t4", "t5"])], ["t4", "t1", "t2", "t3"], { split: 0.35, down: 0.6, stack: false });
+  assert.deepEqual(four, { side: ["t2"], behind: null, split: 0.35, down: 0.6, third: ["t3"], fourth: ["t4", "t5"], last: ["t4", "t1", "t2", "t3"] });
+  assert.deepEqual(shownAll(tabs, "t4", four), ["t1", "t2", "t3", "t4"]);
+  // Onto a window that has areas already: after the tabs there; a tab is in one area; a divider out of range is not taken.
+  const onto = stood({ side: ["t5", "t2"], behind: "t5", split: 0.5 }, [to(1, ["t3"]), to(2, ["t2"])], ["t1"], { split: 4, down: 0.1 });
+  assert.deepEqual(onto, { side: ["t5", "t3"], behind: null, split: 0.5, third: ["t2"], last: ["t1"] });
+  // A new area at a number: the ones from there stand one further. One past the last is the next one.
+  const between = stood({ side: ["t3"], behind: null, split: 0.5 }, [to(1, ["t2"], true), to(3, ["t4"], true)], ["t1"], {});
+  assert.deepEqual([between.side, between.third, between.fourth], [["t2"], ["t3"], ["t4"]]);
+  // More areas than the window holds share the last: no tab is left without one.
+  const full: Layout = { side: ["t2"], behind: null, split: 0.5, third: ["t3"], fourth: ["t4"] };
+  assert.deepEqual(stood(full, [to(1, ["t5"], true)], ["t1"], {}).fourth, ["t3", "t4"]);
+  // A later try onto a window that has its areas says nothing of the dividers: one above the other stays so, and the
+  // divider stays where the user has it.
+  const stacked = stood({ side: ["t2"], behind: "t2", split: 0.3, stack: true }, [to(1, ["t3"])], ["t1", "t2"], {});
+  assert.deepEqual([stacked.side, stacked.stack, stacked.split, stacked.behind], [["t2", "t3"], true, 0.3, "t2"]);
+  // Nothing to put in another area leaves the layout's areas as they are.
+  assert.deepEqual(stood(one, [], ["t1"], {}), { side: [], behind: null, split: 0.5 });
 });

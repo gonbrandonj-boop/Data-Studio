@@ -4,9 +4,15 @@ import type { ColumnView, SavedView, SortKey, Step } from "../../lib/api";
 import type { ColumnLayout, Density } from "./layout";
 import type { Chip } from "./filters";
 import { skillsDefault } from "./skillTabs.ts";
+import { PINNED } from "../record/pinnedRows.ts";
+import { EDITED } from "./filters.ts";
+
+/** The chips a stored view keeps: "only the rows with unsaved changes" is of this sitting, or a table would open on
+ *  no rows at all. */
+const kept = (chips: Chip[]): Chip[] => (chips.some((c) => c.quick === EDITED) ? chips.filter((c) => c.quick !== EDITED) : chips);
 
 /** `kinds`: the order and the hidden columns the user gave a kind of item (and slot) while "By kind" is shown; not saved. */
-export type ViewLayout = { columns: ColumnLayout; chips: Chip[]; expression: string; sort: SortKey[]; density: Density; mode: "grid" | "tiles"; kinds?: Record<string, Pick<ColumnLayout, "order" | "hidden">> };
+export type ViewLayout = { columns: ColumnLayout; chips: Chip[]; expression: string; sort: SortKey[]; density: Density; mode: "grid" | "tiles" | "record"; kinds?: Record<string, Pick<ColumnLayout, "order" | "hidden">> };
 export type View = { id: string; name: string; builtin: boolean; layout: ViewLayout };
 
 export const DEFAULT_LAYOUT: ViewLayout = {
@@ -35,7 +41,7 @@ export function readLayout(raw: Record<string, unknown>): ViewLayout {
   if (Array.isArray(raw.chips)) {
     for (const x of raw.chips) {
       const o = obj(x);
-      if (!o || typeof o.key !== "string" || typeof o.value !== "string" || typeof o.op !== "string" || !OPS.includes(o.op)) continue;
+      if (!o || typeof o.key !== "string" || typeof o.value !== "string" || typeof o.op !== "string" || !OPS.includes(o.op) || o.quick === EDITED) continue;
       const more = Object.fromEntries((["value2", "label", "quick"] as const).flatMap((k) => (typeof o[k] === "string" ? [[k, o[k]]] : [])));
       chips.push({ key: o.key, op: o.op as Chip["op"], value: o.value, ...more });
     }
@@ -52,8 +58,8 @@ export function readLayout(raw: Record<string, unknown>): ViewLayout {
     chips,
     expression: typeof raw.expression === "string" ? raw.expression : "",
     sort,
-    density: DENSITIES.includes(raw.density as string) ? (raw.density as Density) : "comfortable",
-    mode: raw.mode === "tiles" ? "tiles" : "grid",
+    density: DENSITIES.includes(raw.density as string) ? (raw.density as Density) : DEFAULT_LAYOUT.density,
+    mode: raw.mode === "tiles" || raw.mode === "record" ? raw.mode : "grid",
   };
 }
 
@@ -61,7 +67,7 @@ export function readLayout(raw: Record<string, unknown>): ViewLayout {
 export const toSaved = (view: View, raw: Record<string, unknown> | undefined): SavedView => ({
   id: view.id,
   name: view.name,
-  layout: { ...raw, ...view.layout },
+  layout: { ...raw, ...view.layout, chips: kept(view.layout.chips) },
 });
 
 /** Find by name shows its row in the working layout: no chips, no sort, the query as the filter; density, columns and grid or tiles stay. */
@@ -69,8 +75,9 @@ export const focusLayout = (work: ViewLayout, query: string): ViewLayout => ({ .
 
 const canon = (v: unknown): string =>
   JSON.stringify(v, (_, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x));
-/** A quick chip's label is only its choice's name of today (quick.ts `refreshed`). */
-const unnamed = (v: ViewLayout): ViewLayout => ({ ...v, chips: v.chips.map((c) => (c.quick ? { ...c, label: undefined } : c)) });
+/** A quick chip's label is only its choice's name of today (quick.ts `refreshed`), and the pinned-rows chip's numbers
+ *  are the pins of today and of this client (record/pinnedRows.ts): neither is a change to a view. */
+const unnamed = (v: ViewLayout): ViewLayout => ({ ...v, chips: kept(v.chips).map((c) => (c.quick ? { ...c, label: undefined, ...(c.quick === PINNED && { value: "" }) } : c)) });
 export const sameLayout = (a: ViewLayout, b: ViewLayout): boolean => canon(unnamed(a)) === canon(unnamed(b));
 /** A view as shown: a built-in one takes the quick chips chosen in place of its own, so they are no change to it. */
 export const withQuick = (v: View, quick: Chip[]): ViewLayout => (v.builtin ? { ...v.layout, chips: [...quick, ...v.layout.chips.filter((c) => !c.quick)] } : v.layout);

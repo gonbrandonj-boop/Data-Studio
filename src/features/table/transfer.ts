@@ -36,6 +36,15 @@ export function planKey(c: { format: TableFormat; header: boolean | null; mappin
   return JSON.stringify([c.format, c.header, c.mapping, c.add]);
 }
 
+/** The code page a language file was read in, in words; a guess is said as one, with what to do. Null for a file of
+ *  rows, which has no page of its own. */
+export function importPage(plan: Pick<ImportPlan, "codePage" | "pageUnsure">): { words: string; guess: boolean } | null {
+  if (plan.codePage === null) return null;
+  return plan.pageUnsure
+    ? { guess: true, words: `The code page of this file is not certain: its texts are read as ${plan.codePage}, and either nothing settles that or they look written in another page. Look at the texts below: if they read wrong, do not import. Open that file as a table, choose its code page there, then import again.` }
+    : { guess: false, words: `The file's texts are read as ${plan.codePage}.` };
+}
+
 /** What an import did, for its toast. */
 export function importDone(changes: number, added: number): string {
   const cells = `${formatCount(changes)} changed ${changes === 1 ? "cell" : "cells"}`;

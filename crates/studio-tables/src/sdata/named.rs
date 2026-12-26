@@ -89,6 +89,7 @@ pub fn ep8(
     }
     let what = match format.data {
         "NpcQuest" => "Episode 8's quests",
+        _ if format.own_columns() => "an Episode 8 table read by the columns it names itself",
         _ => "Episode 8 BinarySData table",
     };
     match (format.texts, texts) {

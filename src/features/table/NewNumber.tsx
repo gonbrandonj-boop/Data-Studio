@@ -57,7 +57,7 @@ export default function NewNumber({ tableId, path, words, near, at, onCreate, on
       tabIndex={-1}
       onSubmit={submit}
       onKeyDown={(e) => e.key === "Escape" && cancel()}
-      className="absolute top-full right-0 z-30 mt-1 flex w-72 flex-col gap-2 rounded-md border border-line-strong bg-bg-2 p-3 text-xs text-text-0 shadow-lg focus:outline-none"
+      className="absolute top-full right-0 z-30 mt-1 flex w-72 flex-col gap-2 rounded-md border border-line-strong bg-bg-2 p-3 text-xs text-text-0 float-shadow focus:outline-none"
     >
       <p className="text-sm text-text-0">{words}</p>
       {next && <RowNumber label={numberLabel(next.field)} next={next.id || null} value={value} onChange={setValue} least={next.least} most={next.most} why={why} hint={numberHint(next, near)} code={next.code} place={next.place} />}

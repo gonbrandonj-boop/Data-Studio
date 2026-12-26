@@ -49,7 +49,7 @@ export default function NewNpc({ tableId, path, onPick, onClose }: { tableId: nu
       aria-label="Kind of NPC"
       tabIndex={-1}
       onKeyDown={(e) => e.key === "Escape" && onClose()}
-      className="absolute top-full right-0 z-30 mt-1 w-56 rounded-md border border-line-strong bg-bg-2 p-1 text-xs text-text-0 shadow-lg focus:outline-none"
+      className="absolute top-full right-0 z-30 mt-1 w-56 rounded-md border border-line-strong bg-bg-2 p-1 text-xs text-text-0 float-shadow focus:outline-none"
     >
       <p className="px-2 py-1 text-2xs text-text-2">The kind decides its group in NpcQuest: a merchant sells goods, a gate keeper has three destinations. Its number is the next place in that group, so it cannot be chosen.</p>
       {kinds.slice(0, 2).map(item)}

@@ -1,10 +1,10 @@
 // Review changes (features/review) and Quick edit's own fields (components/quickFields.ts): the rules, with no Tauri.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { afterSent, draftEdits, editId, editWords, extraOf, serverColumns, waitingWords, withDraft } from "../../src/features/review/serverDrafts.ts";
+import { afterSent, draftEdits, draftsFromKept, editId, editWords, extraOf, keptWords, serverColumns, waitingWords, withDraft } from "../../src/features/review/serverDrafts.ts";
 import type { GridView, RowView, TableChange } from "../../src/lib/api.ts";
 import type { Beside } from "../../src/lib/legacy/dbApi.ts";
-import { addsOf, applyOf, applyWhy, applyWords, changeId, clientSide, dbSide, fileSide, issuesOf, missingRows, modelShown, pairOf, restWords, rowsOf, serverWords, tick, withModel } from "../../src/features/review/rules.ts";
+import { addsOf, applyOf, applyWhy, applyWords, changeId, clientSide, dbSide, fileSide, issuesOf, missingRows, modelShown, linkLost, pairOf, planWords, restWords, rowsOf, serverWords, tick, withModel } from "../../src/features/review/rules.ts";
 import { findFields, kindFilter, quickFields, rowKey } from "../../src/components/quickFields.ts";
 
 const change = (row: number, field: string, was: string, now: string, kind: TableChange["kind"] = "cell"): TableChange => ({
@@ -203,4 +203,93 @@ test("a record the database lacks is added only when asked, like the row it was 
   const both = { ...base, picks: [{ key: "1001", column: "Reqlevel", client: "70", database: "11" }], adds: levels };
   assert.equal(applyWords(both), "Save 1 value and 2 new rows to the database");
   assert.equal(applyWhy({ ...base, adds: levels }, { client: false, database: true }, { ticked: 1, stale: false, reading: false, plan: true, writing: false, database: "PS_GameDefs" }), "PS_GameDefs is read only: switch Writing on, export the SQL, or untick the database");
+});
+
+test("a save whose commit answer was lost is never called not applied, and the window sends no save again by itself", async () => {
+  const { refusedWords } = await import("../../src/features/review/rules.ts");
+  const lost = refusedWords("unconfirmed", "The commit was sent but its answer was lost (reset).");
+  assert.ok(!/not applied/i.test(lost), lost);
+  assert.match(lost, /not known whether the database took this save/);
+  assert.match(lost, /Nothing is sent again until you say so/);
+  assert.match(refusedWords("refused", "No."), /^Not applied, and your edits are still in the table\. No\.$/);
+  assert.match(refusedWords(null, "x"), /^Not applied/);
+  // Two places in the window save a table to the database: the Database page through its own save, and Review changes
+  // through its plan. Each once, in the handler of its button, with no loop, timer or second try around it; a refused
+  // save ends the handler.
+  const { readFileSync, readdirSync } = await import("node:fs");
+  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? files(`${dir}/${f.name}`) : /\.tsx?$/.test(f.name) ? [`${dir}/${f.name}`] : []));
+  const root = new URL("../../src", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+  const callersOf = (call: RegExp) => files(root).filter((f) => call.test(readFileSync(f, "utf8"))).sort();
+  const callers = [...callersOf(/dbApi\.save\(/), ...callersOf(/reviewApi\.apply\(/)];
+  assert.deepEqual(callers.map((f) => f.slice(root.length)), ["/features/legacy/DbSync.tsx", "/features/review/ReviewChanges.tsx"]);
+  for (const [file, handler, send] of [[callers[0]!, "const save = async () => {", "dbApi.save("], [callers[1]!, "const run = async () => {", "reviewApi.apply("]] as const) {
+    const text = readFileSync(file, "utf8");
+    assert.equal(text.split(send).length - 1, 1, file);
+    const from = text.indexOf(handler), call = text.indexOf(send);
+    assert.ok(from >= 0 && call > from && call - from < 1600, `${file}: in the handler of its button`);
+    assert.ok(!/\b(for|while)\s*\(|retry|setTimeout|setInterval/i.test(text.slice(from, call + 400)), `${file}: no loop, no timer, no second try`);
+  }
+  const review = readFileSync(callers[1]!, "utf8");
+  // The database page shows the refusal as it is said, and stops there.
+  assert.match(readFileSync(`${root}/features/legacy/useDbWindow.tsx`, "utf8"), /catch \(e\) \{\s*const said = errorMessage\(e\);[\s\S]{0,260}return undefined;/);
+  assert.match(readFileSync(callers[0]!, "utf8"), /await refresh\(\)\.catch\(\(\) => undefined\);\s*if \(!saved\) return;/);
+  // Review says the refusal in the same words where it is shown, and as a message when it is on screen no more.
+  assert.match(review, /const words = refusedWords\(isCommandError\(e\) \? e\.code : null, errorMessage\(e\)\);\s*setProblem\(words\);\s*if \(!shown\.current\) useApp\.getState\(\)\.toast\("error", `Review changes of \$\{name\}: \$\{words\}`, true\);/);
+  // While a save runs, Review stays on its table: no second save of it is started beside the first.
+  assert.match(review, /useReviewAsk\.setState\(\{ saving: tableId \}\);[\s\S]{0,400}await reviewApi\.apply\(/);
+  assert.match(readFileSync(`${root}/features/review/ask.ts`, "utf8"), /if \(saving !== null && saving !== tableId\) \{\s*useReviewAsk\.setState\(\{ refused: refused \+ 1 \}\);\s*return false;/);
+  assert.equal(readFileSync(`${root}/lib/legacy/dbApi.ts`, "utf8").match(/"legacy_db_save"/g)!.length, 1, "one way to the command");
+  assert.equal(readFileSync(`${root}/lib/legacy/reviewApi.ts`, "utf8").match(/"legacy_review_apply"/g)!.length, 1, "one way to the plan's save");
+  // Review changes saves through its plan alone: none of the three saves underneath is called past it.
+  assert.ok(!/dbApi\.save\(|pairsApi\.reviewSave\(|api\.tableStageOnly\(/.test(review), "one way out of Review changes");
+});
+
+test("values typed for the server's database come back from their file as they were, and a file that is not one is left out", async () => {
+  const monster = { mob: 7, columns: [{ name: "MobID", kind: "int", identity: false }, { name: "Exp", kind: "int", identity: false }], values: ["7", "100"], drops: [{ place: 3, grade: null, rate: null }] };
+  const wolf = { mob: 7, name: "Wolf", monster, typed: { Exp: "150" }, drops: { 3: { grade: "6", rate: "25" } }, readAt: 1_700_000_000_000 };
+  const kept = JSON.parse(JSON.stringify({ 7: wolf }));
+  const { drafts, bad } = draftsFromKept(kept);
+  assert.equal(bad, 0);
+  assert.deepEqual(drafts[7], wolf);
+  assert.deepEqual(draftEdits(drafts[7]!).map((e) => e.kind), ["value", "drop"]);
+  // Not a file of drafts, a draft of another monster than its own row, a value that is no text, a draft that changes
+  // nothing: each is left out and counted, and nothing of it could reach a save.
+  for (const not of [null, 5, "x", []]) assert.deepEqual(draftsFromKept(not), { drafts: {}, bad: 0 });
+  const wrong = [
+    { ...wolf, monster: { ...monster, mob: 8 } },
+    { ...wolf, typed: { Exp: 150 } },
+    { ...wolf, drops: { 3: { grade: 6, rate: "25" } } },
+    { ...wolf, drops: { "3; DROP": "clear" } },
+    { ...wolf, monster: { ...monster, values: ["7"] } },
+    { ...wolf, typed: { Exp: "100" }, drops: {} },
+    { ...wolf, mob: -1 },
+    "text",
+  ];
+  assert.deepEqual(draftsFromKept(Object.fromEntries(wrong.map((w, i) => [i, w]))), { drafts: {}, bad: wrong.length });
+  const said = keptWords(drafts, 1, () => "on the 1st");
+  assert.match(said, /^2 values typed for the server's database were kept when the studio stopped and are back, not sent:/);
+  assert.match(said, /The database was read for them on the 1st: it may hold other values now/);
+  assert.match(said, /1 kept entry was not readable and was left out\.$/);
+  // Nothing is written for a client before what a stopped studio left was read; one write at a time, the newest only.
+  const { readFileSync } = await import("node:fs");
+  const keep = readFileSync(new URL("../../src/features/review/serverKeep.ts", import.meta.url), "utf8");
+  assert.match(keep, /if \(now\.drafts\[id\] !== was\.drafts\[id\] && ready\.has\(id\)\) send\(id, now\.drafts\[id\] \?\? null\);/);
+  assert.match(keep, /senders\.set\(archiveId, \(to = latestOnly\(write\)\)\);/);
+  assert.ok(!/reviewApi|dbApi|legacy_db_save|legacy_review_apply/.test(keep), "what comes back is typed and waiting: nothing is sent from here");
+});
+
+test("a plan that failed names Review's own button, and a link that ended while ticked is said once", () => {
+  // The check behind the plan is the comparison page's, whose words name that page's button.
+  assert.equal(
+    planWords("1001 Reqlevel: the client or the database changed meanwhile. Compare again. Nothing was sent, nothing was changed"),
+    "1001 Reqlevel: the client or the database changed meanwhile. Make the plan again. Nothing was sent, nothing was changed",
+  );
+  assert.equal(planWords("SQL Server did not answer"), "SQL Server did not answer");
+  // The link ended while the database was ticked: said, with what stays.
+  const said = linkLost({ online: true, ticked: true }, false);
+  assert.match(said ?? "", /no longer connected.*no part of this save.*Every change typed is still here/);
+  // It holds; it was never ticked; it was not connected before: nothing to say.
+  assert.equal(linkLost({ online: true, ticked: true }, true), null);
+  assert.equal(linkLost({ online: true, ticked: false }, false), null);
+  assert.equal(linkLost({ online: false, ticked: true }, false), null);
 });

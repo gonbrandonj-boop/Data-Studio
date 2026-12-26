@@ -126,7 +126,7 @@ function Chart({ form, live, asking, field, what, peers, judge, dots, foot }: Ch
 
   return (
     <>
-      <p className="text-[15px] leading-snug font-medium text-text-0 @lg:text-[17px]"><b className="font-semibold text-gold">{lead}</b> {rest}</p>
+      <p className="text-md leading-snug font-medium text-text-0 @lg:text-lg"><b className="font-semibold text-gold">{lead}</b> {rest}</p>
       <p className="text-xs text-text-2 @lg:text-sm">{near > 0 && `${formatCount(near)} to compare with. `}{!locked && `Drag the dot up or down to change its ${what}.`}</p>
       <div ref={plot} className="relative mt-3 mr-2.5 mb-7 ml-13 min-h-0 flex-1">
         <svg aria-hidden className="absolute inset-0 h-full w-full overflow-visible font-mono text-xs">
@@ -161,7 +161,7 @@ function Chart({ form, live, asking, field, what, peers, judge, dots, foot }: Ch
           className={cx("absolute flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 touch-none items-center justify-center rounded-full bg-gold/15 @lg:h-12 @lg:w-12", !locked && "cursor-ns-resize")}
         >
           <span className="h-5 w-5 rounded-full bg-gold ring-3 ring-bg-0 @lg:h-[22px] @lg:w-[22px]" />
-          <span className={cx("pointer-events-none absolute rounded-sm bg-bg-0/85 px-1 font-mono text-[15px] leading-tight font-semibold text-gold tabular", level / last < 0.5 ? "left-full ml-0.5" : "right-full mr-0.5")}>{formatCount(value)}</span>
+          <span className={cx("pointer-events-none absolute rounded-sm bg-bg-0/85 px-1 font-mono text-md leading-tight font-semibold text-gold tabular", level / last < 0.5 ? "left-full ml-0.5" : "right-full mr-0.5")}>{formatCount(value)}</span>
         </div>
       </div>
       <p className="text-xs text-text-2">{foot}</p>

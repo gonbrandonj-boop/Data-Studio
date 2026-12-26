@@ -6,10 +6,11 @@ use std::collections::HashMap;
 use super::TableDocument;
 use super::cells::show_scalar;
 use super::labels::{
-    Held, LabelSource, LabelState, RefRule, Target, Values, held, key_of, reference_label,
-    struct_values, table_values,
+    Formula, Held, LabelSource, LabelState, RefRule, Target, Values, held, is_sentinel, key_of,
+    reference_label, struct_values, table_values,
 };
 use super::path::{Inline, Path, Step, inline_of};
+pub use super::relations::is_own_file;
 use super::rules::{Identity, RootRules};
 use crate::error::Result;
 use crate::fb::{Schema, Table, Value, Vector};
@@ -49,8 +50,50 @@ pub fn links(
         stop,
         path: Vec::new(),
         out: Links::default(),
+        edges: None,
     };
     Ok(walk.table(&doc.root)?.then_some(walk.out))
+}
+
+/// A reference a table makes, whether a row answers it or not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edge {
+    /// Its field, or its place in an id list, as [`Broken::path`] gives one.
+    pub path: Path,
+    pub target: Target,
+    /// The key the values name ([`key_of`]).
+    pub key: u64,
+}
+
+/// No row of any target: [`edges`] asks nothing of it.
+struct Nothing;
+
+impl LabelSource for Nothing {
+    fn label(&self, _: Target, _: u64) -> Option<super::labels::Label> {
+        None
+    }
+}
+
+/// Every reference `doc` makes, a row's own before those of the rows inside it: what the rules call a reference, read as [`links`] reads
+/// one, with the row it would name. Empty ones and the data's values for "none" are no references; a map and a drop
+/// grade are listed, though [`links`] looks neither up. `None` once `stop` says so.
+pub fn edges(
+    doc: &TableDocument,
+    rules: &RootRules,
+    stop: &dyn Fn() -> bool,
+) -> Result<Option<Vec<Edge>>> {
+    let mut walk = Walk {
+        schema: &doc.schema,
+        rules,
+        source: &Nothing,
+        stop,
+        path: Vec::new(),
+        out: Links::default(),
+        edges: Some(Vec::new()),
+    };
+    Ok(walk
+        .table(&doc.root)?
+        .then(|| walk.edges.unwrap_or_default()))
 }
 
 /// Where `doc` names row `key` of `target`: each reference to it, at its field or its place in an id list. What the
@@ -120,6 +163,8 @@ struct Walk<'a> {
     /// Where the walk is.
     path: Path,
     out: Links,
+    /// For [`edges`]: every reference is kept here and none is looked up.
+    edges: Option<Vec<Edge>>,
 }
 
 impl Walk<'_> {
@@ -227,7 +272,20 @@ impl Walk<'_> {
 
     fn reference(&mut self, rule: &RefRule, values: &[u64], place: Option<usize>) {
         let target = rule.target;
-        if key_of(rule.formula, values).is_none() {
+        let Some(key) = key_of(rule.formula, values) else {
+            return;
+        };
+        if let Some(edges) = &mut self.edges {
+            // What the lookup below calls "none" ([`reference_label`]): a material that is not five digits, and the
+            // data's own values for nothing.
+            let none =
+                (rule.formula == Formula::MaterialId && key == 0) || is_sentinel(target, key);
+            if !none {
+                let mut path = self.path.clone();
+                path.extend(rule.fields.last().map(|f| Step::Field((*f).to_owned())));
+                path.extend(place.map(Step::Index));
+                edges.push(Edge { path, target, key });
+            }
             return;
         }
         // A map is named only here, and the game has maps without a name: no name does not say there is no map.

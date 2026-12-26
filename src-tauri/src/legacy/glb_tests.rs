@@ -23,7 +23,7 @@ use crate::commands::legacy_stage::tests::{
 };
 
 #[path = "glb_fbx_tests.rs"]
-mod fbx;
+pub(in crate::legacy) mod fbx;
 #[path = "glb_forms_tests.rs"]
 mod forms;
 

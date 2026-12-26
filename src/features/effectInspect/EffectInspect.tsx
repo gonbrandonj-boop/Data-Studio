@@ -78,7 +78,7 @@ function Textures({ info, emitters, chosen, onEmitter }: { info: ModelInfo; emit
               <div className="min-w-0 flex-1 text-2xs">
                 <div className="flex items-center gap-1">
                   <span className="truncate font-mono text-xs text-text-0" title={t.path ?? t.name}>{slot}: {t.name || "(empty)"}</span>
-                  {t.resolved && <IconButton icon={ExternalLink} label={`Open ${t.name}`} onClick={() => t.resolved && openAsset("texture", t.resolved.archiveId, t.resolved.entry, t.entryName ?? t.name)} />}
+                  {t.resolved && <IconButton icon={ExternalLink} label={`Open ${t.name}`} onClick={() => t.resolved && openAsset("texture", t.resolved.archiveId, t.resolved.entry, t.entryName ?? t.name, undefined, true)} />}
                 </div>
                 {typeof p === "object" ? <p className="text-text-2">{p.width} × {p.height} pixels, {p.alpha ? "with clear parts" : "solid"}</p> : <p className={p === undefined ? "text-text-3" : "text-warn"}>{p ?? "reading…"}</p>}
                 <p className="text-text-2">

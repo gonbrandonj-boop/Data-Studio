@@ -2,33 +2,50 @@ import { Suspense, lazy, useEffect, useRef, type RefObject } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { cancelLogFlush, losses, runningWrites, stillWorking } from "./stores/app";
+import { askToQuit, cancelQuit, mayHoldSteps, watchSteps } from "./features/legacy/closeAssets";
+import { onlySteps } from "./lib/legacy/meshDocHeld";
+import { beingMade } from "./lib/held";
 import { api, errorMessage, events } from "./lib/api";
 import { aloneTabs, isMapTab, useApp, type Tab } from "./stores/app";
 import { noteLiveGuard } from "./lib/liveGuard";
-import { MAX_SPLIT, MIN_SPLIT, SPLIT_STEP, areaOf, shownIn } from "./components/panes";
+import { MAX_SPLIT, MIN_SPLIT, SPLIT_STEP, areaOf, areasOn, placed, shownAll, type Area } from "./components/panes";
 import { PaneTab } from "./components/paneFocus";
 import { cx } from "./components/ui/primitives";
 import { Announcer } from "./features/table/Announcer";
 import { closeWaits } from "./features/table/pending";
 import { autoSaveFromPrefs, typedToasts, valueBeingEdited } from "./features/table/autoSave";
 import { Messages } from "./components/Messages";
-import { Sidebar, StatusLine, TopRow } from "./components/Shell";
+import { Sidebar, StatusLine } from "./components/Shell";
+import { TitleLine } from "./components/TitleLine";
+import { useSurface } from "./components/surface";
 import { Dashboard } from "./features/Dashboard";
+import { takesWidth } from "./features/drawer/place";
 import { isDrawerKey, isOpen, subjectOf, type Subject } from "./features/drawer/rules";
 import { ConfirmDialog } from "./components/Modal";
+import { TabWalk, useTabKeys } from "./components/TabWalk";
 import { useReviewAsk } from "./features/review/ask";
+import { useFileAsk, useUsesAsk } from "./features/uses/ask";
+import { useRepairAsk } from "./features/repair/ask";
+import { useReviewAllAsk } from "./features/reviewAll/ask";
+import { useHistoryAsk } from "./features/history/ask";
+import { useCheckpointsAsk } from "./features/checkpoints/ask";
+import { useLineup } from "./features/lineup/ask";
+import { useReviewFrame } from "./features/review/frame";
+import { useReviewOnScreen } from "./features/review/onScreen";
+import { startServerKeep } from "./features/review/serverKeep";
 import { TableEditor } from "./features/TableEditor";
 import { AssetTab, Loading } from "./features/AssetTab";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FileDrop } from "./components/FileDrop";
 import { FindLayer } from "./components/FindLayer";
 import { isServerMap } from "./lib/tableNames";
-import { LegacyFile, LegacyHome } from "./features/legacy/route";
+import { LegacyFile, LegacyHome, SceneTab } from "./features/legacy/route";
 import { useShownBeside, useShownRoots } from "./features/legacy/shownRoots";
 
 // The screens load on first use, so they do not weigh on startup.
 const MapTab = lazy(() => import("./features/servermap/MapTab"));
 const ChangelogPage = lazy(() => import("./features/about/ChangelogPage"));
+const DesignSample = lazy(() => import("./features/design/DesignSample"));
 const Settings = lazy(() => import("./features/Settings").then((m) => ({ default: m.Settings })));
 // The file the studio was started with opens through its own chunk, after first paint. A chunk that does not load names
 // the file (taken once, as Launched takes it) and says so.
@@ -45,6 +62,13 @@ const Launched = lazy(() =>
 
 // The right drawer, with the client's file details in it: after first paint, on first use.
 const ReviewLayer = lazy(() => import("./features/review/ReviewChanges"));
+const UsesLayer = lazy(() => import("./features/uses/UsesLayer"));
+const FileUsesLayer = lazy(() => import("./features/uses/FileUsesLayer"));
+const RepairLayer = lazy(() => import("./features/repair/RepairLayer"));
+const ReviewAllLayer = lazy(() => import("./features/reviewAll/ReviewAllLayer"));
+const HistoryLayer = lazy(() => import("./features/history/HistoryLayer"));
+const CheckpointsLayer = lazy(() => import("./features/checkpoints/CheckpointsLayer"));
+const LineupLayer = lazy(() => import("./features/lineup/LineupLayer"));
 const Drawer = lazy(() => import("./features/drawer/Drawer"));
 const DragOut = lazy(() => import("./features/dragOut/DragOut").then((m) => ({ default: m.DragOut })));
 
@@ -96,52 +120,68 @@ function TabView({ tab }: { tab: Tab }) {
           <ChangelogPage />
         </Suspense>
       );
+    case "design":
+      return (
+        <Suspense fallback={<Loading />}>
+          <DesignSample />
+        </Suspense>
+      );
+    case "scene":
+      return tab.scene ? (
+        <Suspense fallback={<Loading />}>
+          <SceneTab key={tab.key} tabKey={tab.key} docId={tab.scene.docId} />
+        </Suspense>
+      ) : null;
   }
 }
 
-/** The line between the two areas: dragged, or moved with the arrow keys; a double click or Enter puts it in the middle. */
-function Divider({ box }: { box: RefObject<HTMLDivElement | null> }) {
-  const split = useApp((s) => s.layout.split);
+/** A line between areas: dragged, or moved with the arrow keys; a double click or Enter puts it in the middle.
+ *  `down`: the line between the upper and the lower areas, which crosses the columns `column`. */
+function Divider({ box, down = false, column = "2" }: { box: RefObject<HTMLDivElement | null>; down?: boolean; column?: string }) {
+  const split = useApp((s) => (down ? (s.layout.down ?? 0.5) : s.layout.split));
   const moveSplit = useApp((s) => s.moveSplit);
   const from = useRef<number | null>(null);
+  const [less, more] = down ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
   return (
     <div
       role="separator"
-      aria-orientation="vertical"
-      aria-label="The line between the two areas: the arrow keys move it, Enter puts it in the middle"
+      aria-orientation={down ? "horizontal" : "vertical"}
+      aria-label={down ? "The line between the upper and the lower areas: the arrow keys move it, Enter puts it in the middle" : "The line between the two areas: the arrow keys move it, Enter puts it in the middle"}
       aria-valuenow={Math.round(split * 100)}
       aria-valuemin={Math.round(MIN_SPLIT * 100)}
       aria-valuemax={Math.round(MAX_SPLIT * 100)}
       tabIndex={0}
-      className="studio-divider"
-      style={{ gridColumn: 2, gridRow: 1 }}
+      className={cx("studio-divider", down && "studio-divider-down")}
+      style={down ? { gridRow: 2, gridColumn: column } : { gridColumn: 2, gridRow: "1 / -1" }}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.preventDefault(); // no text is selected by the drag, and a cell being edited keeps its focus
         e.currentTarget.setPointerCapture(e.pointerId);
-        from.current = e.clientX;
+        from.current = down ? e.clientY : e.clientX;
       }}
       onPointerMove={(e) => {
-        const width = box.current?.getBoundingClientRect().width ?? 0;
-        if (from.current === null || width <= 0) return;
-        moveSplit((e.clientX - from.current) / width);
-        from.current = e.clientX;
+        const size = box.current?.getBoundingClientRect()[down ? "height" : "width"] ?? 0;
+        const at = down ? e.clientY : e.clientX;
+        if (from.current === null || size <= 0) return;
+        moveSplit((at - from.current) / size, down);
+        from.current = at;
       }}
       onPointerUp={() => (from.current = null)}
       onPointerCancel={() => (from.current = null)}
-      onDoubleClick={() => moveSplit(null)}
+      onDoubleClick={() => moveSplit(null, down)}
       onKeyDown={(e) => {
-        const by = e.key === "ArrowLeft" ? -SPLIT_STEP : e.key === "ArrowRight" ? SPLIT_STEP : e.key === "Home" ? -1 : e.key === "End" ? 1 : null;
+        // ArrowLeft and ArrowRight move the line between columns; ArrowUp and ArrowDown the one between rows.
+        const by = e.key === less ? -SPLIT_STEP : e.key === more ? SPLIT_STEP : e.key === "Home" ? -1 : e.key === "End" ? 1 : null;
         if (by === null && e.key !== "Enter") return;
         e.preventDefault();
         e.stopPropagation();
-        moveSplit(by);
+        moveSplit(by, down);
       }}
     />
   );
 }
 
-/** The open tabs' one or two areas. Each tab shown keeps its place in the page while it is shown, whichever area it is
+/** The open tabs' one to four areas. Each tab shown keeps its place in the page while it is shown, whichever area it is
  *  in and whichever has the focus: its editor is never made anew for that, so nothing typed in it is dropped.
  *  `beside`: the right drawer is shown, so an area has less than the window's width. */
 function Workspace({ beside }: { beside: boolean }) {
@@ -162,18 +202,22 @@ function Workspace({ beside }: { beside: boolean }) {
     return () => seen.disconnect();
   }, []);
   const alone = aloneTabs(tabs, tables, narrow);
-  const shown = shownIn(tabs, activeTab, layout, alone);
-  const two = shown[1] !== null;
+  const shown = shownAll(tabs, activeTab, layout, alone);
+  const two = areasOn(shown) > 1;
+  // One to four areas, each in its place in a grid of two columns and two rows (panes.ts `placed`).
+  const grid = placed(shown, !!layout.stack);
   // In the order of their keys, not of their areas: a tab that changes area is not moved in the page, only placed.
-  const parts = shown.flatMap((key, area) => {
-    const tab = tabs.find((t) => t.key === key);
-    return tab ? [{ tab, area }] : [];
+  const parts = grid.parts.flatMap((at) => {
+    const tab = tabs.find((t) => t.key === at.key);
+    return tab ? [{ tab, ...at }] : [];
   });
   parts.sort((a, b) => (a.tab.key < b.tab.key ? -1 : 1));
-  const columns = two ? `minmax(0, ${layout.split}fr) 5px minmax(0, ${1 - layout.split}fr)` : "minmax(0, 1fr)";
+  const tracks = (share: number) => `minmax(0, ${share}fr) 5px minmax(0, ${1 - share}fr)`;
+  const columns = grid.across ? tracks(layout.split) : "minmax(0, 1fr)";
+  const rows = grid.down ? tracks(layout.down ?? 0.5) : "minmax(0, 1fr)";
   return (
-    <div ref={box} className="grid h-full min-h-0" style={{ gridTemplateColumns: columns, gridTemplateRows: "minmax(0, 1fr)" }}>
-      {parts.map(({ tab, area }) => {
+    <div ref={box} className="grid h-full min-h-0" style={{ gridTemplateColumns: columns, gridTemplateRows: rows }}>
+      {parts.map(({ tab, area, column, row }) => {
         const front = tab.key === activeTab;
         const take = () => void (useApp.getState().activeTab !== tab.key && activate(tab.key));
         return (
@@ -184,7 +228,7 @@ function Workspace({ beside }: { beside: boolean }) {
             data-front={two && front ? "" : undefined}
             // No background of its own: the game view's picture shows through its parent's only (index.css, `game-view`).
             className={cx("studio-area relative min-h-0 min-w-0", two && "studio-area-of-two", (two || beside) && "studio-area-shared")}
-            style={{ gridColumn: two && area === 1 ? 3 : 1, gridRow: 1 }}
+            style={{ gridColumn: column, gridRow: row }}
             // A press or a focus inside an area makes its tab the one keys and commands go to.
             onPointerDownCapture={take}
             onFocusCapture={take}
@@ -197,7 +241,8 @@ function Workspace({ beside }: { beside: boolean }) {
           </section>
         );
       })}
-      {two && <Divider box={box} />}
+      {grid.across && <Divider box={box} />}
+      {grid.down && <Divider box={box} down column={grid.downColumn} />}
     </div>
   );
 }
@@ -218,12 +263,14 @@ function useDrawerKey(subject: Subject) {
   }, [subject]);
 }
 
-/** The keys of the two areas: Ctrl+\ puts the tab in front beside (or back), Ctrl+1 and Ctrl+2 give an area the focus. */
+/** The keys of the areas: Ctrl+\ puts the tab in front beside (or back), Ctrl+1 to Ctrl+4 give an area the focus, in
+ *  the order they stand on screen. */
 function useAreaKeys() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.isComposing) return;
-      const area = e.code === "Digit1" ? 0 : e.code === "Digit2" ? 1 : null;
+      const digit = ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(e.code);
+      const area = digit < 0 ? null : (digit as Area);
       if (area === null && e.code !== "Backslash") return;
       const s = useApp.getState();
       // A dialog or a value being edited keeps its keys.
@@ -234,7 +281,7 @@ function useAreaKeys() {
         if (why) s.toast("warn", why);
         return;
       }
-      const to = shownIn(s.tabs, s.activeTab, s.layout, aloneTabs(s.tabs, s.tables, s.narrow))[area];
+      const to = shownAll(s.tabs, s.activeTab, s.layout, aloneTabs(s.tabs, s.tables, s.narrow))[area];
       if (to === null) return;
       e.preventDefault();
       s.activate(to);
@@ -249,6 +296,20 @@ function useAreaKeys() {
 
 export function App() {
   const reviewing = useReviewAsk((s) => s.tableId !== null);
+  const usesAsked = useUsesAsk((s) => s.asked !== null);
+  const fileAsked = useFileAsk((s) => s.asked !== null);
+  const repairAsked = useRepairAsk((s) => s.asked !== null);
+  const reviewAllAsked = useReviewAllAsk((s) => s.open);
+  const historyAsked = useHistoryAsk((s) => s.tableId !== null);
+  const checkpointsAsked = useCheckpointsAsk((s) => s.open);
+  const lineupAsked = useLineup((s) => s.open !== null);
+  // Values typed for a server's database are kept on the disk from the first one on (features/review/serverKeep.ts).
+  useEffect(() => startServerKeep(), []);
+  // Review changes beside the table takes the drawer's place while it is open; as a window it takes none.
+  const reviewAsPane = useReviewFrame((s) => s.as === "pane");
+  // Only beside the tab it belongs to: behind another tab it waits and takes no room (review/frame.ts).
+  const reviewHere = useReviewOnScreen();
+  const reviewBeside = reviewing && reviewAsPane && reviewHere;
   const setProject = useApp((s) => s.setProject);
   const pushLogs = useApp((s) => s.pushLogs);
   const setLogs = useApp((s) => s.setLogs);
@@ -262,16 +323,25 @@ export function App() {
   const showInspector = front?.kind === "archive" && onClientRoot && !onEffects;
   // The right drawer is about the tab in front. With two tabs side by side the room is theirs, unless the window
   // holds all three (drawer/rules.ts `fitsDrawer`).
-  const two = useApp((s) => shownIn(s.tabs, s.activeTab, s.layout, aloneTabs(s.tabs, s.tables, s.narrow))[1] !== null);
+  const two = useApp((s) => areasOn(shownAll(s.tabs, s.activeTab, s.layout, aloneTabs(s.tabs, s.tables, s.narrow))) > 1);
   const roomy = useApp((s) => s.roomy);
   // A map has the whole window and panels of its own (the map editor is as it was): no drawer beside it.
   const mapInFront = useApp((s) => !!front && isMapTab(front, s.tables));
   const subject = mapInFront ? "none" : subjectOf(front, showInspector);
-  const wanted = useApp((s) => isOpen(s.drawer, subject));
-  const drawer = wanted && (!two || roomy);
-  const details = { subject, shown: drawer, noRoom: wanted && !drawer };
+  const switchedOn = useApp((s) => isOpen(s.drawer, subject));
+  // Review changes beside the table stands where the drawer stands: the drawer comes back when it closes.
+  const wanted = switchedOn && !reviewBeside;
+  // Where it stands (drawer/place.ts): only at a side and unfolded does it take width from the areas.
+  const place = useApp((s) => s.placing.place);
+  const wide = useApp((s) => takesWidth(s.placing));
+  const drawer = wanted && (!wide || !two || roomy);
+  // At its largest the surface takes the drawer's room too (components/surface.ts).
+  const max = useSurface((s) => s.max);
+  const beside = drawer && !max && wide;
+  const details = { subject, shown: drawer, noRoom: switchedOn && !drawer };
   useDrawerKey(subject);
   useAreaKeys();
+  useTabKeys();
 
   useEffect(() => {
     void api
@@ -308,10 +378,11 @@ export function App() {
       }
       // A field that saves when it is left: Alt+F4 does not leave it.
       (document.activeElement as HTMLElement | null)?.blur();
-      const { tables, pending, askConfirm, toasts, toast } = useApp.getState();
+      const { tables, askConfirm, toast } = useApp.getState();
       // A change still being applied (a cell editor's blur commit) is in before deciding; then the window asks again.
       const writes = runningWrites();
-      const changing = [...stillWorking(Object.values(tables)), ...writes];
+      // So is a step of a scene (a name given by the blur above): what it leaves unsaved is asked about once it is made.
+      const changing = [...stillWorking(Object.values(tables)), ...writes, ...beingMade()];
       if (changing.length && !anyway) {
         e.preventDefault();
         if (writes.length) toast("info", "Files are still being written: the studio closes when that is done");
@@ -320,18 +391,31 @@ export function App() {
           void win.close();
         };
         closing(changing, () => void win.close(), () =>
-          askConfirm({ title: "Not everything is saved yet", text: "What you changed last is still being saved, and is not saved yet. Quit anyway?", yes: "Quit anyway", onYes: quit }),
+          askConfirm({ title: "Not everything is saved yet", text: "What you changed last is still being saved, and is not saved yet. Quit anyway?", yes: "Quit anyway", onYes: quit, onNo: cancelQuit }),
         );
         return;
       }
-      const lost = losses(
-        Object.values(tables).filter((t) => t.state.dirty).length,
-        Object.keys(pending).length + typedToasts(toasts),
-      );
-      if (!lost) return;
+      const lossesNow = () => {
+        const { tables, pending, toasts } = useApp.getState();
+        const dirty = Object.values(tables).filter((t) => t.state.dirty).length;
+        const lost = losses(dirty, Object.keys(pending).length + typedToasts(toasts));
+        // The same without the tabs that hold only steps: those can stay on disk.
+        const beside = losses(dirty, Object.entries(pending).filter(([key, said]) => !onlySteps(key, said)).length + typedToasts(toasts));
+        return { lost, beside };
+      };
+      // Steps of models, pictures and clips that are in no change list: the backend says which (closeAssets.ts).
+      // Closed without the question, they stay on disk and are offered as steps the studio was closed with.
+      if (!lossesNow().lost && !mayHoldSteps()) return;
       e.preventDefault();
-      askConfirm({ title: "Quit and discard your work?", text: lost, yes: "Discard and quit", onYes: () => ((quitting = true), void win.destroy()) });
+      // The studio can take seconds to say which, and the page is usable meanwhile: what would be lost is read
+      // again once it has answered, and a value or a change begun in that time sends the window through here again.
+      const busyNow = () => {
+        const { tables, pending } = useApp.getState();
+        return valueBeingEdited(pending) || stillWorking(Object.values(tables)).length + runningWrites().length + beingMade().length > 0;
+      };
+      void askToQuit(() => (!anyway && busyNow() ? null : lossesNow()), () => ((quitting = true), void win.destroy()), () => void win.close());
     });
+    const steps = watchSteps();
     // A reload of the page (F5, Ctrl+R) with unsaved work asks too: it would drop the client halves and the edits kept.
     const reload = (e: BeforeUnloadEvent) => {
       const { tables, pending, toasts } = useApp.getState();
@@ -344,29 +428,51 @@ export function App() {
       for (const s of subs) void s.then((un) => un());
       cancelLogFlush();
       void close.then((un) => un());
+      for (const s of steps) void s.then((un) => un());
       window.removeEventListener("beforeunload", reload);
     };
   }, [setProject, pushLogs, setLogs, jobProgress, jobFinished]);
 
   return (
-    <div className="flex h-full">
-      <Sidebar />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <TopRow details={details} />
-        <main className="studio-workspace mr-2 mb-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-line bg-bg-0">
-          <div className="flex min-h-0 flex-1">
-            <div className="min-w-0 flex-1 bg-bg-0">
-              <Workspace beside={drawer} />
+    <div className="flex h-full flex-col">
+      <TitleLine details={details} />
+      <div className="flex min-h-0 flex-1">
+        {/* At its largest the surface hides these; they stay mounted, so their windows, keys and lists are as they were. */}
+        <div className={max ? "hidden" : "contents"}>
+          <Sidebar />
+        </div>
+        {/* The tabs are in the title line (Direction D v31): the work starts right under it. */}
+        {/* Clipped, not hidden: a hidden box can still be scrolled by a field asked into view (scrollIntoView with
+            "center" moved the whole workspace up under the title bar); a clipped one cannot be scrolled at all. */}
+        <main className="studio-workspace flex min-h-0 min-w-0 flex-1 flex-col overflow-clip bg-bg-0">
+          {/* Details docked under the areas makes this a column; floating, it lies over them (drawer/place.ts). */}
+          <div className={cx("relative flex min-h-0 flex-1", drawer && place === "below" && "flex-col", max && "[&>aside]:hidden")}>
+            {/* At the left it is drawn before the areas, so Tab reaches it in the order it is seen. */}
+            {drawer && place === "left" && (
+              <Suspense fallback={null}>
+                <Drawer subject={subject} />
+              </Suspense>
+            )}
+            <div className="min-h-0 min-w-0 flex-1 bg-bg-0">
+              <Workspace beside={beside || reviewBeside} />
             </div>
-            {drawer && (
-              <Suspense fallback={<aside aria-busy="true" className="w-[clamp(340px,24vw,370px)] shrink-0 border-l border-line bg-bg-1" />}>
+            {reviewing && (
+              <Suspense fallback={null}>
+                <ReviewLayer />
+              </Suspense>
+            )}
+            {drawer && place !== "left" && (
+              <Suspense fallback={place === "right" && wide ? <aside aria-busy="true" className="w-[clamp(340px,24vw,370px)] shrink-0 border-l border-line bg-bg-1" /> : null}>
                 <Drawer subject={subject} />
               </Suspense>
             )}
           </div>
           <Messages />
-          <StatusLine />
         </main>
+      </div>
+      {/* The bottom bar runs under the rail too, the window's whole width. Hidden in place, as the sidebar is. */}
+      <div className={max ? "hidden" : "contents"}>
+        <StatusLine />
       </div>
       <Announcer />
       <FileDrop />
@@ -377,9 +483,42 @@ export function App() {
         <DragOut />
       </Suspense>
       <FindLayer />
-      <Suspense fallback={null}>
-        {reviewing && <ReviewLayer />}
-      </Suspense>
+      {usesAsked && (
+        <Suspense fallback={null}>
+          <UsesLayer />
+        </Suspense>
+      )}
+      {fileAsked && (
+        <Suspense fallback={null}>
+          <FileUsesLayer />
+        </Suspense>
+      )}
+      {repairAsked && (
+        <Suspense fallback={null}>
+          <RepairLayer />
+        </Suspense>
+      )}
+      {reviewAllAsked && (
+        <Suspense fallback={null}>
+          <ReviewAllLayer />
+        </Suspense>
+      )}
+      {checkpointsAsked && (
+        <Suspense fallback={null}>
+          <CheckpointsLayer />
+        </Suspense>
+      )}
+      {lineupAsked && (
+        <Suspense fallback={null}>
+          <LineupLayer />
+        </Suspense>
+      )}
+      {historyAsked && (
+        <Suspense fallback={null}>
+          <HistoryLayer />
+        </Suspense>
+      )}
+      <TabWalk />
       <ConfirmDialog />
     </div>
   );

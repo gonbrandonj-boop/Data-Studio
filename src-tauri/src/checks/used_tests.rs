@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use studio_formats::fb::{Table, Value, Vector};
 use studio_formats::tables::Step;
 use studio_formats::tables::legacy_layout::schema;
+use studio_formats::tables::text::CodePage;
 
 use super::super::files::tests::{V, doc, row};
 use super::*;

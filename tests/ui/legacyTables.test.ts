@@ -33,7 +33,13 @@ test("a save of a client's table says it is in that client's change list, and wh
     "Saved Item.SData in the client's change list (368 B, verified by decoding it again). data.sah and data.saf get it when you save the list.",
   );
   // Its words load only when a table is saved, outside the startup chunk.
-  assert.match(read("src/features/table/savedWords.ts"), /if \(!info\.file\) return \[tone, savedIntoClient\(info\.title, bytes, result\.files, warnings\) \+ warningText\(warnings, already\)\];/);
+  // An extracted folder has no data.sah: its save names the folder's files.
+  assert.equal(
+    savedIntoClient("Item\\Item.SData", "368 B", [], [], true),
+    "Saved Item.SData in the client's change list (368 B, verified by decoding it again). The folder's files get it when you save the list.",
+  );
+  assert.match(read("src/features/table/savedWords.ts"), /const folder = !isArchivePath\(useApp\.getState\(\)\.archives\[info\.archiveId\]\?\.path \?\? "data\.sah"\);/);
+  assert.match(read("src/features/table/savedWords.ts"), /if \(!info\.file\) return \[tone, savedIntoClient\(info\.title, bytes, result\.files, warnings, folder\) \+ warningText\(warnings, already\)\];/);
 });
 
 test("a save that stages a table with its text files names every file of the one change", () => {

@@ -6,13 +6,12 @@
 use serde::Serialize;
 use studio_formats::tables::labels::Target;
 use studio_formats::tables::links::users;
-use studio_formats::tables::text::CodePage;
 use studio_formats::tables::{TableDocument, rules_for};
 use tauri::AppHandle;
 
 use super::links::{BrokenLink, Place, Unread, at_row};
-use crate::commands::tables::code_page;
 use crate::error::CommandResult;
+use crate::legacy::route::page_of::{PageAt, TablePages};
 use crate::legacy::tables::{TableSet, list};
 use crate::state::AppState;
 
@@ -37,7 +36,7 @@ pub struct Used {
 pub(crate) type Read = (Place, Result<TableDocument, String>);
 
 /// Where the tables `read` name the item `key`.
-pub(crate) fn used_in(read: Vec<Read>, page: CodePage, key: u64) -> CommandResult<Used> {
+pub(crate) fn used_in(read: Vec<Read>, pages: impl PageAt, key: u64) -> CommandResult<Used> {
     let mut out = Used::default();
     for (place, doc) in read {
         let doc = match doc {
@@ -58,7 +57,7 @@ pub(crate) fn used_in(read: Vec<Read>, page: CodePage, key: u64) -> CommandResul
         if paths.is_empty() {
             continue;
         }
-        let at = out.tables.len();
+        let (at, page) = (out.tables.len(), pages.at(place.entry));
         out.found += paths.len();
         out.tables.push(Place {
             found: paths.len(),
@@ -84,8 +83,13 @@ pub(crate) fn item_used(state: &AppState, id: u64, key: u64) -> CommandResult<Us
             .find(|(_, d)| d.archive_id == id && d.entry == entry);
         of_it.map(|(table_id, _)| *table_id)
     };
+    let mut pages = TablePages::of_client(state, id);
     let read = listed.into_iter().map(|table| {
-        let doc = crate::commands::legacy_stage::table_at(state, &archive, id, table.entry);
+        let doc = crate::commands::legacy_stage::table_told(state, &archive, id, table.entry);
+        let doc = doc.map(|(doc, page)| {
+            pages.read_in(table.entry, page);
+            doc
+        });
         let place = Place {
             title: table.path,
             table_id: open(table.entry),
@@ -95,7 +99,8 @@ pub(crate) fn item_used(state: &AppState, id: u64, key: u64) -> CommandResult<Us
         };
         (place, doc)
     });
-    used_in(read.collect(), code_page(state), key)
+    let read: Vec<Read> = read.collect();
+    used_in(read, &pages, key)
 }
 
 /// Where the tables of the open old client `id` name the item whose key is `key` (`type << 8 | id`). Reads only.

@@ -118,6 +118,57 @@ fn fraction(first: i32, last: i32, frame: f32) -> f32 {
     }
 }
 
+/// The rotation the client gives a bone at an already clamped `frame`, as `LocalBoneMatrix` finds it; `None` for a
+/// bone with no rotation key, which keeps the rotation of its start pose.
+pub fn rotation_at(
+    track: &Track,
+    last_frame: u32,
+    key_offset: u32,
+    frame: f32,
+) -> Option<[f32; 4]> {
+    let keys = &track.rotations;
+    if keys.is_empty() {
+        return None;
+    }
+    let a = original_key(|i| keys[i].frame, keys.len(), frame, key_offset);
+    let first = &keys[a];
+    let mut rotation = first.rotation;
+    let back = keys[keys.len() - 1].frame;
+    if back as f32 > frame && a + 1 < keys.len() {
+        let next = &keys[a + 1];
+        // The rotation's last segment ends at the clip's end frame.
+        let end = if a + 2 == keys.len() {
+            last_frame as i32
+        } else {
+            next.frame
+        };
+        rotation = slerp(rotation, next.rotation, fraction(first.frame, end, frame));
+    }
+    Some(rotation)
+}
+
+/// The position the client gives a bone at an already clamped `frame`; `None` for a bone with no translation key,
+/// which keeps the position of its start pose.
+pub fn translation_at(track: &Track, key_offset: u32, frame: f32) -> Option<[f32; 3]> {
+    let keys = &track.translations;
+    if keys.is_empty() {
+        return None;
+    }
+    let a = original_key(|i| keys[i].frame, keys.len(), frame, key_offset);
+    let first = &keys[a];
+    let mut position = first.value;
+    let back = keys[keys.len() - 1].frame;
+    if back as f32 > frame && a + 1 < keys.len() {
+        let next = &keys[a + 1];
+        position = lerp3(
+            position,
+            next.value,
+            fraction(first.frame, next.frame, frame),
+        );
+    }
+    Some(position)
+}
+
 /// `LocalBoneMatrix` for one bone at an already clamped frame.
 pub(super) fn local_bone_matrix(
     track: &Track,
@@ -126,42 +177,14 @@ pub(super) fn local_bone_matrix(
     frame: f32,
 ) -> Mat4 {
     let mut local = track.local_bind;
-    let keys = &track.rotations;
-    if !keys.is_empty() {
-        let a = original_key(|i| keys[i].frame, keys.len(), frame, key_offset);
-        let first = &keys[a];
-        let mut rotation = first.rotation;
-        let back = keys[keys.len() - 1].frame;
-        if back as f32 > frame && a + 1 < keys.len() {
-            let next = &keys[a + 1];
-            // The rotation's last segment ends at the clip's end frame.
-            let end = if a + 2 == keys.len() {
-                last_frame as i32
-            } else {
-                next.frame
-            };
-            rotation = slerp(rotation, next.rotation, fraction(first.frame, end, frame));
-        }
+    if let Some(rotation) = rotation_at(track, last_frame, key_offset, frame) {
         local = rotation_quaternion(rotation);
         local[12] = track.local_bind[12];
         local[13] = track.local_bind[13];
         local[14] = track.local_bind[14];
         local[15] = 1.0;
     }
-    let keys = &track.translations;
-    if !keys.is_empty() {
-        let a = original_key(|i| keys[i].frame, keys.len(), frame, key_offset);
-        let first = &keys[a];
-        let mut position = first.value;
-        let back = keys[keys.len() - 1].frame;
-        if back as f32 > frame && a + 1 < keys.len() {
-            let next = &keys[a + 1];
-            position = lerp3(
-                position,
-                next.value,
-                fraction(first.frame, next.frame, frame),
-            );
-        }
+    if let Some(position) = translation_at(track, key_offset, frame) {
         local[12] = position[0];
         local[13] = position[1];
         local[14] = position[2];

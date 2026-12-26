@@ -174,3 +174,10 @@ export const DRAG_START = 4;
  * passes [`DRAG_START`]. The tabs follow the mouse, so moving right shows the tabs to the left. */
 export const dragScroll = (fromX: number, fromLeft: number, x: number): number | null =>
   Math.abs(x - fromX) < DRAG_START ? null : fromLeft - (x - fromX);
+
+/** The least room the quick filters take, in px, as QuickBar.tsx draws them: a strip of kinds (128) between its two
+ *  arrows (20 each), "Grades…" (68), a drop-down (88) and a filter that is not one of the list's (64), each with the
+ *  8 between two parts. Measured 2026-12-25: counted short, the filters lay over the tools beside them. */
+/** `narrow`: under 860 of the table's pane a strip is one drop-down, and counts as one. */
+export const leastWidth = (strips: number, menus: number, grades: boolean, stray: number, narrow = false): number =>
+  Math.max(0, strips * (narrow ? 96 : 192) + menus * 96 + (grades ? 76 : 0) + stray * 72 - 8);

@@ -1,6 +1,7 @@
 // The sidebar's Quick edit (Ctrl+E): find any table of the client in front, or open a pin or a most edited table.
 
 import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useShellAsked } from "./shellAsk";
 import { Zap } from "lucide-react";
 import { errorMessage } from "../lib/api";
 import { FORMS, useApp } from "../stores/app";
@@ -32,6 +33,11 @@ export function QuickEdit() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  useShellAsked("quick", () => {
+    if (document.querySelector(FORMS)) return;
+    setFrom(null);
+    setOpen(true);
+  });
   useEffect(() => {
     if (!open) return;
     if (!from) rows()[0]?.focus();
@@ -49,7 +55,8 @@ export function QuickEdit() {
   };
   const review = (tableId: number, at: QuickAt, query: string) => {
     setOpen(false);
-    askReview(tableId, () => (setFrom({ at, query }), setOpen(true)));
+    // Quick edit is over whatever tab is in front: Review stays beside that tab (and beside its table's own).
+    askReview(tableId, () => (setFrom({ at, query }), setOpen(true)), useApp.getState().activeTab);
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape") return setOpen(false), button.current?.focus();
@@ -68,7 +75,7 @@ export function QuickEdit() {
     to?.focus();
   };
   return (
-    <div ref={box} className="studio-quick relative mb-2 shrink-0" onBlur={(e) => e.relatedTarget && !box.current?.contains(e.relatedTarget) && setOpen(false)}>
+    <div ref={box} className="studio-quick relative flex h-full shrink-0 items-center" onBlur={(e) => e.relatedTarget && !box.current?.contains(e.relatedTarget) && setOpen(false)}>
       <button
         ref={button}
         type="button"
@@ -77,15 +84,14 @@ export function QuickEdit() {
         aria-busy={busy}
         title="Find any table of the client in front, and the tables and records you pinned (Ctrl+E)"
         onClick={() => (setFrom(null), setOpen(!open))}
-        className={cx("flex h-9 w-full items-center gap-2.5 rounded-sm border px-2.5 text-sm", open ? "border-gold/60 bg-gold/15 text-gold" : "border-line-strong bg-bg-0 text-text-2 hover:border-text-0 hover:text-text-0")}
+        aria-label="Quick edit"
+        className="title-button title-quick"
       >
-        <Zap size={16} className={cx("text-gold", busy && "animate-pulse")} /> {busy ? "Opening…" : "Quick edit"}
-        <kbd aria-hidden="true" className="ml-auto font-mono text-2xs">
-          Ctrl E
-        </kbd>
+        <Zap size={16} strokeWidth={1.65} className={cx("shrink-0 text-gold", busy && "animate-pulse")} />
+        <span className="title-word">{busy ? "Opening…" : "Quick Edit"}</span>
       </button>
       {open && (
-        <div role="dialog" aria-label="Quick edit" onKeyDown={onKeyDown} className="absolute top-full left-0 z-50 mt-1 max-h-[calc(100vh-9.5rem)] w-[440px] overflow-y-auto rounded-md border border-line-strong bg-bg-1 p-2 shadow-lg">
+        <div role="dialog" aria-label="Quick edit" onKeyDown={onKeyDown} className="studio-pop absolute top-full right-0 z-50 -mt-1 max-h-[calc(100vh-5rem)] w-[440px] overflow-y-auto rounded-md border border-line-strong bg-bg-0 p-2">
           <Suspense fallback={null}>
             <QuickTables from={from} review={review} run={(what) => void run(what)} onRows={() => rows()[0]?.focus()} />
           </Suspense>

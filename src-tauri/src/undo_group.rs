@@ -8,14 +8,19 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use studio_formats::tables::Session;
-use studio_formats::tables::session::{GroupTable, StepGroup};
+use studio_formats::tables::session::{GroupTable, Marks, StepGroup};
 
 use crate::commands::tables::{TableState, state_of};
 use crate::error::{CommandError, CommandResult};
 use crate::legacy::changes::ListStep;
 use crate::state::{AppState, TableDoc};
 
-type Tables = HashMap<u64, TableDoc>;
+mod together;
+#[cfg(test)]
+pub(crate) use together::action_number;
+pub(crate) use together::{STUCK, Together};
+
+pub(crate) type Tables = HashMap<u64, TableDoc>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Way {
@@ -73,7 +78,7 @@ pub(crate) fn step(
         Ok(true) => return Ok(None),
         Err(e) => Err(e),
         Ok(false) => match group.files.clone().map(Arc::downcast::<ListStep>) {
-            None => with_tables(state, &group, way, |_| Ok(())),
+            None => with_tables(state, &group, way, |_| Ok(())).map(|()| None),
             Some(Ok(list)) => step_list(state, &group, &list, way),
             Some(Err(_)) => Err(CommandError::new(
                 "internal",
@@ -81,7 +86,7 @@ pub(crate) fn step(
             )),
         },
     };
-    done.map_err(|e| {
+    let files_note = done.map_err(|e| {
         // A question: a yes sends its token back.
         if e.token.is_some() {
             return e;
@@ -104,7 +109,10 @@ pub(crate) fn step(
         group.name,
         group.tables.len()
     );
-    Ok(Some(state_of(&doc.session)))
+    Ok(Some(TableState {
+        files_note: files_note.map(str::to_owned),
+        ..state_of(&doc.session)
+    }))
 }
 
 /// Whether the step of table `table_id` is its own now: another table of `group` was closed, or lost the step, so the
@@ -119,6 +127,9 @@ fn alone(
 ) -> CommandResult<bool> {
     let mut tables = state.tables();
     let gone = group.tables.iter().find_map(|t| match tables.get(&t.id) {
+        None if t.id == GroupTable::NOT_BACK => {
+            Some((t, "has not had its kept edits brought back"))
+        }
         None => Some((t, "was closed since")),
         Some(d) if !d.session.holds_group(group.id) => {
             Some((t, "does not have this step any more"))
@@ -215,18 +226,86 @@ fn file_of(title: &str) -> &str {
     title.rsplit(['\\', '/']).next().unwrap_or(title)
 }
 
-fn step_list(state: &AppState, group: &StepGroup, list: &ListStep, way: Way) -> CommandResult<()> {
+/// What an Undo says of new files it left in the change list.
+const FILES_STAY: &str = "Its new files stay in the client's change list, because a table saved since names them: \
+     undo them there if they are not wanted.";
+/// What a step says of new files after the client was saved.
+const FILES_SAVED: &str =
+    "The client was saved or changed since, so its new files stay as they are.";
+
+/// What a step says of a file of the client that was changed again since the action.
+const FILES_LEFT: &str = "A file of it was changed again in the client's change list since, so that file stays as it \
+     is now.";
+/// The same of Redo, where the file then lacks what the action put into it.
+const FILES_LEFT_REDO: &str = "A file of it was changed again in the client's change list since, so that file stays as \
+     it is now and does not get what this action put into it: a copy's own icon may be without its picture. Look at \
+     it in the icon picker.";
+
+/// Steps the tables of `group` and what it did to the files. Answers what is to be said of files it left alone.
+fn step_list(
+    state: &AppState,
+    group: &StepGroup,
+    list: &ListStep,
+    way: Way,
+) -> CommandResult<Option<&'static str>> {
     let held = list.hold(state)?;
+    // New files alone (a copy's own look) are left where they are in two cases, so the tables' steps never wait for
+    // them for ever. The client was saved or changed since: the files are no longer this step's to move. And on
+    // Undo, a table of the action that was saved with the step in it names them in its saved file, so they stay in
+    // the list, where they are shown and can be taken out. That is asked of where the table was saved, not of
+    // whether it is unsaved now: an edit saved and undone since leaves it unsaved, with the step in its saved file
+    // all the same. The list is held, so no table of this client is saved meanwhile.
+    let stays = match list.only_files() {
+        false => None,
+        true if list.client_moved_on(state, &held)? => Some(FILES_SAVED),
+        true => {
+            let tables = state.tables();
+            let saved = |t: &GroupTable| {
+                (tables.get(&t.id)).is_some_and(|d| d.session.saved_may_hold_last_step())
+            };
+            (way == Way::Undo && group.tables.iter().any(saved)).then_some(FILES_STAY)
+        }
+    };
+    // Files that name each other's rows (a costume's) which an Undo left in the list are found there by its Redo,
+    // which then steps the tables alone, as that Undo did.
+    let in_place =
+        way == Way::Redo && stays.is_none() && list.in_place() && list.files_there(state, &held)?;
+    if stays.is_none() && !in_place {
+        list.refuse_open(state)?;
+    }
+    let left = std::cell::Cell::new(false);
     with_tables(state, group, way, |tables| {
-        let (on_disk, staged) = list.put(state, &held, way)?;
+        if let Some(why) = stays {
+            tracing::info!("{}: stepped in its tables only. {why}", group.name);
+            return Ok(());
+        }
+        if in_place {
+            tracing::info!(
+                "{}: stepped in its tables only: its files stayed in the list",
+                group.name
+            );
+            return Ok(());
+        }
+        let put = list.put(state, &held, way)?;
+        left.set(put.left);
         for doc in group.tables.iter().map(|t| t.id) {
-            if let Some(doc) = tables.get_mut(&doc).filter(|d| d.entry == list.entry) {
+            if let Some(doc) = tables.get_mut(&doc).filter(|d| Some(d.entry) == list.entry) {
                 doc.session.mark_saved();
-                (doc.on_disk, doc.from_staged) = (on_disk, staged);
+                (doc.on_disk, doc.from_staged) = (put.on_disk, put.staged);
             }
         }
         Ok(())
-    })
+    })?;
+    // Noted only for a step that was made: a refused one leaves what the last one noted. A client saved since has
+    // the files for good, whatever was noted.
+    if stays != Some(FILES_SAVED) {
+        list.left_in_place(stays == Some(FILES_STAY));
+    }
+    let left = left.get().then_some(match way {
+        Way::Undo => FILES_LEFT,
+        Way::Redo => FILES_LEFT_REDO,
+    });
+    Ok(stays.or(left))
 }
 
 /// The group of an action `name` that changed the table `doc` and did `list` to the files of `archives`.
@@ -243,6 +322,7 @@ pub(crate) fn group_of(
         tables: vec![of_table(table_id, doc)],
         archives,
         files: Some(Arc::new(list)),
+        marks: Marks::None,
     }
 }
 
@@ -253,15 +333,51 @@ fn of_table(id: u64, doc: &TableDoc) -> GroupTable {
     }
 }
 
-/// Makes the last step of each of `ids` one action `name`.
-pub(crate) fn tie_tables(state: &AppState, tables: &mut Tables, name: &str, ids: &[u64]) {
+/// Makes the last step of each of `ids` one action `name`, of the number `group`: the one the tables' journals
+/// were told its parts by, so a journal started again tells them the same ([`Marks`]).
+pub(crate) fn tie_tables(tables: &mut Tables, name: &str, ids: &[u64], group: u64) {
+    tie_all(tables, name, ids, group, None);
+}
+
+/// [`tie_tables`] for an action that also did `list` to the files of the client `archive`: Undo takes the tables'
+/// steps and the files back together ([`step_list`]). The files are in no table's journal: after a stop the
+/// tables' parts come back as the action over the tables alone.
+pub(crate) fn tie_tables_and_files(
+    tables: &mut Tables,
+    name: &str,
+    ids: &[u64],
+    group: u64,
+    (archive, list): (u64, ListStep),
+) {
+    tie_all(tables, name, ids, group, Some((archive, list)));
+}
+
+fn tie_all(
+    tables: &mut Tables,
+    name: &str,
+    ids: &[u64],
+    group: u64,
+    files: Option<(u64, ListStep)>,
+) {
     let of = |id: &u64| tables.get(id).map(|doc| of_table(*id, doc));
+    let (archives, files) = match files {
+        Some((archive, list)) => (
+            vec![archive],
+            Some(Arc::new(list) as Arc<dyn std::any::Any + Send + Sync>),
+        ),
+        None => (Vec::new(), None),
+    };
     let group = StepGroup {
-        id: state.next_id(),
+        id: group,
         name: name.to_owned(),
         tables: ids.iter().filter_map(of).collect(),
-        archives: Vec::new(),
-        files: None,
+        archives,
+        files,
+        // The journals are told of parts only where the action is over several tables.
+        marks: match ids.len() > 1 {
+            true => Marks::Parts,
+            false => Marks::None,
+        },
     };
     for id in ids {
         if let Some(doc) = tables.get_mut(id) {

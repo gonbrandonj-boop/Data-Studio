@@ -29,6 +29,8 @@ mod own;
 mod pg_tests;
 mod read;
 #[cfg(test)]
+mod review_real_tests;
+#[cfg(test)]
 mod safety_tests;
 mod scripted;
 #[cfg(test)]

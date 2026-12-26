@@ -18,7 +18,7 @@ use studio_formats::tables::{Path as ListPath, Step, TableDocument};
 use tauri::AppHandle;
 
 use crate::commands::legacy_stage::{client, client_table};
-use crate::commands::tables::{TableState, code_page, state_of, with_doc, with_edit};
+use crate::commands::tables::{TableState, state_of, with_doc, with_edit};
 use crate::error::{CommandError, CommandResult};
 use crate::legacy::row_files::entry_now;
 use crate::state::AppState;
@@ -308,8 +308,9 @@ fn ask(
     draft: &[FieldEdit],
 ) -> CommandResult<(u64, Asked)> {
     let at = [list, &[Step::Index(row)]].concat();
-    let page = code_page(state);
     with_doc(state, table_id, |doc| {
+        // The names are read in the page the table itself is shown in.
+        let page = doc.session.code_page;
         let schema_id = doc.session.rules.map_or("", |r| r.schema_id);
         let rows = match schema_id {
             "ITEM" => "items",

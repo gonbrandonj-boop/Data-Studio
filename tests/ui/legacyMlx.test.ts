@@ -142,7 +142,7 @@ test("an .MLX opens its own page, loaded on first use; a mesh page has the new-f
   assert.match(page, /setDraft\(tabKey, typed\.current, UNSAVED\)/);
   assert.match(page, /mlxApi\.save\(archiveId, seen, entry, base, sets\)/);
   assert.match(page, /mlxApi\.target\(archiveId, entry, at, body, dirty \? sets : null\)/);
-  assert.match(read("src/features/legacy/LegacyModel.tsx"), /<MeshFile archiveId=\{archiveId\} entry=\{entry\} reader=\{opened\.reader\} byPath=\{opened\.byPath\} layout=\{info\.layout\} path=\{info\.title\} \/>/);
+  assert.match(read("src/features/legacy/LegacyModel.tsx"), /<MeshFile archiveId=\{archiveId\} entry=\{entry\} reader=\{opened\.reader\} byPath=\{opened\.byPath\} layout=\{info\.layout\} path=\{info\.title\} doc=\{\{ holder: tabKey, modelId: id, shown: \(\) => void reshow\(\), texture: info\.meshes\[0\]\?\.texture \?\? null \}\} root=\{pane\} \/>/);
   // The rename's dialog is in the pickers' layer, loaded on first use, only on an old client's .MLT, .ITM or .MON rows.
   const pick = read("src/features/table/usePick.ts");
   assert.match(pick, /const RowFilesDialog = lazy\(\(\) => import\("\.\.\/legacy\/RowFilesDialog"\)\);/);
@@ -173,11 +173,60 @@ test("an item mesh's edit is read from its boxes: empty changes nothing, and an 
 
 test("the item mesh's edit is a new file only, offered for the reader that keeps frames with vertices", () => {
   const page = readFileSync("src/features/legacy/MeshFile.tsx", "utf8");
-  assert.match(page, /\{reader === "item" && \(\s+<form aria-label="Move, turn and UVs"/);
+  // A .3DO or .3DC read as the mesh it is has a document (meshDoc.test.ts); one read as an item mesh by hand has this form.
+  assert.match(page, /const documented = byPath === "item" \|\| byPath === "character";/);
+  assert.match(page, /\{documented && reader === byPath && doc \? \(\s+<MeshEdit [^\n]+\s+\) : reader === "item" && \(\s+<form aria-label="Move, turn and UVs"/);
   assert.match(page, /if \("edit" in reshape\) void saveAs\(\{ reshape: reshape\.edit \}, "_edited"\);/);
   assert.match(page, /disabled=\{"why" in reshape\}/);
   const api = readFileSync("src/lib/legacy/mlxApi.ts", "utf8");
   assert.match(api, /reshape: "reshape" in change \? change\.reshape : null/);
   const rust = readFileSync("crates/studio-art/src/legacy/reshape.rs", "utf8");
   assert.match(rust, /read\(Reader::Item, &out, false, 0\)\.map_err/, "what is made is read again before it is given");
+});
+
+// docs/REDESIGN.md, D18: the mesh stands on a ground of round cells, with the file's axes, and both can be hidden.
+test("a mesh's view has a ground grid of round cells at least twice the mesh, and the file's axes", async () => {
+  const { GRID_CELLS, gridCell } = await import("../../src/features/legacy/viewGuides.ts");
+  for (const size of [0.03, 0.9, 1, 2.4, 7, 10, 48, 512, 9000]) {
+    const cell = gridCell(size);
+    assert.ok(cell * GRID_CELLS >= size * 2 * (1 - 1e-9), `${size}: the grid holds the mesh twice`);
+    assert.ok(cell * GRID_CELLS <= size * 5.1, `${size}: and is not far larger`);
+    const lead = cell / 10 ** Math.floor(Math.log10(cell) + 1e-9);
+    assert.ok([1, 2, 5].some((m) => Math.abs(lead - m) < 1e-6), `${size}: a cell of ${cell} is 1, 2 or 5 times a power of ten`);
+  }
+  assert.equal(gridCell(10), 1);
+  const page = readFileSync("src/features/legacy/LegacyModel.tsx", "utf8");
+  // The file's view says where its ground and axes are; the viewer every model is drawn in draws them and leaves them there.
+  const viewer = readFileSync("src/components/ModelViewport.tsx", "utf8");
+  assert.match(page, /cell: gridCell\(size\), cells: GRID_CELLS,/);
+  assert.match(viewer, /new THREE\.GridHelper\(floor\.cell \* floor\.cells, floor\.cells,/);
+  assert.match(page, /at: bounds \? \[\(bounds\[0\]\[0\]! \+ bounds\[1\]\[0\]!\) \/ 2, bounds\[0\]\[1\]!,/, "under the mesh, at its lowest point");
+  assert.match(viewer, /grid\.position\.set\(\.\.\.floor\.at\);/);
+  assert.match(page, /axes: size \* 0\.3 \}/);
+  assert.match(viewer, /new THREE\.AxesHelper\(floor \? floor\.axes : 1\)/);
+  assert.match(viewer, /if \(!floor\) \{\s+\/\/ Grid at the model's feet, scaled to it\./, "a fit of the camera leaves a file's ground and axes where they are");
+  assert.match(page, /grid: guides,/);
+  assert.match(viewer, /c\.grid\.visible = options\.grid;\s+c\.axes\.visible = options\.grid;/);
+});
+
+test("a mesh's view is looked at along the file's axes, and says what the mesh counts", async () => {
+  const { LOOKS, lookFrom, countsOf, sidesOf } = await import("../../src/features/legacy/viewGuides.ts");
+  assert.deepEqual(LOOKS.map((l) => l.id), ["fit", "x", "y", "z"]);
+  assert.ok(LOOKS.every((l) => !/front|side|back/i.test(l.title)), "named by axis: the file does not say which way is front");
+  const [x, y, z] = [lookFrom("x", 10), lookFrom("y", 10), lookFrom("z", 10)];
+  assert.deepEqual(x, [16, 0, 0]);
+  assert.deepEqual(z, [0, 0, 16]);
+  assert.equal(y[0], 0);
+  assert.equal(y[1], 16);
+  assert.ok(y[2] > 0 && y[2] < 0.1, "from above, a hair off the axis so the orbit keeps a bearing");
+  assert.deepEqual(lookFrom("fit", 10), [9, 6, 12]);
+  const part = (v: number, t: number) => ({ positions: new Float32Array(v * 3), indices: new Uint32Array(t * 3) });
+  assert.deepEqual(countsOf([part(8, 12), part(4, 2)]), { vertices: 12, triangles: 14 });
+  assert.deepEqual(countsOf([]), { vertices: 0, triangles: 0 });
+  assert.equal(sidesOf([[0, -1, 0.5], [1.234, 1, 0.75]]), "1.23 × 2 × 0.25");
+  assert.equal(sidesOf(null), null);
+  const page = readFileSync("src/features/legacy/LegacyModel.tsx", "utf8");
+  assert.match(page, /role="group" aria-label="Look from"/);
+  assert.match(page, /from: lookFrom\(aim\.to, size\), n: aim\.n/);
+  assert.match(readFileSync("src/components/ModelViewport.tsx", "utf8"), /c\.controls\.minAzimuthAngle = -Infinity;\s+c\.controls\.maxAzimuthAngle = Infinity;[\s\S]{0,420}holdTurn\(c\.controls, locked\.current\);/, "a look is taken under the turn lock, which then holds the new bearing");
 });

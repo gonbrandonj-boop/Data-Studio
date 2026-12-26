@@ -390,9 +390,10 @@ pub(super) fn item(bytes: &[u8]) -> Result<(PreviewModel, String)> {
         }
     }
     let mut notes = vec![
-        "attachment mesh: the client draws it rigidly at the bone its MLT/ITM attachment names, with that \
-         attachment's local matrix in place of the stored inverse bind; the preview \
-         shows the stored vertices"
+        // A weapon's or a shield's bone is fixed per body in the game (`hold`), not named by a table.
+        "attachment mesh: the client draws it rigidly at a bone of the character that carries it (a weapon or a \
+         shield: the hand or arm the game fixes for each body, which the record view's Equip on character \
+         shows); the preview shows the stored vertices"
             .to_owned(),
     ];
     if !own.is_empty() {

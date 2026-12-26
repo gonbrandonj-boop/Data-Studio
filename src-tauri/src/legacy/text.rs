@@ -119,8 +119,19 @@ fn folder_of(archive: &OpenArchive) -> CommandResult<PathBuf> {
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf))
 }
 
-/// The code page of the client's texts: its Original client project's, when that is the project open, else Korean (949).
+/// The code page of the client's text files: the one chosen for the client ([`super::route::page_of`]), else its
+/// Original client project's, when that is the project open, else Korean (949). What a client's tables tell of their
+/// page is not taken for its text files: those are other files, often left in the game's first language.
 pub(crate) fn page_of(state: &AppState, archive: &OpenArchive) -> CodePage {
+    page_set(state, archive).unwrap_or_else(default_page)
+}
+
+/// The page [`page_of`] has from a choice: the client's, or its project's. `None`: Korean is only what is fallen
+/// back on, and a text file read in it with letters past ASCII may be in another page.
+pub(crate) fn page_set(state: &AppState, archive: &OpenArchive) -> Option<CodePage> {
+    if let Some(page) = super::route::page_of::chosen_for(state, archive) {
+        return Some(page);
+    }
     let ours = |p: &crate::project::Project| {
         (p.manifest.archives.iter())
             .any(|a| std::fs::canonicalize(a).is_ok_and(|a| a == archive.canonical))
@@ -128,7 +139,6 @@ pub(crate) fn page_of(state: &AppState, archive: &OpenArchive) -> CodePage {
     (state.project().ok().filter(ours))
         .and_then(|p| p.manifest.text_code_page)
         .and_then(|label| CodePage::from_label(&label).ok())
-        .unwrap_or_else(default_page)
 }
 
 /// The file `name` beside data.sah: a plain name of a file there (not a link), never key material.

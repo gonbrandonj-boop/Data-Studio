@@ -1,14 +1,17 @@
 // What the context menu's items do (useMenuActions), and the menu itself: where it opens, on what, with which items
 // (useContextMenu). Both reuse the editor's own operations: nothing here changes a document directly.
 
-import { createElement, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
-import type { ColumnView, Identity, RowView, SortKey, TableInfo } from "../../lib/api";
+import { createElement, Fragment, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
+import { errorMessage, type ColumnView, type Identity, type RowView, type SortKey, type Step, type TableInfo } from "../../lib/api";
+import { pinSaid, toggleRowPin } from "../../lib/pinMake";
 import { ContextMenu } from "./ContextMenu";
 import { DRILL, identityText } from "./common";
 import { setHidden, setPinned, type ColumnLayout } from "./layout";
 import { kindOf } from "../record/compareKinds.ts";
-import { CLIENT_LINKS, menuFor, removeReason, type MenuAction, type MenuContext, type MenuTarget } from "./menu";
+import { CLIENT_LINKS, groupOf, menuFor, namesMaterials, removeReason, type MenuAction, type MenuContext, type MenuTarget } from "./menu";
+import { askPair, askValues } from "./modelAsk";
 import { blockOf, contains, hasRow, select, selectRows, type Bounds, type Selection } from "./selection";
+import { useRowTemplate } from "./useRowTemplate";
 
 type At = { target: MenuTarget; position: number; col: number };
 
@@ -49,12 +52,17 @@ interface MenuActionsArgs {
   glb: ((index: number, replace: boolean) => void) | null;
   /** The window on the drops of the row at this document index, in the old server's database; null where none is. */
   drops: ((index: number) => void) | null;
+  /** The window on what names the row at this document index, and what it names; null where the table is no client's. */
+  uses: ((index: number) => void) | null;
   /** The selected items beside each other (record/CompareItems.tsx). */
   compareItems: (category?: boolean) => void;
   toast: (tone: "ok" | "info" | "warn" | "error", text: string) => void;
 }
 
-function useMenuActions(a: MenuActionsArgs): (action: MenuAction, at: At) => void {
+/** The row menu's Clone and Keep as a template (useRowTemplate.tsx): null where the list has no "Create new" form. */
+type Templates = { clone: ((position: number) => void) | null; keep: ((position: number) => void) | null; put: ((position: number) => void) | null };
+
+function useMenuActions(a: MenuActionsArgs & Pick<ContextMenuArgs, "info" | "path">, tpl: Templates): (action: MenuAction, at: At) => void {
   return (action, { position, col }) => {
     const key = a.columns[a.display[col] ?? -1]?.key ?? "";
     const index = a.row(position)?.index ?? null; // the row's document index
@@ -86,10 +94,17 @@ function useMenuActions(a: MenuActionsArgs): (action: MenuAction, at: At) => voi
       case "compare": case "category": return a.compareItems(action === "category");
       case "inspect": return a.inspect?.();
       case "model": return a.openModel();
+      case "pair": return askPair(a.info.tableId);
+      case "values": return askValues(a.info.tableId);
       case "rowFiles": return index === null ? undefined : a.rowFiles?.(index);
       case "glbExport": case "glbReplace": return index === null ? undefined : a.glb?.(index, action === "glbReplace");
       case "editor": return a.editRow?.(position, col < 0 ? undefined : col);
       case "dbDroppers": case "dbDrops": return index === null ? undefined : a.drops?.(index);
+      case "uses": return index === null ? undefined : a.uses?.(index);
+      case "star": return index === null ? undefined : void toggleRowPin(a.info, a.path, index, a.row(position)).then((r) => a.toast(...pinSaid(r)), (e: unknown) => a.toast("error", `The pin was not kept: ${errorMessage(e)}`));
+      case "clone": return tpl.clone?.(position);
+      case "keepTemplate": return tpl.keep?.(position);
+      case "putTemplate": return tpl.put?.(position);
       case "pick": return a.columns[a.display[col] ?? -1] ? a.pick(a.columns[a.display[col] ?? -1]!) : undefined;
     }
   };
@@ -97,6 +112,9 @@ function useMenuActions(a: MenuActionsArgs): (action: MenuAction, at: At) => voi
 
 interface ContextMenuArgs extends MenuActionsArgs {
   info: TableInfo;
+  /** The list shown, and whether it is one (not a record's fields). */
+  path: Step[];
+  isList: boolean;
   /** The type of the list's rows. */
   typeName: string;
   identity: Identity | null;
@@ -117,7 +135,8 @@ export type OnMenu = (e: React.SyntheticEvent, target: MenuTarget, position: num
 /** `onMenu`: a right-click or the menu key on a cell, row number, header or tile; `openKey`: the menu of the selection. */
 export function useContextMenu(a: ContextMenuArgs): { onMenu: OnMenu; openKey: () => void; layer: ReactNode } {
   const [menu, setMenu] = useState<(At & { x: number; y: number }) | null>(null);
-  const run = useMenuActions(a);
+  const tpl = useRowTemplate({ info: a.info, path: a.path, isList: a.isList, columns: a.columns, row: a.row, toast: a.toast });
+  const run = useMenuActions(a, tpl);
   const { sel, bounds } = a;
   const focusGrid = () => a.scrollRef.current?.focus({ preventScroll: true });
   const close = () => (setMenu(null), focusGrid());
@@ -167,18 +186,23 @@ export function useContextMenu(a: ContextMenuArgs): { onMenu: OnMenu; openKey: (
       record: a.inspect !== null,
       pick: a.pickKind(a.columns[a.display[menu.col] ?? -1]),
       model: a.models,
+      pair: a.models && a.info.schemaId !== "ALT_", // usePick `stagedList`: an action is a clip, shown in the viewer only
       editor: a.editRow !== null,
       items: a.typeName === "Item" ? a.rowCount : undefined,
       // Any other list with the record editor has records to lay beside each other.
       rows: a.typeName !== "Item" && a.editRow !== null ? a.rowCount : undefined,
       rowsNoun: kindOf(a.typeName).many,
-      materials: a.typeName === "Item" && ["record20", "description"].every((k) => a.columns.some((c) => c.key === k)),
+      materials: namesMaterials(a.typeName, a.columns),
       links: a.drops ? CLIENT_LINKS[a.typeName] : undefined,
       rowFiles: a.rowFiles !== null,
       glb: a.glb !== null,
+      uses: a.uses !== null,
+      star: a.isList && a.path.length === 1 && typeof a.path[0] === "string",
+      create: tpl.clone !== null,
+      putTemplate: tpl.put !== null,
     };
     const { items, absent } = menuFor(menu.target, ctx);
-    layer = createElement(ContextMenu<MenuAction>, { x: menu.x, y: menu.y, items, absent, onClose: close, onAction: (act) => (setMenu(null), run(act, menu), focusGrid()) });
+    layer = createElement(ContextMenu<MenuAction>, { x: menu.x, y: menu.y, items: items.map((i) => ({ ...i, group: groupOf(i.action) })), absent, onClose: close, onAction: (act) => (setMenu(null), run(act, menu), focusGrid()) });
   }
-  return { onMenu, openKey, layer };
+  return { onMenu, openKey, layer: tpl.layer ? createElement(Fragment, null, layer, tpl.layer) : layer };
 }

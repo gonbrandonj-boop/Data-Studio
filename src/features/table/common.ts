@@ -19,13 +19,14 @@ const NUMBERS: CellKind[] = ["integer", "float", "numbers"];
 export const atRight = (kind: CellKind, named: boolean): boolean => !named && NUMBERS.includes(kind);
 export const TYPED: CellKind[] = ["integer", "float", "bool", "utf8", "codePage", "numbers"];
 
-// Inside `data-tight` (the editor's two rows, which never wrap) the words beside the icons give way in a narrow window;
-// screen readers keep them.
-export const WORD = "in-data-tight:max-[1439px]:sr-only";
-export const TIGHT = "in-data-tight:max-[1439px]:px-1.5";
+// Inside `data-tight` (the editor's two rows, which never wrap) the words beside the icons give way when the editor is
+// narrow; screen readers keep them. The width is the editor's own (TableEditor's root is the `@container`), not the
+// window's: beside a pane, or with the rail folded, the rows have what the editor has.
+export const WORD = "in-data-tight:@max-[1199px]:sr-only";
+export const TIGHT = "in-data-tight:@max-[1199px]:px-1.5";
 /** The same, in a row with much to hold (`data-tight="full"`) already in the window the studio opens with. */
-export const WORD_WIDE = `${WORD} in-data-[tight=full]:max-[1639px]:sr-only`;
-export const TIGHT_WIDE = `${TIGHT} in-data-[tight=full]:max-[1639px]:px-1.5`;
+export const WORD_WIDE = `${WORD} in-data-[tight=full]:@max-[1399px]:sr-only`;
+export const TIGHT_WIDE = `${TIGHT} in-data-[tight=full]:@max-[1399px]:px-1.5`;
 /** In a map of the world's header (`data-tight="world"`), which holds the world's own buttons as well. */
 export const WORLD_WORD = `${WORD} in-data-[tight=world]:max-[1679px]:sr-only`;
 export const WORLD_TIGHT = `${TIGHT} in-data-[tight=world]:max-[1679px]:px-1.5`;

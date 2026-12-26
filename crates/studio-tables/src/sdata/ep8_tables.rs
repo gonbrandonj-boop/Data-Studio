@@ -388,8 +388,9 @@ pub(super) fn item_file(records: &[Record]) -> ItemFile {
         }
         let group = &mut groups[group - 1];
         if group.len() < id {
+            // A slot no item is in: each text its NUL alone, as the clients' files have an empty text.
             group.resize_with(id, || ItemRecord {
-                texts: [Vec::new(), Vec::new()],
+                texts: [vec![0], vec![0]],
                 fixed: vec![0; EP64_RECORD],
             });
         }

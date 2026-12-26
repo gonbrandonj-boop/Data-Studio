@@ -2,7 +2,10 @@ import type { ColumnView } from "../../lib/api";
 
 export type Density = "compact" | "comfortable" | "spacious";
 /** Row heights in px. */
-export const DENSITY: Record<Density, number> = { compact: 28, comfortable: 40, spacious: 48 };
+// A table is read by the screenful (docs/REDESIGN.md, B4). The middle step and the tight one are Direction D v31's
+// grid rows as measured, 33 and 25; every view kept at "comfortable" moves with them. The design's roomy grid is 33
+// as well, which would make that step do nothing here, so 40 stays as "spacious" (a ruling, docs/REDESIGN.md §0).
+export const DENSITY: Record<Density, number> = { compact: 25, comfortable: 33, spacious: 40 };
 
 /** Rows a PageUp/PageDown moves: a screen less one row, at least one. */
 export const pageRows = (clientHeight: number, rowHeight: number): number => Math.max(1, Math.floor(clientHeight / rowHeight) - 1);
@@ -123,9 +126,9 @@ const GROUPS: [string, string, (c: ColumnView) => boolean][] = [
 /** An item's columns by what they are about; a column in none of them is under "Other". */
 const ITEM_GROUPS: [string, string, string][] = [
   ["names", "Names and look", "type type_id item_id key name name_text description icon model stroke record18"],
-  ["required", "Who can use it", "required_level family jobs mode record16"],
-  ["attack", "Attack and defense", "attack attack_spread record2a attack_range defense resistance absorption element move_speed weapon_effect"],
-  ["bonuses", "Bonuses", "restore str dex rec int wis luc set_id"],
+  ["required", "Requirements", "required_level family jobs mode record16"],
+  ["attack", "Combat", "attack attack_spread record2a attack_range defense resistance absorption element move_speed weapon_effect"],
+  ["bonuses", "Stat bonuses", "restore str dex rec int wis luc set_id"],
   ["trade", "Price and trade", "record4c record50 stack_maximum record26 record5c record69"],
 ];
 export function columnGroups(columns: ColumnView[]): ColumnGroup[] {

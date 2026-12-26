@@ -9,6 +9,7 @@ import { ROW_HEAD, wheelAcross, type Offsets } from "./layout";
 import { useHeaderDrag } from "./useHeaderDrag";
 import type { OnMenu } from "./useMenuActions";
 import { rowSelection, type Bounds, type Selection } from "./selection";
+import { usePinnedRows } from "../record/usePinnedRows";
 
 export interface GridProps {
   info: TableInfo;
@@ -64,6 +65,9 @@ export function Grid(p: GridProps) {
   const { info, head, scrollRef, items, cols, totalSize, total, isList, columns, display, pinnedCount, offsets, numberCol, gridWidth, gridTemplate, hasNames, sort, toggleSort } = p;
   const { row, sel, bounds, editing } = p;
   const gridId = useId();
+  // The list's pinned rows (Quick Edit's "Pinned", the star of the record view): each has its star here too.
+  const pins = usePinnedRows(info, head);
+  const starred = (r: RowView | undefined): boolean => isList && pins.can && !!r && pins.has(r);
   const { drag, press } = useHeaderDrag(p.dropColumn);
   // The rows read the latest handlers through one stable ref, so a new function each render never re-renders them.
   const handlers = useRef<RowHandlers>(p);
@@ -113,10 +117,10 @@ export function Grid(p: GridProps) {
       onContextMenu={(e) => e.preventDefault()}
     >
       <div style={{ width: gridWidth, minWidth: "100%" }}>
-        <div role="row" aria-rowindex={1} className="group/head sticky top-0 z-10 grid border-b border-line bg-bg-2 shadow-[0_3px_7px_-5px_rgb(0_0_0/0.25)]" style={{ gridTemplateColumns: gridTemplate }}>
+        <div role="row" aria-rowindex={1} className="group/head sticky top-0 z-10 grid border-b border-line bg-[var(--grid-head)] shadow-[0_3px_7px_-5px_var(--edge-shadow)]" style={{ gridTemplateColumns: gridTemplate }}>
           {isList ? (
             <>
-              <div role="columnheader" aria-colindex={1} className="sticky left-0 z-[3] flex items-center gap-2 overflow-hidden bg-bg-2 px-2 py-2 text-right text-xs font-medium text-text-2 shadow-[1px_0_0_var(--color-line)]">
+              <div role="columnheader" aria-colindex={1} className="sticky left-0 z-[3] flex items-center gap-2 overflow-hidden bg-[var(--grid-head)] px-2 py-[7px] text-right text-2xs font-semibold text-text-1 shadow-[1px_0_0_var(--color-line-strong)]">
                 <span className={hasNames ? "min-w-11 shrink-0" : "flex-1"}>#</span>
                 {hasNames && <span className="truncate">Record</span>}
                 <div
@@ -142,7 +146,7 @@ export function Grid(p: GridProps) {
                   })()}
                   // isolate: a resize edge scrolled under the pinned headers stays under them. The drop's color lies over the header: a
                   // pinned one's own background hides the columns under it.
-                  className={cx("relative isolate flex min-w-0", hi < pinnedCount && "bg-bg-2", hi === pinnedCount - 1 && "border-r border-line-strong/55", drag?.key === c.key ? "[&>button]:opacity-50" : drag?.over === c.key && "after:pointer-events-none after:absolute after:inset-0 after:z-[3] after:bg-gold/25")}
+                  className={cx("relative isolate flex min-w-0", hi < pinnedCount && "bg-[var(--grid-head)]", hi === pinnedCount - 1 && "border-r border-line-strong/55", drag?.key === c.key ? "[&>button]:opacity-50" : drag?.over === c.key && "after:pointer-events-none after:absolute after:inset-0 after:z-[3] after:bg-gold/25")}
                   onContextMenu={(e) => p.onMenu(e, "column", -1, hi)}
                 >
                 <button
@@ -152,8 +156,8 @@ export function Grid(p: GridProps) {
                   onKeyDown={(e) => (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) && p.onMenu(e, "column", -1, hi)}
                   // Reversed, the title ends where its numbers end, and a sort's arrow comes before it without moving it.
                   className={cx(
-                    "flex w-full min-w-0 items-center gap-1 px-2 py-2 text-left text-xs font-medium hover:bg-bg-3",
-                    sel?.active.col === hi ? "bg-gold/8 text-gold shadow-[inset_0_-2px_var(--color-gold)]" : "text-text-1",
+                    "flex w-full min-w-0 items-center gap-1 px-3 py-[7px] text-left text-2xs font-semibold hover:bg-bg-3",
+                    sel?.active.col === hi ? "bg-gold/10 text-gold shadow-[inset_0_-2px_var(--color-gold)]" : "text-text-1",
                     right[display[hi] as number] && "flex-row-reverse",
                   )}
                   title={[c.title, c.key, c.ty, c.fixedLen ? `exactly ${c.fixedLen} values` : "", c.note, c.editable ? "" : "read-only"].filter(Boolean).join(" · ")}
@@ -214,6 +218,7 @@ export function Grid(p: GridProps) {
               hasNames={hasNames}
               typeName={head?.typeName ?? ""}
               editable={info.editable}
+              starred={starred(row(vi.index))}
               gridId={gridId}
               handlers={handlers}
             />

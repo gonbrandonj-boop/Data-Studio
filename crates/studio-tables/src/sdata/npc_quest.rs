@@ -181,7 +181,9 @@ impl Source<'_> {
         Ok(stored)
     }
 
-    /// The count of a list whose rows have texts. NpcQuestTrans repeats it, and the client refuses another one.
+    /// The count of a list whose rows have texts. NpcQuestTrans repeats it, and the client refuses another one (the
+    /// client of 2026, 0x1400C9F40: each list's count is compared with the data file's, and the load fails on a
+    /// difference; it reads both files from `data/NPC`, 0x14011B0C6).
     fn count(&mut self, width: usize) -> Result<usize> {
         let n = count(&mut self.r, MAX_ROWS, width)?;
         if let Texts::Beside(texts) = &mut self.texts {

@@ -80,37 +80,27 @@ test("a download is handed over only whole, with the listed size and SHA-256, an
   await assert.rejects(downloadRelease(LIST, good, closed.signal, async () => (closed.abort(), new Response(bytes))), { name: "AbortError" });
 });
 
-/** A fresh copy of the module: its once-per-run check has not run. */
-let copies = 0;
-const fresh = async () => (await import(`../../src/features/about/updates.ts?run=${++copies}`)) as typeof import("../../src/features/about/updates.ts");
-
-test("at the app's start the list is read once, and only a newer version is told", async () => {
-  const run = await fresh();
-  const told: string[] = [];
-  let reads = 0;
-  const get = async () => (reads++, new Response(list(release("0.2.0"), release("0.10.0"))));
-  // StrictMode runs the effect twice, and the sidebar may be mounted again: each gets the version, for its dot.
-  const both = await Promise.all([run.checkAtStart(LIST, "0.9.0", (v) => told.push(v), get), run.checkAtStart(LIST, "0.9.0", (v) => told.push(v), get)]);
-  assert.deepEqual([both, await run.checkAtStart(LIST, "0.9.0", (v) => told.push(v), get)], [["0.10.0", "0.10.0"], "0.10.0"]);
-  assert.deepEqual([reads, told], [1, ["0.10.0"]]);
-  for (const installed of ["0.10.0", "0.11.0"]) assert.equal(await (await fresh()).checkAtStart(LIST, installed, (v) => told.push(v), get), null, installed);
-  assert.equal(told.length, 1);
-});
-
-test("a failed check at the start is quiet, and with no address nothing is fetched", async (t) => {
-  const warn = t.mock.method(console, "warn", () => {});
-  const tell = () => assert.fail("nothing to tell");
-  for (const get of [answer("{}"), answer("no", { status: 500 }), async () => Promise.reject(new TypeError("Failed to fetch"))]) assert.equal(await (await fresh()).checkAtStart(LIST, "0.1.0", tell, get), null);
-  assert.equal(warn.mock.callCount(), 3);
-  assert.equal(await (await fresh()).checkAtStart("", "0.1.0", tell, never), null);
-  assert.equal(warn.mock.callCount(), 3);
+test("nothing asks the update server by itself: only the dialog and the page its button opens read the list", () => {
+  // The owner's rule (2026-12-21): a check for updates is started by the user, never by the app's start.
+  const module = read("src/features/about/updates.ts");
+  assert.ok(!/checkAtStart|atStart/.test(module), "no check at the start is left in the module");
+  const src = new URL("../../src/", import.meta.url);
+  const asking = (readdirSync(src, { recursive: true }) as string[])
+    .map((f) => f.replaceAll("\\", "/"))
+    .filter((f) => /\.tsx?$/.test(f) && /\bcheckUpdates\(|\bdownloadRelease\(/.test(readFileSync(new URL(f, src), "utf8")) && f !== "features/about/updates.ts")
+    .sort();
+  assert.deepEqual(asking, ["features/about/ChangelogPage.tsx", "features/about/UpdatesDialog.tsx"]);
+  // The changelog page is opened from the dialog only, and no kept session brings it back.
+  const opened = (readdirSync(src, { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f) && readFileSync(new URL(f, src), "utf8").includes(`openScreen("changelog"`));
+  assert.deepEqual(opened.map((f) => f.replaceAll("\\", "/")), ["features/about/UpdatesDialog.tsx"]);
+  assert.ok(!read("src/features/workspace/lastSession.ts").includes("changelog"));
 });
 
 test("Check for updates sits in the sidebar, loads on first use and never opens or downloads by itself", () => {
   const shell = read("src/components/Shell.tsx");
   assert.ok(shell.includes(`lazy(() => import("../features/about/UpdatesDialog"))`));
   assert.equal(shell.match(/.*<UpdatesButton.*/g)?.join().trim(), "<UpdatesButton />");
-  assert.ok(shell.includes("u.checkAtStart(u.UPDATES_URL, version, tell)"));
+  assert.ok(!/checkAtStart|about\/updates/.test(shell), "the sidebar never reads the list: the dialog does, once it is opened");
   assert.ok(shell.includes("Check for updates"));
   // updates.ts stays out of the startup chunk: only ever a dynamic import.
   assert.ok(!/from "[^"]*about\/updates/.test(shell));
@@ -134,4 +124,14 @@ test("the page may reach the updates address and no other site", () => {
   const { csp } = (JSON.parse(read("src-tauri/tauri.conf.json")) as { app: { security: { csp: string } } }).app.security;
   const sites = csp.split(";").flatMap((d) => d.trim().split(/\s+/).slice(1)).filter((s) => /^https:|\*/.test(s));
   assert.deepEqual(sites, UPDATES_URL ? [new URL(UPDATES_URL).origin] : []);
+});
+
+test("About names the build by its revision, and says what is not known as not known", async () => {
+  const { buildWords } = await import("../../src/features/about/build.ts");
+  const built = { version: "0.1.2", revision: "de3194b1d77d", release: true, clean: true };
+  assert.equal(buildWords(built), "de3194b1d77d");
+  assert.equal(buildWords({ ...built, clean: false }), "de3194b1d77d, with changes that are in no revision");
+  assert.equal(buildWords({ ...built, clean: null }), "de3194b1d77d; whether its files are that revision's is not known");
+  assert.equal(buildWords({ ...built, release: false, clean: null }), "de3194b1d77d, a development build: not a release");
+  assert.match(buildWords({ ...built, revision: null, clean: null }), /^Not known/);
 });

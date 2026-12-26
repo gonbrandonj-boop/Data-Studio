@@ -64,7 +64,7 @@ export function RootMenu({ x, y, label, items, opener, onRun, onClose }: Props &
       aria-label={label}
       onKeyDown={onKeyDown}
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-50 max-h-[calc(100vh-8px)] min-w-56 overflow-y-auto rounded-md border border-line-strong bg-bg-2 p-1.5 text-xs shadow-lg"
+      className="fixed z-50 max-h-[calc(100vh-8px)] min-w-56 overflow-y-auto rounded-md border border-line-strong bg-bg-2 p-1.5 text-xs float-shadow"
       style={{ left: at.x, top: at.y }}
     >
       {items.map((i) => {
@@ -95,6 +95,20 @@ export function RootMenu({ x, y, label, items, opener, onRun, onClose }: Props &
 }
 
 /** A root's items as buttons, for the top of its page. */
+/** A root's first action as the one main button of its empty page: where there is nothing yet, the page itself holds
+ *  the step that fills it (docs/REDESIGN.md, the "empty" state). Off, it says why, as on the page's own row. */
+export function RootMain({ items, action, onRun }: Props & { action: RootAction }) {
+  const item = items.find((i) => i.action === action);
+  if (!item) return null;
+  return (
+    <WithReason reason={item.why}>
+      <Button tone="primary" icon={ICONS[item.action]} disabled={item.why !== null} onClick={() => onRun(item.action)}>
+        {item.label}
+      </Button>
+    </WithReason>
+  );
+}
+
 export function RootButtons({ items, onRun }: Props) {
   return (
     <div className="flex flex-wrap items-center gap-1.5">

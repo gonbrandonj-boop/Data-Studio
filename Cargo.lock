@@ -4794,6 +4794,7 @@ dependencies = [
  "serde_json",
  "studio-base",
  "studio-document",
+ "studio-jail",
  "studio-media",
  "studio-sah",
  "studio-tables",

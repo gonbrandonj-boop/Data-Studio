@@ -7,7 +7,7 @@ use crate::tables::TableDocument;
 use crate::tables::legacy_layout::{LAYOUT, store};
 
 /// A name as the character files hold it.
-fn put(out: &mut Vec<u8>, name: &[u8]) {
+pub(super) fn put(out: &mut Vec<u8>, name: &[u8]) {
     out.extend((name.len() as u32).to_le_bytes());
     out.extend(name);
 }
@@ -42,7 +42,7 @@ pub(super) fn weapons(
 
 /// A `.MON` of one model with the label, the render byte, 17 empty clips and sounds, effect file 5 `fifth` in MO3 and
 /// MO4, one part, the parameter, no events, and bytes after it.
-fn models(signature: &[u8; 3], fifth: &[u8]) -> Vec<u8> {
+pub(super) fn models(signature: &[u8; 3], fifth: &[u8]) -> Vec<u8> {
     let mut out = [&signature[..], &1u32.to_le_bytes()].concat();
     put(&mut out, b"Bear");
     out.push(3);

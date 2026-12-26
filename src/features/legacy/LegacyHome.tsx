@@ -4,7 +4,7 @@
 // client's setup, kept in its place, so they come back when it opens again, from Recent too. No project is needed.
 // Loads in its own chunk, with the setup's commands: a drop on the window reaches them through it.
 import { Suspense, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { Columns2, Database, HardDrive, MoreHorizontal, Server, type LucideIcon } from "lucide-react";
+import { ChevronDown, ChevronRight, Columns2, Database, HardDrive, Server, type LucideIcon } from "lucide-react";
 import { api, errorMessage } from "../../lib/api";
 import type { ClientFacts } from "../../lib/legacy/openApi";
 import { droppedTables } from "../../lib/droppedTables";
@@ -12,18 +12,21 @@ import { leftOutText } from "../../lib/folderText";
 import { setupApi, useSetups, type Setup } from "../../lib/legacy/setupApi";
 import { useChanges, useEditAsk } from "../../lib/legacy/editApi";
 import { FORMS, useApp } from "../../stores/app";
-import { Badge, Button, cx, EmptyState, IconButton } from "../../components/ui/primitives";
+import { Badge, Button, cx, EmptyState } from "../../components/ui/primitives";
 import { Banner } from "../../components/ui/Banner";
 import ClientTree, { HELD } from "./ClientTree";
 import ClientTables from "./ClientTables";
+import { TablesKeptOffer } from "../table/TablesKeptOffer";
 import { openClient } from "./actions";
 import { openLegacyFile, openPair } from "./openFile";
 import { PAIRS } from "./pairs";
-import { ApplyPatches, BuildDialog, ClientCheck, ClientFolder, CompareClients, EffectWorkspace, ExtractDialog, LegacyMaps, LinkCheck, MakePatch, ServerTree } from "./route";
+import { ApplyPatches, BuildDialog, ClientCheck, ClientFolder, ClientRecords, CompareClients, EffectWorkspace, ExtractDialog, LegacyMaps, LinkCheck, MakePatch, ServerTree } from "./route";
 import { patchDialog, type PatchDialog } from "./patch";
 import type { BuildKind } from "./build";
-import { RootButtons, RootMenu } from "./RootMenus";
+import { RootButtons, RootMain, RootMenu } from "./RootMenus";
 import { firstBeside, newCutOff, useActionAsk, usePageAsk, useRootAsk, useShownBeside, useShownRoots, type Beside } from "./shownRoots";
+import { ClientPageTabs } from "./ClientPageTabs";
+import { isRecordsPage } from "./recordsPageRules";
 import { DbConnect, DbTables } from "./route";
 import { chooseTitle, connectionText, DATABASES_NOTE, linkedText, rootItems, serverDrop, serverLeaf, STATE_LABEL, type Root, type RootAction, type RootItem } from "./setup";
 
@@ -109,13 +112,8 @@ export async function dropOnClient(id: number, paths: string[]): Promise<string[
   return open;
 }
 
-function Leaf({ title, err, active, onClick, children }: { title: string; active?: boolean; err?: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button type="button" title={title} onClick={onClick} aria-current={active ? "page" : undefined} className={cx("min-w-0 truncate rounded-xs px-2.5 py-1.5 text-xs font-medium transition-colors", active ? "bg-bg-3 text-text-0" : err ? "text-err" : "text-text-2 hover:bg-bg-3 hover:text-text-0")}>
-      {children}
-    </button>
-  );
-}
+/** What each page of a client is called where the page says where it is. `null` is the archive's own files. */
+const PAGE_NAME: Record<NonNullable<Beside> | "files", string> = { files: "Files", folder: "Client folder", tables: "Tables", maps: "Maps", effects: "Effects", items: "Items", monsters: "Monsters", models: "Models" };
 
 /** Where each kept page was scrolled (`Page` `keep`), for this run: a table opened from it and its tab left come back there. */
 const SCROLLS = new Map<string, number>();
@@ -123,7 +121,8 @@ const SCROLLS = new Map<string, number>();
 const RESTORE_MS = 2000;
 
 /** A root's page: its name, its items as buttons, then what it holds. `keep`: scrolled back to where it was, under that name. */
-function Page({ title, items, onRun, keep, children }: { title: string; items: RootItem[]; onRun: (a: RootAction) => void; keep?: string; children: ReactNode }) {
+/** `flush`: the page is one list that runs edge to edge, with no margin round it. */
+function Page({ title, items, onRun, keep, flush, children }: { title: string; items: RootItem[]; onRun: (a: RootAction) => void; keep?: string; flush?: boolean; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   // While it climbs back, the places passed are not where the user left it: they are not kept.
   const restoring = useRef(false);
@@ -155,17 +154,20 @@ function Page({ title, items, onRun, keep, children }: { title: string; items: R
   }, [keep]);
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
-        <h2 className="mr-auto text-[18px] font-semibold tracking-tight text-text-0">{title}</h2>
-        <RootButtons items={items} onRun={onRun} />
-      </div>
+      {/* The page's name is in the line above it (the client's "where you are"): here it is for a screen reader. */}
+      <h2 className="sr-only">{title}</h2>
+      {items.length > 0 && (
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-b border-line px-4 py-1.5">
+          <RootButtons items={items} onRun={onRun} />
+        </div>
+      )}
       {/* A kept page's wrapper grows with what it holds (the observer above sees it) and fills the box at least: flexed,
           its height is definite, so `h-full` children (ClientFolder's list, EmptyState) still fill it. Other pages hold
           their children as before: ServerPage's tree scrolls inside the page's height. */}
       {keep === undefined ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
       ) : (
-        <div ref={box} onScroll={(e) => restoring.current || SCROLLS.set(keep, e.currentTarget.scrollTop)} className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
+        <div ref={box} onScroll={(e) => restoring.current || SCROLLS.set(keep, e.currentTarget.scrollTop)} className={cx("flex min-h-0 flex-1 flex-col overflow-y-auto", !flush && "p-4")}>
           <div className="shrink-0 grow">{children}</div>
         </div>
       )}
@@ -173,13 +175,16 @@ function Page({ title, items, onRun, keep, children }: { title: string; items: R
   );
 }
 
-function ServerPage({ archiveId, setup, error }: { archiveId: number; setup: Setup | undefined; error: string | null }) {
+/** What a root's page is given: its setup, and its own actions for the page that is still empty. */
+type RootPage = { archiveId: number; setup: Setup | undefined; error: string | null; items: RootItem[]; onRun: (action: RootAction) => void };
+
+function ServerPage({ archiveId, setup, error, items, onRun }: RootPage) {
   if (error) return <Banner tone="err" title="The client's setup could not be read">{error}</Banner>;
   if (!setup) return <p className="text-xs text-text-2">Reading the client's setup…</p>;
   const s = setup.server;
   if (!s)
     return (
-      <EmptyState icon={Server} title="No server folder linked">
+      <EmptyState icon={Server} title="No server folder linked" action={<RootMain items={items} action="choose" onRun={onRun} />}>
         Choose a copy of the old server's Data folder, or drop it on this window. {SERVER_NOTE}
       </EmptyState>
     );
@@ -218,12 +223,12 @@ function ServerPage({ archiveId, setup, error }: { archiveId: number; setup: Set
   );
 }
 
-function DatabasesPage({ archiveId, setup, error }: { archiveId: number; setup: Setup | undefined; error: string | null }) {
+function DatabasesPage({ archiveId, setup, error, items, onRun }: RootPage) {
   if (error) return <Banner tone="err" title="The client's setup could not be read">{error}</Banner>;
   if (!setup) return <p className="text-xs text-text-2">Reading the client's setup…</p>;
   if (!setup.connections.length)
     return (
-      <EmptyState icon={Database} title="No database connections">
+      <EmptyState icon={Database} title="No database connections" action={<RootMain items={items} action="add" onRun={onRun} />}>
         Choose Add… to open a copy of PS_GameDefs in SQL Server, PostgreSQL or SQLite. {DATABASES_NOTE}.
       </EmptyState>
     );
@@ -256,7 +261,7 @@ function FilesNotes({ archiveId, client, onShow }: { archiveId: number; client: 
   const waits = !!changes && (n > 0 || !!changes.refused || changes.leftovers.length > 0);
   if (!note && !waits && !more.length && client.folder) return null;
   return (
-    <div className="mb-4 flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-2 text-xs text-warn">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-4 py-2 text-xs text-warn">
       {note && <p className="w-full">{note}</p>}
       {more.map((text) => <p key={text} className="w-full break-words text-text-2">{text}</p>)}
       {!client.folder && (
@@ -267,7 +272,7 @@ function FilesNotes({ archiveId, client, onShow }: { archiveId: number; client: 
       )}
       {waits && (
         <>
-          <span role="status">{n ? `${n} unsaved change${n === 1 ? "" : "s"} to this client's files` : "The change list of this client needs a look"}</span>
+          <span role="status" className="studio-warn rounded-xs px-2 py-0.5">{n ? `${n} unsaved change${n === 1 ? "" : "s"} to this client's files` : "The change list of this client needs a look"}</span>
           <Button onClick={onShow}>Show in the files</Button>
         </>
       )}
@@ -385,71 +390,57 @@ export default function LegacyHome({ archiveId }: { archiveId: number }) {
     // Its "…" pressed again closes it.
     if (e.type === "click" && menu?.from === from) return setMenu(null);
     const at = from.getBoundingClientRect();
-    // The Menu key and Shift+F10 give no pointer: the menu opens under the root.
-    setMenu({ root: r, from, ...(e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: at.left, y: at.bottom }) });
+    // A press on the menu's name opens it under the name, as the Menu key and Shift+F10 do (they give no pointer); a
+    // right-click opens it at the pointer.
+    setMenu({ root: r, from, ...(e.type === "contextmenu" && (e.clientX || e.clientY) ? { x: e.clientX, y: e.clientY } : { x: at.left, y: at.bottom + 2 }) });
   };
   const leaf = error ? { text: "Cannot be read", title: error, gone: true } : serverLeaf(setup);
-  const leaves: Record<Root, ReactNode> = {
-    client: (
-      <>
-        <Leaf title={path} active={!beside} onClick={() => show("client")}>
-          {client.name}
-        </Leaf>
-        <Leaf active={beside === "folder"} title="The files beside data.sah: the text kinds open as text, any file up to 16 MiB in hex" onClick={() => show("client", "folder")}>
-          Client folder
-        </Leaf>
-        <Leaf active={beside === "tables"} title="The client's tables, by set" onClick={() => show("client", "tables")}>
-          Tables
-        </Leaf>
-        <Leaf active={beside === "maps"} title="Every map of the client and its linked server, found by number or name" onClick={() => show("client", "maps")}>
-          Maps
-        </Leaf>
-        <Leaf active={beside === "effects"} title="The effect workspace: every effect file of the client, played and inspected emitter by emitter" onClick={() => show("client", "effects")}>
-          Effects
-        </Leaf>
-      </>
-    ),
-    server: (
-      <Leaf title={leaf.title} err={leaf.gone} onClick={() => show("server")}>
-        {leaf.text}
-      </Leaf>
-    ),
-    databases: setup?.connections.length ? (
-      setup.connections.map((c, i) => (
-        <Leaf key={i} title={connectionText(c)} onClick={() => show("databases")}>
-          {c.database} · {STATE_LABEL[c.state]}
-        </Leaf>
-      ))
-    ) : (
-      <Leaf title={DATABASES_NOTE} onClick={() => show("databases")}>
-        {setup ? "None" : error ? "Cannot be read" : "Reading…"}
-      </Leaf>
-    ),
-  };
+  // Where this page is, after the client's name: the rail lists the pages, so this line only says which one is shown.
+  const databases = setup?.connections.length ? setup.connections.map((c) => `${c.database} · ${STATE_LABEL[c.state]}`).join(", ") : setup ? "None" : error ? "Cannot be read" : "Reading…";
+  const where: { text: string; title?: string; err?: boolean }[] =
+    root === "client"
+      ? [{ text: PAGE_NAME[beside ?? "files"] }]
+      : root === "server"
+        ? [{ text: "Server" }, { text: leaf.text, title: leaf.title, err: leaf.gone }]
+        : [{ text: "Databases" }, { text: databases, title: setup?.connections.length ? setup.connections.map(connectionText).join("\n") : DATABASES_NOTE }];
   const label = ROOTS.find((r) => r.root === root)!.label;
   const unreadable = error !== null;
 
   return (
     <div className="@container h-full min-h-0">
       <div className="flex h-full min-h-0 flex-col">
-        <nav aria-label="Client, server and databases" className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line bg-bg-1 px-3 py-2">
-          <div className="flex items-center gap-1">
-            {ROOTS.map(({ root: r, label, icon: Icon }) => (
-              <div key={r} onContextMenu={openMenu(r)}
-                className={cx("flex h-8 items-center rounded-sm border transition-colors", r === root ? "border-line-strong/50 bg-bg-2 text-text-0" : "border-transparent text-text-2 hover:bg-bg-3 hover:text-text-0")}>
-                <button type="button" aria-current={r === root ? "page" : undefined} title={`${label}: right-click or the Menu key for its menu`} onClick={() => show(r)}
-                  className="flex h-full min-w-0 items-center gap-2 rounded-xs pr-1 pl-2.5 text-left text-sm font-medium">
-                  <Icon size={15} strokeWidth={1.75} className={cx("shrink-0", r === root && "text-gold")} />
-                  <span className={cx("truncate", r === "server" && leaf.gone && "text-err")}>{label}</span>
-                </button>
-                <IconButton icon={MoreHorizontal} label={`${label} menu`} aria-haspopup="menu" onClick={openMenu(r)} />
-              </div>
+        {/* One line: where this page is, then the three menus. Under it, for the Client root, its pages as tabs
+            (ClientPageTabs), as Direction D v31 draws a client's page. */}
+        <nav aria-label="Client, server and databases" className="flex h-9 shrink-0 items-center gap-3 border-b border-line bg-bg-1 pr-1.5 pl-3">
+          <ol aria-label="Where you are" className="flex min-w-0 flex-1 items-center gap-1 text-sm">
+            <li className="flex min-w-0 items-center">
+              <button type="button" title={`${path}\nShow this client's files`} onClick={() => show("client")}
+                className="flex min-w-0 items-center gap-2 rounded-xs px-1 py-0.5 font-semibold text-text-0 hover:bg-bg-3">
+                <HardDrive size={15} strokeWidth={1.75} className="shrink-0 text-gold" />
+                <span className="truncate">{client.name}</span>
+              </button>
+            </li>
+            {where.map((w, i) => (
+              <li key={i} className="flex min-w-0 items-center gap-1" title={w.title}>
+                <ChevronRight size={13} className="shrink-0 text-text-3" aria-hidden />
+                <span aria-current={i === where.length - 1 ? "page" : undefined}
+                  className={cx("truncate px-1", w.err ? "text-err" : i === where.length - 1 ? "font-medium text-text-0" : "text-text-2")}>
+                  {w.text}
+                </span>
+              </li>
+            ))}
+          </ol>
+          <div role="group" aria-label="Menus" className="flex shrink-0 items-center">
+            {ROOTS.map(({ root: r, label }) => (
+              <button key={r} type="button" aria-haspopup="menu" aria-expanded={menu?.root === r} title={`${label} menu`} onClick={openMenu(r)} onContextMenu={openMenu(r)}
+                className={cx("flex h-7 items-center gap-1 rounded-sm px-2 text-sm text-text-1 hover:bg-bg-3 hover:text-text-0", menu?.root === r && "bg-bg-4 text-text-0")}>
+                {label}
+                <ChevronDown size={13} className="text-text-3" aria-hidden />
+              </button>
             ))}
           </div>
-          <div className="flex min-w-0 flex-1 items-center justify-end gap-1 overflow-x-auto @max-[710px]:basis-full @max-[710px]:justify-start">
-            {leaves[root]}
-          </div>
         </nav>
+        {root === "client" && <ClientPageTabs archiveId={archiveId} shown={beside} show={(to) => show("client", to)} />}
         <div className="relative min-h-0 min-w-0 flex-1">
           {/* Kept laid out while another root shows: the tree keeps its selection and its scroll. */}
           <div ref={tree} className={cx("absolute inset-0", (root !== "client" || beside) && "invisible")}>
@@ -457,24 +448,32 @@ export default function LegacyHome({ archiveId }: { archiveId: number }) {
           </div>
           {root === "client" && beside === "folder" && (
             <div className="absolute inset-0">
-              <Page title="Client folder" items={[]} onRun={run} keep={`${archiveId} folder`}>
+              <Page title="Client folder" items={[]} onRun={run} keep={`${archiveId} folder`} flush>
                 <Suspense fallback={null}>
                   <ClientFolder archiveId={archiveId} onOpen={(name, hex) => openLegacyFile(archiveId, { root: name }, name, hex)} />
                 </Suspense>
               </Page>
             </div>
           )}
+          {root === "client" && isRecordsPage(beside) && (
+            <div className="absolute inset-0">
+              <Suspense fallback={null}>
+                <ClientRecords key={beside} archiveId={archiveId} page={beside} />
+              </Suspense>
+            </div>
+          )}
           {root === "client" && beside === "tables" && (
             <div className="absolute inset-0">
-              <Page title="Tables" items={[]} onRun={run} keep={`${archiveId} tables`}>
+              <Page title="Tables" items={[]} onRun={run} keep={`${archiveId} tables`} flush>
                 <FilesNotes archiveId={archiveId} client={client} onShow={() => show("client")} />
+                <TablesKeptOffer archiveId={archiveId} />
                 <ClientTables archiveId={archiveId} />
               </Page>
             </div>
           )}
           {root === "client" && beside === "maps" && (
             <div className="absolute inset-0">
-              <Page title="Maps" items={[]} onRun={run} keep={`${archiveId} maps`}>
+              <Page title="Maps" items={[]} onRun={run} keep={`${archiveId} maps`} flush>
                 <Suspense fallback={null}>
                   <LegacyMaps archiveId={archiveId} />
                 </Suspense>
@@ -490,8 +489,10 @@ export default function LegacyHome({ archiveId }: { archiveId: number }) {
           )}
           {root !== "client" && (
             <div className="absolute inset-0">
-              <Page title={label} items={rootItems(root, setup, unreadable)} onRun={run}>
-                {root === "server" ? <ServerPage archiveId={archiveId} setup={setup} error={error} /> : <DatabasesPage archiveId={archiveId} setup={setup} error={error} />}
+              {/* A page with nothing in it yet holds its one step itself (the main button of its empty state): the strip
+                  of the page's buttons would say it a second time, so it comes with the first server or connection. */}
+              <Page title={label} items={(root === "server" ? setup?.server : setup?.connections.length) ? rootItems(root, setup, unreadable) : []} onRun={run}>
+                {root === "server" ? <ServerPage archiveId={archiveId} setup={setup} error={error} items={rootItems(root, setup, unreadable)} onRun={run} /> : <DatabasesPage archiveId={archiveId} setup={setup} error={error} items={rootItems(root, setup, unreadable)} onRun={run} />}
               </Page>
             </div>
           )}

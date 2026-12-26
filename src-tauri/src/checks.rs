@@ -2,7 +2,14 @@
 
 pub mod effect_users;
 pub mod files;
+pub mod graph;
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+pub(crate) mod graph_fixture;
+pub mod guard;
 pub mod links;
+pub(crate) mod maps;
+pub mod repair;
 pub mod rules;
 pub mod used;
 

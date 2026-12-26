@@ -65,7 +65,12 @@ impl Rect {
     /// code was read for this; it is what the sheets hold (ruling, 2026-12-21, docs/FORMAT_MATRIX.md).
     pub fn icon(sheet: (u32, u32), columns: u32, at: (u32, u32)) -> Result<Self> {
         let (w, h) = sheet;
-        if columns == 0 || !w.is_multiple_of(columns) || !h.is_multiple_of(w / columns) {
+        if w == 0
+            || h == 0
+            || columns == 0
+            || !w.is_multiple_of(columns)
+            || !h.is_multiple_of(w / columns)
+        {
             return Err(bad(format!(
                 "a sheet of {w}x{h} is not a whole number of square icons, {columns} across"
             )));
@@ -91,7 +96,8 @@ impl Rect {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
 
-    fn pixels(self) -> usize {
+    /// How many pixels it holds.
+    pub fn pixels(self) -> usize {
         self.width as usize * self.height as usize
     }
 }

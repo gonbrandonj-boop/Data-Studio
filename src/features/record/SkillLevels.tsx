@@ -7,7 +7,9 @@ import type { Step } from "../../lib/api";
 import { DIFFERS, flip, idOf, lockReason, pathOf, rowGroups, SAME, type Form } from "./FormFields";
 import { keyOf, nameShown, placesOf, readField, within, type Field } from "./form.ts";
 import { isUnused } from "./forms.ts";
-import { levelRows, pasted, withBreaks } from "./levelRows.ts";
+import { firstDrawn, levelRows, numbersOf, pasted, withBreaks } from "./levelRows.ts";
+import { LevelProgression, type Drawn } from "./LevelProgression";
+import { useHeld } from "../../lib/useKept";
 
 const LEVELS: Step[] = ["levels"];
 const BOX = "rounded-sm border bg-bg-2 px-1.5 text-sm text-text-0 focus:border-gold/70 focus:outline-none";
@@ -20,6 +22,11 @@ export default function SkillLevels({ form, announce }: { form: Form; announce: 
     if (!view && failed === undefined) load(LEVELS);
   }, [view, failed, load]);
   const [left, setLeft] = useState<string | null>(null);
+  // The progression over the table: shown or not, the value drawn and the level last gone to, for as long as the studio runs.
+  const [charted, setCharted] = useHeld("skill:progression", true);
+  const [drawName, setDrawName] = useHeld<string | null>("skill:progression:value", null);
+  const [picked, setPicked] = useState<number | null>(null);
+  const table = useRef<HTMLDivElement>(null);
   // The cells hold values alone, so a typed letter draws its own cell again and not the other thousand.
   const latest = useRef({ form, cells: [] as Field[][] });
   const act = useRef({
@@ -36,6 +43,25 @@ export default function SkillLevels({ form, announce }: { form: Form; announce: 
   const unused = view.rows.map((r) => isUnused(view.typeName, (p) => form.get([...LEVELS, r.step, ...p])));
   const number = (i: number) => form.get([...LEVELS, view.rows[i]!.step, "level"]) ?? String(i + 1);
   const locks = cells.map((of) => of.map((f) => lockReason(form, pathOf(placesOf(f, form.get)[0]!))));
+
+  // What can be drawn: the rows that are amounts at every level, by the draft, so a typed number moves its bar. A
+  // number that is a picture, a choice or the name of something else is no amount.
+  const names = (row: number) => cells[row]!.some((f) => { const value = readField(f, form.get); return value !== undefined && nameShown(f, value, form.nameOf(pathOf(placesOf(f, form.get)[0]!))) !== undefined; });
+  const shown = (f: Field) => form.typed.get(idOf(f))?.text ?? readField(f, form.get);
+  const drawn: Drawn[] = !charted ? [] : rows.flatMap(({ group, field }, row) => {
+    const numbers = field.control || field.options || names(row) ? null : numbersOf(cells[row]!.map(shown));
+    return numbers ? [{ row, name: `${field.set ? `${field.set}: ` : ""}${field.label}`, group, numbers }] : [];
+  });
+  const drawAt = firstDrawn(drawn, drawName);
+  const moved = (level: number) => { const f = drawn[drawAt] && cells[drawn[drawAt]!.row]![level]; return !!f && shown(f) !== (readField(f, form.stored) ?? ""); };
+  const goTo = (row: number, level: number) => {
+    setPicked(level);
+    // A value that cannot be changed has no box: its cell is shown all the same.
+    const cell = table.current?.querySelector<HTMLElement>(`[data-cell="${row} ${level}"]`);
+    const box = cell?.querySelector<HTMLElement>("input, textarea");
+    (box ?? cell)?.scrollIntoView({ block: "center", inline: "center" });
+    box?.focus({ preventScroll: true });
+  };
 
   const paste = (e: React.ClipboardEvent) => {
     const at = (e.target as HTMLElement).closest<HTMLElement>("[data-cell]")?.dataset.cell?.split(" ").map(Number);
@@ -56,12 +82,14 @@ export default function SkillLevels({ form, announce }: { form: Form; announce: 
   };
 
   return (
-    <div className="flex min-h-[240px] flex-1 flex-col py-3">
-      <p className="mb-2 text-xs text-text-2">
-        Cells copied from a spreadsheet can be pasted over several levels.{view.count > view.rows.length && ` The first ${view.rows.length} of ${view.count} levels are shown.`}
+    <div className={cx("flex flex-1 flex-col py-3", charted ? "min-h-[430px]" : "min-h-[240px]")}>
+      {charted && <LevelProgression rows={drawn} at={drawAt} choose={setDrawName} picked={picked} pick={goTo} levels={view.rows.map((_, i) => ({ number: number(i), exists: !unused[i], changed: moved(i) }))} />}
+      <p className="mb-2 flex items-center gap-3 text-xs text-text-2">
+        <span>Cells copied from a spreadsheet can be pasted over several levels.{view.count > view.rows.length && ` The first ${view.rows.length} of ${view.count} levels are shown.`}</span>
+        <button type="button" aria-pressed={charted} onClick={() => setCharted((on) => !on)} className={cx("ml-auto h-6 shrink-0 rounded-sm border px-2 text-xs font-medium", charted ? "border-[var(--home-tint-edge)] bg-bg-4 text-gold" : "border-line-strong text-text-1 hover:text-text-0")}>Progression</button>
       </p>
       {left && <p role="alert" className="mb-2 text-xs text-warn">{left}</p>}
-      <div className="min-h-0 flex-1 overflow-auto rounded-sm border border-line" onPaste={paste}>
+      <div ref={table} className="min-h-0 flex-1 overflow-auto rounded-sm border border-line" onPaste={paste}>
         <table className="border-separate border-spacing-0 text-xs">
           <thead>
             <tr>

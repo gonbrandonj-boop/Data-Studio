@@ -11,9 +11,13 @@ part-of = "studio-formats"
 [dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "tga"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["raw_value"] }
+# float_roundtrip: a step's numbers are read back to the bit, so a project reopened is the project saved
+# (scene/kept_tests.rs). Without it about one number in six of full width comes back as its neighbour.
+serde_json = { version = "1.0.154", features = ["raw_value", "float_roundtrip"] }
 studio-base = { path = "../studio-base" }
 studio-document = { path = "../studio-document" }
+# The .fbx reader runs in a jailed child of the program (model/fbx_host.rs).
+studio-jail = { path = "../studio-jail" }
 studio-media = { path = "../studio-media" }
 studio-tables = { path = "../studio-tables" }
 studio-worldfiles = { path = "../studio-worldfiles" }
@@ -24,3 +28,8 @@ workspace = true
 
 [dev-dependencies]
 studio-sah = { path = "../studio-sah" }
+
+# The reader child the test starts is this test binary itself (its own `main`, `harness = false`).
+[[test]]
+name = "fbx_jailed"
+harness = false

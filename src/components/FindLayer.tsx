@@ -4,14 +4,16 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import { Search } from "lucide-react";
+import { goBack, goForward, jump } from "../lib/back";
 import { FORMS, useApp } from "../stores/app";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { cx } from "./ui/primitives";
+import { useShellAsked } from "./shellAsk";
 
 const Find = lazy(() => import("../features/Find"));
 
 export const FIND_INPUT = "h-14 w-full shrink-0 bg-transparent pr-4 pl-12 text-base text-text-0 placeholder:text-text-2 focus:outline-none";
-export const FIND_HINT = "Type a command, a file, or a record's number";
+export const FIND_HINT = "Type a name, a number, a file, a text or a command";
 
 /** Where the keyboard was when Find opened. */
 let from: HTMLElement | null = null;
@@ -29,7 +31,7 @@ function showFind(): void {
 async function leave(open?: () => unknown): Promise<void> {
   flushSync(() => useApp.setState({ finding: open ? "busy" : null }));
   if (!open) return from?.focus({ preventScroll: true });
-  await open();
+  await jump(open); // Go back (Alt+Left) returns to where this was chosen from
   if (useApp.getState().finding === "busy") useApp.setState({ finding: null });
 }
 
@@ -42,10 +44,12 @@ export function FindButton() {
       aria-busy={busy}
       title={`${FIND_HINT} (Ctrl+K)`}
       onClick={showFind}
-      className="studio-find mb-1 flex h-9 w-full shrink-0 items-center gap-2.5 rounded-sm border border-line-strong bg-bg-0 px-2.5 text-sm text-text-2 hover:border-text-0 hover:text-text-0"
+      aria-label="Find a command, a file or a record"
+      className="studio-find"
     >
-      <Search size={16} className={cx(busy && "animate-pulse text-gold")} /> {busy ? "Opening…" : "Find"}
-      <kbd aria-hidden="true" className="ml-auto font-mono text-2xs">
+      <Search size={16} strokeWidth={1.7} className={cx("shrink-0", busy && "animate-pulse text-gold")} />
+      <span className="title-word">{busy ? "Opening…" : "Search"}</span>
+      <kbd aria-hidden="true" className="title-word ml-auto">
         Ctrl K
       </kbd>
     </button>
@@ -55,9 +59,16 @@ export function FindButton() {
 export function FindLayer() {
   const open = useApp((s) => s.finding === "open");
   const early = useRef("");
+  useShellAsked("find", showFind);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.isComposing && useApp.getState().finding === "open") return void leave();
+      // Go back and forward, as a browser has them: only what is shown changes.
+      if (e.altKey && !e.ctrlKey && !e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        if (blocked() || useApp.getState().finding) return;
+        e.preventDefault();
+        return e.key === "ArrowLeft" ? goBack() : goForward();
+      }
       if (!e.ctrlKey || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k" || blocked()) return;
       e.preventDefault();
       showFind();
@@ -71,7 +82,7 @@ export function FindLayer() {
   if (!open) return null;
   return (
     <div
-      className="studio-scrim fixed inset-0 z-40 flex items-start justify-center bg-black/60 pt-[12vh]"
+      className="studio-scrim fixed inset-0 z-40 flex items-start justify-center pt-[12vh]"
       onMouseDown={(e) => {
         if (e.target !== e.currentTarget) return;
         e.preventDefault(); // the press would take the keyboard from where it goes back to
@@ -84,7 +95,7 @@ export function FindLayer() {
         aria-modal="true"
         aria-label="Find"
         onKeyDown={(e) => e.key !== "Escape" && e.stopPropagation()}
-        className="studio-modal relative flex max-h-[70vh] w-[min(680px,90vw)] flex-col overflow-hidden rounded-md border border-line-strong bg-bg-0 shadow-[0_20px_60px_rgba(0,0,0,0.6)]"
+        className="studio-modal relative flex max-h-[70vh] w-[min(680px,90vw)] flex-col overflow-hidden border border-line-strong bg-bg-0"
       >
         <Search aria-hidden size={18} className="pointer-events-none absolute top-[19px] left-4 text-gold" />
         <ErrorBoundary>

@@ -186,6 +186,38 @@ impl Data {
         })
     }
 
+    /// This table with `cells` as its rows, one number for each column: of a table without a [`CODE`] column.
+    pub fn with_cells(&self, cells: Vec<Vec<i64>>) -> Self {
+        let row = |cells| Row {
+            cells,
+            code: Vec::new(),
+        };
+        Self {
+            rows: cells.into_iter().map(row).collect(),
+            ..self.clone()
+        }
+    }
+
+    /// Whether nothing but padding follows the last row: zeros, fewer than a cipher block of them.
+    pub fn ends_at_its_rows(&self) -> bool {
+        self.rest.len() < 16 && self.rest.iter().all(|b| *b == 0)
+    }
+
+    /// `file`, which held this table, with `new` instead: byte for byte when no row differs, else written and read
+    /// back first.
+    pub fn rewritten(&self, file: &Held, new: &Self) -> Result<Output> {
+        if new.rows == self.rows {
+            return Ok(file.original());
+        }
+        let body = new.write(file.header.is_none())?;
+        if Self::parse(&body)?.rows != new.rows {
+            return Err(FormatError::invalid(
+                "the table does not read back as written",
+            ));
+        }
+        file.with_table(body)
+    }
+
     fn write(&self, rest: bool) -> Result<Vec<u8>> {
         let mut out = self.head.clone();
         out.extend_from_slice(&(self.rows.len() as u32).to_le_bytes());

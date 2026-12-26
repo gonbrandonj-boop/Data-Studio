@@ -24,5 +24,5 @@ test("Settings opens with no project: the sidebar and the map's menu open it, an
   assert.ok(!/Settings are kept with a project/.test(menu));
   assert.match(read("src/components/Shell.tsx"), /settings: Settings,/, "the sidebar's row has its icon");
   // A project opened or closed resets the tabs; the Settings tab is the studio's own and stays (found in review).
-  assert.match(read("src/stores/app.ts"), /const kept = get\(\)\.tabs\.filter\(\(t\) => .* \|\| t\.kind === "settings"\);/);
+  assert.match(read("src/stores/app.ts"), /const kept = get\(\)\.tabs\.filter\(\(t\) => .* \|\| t\.kind === "settings" \|\| t\.kind === "scene"\);/);
 });

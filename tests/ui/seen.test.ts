@@ -56,8 +56,8 @@ test("a typed write cannot be sent without what the page saw", () => {
   const command = rust.slice(rust.indexOf("pub async fn table_set("), rust.indexOf("/// [`table_set`] on the app state."));
   assert.match(command, /\n    seen: Seen,\n/, "not optional: a call without it does not run");
   const set = rust.slice(rust.indexOf("pub(crate) fn set("), rust.indexOf("/// Points a reference column"));
-  assert.match(set, /with_edit\(state, table_id, \|doc\| \{\s+still\(doc, path, seen\)\?;\s+doc\.session\.set\(path, text\)\?;/, "checked under the lock the write is made under");
-  assert.match(read("src/lib/api.ts"), /tableSet: \(tableId: number, path: Step\[\], text: string, seen: Seen\) => invoke<TableState>\("table_set", \{ tableId, path, text, seen \}\)/);
+  assert.match(set, /guarded_edit\(state, table_id, Change::Set \{ path, text \}, impact, \|doc\| \{\s+still\(doc, path, seen\)\?;\s+doc\.session\.set\(path, text\)\?;/, "checked under the lock the write is made under");
+  assert.match(read("src/lib/api.ts"), /tableSet: \(tableId: number, path: Step\[\], text: string, seen: Seen, impact\?: string\) => invoke<TableState>\("table_set", \{ tableId, path, text, impact, seen \}\)/);
 });
 
 test("the grid, the record panel, the pickers and the form each send what they saw of the row", () => {
@@ -98,8 +98,13 @@ test("an act on many rows cannot be sent without the read its rows were named on
     return rust.slice(from, rust.indexOf("\n}\n", from));
   };
   for (const name of ["paste_labelled", "clear_labelled", "paste_records_labelled"]) assert.match(body(name), /plain: plain\(filter, sort\),\s+\};\s+with_edit\(state, table_id, \|doc\| \{\s+rows_still\(doc, seen, named\)\?;/, name);
-  for (const name of ["batch", "insert_like_seen", "insert_chosen", "remove_rows_seen"]) assert.match(body(name), /with_edit\(state, table_id, \|doc\| \{\s+rows_still\(doc, seen, Named::Rows\)\?;/, name);
-  assert.match(command("table_create_row"), /with_edit\(state, table_id, \|doc\| \{[^\n]*\n[^\n]*\n\s+rows_still\(doc, Some\(&seen\), Named::Rows\)\?;/);
+  assert.match(body("remove_rows_asked"), /guarded_edit\(\s+state,\s+table_id,\s+Change::Remove \{ list, rows \},\s+impact,\s+\|doc\| \{\s+rows_still\(doc, seen, Named::Rows\)\?;/, "remove_rows_asked");
+  for (const name of ["batch", "insert_like_seen", "insert_chosen"]) assert.match(body(name), /with_edit\(state, table_id, \|doc\| \{\s+rows_still\(doc, seen, Named::Rows\)\?;/, name);
+  // Create new, and the look at the row before it: both check the read first, by the door of an edit.
+  assert.match(command("table_create_row"), /super::new_row_check::create\(state, table_id, &form, &seen\)/);
+  const looks = read("src-tauri/src/commands/new_row_check.rs");
+  assert.equal(looks.match(/with_edit\(state, table_id, \|doc\| \{\s+\/\/[^\n]*\n\s+rows_still\(doc, Some\(seen\), Named::Rows\)\?;/g)?.length, 2);
+  assert.ok(!looks.includes("with_doc("));
 });
 
 test("paste, clear, batch, new rows and removal send the read the grid's rows are of", () => {
@@ -118,12 +123,12 @@ test("paste, clear, batch, new rows and removal send the read the grid's rows ar
   assert.match(clip, /api\.tablePasteRecords\(info\.tableId, a\.path, a\.filter, a\.sortKeys, text, target, mustSee\(at\), names\)/);
   assert.equal(read("src/features/table/useCellEdit.ts").match(/api\.tableClear\([^\n]*mustSee\(at\), names\)/g)?.length, 2, "Delete and Shift+Delete");
   const acts = read("src/features/table/useTableActions.ts");
-  assert.match(acts, /const rows = await rowIndexes\(undefined, seen\);\s+const r = await api\.tableRemoveRows\(tableId, path, rows, seen\)/, "named and removed on one read");
+  assert.match(acts, /const rows = await rowIndexes\(undefined, seen\);\s+const r = await api\.tableRemoveRows\(tableId, path, rows, seen, impact\)/, "named and removed on one read");
   assert.match(acts, /\(await rowIndexes\(undefined, seen\)\)\[0\] : undefined;\s+const r = await api\.tableInsertRow\(tableId, path, at, source \?\? null, undefined, like, key, seen\)/);
   assert.match(acts, /api\.tableCreateRow\(tableId, path, form, mustSee\(read\)\)/);
   // The form's row to copy was chosen on the table as the form opened, not as Create is pressed.
   assert.match(acts, /const createRow = \(form: NewRowForm, read = a\.seen\(\)\) => \{/);
-  assert.match(read("src/features/table/NewThing.tsx"), /const \[read\] = useState\(\(\) => seen\(\)\);[\s\S]*name: name\.trim\(\) \}, read\);/);
+  assert.match(read("src/features/table/NewThing.tsx"), /const \[read\] = useState\(\(\) => seen\(\)\);[\s\S]*api\.tableNewRowCheck\(tableId, path, form, read\)[\s\S]*onCreate\(form, read\);/);
   // A cut copies first, which can take a while: it clears on the read it copied from.
   assert.match(clip, /const names = a\.names\(\), at = a\.seen\(\);[^\n]*\n\s+try \{[\s\S]{0,400}if \(cut\) a\.clear\(names, at\);/);
   assert.match(read("src/features/table/useCellEdit.ts"), /const clear = \(names = a\.names\(\), at = a\.seen\(\)\) => \{/);

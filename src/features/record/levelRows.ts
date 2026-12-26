@@ -52,3 +52,41 @@ export function pasted(text: string, at: { row: number; level: number }, size: {
   const cells = all.filter((c) => c.row < size.rows && c.level < size.levels);
   return { cells, left: all.length - cells.length };
 }
+
+// The progression of one value over the levels (LevelProgression.tsx, Direction D v31's "Level progression").
+
+const NUMBER = /^-?\d+(\.\d+)?$/;
+
+/** A value's numbers over the levels: null where a level has no such value. Null for the whole row where a level's
+ *  value is not a number, or every one is 0: there is nothing to draw. */
+export function numbersOf(texts: readonly (string | undefined)[]): (number | null)[] | null {
+  if (texts.some((t) => t !== undefined && !NUMBER.test(t.trim()))) return null;
+  const numbers = texts.map((t) => (t === undefined ? null : Number(t)));
+  return numbers.some((n) => n !== null && n !== 0) ? numbers : null;
+}
+
+/** Which of the rows is drawn first: the one asked for by its `name` if it can be drawn, else the first whose numbers
+ *  change over the levels and are not the levels' own count (1, 2, 3…), else the first that can be drawn; -1 with none. */
+export function firstDrawn(rows: readonly { name: string; numbers: readonly (number | null)[] | null }[], name: string | null): number {
+  const asked = rows.findIndex((r) => r.numbers && r.name === name);
+  if (asked >= 0) return asked;
+  const counts = (n: readonly (number | null)[]) => n.every((v, i) => v === null || v === 0 || v === i + 1);
+  const moves = (n: readonly (number | null)[]) => new Set(n.filter((v) => v !== null)).size > 1;
+  const moving = rows.findIndex((r) => r.numbers && moves(r.numbers) && !counts(r.numbers));
+  return moving >= 0 ? moving : rows.findIndex((r) => r.numbers);
+}
+
+/** How tall each level's bar is, of 100: its size beside the largest size, 3 at least for a number that is not 0. */
+export function barsOf(numbers: readonly (number | null)[]): number[] {
+  const most = Math.max(0, ...numbers.map((n) => Math.abs(n ?? 0)));
+  return numbers.map((n) => (n === null || n === 0 || most === 0 ? 0 : Math.max(3, Math.round((Math.abs(n) / most) * 100))));
+}
+
+/** What the header says of the drawn value: where it starts and ends over the levels that exist. */
+export function spanSaid(numbers: readonly (number | null)[], exists: readonly boolean[]): string {
+  const held = numbers.filter((n, i): n is number => n !== null && exists[i] !== false);
+  if (held.length === 0) return "No level that exists has this value";
+  const n = (v: number) => v.toLocaleString("en-US");
+  if (held.length === 1) return `${n(held[0]!)} at its one level`;
+  return new Set(held).size === 1 ? `${n(held[0]!)} at each of ${held.length} levels` : `${n(held[0]!)} to ${n(held.at(-1)!)} over ${held.length} levels`;
+}

@@ -3,12 +3,15 @@
 // points at something. Every value is a FieldView of the editor's draft, as in any other form; nothing here writes.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, CopyCheck, ListTree, Search } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, CopyCheck, ListTree, Search } from "lucide-react";
 import { api, type ColumnView, type GridView, type Step } from "../../lib/api";
 import { cx, IconButton } from "../../components/ui/primitives";
 import RefPicker from "../table/RefPicker";
+import { parseInteger } from "../table/numbers";
+import { TABLE_NAMED } from "../../lib/recordRules";
 import { columnAt, fieldMatches, keyOf, typeAt, type Field, type Group } from "./form.ts";
 import { FieldView, FlagSet, Groups, idOf, lockReason, picksByName, type Form } from "./FormFields";
+import QuestFlow from "./QuestFlowView";
 import { countsOf, found, ITEM_COLUMNS, ITEMS, partName, QUEST, questLayout, REWARD_COLUMNS, REWARD_SAY, REWARDS, rewardOthers, TEXTS, TEXTS_SAY, type Line, type Named, type Part, type Text } from "./quest.ts";
 
 const LISTS = ["start_items", "required_items", "results", "npc_texts"];
@@ -85,7 +88,7 @@ export default function QuestForm({ form, groups, opened }: { form: Form; groups
   const section = (name: string, body: ReactNode, links?: ReactNode) => (
     <section key={name} data-group={name} className="scroll-mt-2 border-b border-line py-4 last:border-b-0">
       <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <h3 className="text-[15px] font-semibold text-text-0">{name}</h3>
+        <h3 className="text-md font-semibold text-text-0">{name}</h3>
         {links && <div className="ml-auto flex flex-wrap gap-x-4">{links}</div>}
       </div>
       {body}
@@ -103,7 +106,9 @@ export default function QuestForm({ form, groups, opened }: { form: Form; groups
     <>
       {groups.map((g) => {
         if (!OWN.includes(g.name)) return <Groups key={g.name} form={form} groups={[g]} opened={opened} />;
-        if (g.name === QUEST) return lines.length > 0 && section(QUEST, <LineGrid view={view} lines={lines} />);
+        // The flow follows the quest's own lines; a search narrows the form to its fields, which the flow has none of.
+        if (g.name === QUEST)
+          return [lines.length > 0 && section(QUEST, <LineGrid view={view} lines={lines} />), form.query === "" && <QuestFlow key="flow" form={form} texts={layout.texts} />];
         if (g.name === ITEMS)
           return items && section(
             ITEMS,
@@ -154,6 +159,18 @@ function Listed({ form, lists, children }: { form: Form; lists: string[]; childr
   return <div data-field={here.join(" ")}>{children}</div>;
 }
 
+/** Goes to the record a part names, as the table holds it. A quest found by its id alone is gone to by the number
+ *  shown, so not while that number is typed and not applied. */
+function GoTo({ form, part, named }: { form: Form; part: Part; named: Named }) {
+  const target = named.byId ? "quest" : columnAt(form.head, form.views, named.at)?.column.refers;
+  const value = form.get(named.at);
+  const number = parseInteger(value ?? "");
+  if (!target || !TABLE_NAMED[target]) return null;
+  const waits = !!named.byId && part.cells.some(form.changed);
+  const label = waits ? `Apply the typed number first, then go to the ${NOUN[named.kind]}` : `Go to the ${NOUN[named.kind]}, in ${TABLE_NAMED[target]}`;
+  return <IconButton icon={ArrowUpRight} label={label} disabled={number === null || waits} onClick={() => form.goRef(named.at, NOUN[named.kind], value ?? "", target, named.byId ? (number ?? undefined) : undefined)} />;
+}
+
 /** Values shown together, then the name of what they point at, and one button to pick it by name. */
 function PartView({ view, part, size }: { view: View; part: Part; size: Size }) {
   const { form, quiet } = view;
@@ -161,7 +178,8 @@ function PartView({ view, part, size }: { view: View; part: Part; size: Size }) 
   const value = named && form.get(named.at);
   const name = partName(part, form.get, form.changed, form.nameOf, (id) => view.quests.get(id));
   const canPick = !!named && form.editable && value !== undefined && lockReason(form, named.at) === null && picksByName(form.tableId, named.byId ? "quest" : columnAt(form.head, form.views, named.at)?.column.refers);
-  const button = named && canPick && <IconButton icon={Search} label={`Pick the ${NOUN[named.kind]} by name`} onClick={(e) => view.pick(part, e.currentTarget)} />;
+  const picker = named && canPick && <IconButton icon={Search} label={`Pick the ${NOUN[named.kind]} by name`} onClick={(e) => view.pick(part, e.currentTarget)} />;
+  const button = (picker || named) && <>{picker}{named && <GoTo form={form} part={part} named={named} />}</>;
   const shown = name !== null && (
     <span className={cx("min-w-0 text-xs", name ? "text-gold" : "text-text-2", size === "table" ? "truncate" : "break-words")} title={name}>
       {name ?? "No name found"}
@@ -263,7 +281,7 @@ function RewardActions({ form, row, count }: { form: Form; row: Line; count: num
 /** A text with shStudio's name and what it is for, and what the client does otherwise. */
 function TextView({ form, quiet, t }: { form: Form; quiet: Form; t: Text }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1">
+    <div data-text={t.label} tabIndex={-1} className="flex min-w-0 flex-col gap-1 rounded-sm focus-visible:outline focus-visible:outline-gold/70">
       <div className="flex flex-wrap items-baseline gap-x-1.5 text-xs">
         <span className={form.changed(t.field) ? "text-gold-strong" : "text-text-1"}>{t.label}</span>
         {t.for && <span className="text-text-2">({t.for})</span>}

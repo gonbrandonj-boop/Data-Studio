@@ -160,6 +160,26 @@ fn a_value_with_no_place_is_refused() {
     assert!(why.contains("record5c"), "{why}");
 }
 
+/// A value kept inside the record that the grid shows as a column of its own is told by that column's name.
+#[test]
+fn a_value_of_the_record_with_no_place_is_refused_by_its_columns_name() {
+    let bytes = file().write();
+    let (mut session, format) = opened(&bytes);
+    session
+        .set(&[f("items"), Step::Index(0), f("arg10")], "7")
+        .unwrap();
+    let why = saved(&session, format, &bytes).unwrap_err().to_string();
+    assert!(
+        why.contains("item 1:1: arg10 is not 0 (byte 114 of its record is 7)")
+            && why.contains("nothing was saved"),
+        "{why}"
+    );
+    session
+        .set(&[f("items"), Step::Index(0), f("arg10")], "0")
+        .unwrap();
+    saved(&session, format, &bytes).unwrap();
+}
+
 #[test]
 fn a_new_item_is_written_as_81_bytes() {
     let bytes = file().write();
@@ -363,4 +383,39 @@ fn a_row_with_no_record_is_written_over_zeros() {
     }
     (expected[0], expected[14]) = (2, 2);
     assert_eq!(bow.fixed[..], expected[..]);
+}
+
+/// An item taken out leaves a slot whose texts are each the NUL alone, whatever the file's own texts are: here none
+/// of them is empty, and the only item of the last type goes. With texts of no bytes the saved file would be one
+/// the studio's own reader refuses (it counts on the NUL of every text, as the clients' files have it).
+#[test]
+fn a_removed_item_leaves_a_slot_that_reads_again_also_where_no_text_of_the_file_is_empty() {
+    let with = |name: &[u8], fixed: Vec<u8>| ItemRecord {
+        texts: [[name, &[0]].concat(), b"A description\0".to_vec()],
+        fixed,
+    };
+    let bytes = ItemFile {
+        record: EP54_RECORD,
+        groups: vec![
+            vec![with(b"Sword", record(1, 1)), with(b"Axe", record(1, 2))],
+            vec![with(b"Bow", record(2, 1))],
+        ],
+    }
+    .write();
+    let (mut session, format) = opened(&bytes);
+    session.remove_rows(&[f("items")], &[2]).unwrap();
+    let gone = saved(&session, format, &bytes).unwrap();
+    let after = ItemFile::parse(&gone).expect("the saved file reads again");
+    assert_eq!(after.groups[1][0].texts, [vec![0], vec![0]]);
+    assert_eq!(after.keyed().count(), 2);
+    // And an empty description typed on the item that stays.
+    let (mut session, format) = opened(&bytes);
+    session
+        .set(&[f("items"), Step::Index(0), f("description")], "")
+        .unwrap();
+    let emptied = saved(&session, format, &bytes).unwrap();
+    assert_eq!(
+        ItemFile::parse(&emptied).unwrap().groups[0][0].texts[1],
+        [0]
+    );
 }

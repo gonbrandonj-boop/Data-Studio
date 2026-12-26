@@ -19,6 +19,7 @@ use studio_formats::archive::ClientArchive;
 use studio_formats::sdata::file::{self as sdata_file, SDataFormat};
 use studio_formats::tables::legacy_layout::{self, LAYOUT};
 use studio_formats::tables::path::{At, resolve};
+use studio_formats::tables::text::CodePage;
 use studio_formats::tables::{CellView, GridView, Session, Step};
 use tauri::AppHandle;
 
@@ -27,7 +28,7 @@ use super::pairs_edits::{Edit, EditView, Put, put_raw, replay, set_both};
 use super::pairs_values::{Found, differences, rows_in, rows_of, same_at, same_layout, take};
 use super::route::{self, Form};
 use super::{server, setup};
-use crate::commands::tables::{code_page, with_doc};
+use crate::commands::tables::with_doc;
 use crate::error::{CommandError, CommandResult};
 use crate::state::on_state;
 use crate::state::{AppState, OpenArchive};
@@ -93,11 +94,15 @@ pub struct PairState {
     pub all: usize,
     /// The pair's edits not saved yet, in order.
     pub edits: Vec<EditView>,
-    /// Why the last save was refused because a file changed elsewhere: the edits wait to be applied to the files as
-    /// they are now, or dropped.
+    /// Why the pair cannot be saved as it is: a file changed elsewhere, or the table was given another code page. The
+    /// edits wait to be applied to the files as they are now, or dropped.
     pub stale: Option<String>,
     /// The edits the last apply could not apply, in words.
     pub left: Vec<String>,
+    /// The code page both files' texts are read in, and written in.
+    pub code_page: String,
+    /// Whether that page is a guess, so the texts may be shown wrong.
+    pub page_unsure: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -163,10 +168,13 @@ pub(super) struct Pair {
     pub(super) server: Session,
     /// The edits not saved yet, in order.
     pub(super) edits: Vec<Edit>,
-    /// Why the last save was refused because a file changed elsewhere.
+    /// Why it cannot be saved as it is ([`PairState::stale`]).
     pub(super) stale: Option<String>,
     /// The edits the last apply could not apply, in words.
     pub(super) left: Vec<String>,
+    /// The page both files were read in, and whether it is a guess.
+    page: CodePage,
+    page_unsure: bool,
 }
 
 /// The open pairs. Every call on them takes this lock first, so two saves never run at once.
@@ -199,17 +207,30 @@ fn io(path: &Path, e: std::io::Error) -> CommandError {
     CommandError::new("io", format!("{}: {e}", crate::file_io::shown(path)))
 }
 
-/// Opens the pair `kind` of the client open as `id`, or gives the one open already with its edits.
+/// Opens the pair `kind` of the client open as `id`, or gives the one open already with its edits. When the client's
+/// table was given another code page since, one without edits is read again in it, and one with edits says that it must
+/// be ([`PairState::stale`]).
 pub(crate) fn open(state: &AppState, id: u64, kind: PairKind) -> CommandResult<PairOpened> {
     let archive = state.archive(id)?;
     let owner = owner_of(state);
     let mut all = pairs();
     // A client closed since: its pairs go.
     all.retain(|p| p.owner != owner || state.archive(p.client_id).is_ok());
-    let same = |p: &&Pair| {
+    let same = |p: &&mut Pair| {
         (p.owner, p.client_id, p.kind) == (owner, id, kind) && p.canonical == archive.canonical
     };
-    if let Some(pair) = all.iter().find(same) {
+    if let Some(pair) = all.iter_mut().find(same) {
+        // A page that cannot be asked just now is asked again at the save, which refuses then.
+        match pair.page_moved(state) {
+            Ok(Some(_)) if pair.edits.is_empty() && !pair.state().dirty => {
+                let mut fresh = read(state, id, &archive, kind)?;
+                fresh.id = pair.id;
+                *pair = fresh;
+            }
+            Ok(Some(why)) => pair.stale = Some(format!("{why} Your edits stay here.")),
+            Ok(None) => {}
+            Err(e) => tracing::warn!("an open pair's code page was not asked: {}", e.message),
+        }
         return Ok(pair.opened());
     }
     let pair = read(state, id, &archive, kind)?;
@@ -228,7 +249,20 @@ pub(crate) fn renew(state: &AppState, id: u64, keep: bool) -> CommandResult<Pair
             true => std::mem::take(&mut pair.edits),
             false => Vec::new(),
         };
-        let (edits, left) = replay(&mut fresh.client, &mut fresh.server, edits);
+        // A value used from the other side is text as the tables showed it in the page of then. Read in another
+        // page now, the tables would take it as other bytes: it is held back and named, to be used again.
+        let moved = fresh.page != pair.page;
+        let (held, edits): (Vec<_>, Vec<_>) =
+            (edits.into_iter()).partition(|edit| moved && edit.text_as_read());
+        let (edits, mut left) = replay(&mut fresh.client, &mut fresh.server, edits);
+        left.extend(held.iter().map(|edit| {
+            format!(
+                "{}: it was read in the code page {} and the tables are read in {} now. Use it again",
+                edit.words(),
+                pair.page.label(),
+                fresh.page.label()
+            )
+        }));
         (fresh.id, fresh.edits, fresh.left) = (pair.id, edits, left);
         *pair = fresh;
         Ok(pair.state())
@@ -278,7 +312,11 @@ pub(super) fn read(
     })?;
     let at = std::fs::canonicalize(&folder.path).map_err(|e| io(&folder.path, e))?;
     let (root, file, name) = server::file_of(state, id, &at.join(kind.server()).to_string_lossy())?;
-    let (page, store) = (code_page(state), legacy_layout::store()?);
+    // Both sides in the page the client's table opens in, one chosen for it by hand first: what the table editor
+    // shows of this file, the pair shows too, and a text typed here is written in that page on both sides. A page that
+    // cannot be told refuses the pair: its texts would else be typed in another one, and nothing would say so.
+    let (page, told) = route::page_of::opens_in(state, id, entry)?;
+    let store = legacy_layout::store()?;
     let client_was = route::bytes_now(state, id, entry)?;
     let now = |at: usize| route::bytes_now(state, id, at);
     let (table, form) = route::open_table(&archive.pack, entry, &client_was, &store, page, &now)?;
@@ -320,6 +358,8 @@ pub(super) fn read(
         edits: Vec::new(),
         stale: None,
         left: Vec::new(),
+        page,
+        page_unsure: told.unsure,
     })
 }
 
@@ -356,7 +396,32 @@ impl Pair {
             edits: self.edits.iter().map(Edit::view).collect(),
             stale: self.stale.clone(),
             left: self.left.clone(),
+            code_page: self.page.label().to_owned(),
+            page_unsure: self.page_unsure,
         }
+    }
+
+    /// Why the pair must be read again: the client's table opens in another code page now than the pair was read in.
+    /// `None` when it opens in the same one, and when the client's file is another now, which the save says itself.
+    fn page_moved(&mut self, state: &AppState) -> CommandResult<Option<String>> {
+        let archive = state.archive(self.client_id)?;
+        let Some(entry) = entry_of(&archive.pack, self.kind) else {
+            return Ok(None);
+        };
+        if route::bytes_now(state, self.client_id, entry)? != self.client_was {
+            return Ok(None);
+        }
+        let (page, told) = route::page_of::opens_in(state, self.client_id, entry)?;
+        if page == self.page {
+            self.page_unsure = told.unsure;
+            return Ok(None);
+        }
+        Ok(Some(format!(
+            "The code page of {} is {} now, and these tables were read in {}: they must be read again.",
+            self.shown,
+            page.label(),
+            self.page.label()
+        )))
     }
 
     fn opened(&self) -> PairOpened {
@@ -470,9 +535,13 @@ pub(crate) fn use_value(id: u64, from: Side, path: &[Step]) -> CommandResult<Pai
     })
 }
 
-/// Saves the pair `id`: both files, or neither.
+/// Saves the pair `id`: both files, or neither. Refused when the client's table was given another code page since the
+/// pair was read: its texts would be written in the page of before.
 pub(crate) fn save(state: &AppState, id: u64) -> CommandResult<PairSaved> {
-    with_pair(id, |pair| super::pairs_save::save_pair(state, pair))
+    with_pair(id, |pair| match pair.page_moved(state)? {
+        Some(why) => Err(super::pairs_save::stale(pair, "invalid_input", why)),
+        None => super::pairs_save::save_pair(state, pair),
+    })
 }
 
 /// The client the ground of the server map open as `table_id` comes from: the client linked to the old server's Data

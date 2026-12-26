@@ -106,6 +106,9 @@ pub(crate) fn set_open(state: &AppState, project: &Project) -> CommandResult<()>
         .write()
         .map_err(|_| CommandError::new("internal", "project lock poisoned"))? =
         Some(project.clone());
+    // Once more now that the project is the new one: a table that began to open in between is opened again, in the
+    // code page that is this project's.
+    state.bump_change_generation();
     Ok(())
 }
 
@@ -178,6 +181,7 @@ pub fn project_close(state: State<'_, AppState>) -> CommandResult<()> {
     if let Ok(mut project) = state.project.write() {
         *project = None;
     }
+    state.bump_change_generation();
     Ok(())
 }
 

@@ -228,6 +228,7 @@ fn a_weapon_row_draws_its_item_table_records_3do_with_that_records_texture() {
             reader: Reader::Item,
             texture: Some(r"Item\DDS\sword.dds".to_owned()),
             alpha: 1,
+            hold: None,
         }]
     );
     assert!(!drawn.textures_needed && drawn.needed.is_empty());
@@ -266,6 +267,7 @@ fn an_armour_row_draws_its_body_part_list_row_for_the_first_class_that_may_wear_
             reader: Reader::Character,
             texture: Some(r"Character\Human\DDS\up2.dds".to_owned()),
             alpha: 2,
+            hold: None,
         }]
     );
     // On a whole body, whose other lists this client lacks (each left out), moved by its action list, which it
@@ -463,7 +465,10 @@ fn a_row_the_client_draws_nothing_for_says_why() {
 fn only_an_item_or_monster_row_is_drawn() {
     let doc = items(&[(1, 1, 0, 6, 0)], |_| vec![0; 134]);
     let other = wanted_of(&doc, &[Step::Field("other".to_owned())], 0).unwrap_err();
-    assert!(other.contains("item, monster and NPC"), "{other}");
+    assert!(
+        other.contains("item, monster, NPC, costume, weapon skin and transformation"),
+        "{other}"
+    );
     let past = wanted_of(&doc, &items_list(), 5).unwrap_err();
     assert!(past.contains("row 5"), "{past}");
 }
@@ -572,6 +577,7 @@ fn an_itm_row_draws_its_own_3do_held_and_unmoved() {
             reader: Reader::Item,
             texture: Some(r"Item\DDS\sword.dds".to_owned()),
             alpha: 1,
+            hold: None,
         }]
     );
     assert!(files.clips.is_empty() && !files.textures_needed);
@@ -1084,4 +1090,175 @@ fn a_weapon_skin_draws_its_rows_model_for_its_faction() {
     );
     assert_eq!(skin_weapon(219), Some(19));
     assert_eq!(skin_weapon(221), None, "wings");
+}
+
+/// A body's lists, its action list one of `actions` rows, each named `a<row>.ANI` but those of `empty`.
+fn armed(folder: &str, stem: &str, actions: usize, empty: &[usize]) -> Client {
+    let names: Vec<String> = (0..actions)
+        .map(|row| match empty.contains(&row) {
+            true => String::new(),
+            false => format!("a{row}.ANI"),
+        })
+        .collect();
+    let mut files = body_lists(folder, stem, &[]);
+    files.retain(|(path, _)| !path.ends_with("_action.alt"));
+    let list = alt(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    files.push((
+        format!(r"Character\{folder}\{stem}_action.alt"),
+        raw("alt", &list),
+    ));
+    for table in ["01", "05", "09", "19"] {
+        let models = itm(
+            &["a.3DO", "held.3DO"],
+            &["held.dds"],
+            &[(0, -1, 0), (1, 0, 1)],
+        );
+        files.push((format!(r"Item\{table}.ITM"), raw("itm", &models)));
+    }
+    Client::new(files)
+}
+
+impl Client {
+    fn held(&mut self, wanted: &Wanted, body: Body) -> std::result::Result<Drawn, String> {
+        let files = &self.files;
+        held_on(wanted, &body, &mut |path: &str| {
+            Ok(files.get(path).cloned())
+        })
+    }
+}
+
+#[test]
+fn a_weapon_of_a_type_the_game_draws_its_own_way_is_held_that_way() {
+    let fighter = Body {
+        race: 0,
+        job: 0,
+        sex: 0,
+    };
+    let of = |table: &str| Wanted::Weapon {
+        table: format!(r"Item\{table}.ITM"),
+        record: 1,
+    };
+    let clip = |row: usize| format!(r"Character\Human\ANI\a{row}.ANI");
+    let second = |drawn: &Drawn| drawn.notes.iter().any(|n| n.contains("other hand"));
+    // Type 9 is turned about in the hand, and stands in action 64.
+    let mut client = armed("Human", "humf", 70, &[]);
+    let blade = client.held(&of("09"), fighter).unwrap();
+    let at = Hold {
+        bone: 24,
+        turned: true,
+    };
+    assert_eq!(blade.parts.last().unwrap().hold, Some(at));
+    assert_eq!(blade.clips[0], clip(64));
+    assert_eq!(blade.clips.len(), 5);
+    assert!(!second(&blade));
+    // Type 5 is the weapon hand's of a pair: the other hand's, which the game can draw too, is said and not drawn.
+    let dual = client.held(&of("05"), fighter).unwrap();
+    assert_eq!(dual.clips[0], clip(41));
+    assert_eq!(meshes(&dual).last().copied(), Some("held.3DO"));
+    let held = dual.parts.iter().filter(|p| p.hold.is_some()).count();
+    assert_eq!(held, 1);
+    assert!(second(&dual), "{:?}", dual.notes);
+    assert!(!second(&client.held(&of("01"), fighter).unwrap()));
+}
+
+#[test]
+fn a_weapon_is_held_at_its_bodys_hand_in_the_stance_of_its_type() {
+    let sword = Wanted::Weapon {
+        table: r"Item\01.ITM".to_owned(),
+        record: 1,
+    };
+    let fighter = Body {
+        race: 0,
+        job: 0,
+        sex: 0,
+    };
+    let drawn = armed("Human", "humf", 40, &[36])
+        .held(&sword, fighter)
+        .unwrap();
+    // The bare body (row 0 of each part, face 0 and hair 0), every part of it left out when the client lacks it,
+    // then the sword at the weapon hand's bone of a human man (24).
+    assert_eq!(
+        meshes(&drawn),
+        [
+            "upper0.3DC",
+            "hand0.3DC",
+            "lower0.3DC",
+            "foot0.3DC",
+            "face0.3DC",
+            "hair0.3DC",
+            "held.3DO"
+        ]
+    );
+    assert_eq!(drawn.optional, [0, 1, 2, 3, 4, 5]);
+    let holds: Vec<_> = drawn.parts.iter().map(|p| p.hold).collect();
+    let at = Hold {
+        bone: 24,
+        turned: false,
+    };
+    assert_eq!(holds[..6], [None; 6]);
+    assert_eq!(holds[6], Some(at));
+    assert_eq!(drawn.parts[6].reader, Reader::Item);
+    assert!(drawn.worn);
+    // A one-handed sword stands ready in action 34 and attacks with 35 to 38; the empty 36 is no clip.
+    let clip = |row: usize| format!(r"Character\Human\ANI\a{row}.ANI");
+    assert_eq!(drawn.clips, [clip(34), clip(35), clip(37), clip(38)]);
+
+    // A shield is on the shield arm (an elf woman's 14), standing in action 0: it has no attack of its own.
+    let shield = Wanted::Weapon {
+        table: r"Item\19.ITM".to_owned(),
+        record: 1,
+    };
+    let ranger = Body {
+        race: 1,
+        job: 2,
+        sex: 1,
+    };
+    let drawn = armed("Elf", "elwr", 2, &[]).held(&shield, ranger).unwrap();
+    assert_eq!(drawn.parts.last().unwrap().hold.unwrap().bone, 14);
+    assert_eq!(drawn.clips, [r"Character\Elf\ANI\a0.ANI"]);
+}
+
+#[test]
+fn what_cannot_be_held_says_why() {
+    let sword = Wanted::Weapon {
+        table: r"Item\01.ITM".to_owned(),
+        record: 1,
+    };
+    let fighter = Body::default();
+    // The action the game stands in with a sword names no clip, or the list ends before it.
+    for mut client in [
+        armed("Human", "humf", 40, &[34]),
+        armed("Human", "humf", 30, &[]),
+    ] {
+        let why = client.held(&sword, fighter).unwrap_err();
+        assert!(
+            why.contains("action 34") && why.contains("names no clip"),
+            "{why}"
+        );
+    }
+    // A client without the body's action list.
+    let mut bare = armed("Human", "humf", 40, &[]);
+    bare.files.retain(|path, _| !path.ends_with("_action.alt"));
+    let why = bare.held(&sword, fighter).unwrap_err();
+    assert!(why.contains(r"Character\Human\humf_action.alt"), "{why}");
+    // A record the weapon table lacks is the weapon's own refusal.
+    let missing = Wanted::Weapon {
+        table: r"Item\01.ITM".to_owned(),
+        record: 9,
+    };
+    assert!(
+        armed("Human", "humf", 40, &[])
+            .held(&missing, fighter)
+            .is_err()
+    );
+    // Only a weapon or a shield is held.
+    let armour = Wanted::Look {
+        look: ItemLook::Armour { part: 0, model: 1 },
+        body: fighter,
+        bodies: None,
+    };
+    assert_eq!(
+        armed("Human", "humf", 40, &[]).held(&armour, fighter),
+        Err(ONLY_HELD.to_owned())
+    );
 }

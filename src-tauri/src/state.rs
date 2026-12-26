@@ -45,6 +45,9 @@ pub struct TableDoc {
     pub file: Option<crate::commands::table_files::TableFile>,
     /// The old server's database beside an old client's table, once it was read.
     pub database: crate::legacy::db::marks::Kept,
+    /// Where the page its texts are shown in came from, and whether they may be shown wrong
+    /// ([`crate::legacy::route::page_of`]).
+    pub(crate) page_told: crate::legacy::route::page_of::Told,
 }
 
 pub struct OpenArchive {
@@ -66,12 +69,25 @@ pub struct AppState {
     pub children: Arc<Mutex<HashMap<u64, u32>>>,
     /// Open tables by id.
     pub tables: Mutex<HashMap<u64, TableDoc>>,
+    /// The journal of each open table of a client: its steps, kept for a studio that stops
+    /// ([`crate::table_journal`]). Locked after `tables`, never before.
+    pub(crate) journals: crate::table_journal::Journals,
     /// Open textures by id.
     pub textures: Mutex<HashMap<u64, crate::commands::textures::TextureDoc>>,
     /// Open sounds by id.
     pub sounds: Mutex<HashMap<u64, crate::commands::sounds::SoundDoc>>,
     /// Open model, animation and effect views by id (read-only).
     pub models: Mutex<HashMap<u64, crate::commands::models::ModelDoc>>,
+    /// The item meshes being edited, one document a file ([`crate::legacy::mesh_doc`]).
+    pub mesh_docs: Mutex<HashMap<u64, crate::legacy::mesh_doc::MeshDoc>>,
+    /// The scenes being built: source projects of models, which belong to no client. Each has a lock of its own
+    /// ([`crate::legacy::scene_doc::Slot`]); this one is held only to find, add or remove a scene, never while a
+    /// scene works or a disk is waited for.
+    pub scene_docs: Mutex<HashMap<u64, Arc<crate::legacy::scene_doc::Slot>>>,
+    /// The pictures being painted, one document a file ([`crate::legacy::paint_doc`]).
+    pub paint_docs: Mutex<HashMap<u64, crate::legacy::paint_doc::PaintDoc>>,
+    /// The clips being changed, one document a file ([`crate::legacy::clip_doc`]).
+    pub clip_docs: Mutex<HashMap<u64, crate::legacy::clip_doc::ClipDoc>>,
     /// The studio's own settings folder, set at startup; `None` in tests (and when `%APPDATA%` is unset). The game's maps
     /// are backed up in it ([`crate::server_maps`]).
     pub settings: Option<std::path::PathBuf>,
@@ -83,6 +99,14 @@ pub struct AppState {
     pub compared: Mutex<HashMap<u64, Arc<crate::commands::compare::Beside>>>,
     /// The names an old client's maps show, kept for its next map ([`crate::legacy::map_names::KeptNames`]).
     pub(crate) map_names: crate::legacy::map_names::KeptNames,
+    /// The code page chosen for, and told by, each open old client ([`crate::legacy::route::page_of`]). Never held
+    /// while a table is read.
+    pub(crate) client_pages: crate::legacy::route::page_of::KeptPages,
+    /// The table files on the disk whose page chosen by hand could not be kept on when the studio wrote them
+    /// ([`crate::legacy::route::file_pages`]).
+    pub(crate) owed_pages: crate::legacy::route::file_pages::Owed,
+    /// What refers to what in each open old client, as last read ([`crate::checks::graph`]).
+    pub(crate) graphs: crate::checks::graph::KeptGraphs,
     /// The forms found in the open old clients' clips, effects and meshes ([`crate::legacy::file_format`]).
     pub(crate) file_forms: crate::legacy::file_format::FileForms,
     /// What runs on each open old client, by archive id: saves or rebuilds, and how many
@@ -116,6 +140,9 @@ impl AppState {
         self.textures().clear();
         self.sounds().clear();
         self.models().clear();
+        self.mesh_docs().clear();
+        self.paint_docs().clear();
+        self.clip_docs().clear();
         self.tables().retain(|_, doc| doc.file.is_some());
         self.bump_change_generation();
     }
@@ -155,11 +182,50 @@ impl AppState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// The item meshes being edited (a poisoned lock is recovered, as for tables).
+    pub fn mesh_docs(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<u64, crate::legacy::mesh_doc::MeshDoc>> {
+        self.mesh_docs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The scenes being built (a poisoned lock is recovered, as for tables).
+    pub fn scene_docs(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<u64, Arc<crate::legacy::scene_doc::Slot>>> {
+        self.scene_docs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The pictures being painted (a poisoned lock is recovered, as for tables).
+    pub fn paint_docs(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<u64, crate::legacy::paint_doc::PaintDoc>> {
+        self.paint_docs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The clips being changed (a poisoned lock is recovered, as for tables).
+    pub fn clip_docs(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<u64, crate::legacy::clip_doc::ClipDoc>> {
+        self.clip_docs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Drops every document of archive `id` (the archive is closing; its unsaved work was confirmed away by the UI).
     pub fn drop_archive_documents(&self, id: u64) {
         self.textures().retain(|_, t| t.archive_id != id);
         self.sounds().retain(|_, t| t.archive_id != id);
         self.models().retain(|_, t| t.archive_id != id);
+        self.mesh_docs().retain(|_, t| t.archive_id != id);
+        self.paint_docs().retain(|_, t| t.archive_id != id);
+        self.clip_docs().retain(|_, t| t.archive_id != id);
         self.tables().retain(|_, t| t.archive_id != id);
     }
 
@@ -192,6 +258,26 @@ impl AppState {
                 .values()
                 .filter(|t| on(t.archive_id, t.entry))
                 .map(|t| t.title.clone()),
+        );
+        // A mesh being edited whose steps are not in the change list: closing its views would lose them. (Its views
+        // are open models, listed above: a document with nothing to lose adds nothing.)
+        out.extend(
+            self.mesh_docs()
+                .values()
+                .filter(|t| on(t.archive_id, t.entry) && t.changed())
+                .map(|t| format!("{} (model steps not in the change list)", t.title)),
+        );
+        out.extend(
+            self.paint_docs()
+                .values()
+                .filter(|t| on(t.archive_id, t.entry) && t.changed())
+                .map(|t| format!("{} (painted strokes not in the change list)", t.title)),
+        );
+        out.extend(
+            self.clip_docs()
+                .values()
+                .filter(|t| on(t.archive_id, t.entry) && t.changed())
+                .map(|t| format!("{} (clip steps not in the change list)", t.title)),
         );
         out
     }

@@ -100,14 +100,14 @@ function Card({ form, known }: { form: Form; known: Known }) {
   const tabName = MALL_TABS.find(([n]) => String(n) === tab)?.[1];
   return (
     <section data-group="Storefront" data-preview className="scroll-mt-2 border-b border-line py-4">
-      <h3 className="mb-3 text-[15px] font-semibold text-text-0">In the mall</h3>
+      <h3 className="mb-3 text-md font-semibold text-text-0">In the mall</h3>
       <div data-card className="flex max-w-[720px] gap-4 rounded-md border border-line-strong bg-bg-1 p-4">
         <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-sm border border-line-strong bg-bg-0">
           {icon ? <IconSprite cell={icon} size={40} label="" /> : <span className="text-2xs text-text-3">no icon</span>}
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <span className="min-w-0 text-[17px] font-semibold break-words text-text-0">{name || "(no name)"}</span>
+            <span className="min-w-0 text-lg font-semibold break-words text-text-0">{name || "(no name)"}</span>
             <span className="font-mono text-sm text-gold-strong tabular">{price || "0"} points</span>
             <span className={cx("rounded-sm border px-1.5 py-0.5 text-2xs", tab === "99" ? "border-warn/50 text-warn" : "border-line text-text-2")}>{tabName ?? `Tab ${tab}`}</span>
           </div>

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ListTree, Search, Settings2, type LucideIcon } from "lucide-react";
 import { settingMatches } from "./settingsSearch";
+import { cx } from "./primitives";
 
 /** Hide the panels (groups) the query leaves nothing of. A panel's own words, group name included, are
  *  its heading and text; rows marked `data-setting` are filtered one by one instead. Returns the shown ones. */
@@ -23,6 +24,11 @@ function filterPanels(body: HTMLElement, query: string): HTMLElement[] {
 }
 
 /** Index the rendered panels, so the page lists only the sections it shows. */
+const FLAT =
+  "[&_.studio-panel]:rounded-none [&_.studio-panel]:border-0 [&_.studio-panel]:bg-transparent [&_.studio-panel]:shadow-none " +
+  "[&_.studio-panel>header]:min-h-8 [&_.studio-panel>header]:bg-none [&_.studio-panel>header]:px-0 [&_.studio-panel>header]:py-1 " +
+  "[&_.studio-panel>.studio-panel-content]:px-0 [&_.studio-panel>.studio-panel-content]:pt-3 [&_.studio-panel>.studio-panel-content]:pb-0";
+
 export function SettingsPage({ title, subtitle, children, actions, icon: Icon = Settings2 }: { title: string; subtitle: string; children: ReactNode; actions?: ReactNode; icon?: LucideIcon }) {
   const content = useRef<HTMLDivElement>(null);
   const [sections, setSections] = useState<HTMLElement[]>([]);
@@ -69,9 +75,9 @@ export function SettingsPage({ title, subtitle, children, actions, icon: Icon = 
   };
   return (
     <div className="@container/settings flex h-full flex-col">
-      <div className="studio-heading flex flex-wrap items-center gap-3 border-b border-line px-6 py-4">
-        <Icon size={20} strokeWidth={1.65} className="text-gold" />
-        <h1 className="shrink-0 text-[21px] font-semibold tracking-tight">{title}</h1>
+      <div className="studio-heading flex min-h-12 flex-wrap items-center gap-3 border-b border-line px-3 py-1.5">
+        <Icon size={18} strokeWidth={1.65} className="text-gold" />
+        <h1 className="shrink-0 text-md font-semibold tracking-tight">{title}</h1>
         <span className="min-w-0 flex-1 truncate border-l border-line-strong pl-3 text-sm text-text-2" title={subtitle}>{subtitle}</span>
         <select className="h-8 max-w-[36%] rounded-sm border border-line-strong bg-bg-2 px-2 text-xs @min-[1070px]/settings:hidden"
           aria-label="Go to section" value={active} onChange={(e) => jump(Number(e.target.value))}>
@@ -100,7 +106,9 @@ export function SettingsPage({ title, subtitle, children, actions, icon: Icon = 
             </label>
             {query.trim() && sections.length === 0 && <p role="status" className="pt-4 text-sm text-text-2">No settings match &ldquo;{query.trim()}&rdquo;.</p>}
           </div>
-          <div ref={content} className="mx-auto flex max-w-[990px] flex-col gap-4 px-5 py-5">{children}</div>
+          {/* Sections, not cards (docs/REDESIGN.md, D22): a heading with a hairline under it and the controls below. The
+              shared Panel is drawn flat here; elsewhere it keeps its box. */}
+          <div ref={content} className={cx("mx-auto flex max-w-[990px] flex-col gap-6 px-5 py-5", FLAT)}>{children}</div>
         </div>
       </div>
     </div>

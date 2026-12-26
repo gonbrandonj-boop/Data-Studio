@@ -30,7 +30,7 @@ pub(super) const PLACES: std::ops::RangeInclusive<u8> = 1..=9;
 const DROP_ROWS: u64 = 1000;
 
 /// A change the monster editor asks for.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Edit {
     /// A value of the monster's row of `Mobs`.
@@ -46,7 +46,7 @@ pub(crate) enum Edit {
 }
 
 /// A monster's changes sent with a review's save of a client table: the values the client's file has no place for.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct MobEdits {
     pub mob: i64,
     pub edits: Vec<Edit>,

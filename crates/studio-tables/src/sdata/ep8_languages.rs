@@ -12,6 +12,7 @@ use super::ep8_tables;
 use super::fields::cut;
 use super::npc_quest::{NpcQuestFile, NpcRecord, QuestRecord};
 use crate::error::{FormatError, Result};
+use crate::tables::text::CodePage;
 
 impl Ep8Format {
     /// The text file `other`, of another language, made to fit the save that turned `before` (the data file and the
@@ -24,6 +25,20 @@ impl Ep8Format {
         after: (&[u8], &[u8]),
         other: &[u8],
     ) -> Result<Option<Vec<u8>>> {
+        self.other_language_in(before, after, other, (self.page, self.page))
+    }
+
+    /// [`Ep8Format::other_language`] for a file `other` that is read in another code page than the saved language's:
+    /// `pages` are the page the saved texts were typed in and the page `other` is read in. A new row's texts are then
+    /// written in `other`'s page, never as the bytes of the saved language's ([`carried`]). Refused, with the row, the
+    /// column and both pages, when `other`'s page has no letters for a text.
+    pub fn other_language_in(
+        self,
+        before: (&[u8], &[u8]),
+        after: (&[u8], &[u8]),
+        other: &[u8],
+        pages: (CodePage, CodePage),
+    ) -> Result<Option<Vec<u8>>> {
         let Some(texts) = self.texts else {
             return Ok(None);
         };
@@ -32,12 +47,12 @@ impl Ep8Format {
         let other = held(texts, other);
         let (data, data2) = (held(self.data, before.0), held(self.data, after.0));
         if self.data == "NpcQuest" {
-            return quests((&data, &was), (&data2, &now), &other);
+            return quests((&data, &was), (&data2, &now), &other, pages);
         }
         let Some(spec) = spec_of(self.data) else {
             return Ok(None);
         };
-        keyed(&spec, (&data, &was), (&data2, &now), &other)
+        keyed(&spec, (&data, &was), (&data2, &now), &other, pages)
     }
 
     /// Of the rows of the data file `data` that are the table's records, how many each text file of `texts` has no row
@@ -73,8 +88,43 @@ pub(super) fn spec_of(data: &str) -> Option<fn() -> Spec> {
     })
 }
 
+/// The stored text `text` of a new row, typed in the page `from`, as a file read in the page `to` holds it: its bytes
+/// when the pages are one, or it is plain ASCII, or `from` reads no text in it (bytes typed as bytes stay bytes); else
+/// the same letters in `to`'s bytes, with what follows its end kept. `Err` with the text as typed when `to` has no
+/// letters for it.
+fn carried(text: &[u8], (from, to): (CodePage, CodePage)) -> std::result::Result<Text, String> {
+    let typed = cut(text);
+    if from == to || typed.is_ascii() {
+        return Ok(text.to_vec());
+    }
+    let Some(shown) = from.decode_exact(typed) else {
+        return Ok(text.to_vec());
+    };
+    match to.encode_exact(&shown) {
+        Ok(bytes) if to.decode_exact(&bytes).as_deref() == Some(&shown) => {
+            Ok([&bytes[..], &text[typed.len()..]].concat())
+        }
+        _ => Err(shown),
+    }
+}
+
+/// Why a new row's text does not go into the other language's file: `what` names its row and column.
+fn not_carried(what: &str, text: &str, (from, to): (CodePage, CodePage)) -> FormatError {
+    let (from, to) = (from.label(), to.label());
+    FormatError::invalid(format!(
+        "{what}: the text “{text}” was typed in the code page {from}, and that file is read in {to}, which has no \
+         letters for it. Type that text in letters both pages have (plain English always is), or, if that file is \
+         written in {from} too, choose {from} as its page first"
+    ))
+}
+
 /// Of the quests `before` became `after` (each its data file and the saved language's texts), `other`'s texts.
-fn quests(before: (&Held, &Held), after: (&Held, &Held), other: &Held) -> Result<Option<Vec<u8>>> {
+fn quests(
+    before: (&Held, &Held),
+    after: (&Held, &Held),
+    other: &Held,
+    pages: (CodePage, CodePage),
+) -> Result<Option<Vec<u8>>> {
     let was = NpcQuestFile::parse_ep8(before.0.legacy(), &before.1.body)?.0;
     let now = NpcQuestFile::parse_ep8(after.0.legacy(), &after.1.body)?.0;
     if was.places() == now.places() {
@@ -83,7 +133,7 @@ fn quests(before: (&Held, &Held), after: (&Held, &Held), other: &Held) -> Result
     let (theirs, rest) = NpcQuestFile::parse_ep8(before.0.legacy(), &other.body).map_err(|e| {
         FormatError::invalid(format!("it does not fit the quests as they were: {e}"))
     })?;
-    let made = with_texts_of(now, &theirs);
+    let made = with_texts_of(now, &theirs, pages)?;
     let (_, mut strings) = made.write_ep8();
     strings.extend_from_slice(rest);
     if NpcQuestFile::parse_ep8(after.0.legacy(), &strings)?.0 != made {
@@ -95,15 +145,33 @@ fn quests(before: (&Held, &Held), after: (&Held, &Held), other: &Held) -> Result
 }
 
 /// `now` with the texts of each NPC and quest `theirs` has too: an NPC by its group, type and id, a quest by its id; of
-/// those listed twice, in their order.
-fn with_texts_of(mut now: NpcQuestFile, theirs: &NpcQuestFile) -> NpcQuestFile {
+/// those listed twice, in their order. One `theirs` has not is new: its texts, typed in the saved language's page, are
+/// written in the other file's (`pages`, [`carried`]).
+fn with_texts_of(
+    mut now: NpcQuestFile,
+    theirs: &NpcQuestFile,
+    pages: (CodePage, CodePage),
+) -> Result<NpcQuestFile> {
     let id = |n: &NpcRecord| [n.fixed[0], n.fixed[1], n.fixed[2]];
+    let carry = |text: &mut Vec<u8>, what: &dyn Fn() -> String| -> Result<()> {
+        *text = carried(text, pages).map_err(|typed| not_carried(&what(), &typed, pages))?;
+        Ok(())
+    };
     for (npcs, had) in now.groups.iter_mut().zip(&theirs.groups) {
         let mut found: HashMap<[u8; 3], VecDeque<&NpcRecord>> = HashMap::new();
         had.iter()
             .for_each(|n| found.entry(id(n)).or_default().push_back(n));
         for npc in npcs {
             let Some(was) = found.get_mut(&id(npc)).and_then(VecDeque::pop_front) else {
+                let [_, kind, number] = id(npc);
+                let what =
+                    |text: &str| format!("the new NPC of type {kind}, number {number}, its {text}");
+                let [name, greeting] = &mut npc.texts;
+                carry(name, &|| what("name"))?;
+                carry(greeting, &|| what("greeting"))?;
+                for gate in &mut npc.gates {
+                    carry(&mut gate.label, &|| what("gate's label"))?;
+                }
                 continue;
             };
             npc.texts.clone_from(&was.texts);
@@ -116,6 +184,17 @@ fn with_texts_of(mut now: NpcQuestFile, theirs: &NpcQuestFile) -> NpcQuestFile {
     (theirs.quests.iter()).for_each(|q| found.entry(q.id).or_default().push_back(q));
     for quest in &mut now.quests {
         let Some(was) = found.get_mut(&quest.id).and_then(VecDeque::pop_front) else {
+            let number = quest.id;
+            let what = |text: &str| format!("the new quest {number}, its {text}");
+            let [name, about] = &mut quest.texts;
+            carry(name, &|| what("name"))?;
+            carry(about, &|| what("description"))?;
+            for result in &mut quest.results {
+                carry(&mut result.response, &|| what("answer"))?;
+            }
+            for text in &mut quest.npc_texts {
+                carry(text, &|| what("NPC's text"))?;
+            }
             continue;
         };
         quest.texts.clone_from(&was.texts);
@@ -126,7 +205,7 @@ fn with_texts_of(mut now: NpcQuestFile, theirs: &NpcQuestFile) -> NpcQuestFile {
             text.clone_from(own);
         }
     }
-    now
+    Ok(now)
 }
 
 /// The products with another key than before, found by their code when one product alone has it: they swapped places, or
@@ -188,6 +267,7 @@ fn keyed(
     before: (&Held, &Held),
     after: (&Held, &Held),
     other: &Held,
+    pages: (CodePage, CodePage),
 ) -> Result<Option<Vec<u8>>> {
     let keys = spec().keys;
     let (was, now) = (
@@ -227,10 +307,23 @@ fn keyed(
         if own.contains(key) {
             last = Some(key);
         } else if !had.contains(key) {
-            let texts = columns
-                .iter()
-                .map(|c| c.map_or_else(Vec::new, |c| texts[c].clone()));
-            let row = (key.clone(), texts.collect());
+            // Typed in the saved language's page: written in this file's, never as the other page's bytes.
+            let carry = |(at, c): (usize, &Option<usize>)| -> Result<Text> {
+                let Some(c) = *c else {
+                    return Ok(Vec::new());
+                };
+                carried(&texts[c], pages).map_err(|typed| {
+                    let numbers: Vec<String> = key.iter().map(i64::to_string).collect();
+                    let what = format!(
+                        "the new row {}, its {}",
+                        numbers.join(", "),
+                        theirs.columns[at]
+                    );
+                    not_carried(&what, &typed, pages)
+                })
+            };
+            let texts: Result<Vec<Text>> = columns.iter().enumerate().map(carry).collect();
+            let row = (key.clone(), texts?);
             match last {
                 Some(at) => after.entry(at).or_default().push(row),
                 None => first.push(row),

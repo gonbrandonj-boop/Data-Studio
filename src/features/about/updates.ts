@@ -138,22 +138,3 @@ export async function downloadRelease(listUrl: string, release: Release, signal:
   signal.throwIfAborted();
   return blob;
 }
-
-let atStart: Promise<string | null> | undefined;
-
-/** The check at the app's start, once per run however often it is called: the newer version, told once, or null. A
- *  failure is only logged: the dialog checks again when it opens, and shows the reason. */
-export function checkAtStart(url: string, installed: string, tell: (version: string) => void, get: typeof fetch = fetch): Promise<string | null> {
-  return (atStart ??= (async () => {
-    if (!url) return null;
-    try {
-      const newest = (await checkUpdates(url, get))[0]!.version;
-      if (compareVersions(newest, installed) <= 0) return null;
-      tell(newest);
-      return newest;
-    } catch (e) {
-      console.warn("the check for updates failed", e);
-      return null;
-    }
-  })());
-}

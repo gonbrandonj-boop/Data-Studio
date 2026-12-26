@@ -171,3 +171,17 @@ fn tables_without_keyed_texts_and_files_that_do_not_read_are_said() {
             .is_err()
     );
 }
+
+#[test]
+fn of_a_key_listed_twice_the_last_row_is_compared_as_the_table_reads_it() {
+    let usa = ep8_texts(&["id", "name"], &[(0, &[b"Wolf"])]);
+    // The first row holds English's own name; the last one, which the table shows, is translated.
+    let ger = ep8_texts(&["id", "name"], &[(0, &[b"Wolf"]), (0, &[b"Wolf de"])]);
+    let monsters_file = monsters(&[0]);
+    let found = format("DBMonsterData.SData")
+        .translations(&monsters_file, &usa, &[&ger])
+        .unwrap()
+        .unwrap();
+    let german = &found.others[0];
+    assert_eq!((german.same, german.fine, german.doubled), (0, 1, 1));
+}

@@ -38,6 +38,12 @@ fn dir(state: &AppState) -> CommandResult<PathBuf> {
     Ok(places::profile(state)?.join(crate::edition::NAME).join(DIR))
 }
 
+/// The refusals of a place holding key material ([`super::import::refuse_key`]); the words name no path.
+const KEY_NOT_READ: &str = "A file or folder holding key material was chosen: the studio never reads a profile from \
+                            there. Nothing was imported.";
+const KEY_NOT_WRITTEN: &str = "A file or folder holding key material was chosen: the studio never writes a profile \
+                               there. Nothing was written.";
+
 fn is_toml(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("toml"))
@@ -192,6 +198,8 @@ fn changes(now: &Profile, was: Option<&Profile>, all: &[Profile]) -> Vec<String>
 /// Takes the profile file `path` into the registry as `<id>.json`; with `dry`, only says what that would do. Refused,
 /// with nothing written, when the file does not read or its profile does not resolve among those that are there.
 pub(crate) fn import(state: &AppState, path: &Path, dry: bool) -> CommandResult<Imported> {
+    // Told by its name alone, before anything of it is read: what a file that does not parse says could repeat it.
+    super::import::refuse_key(path).map_err(|_| invalid(KEY_NOT_READ))?;
     let dir = dir(state)?;
     let custom = read(path).map_err(|why| invalid(format!("{}: {why}", leaf(path))))?;
     let (held, _) = read_all(&dir);
@@ -253,6 +261,8 @@ fn held(dir: &Path, id: &str) -> CommandResult<(PathBuf, Custom)> {
 
 /// Writes the custom profile `id` to `path`, as TOML when its name ends so, else as JSON.
 pub(crate) fn export(state: &AppState, id: &str, path: &Path) -> CommandResult<()> {
+    super::import::refuse_key(path).map_err(|_| invalid(KEY_NOT_WRITTEN))?;
+    crate::project::refuse_export_into(state, path, "The profile file")?;
     let (_, custom) = held(&dir(state)?, id)?;
     let text = match is_toml(path) {
         true => toml::to_string_pretty(&custom).map_err(|e| e.to_string()),

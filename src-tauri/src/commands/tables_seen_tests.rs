@@ -156,6 +156,42 @@ fn a_value_typed_while_another_cell_was_written_is_taken_its_row_did_not_move() 
     assert_eq!(shown(&state, table, "required_level"), ["70", "71", "13"]);
 }
 
+/// A row's values taken across from another client are written on the bare revision the row was read at: any
+/// change of the table since refuses them, where a row's place alone would let them through.
+#[test]
+fn values_written_on_a_bare_revision_are_refused_once_anything_of_the_table_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path());
+    let table = opened(&state, dir.path());
+    let row = vec![Step::Field("items".to_owned()), Step::Index(0)];
+    let edits = [studio_formats::tables::session::FieldEdit {
+        path: vec![Step::Field("required_level".to_owned())],
+        text: "50".to_owned(),
+    }];
+    let read_at = Seen::Revision(counters(&state, table).0);
+    let by_place = seen_now(&state, table);
+    // Another value of the table changes after the row was read.
+    let first = seen(&state, table, "12");
+    set(&state, table, &cell(1, "required_level"), "71", &first).unwrap();
+    let was = counters(&state, table);
+    let refused = super::set_fields(&state, table, &row, &edits, Some(&read_at)).unwrap_err();
+    assert_eq!(refused.code, "conflict", "{}", refused.message);
+    assert_eq!(shown(&state, table, "required_level"), ["11", "71", "13"]);
+    assert_eq!(counters(&state, table), was);
+    // The same write named by its row's place is taken: its row did not move. That is the typed cell's rule, and
+    // why a reviewed transfer does not use it.
+    super::set_fields(&state, table, &row, &edits, Some(&by_place)).unwrap();
+    assert_eq!(shown(&state, table, "required_level"), ["50", "71", "13"]);
+    // Read again, the bare revision is taken.
+    let again = Seen::Revision(counters(&state, table).0);
+    let edits = [studio_formats::tables::session::FieldEdit {
+        path: vec![Step::Field("required_level".to_owned())],
+        text: "51".to_owned(),
+    }];
+    super::set_fields(&state, table, &row, &edits, Some(&again)).unwrap();
+    assert_eq!(shown(&state, table, "required_level"), ["51", "71", "13"]);
+}
+
 #[test]
 fn rows_taken_out_and_put_back_by_undo_still_refuse_what_was_typed_before_and_take_it_typed_again()
 {

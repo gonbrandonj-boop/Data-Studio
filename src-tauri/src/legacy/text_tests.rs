@@ -540,3 +540,33 @@ fn opening_a_client_removes_only_a_save_s_leftovers() {
     crate::commands::legacy_open::open(&o.state, &o.sah).unwrap();
     assert_eq!(names_in(&folder), kept);
 }
+
+/// A page chosen for the client is the page of its text files too: read in it, written in it, and as before once the
+/// client is Automatic again.
+#[test]
+fn a_text_file_is_read_and_written_in_the_page_chosen_for_its_client() {
+    use crate::legacy::route::page_of::choose;
+    let o = Opened::new(false);
+    let chinese = "[Game]\r\n; 骑士之剑\r\nWidth=800";
+    let gbk = studio_formats::tables::text::CodePage::from_label("GBK").unwrap();
+    let file = o.file("readme.txt", &gbk.encode_exact(chinese).unwrap());
+    replace(&o.state, o.id, &o.seen(), 0, &file).unwrap();
+    assert_eq!(
+        open(&o.state, o.id, &README).unwrap().encoding,
+        "Korean (949)"
+    );
+
+    choose(&o.state, o.id, Some("GBK")).unwrap();
+    let shown = open(&o.state, o.id, &README).unwrap();
+    assert_eq!(shown.text, chinese);
+    assert_ne!(shown.encoding, "Korean (949)");
+    let edited = shown.text.replace("Width=800", "Width=1024");
+    let saved = save(&o.state, o.id, &README, &as_opened(&shown), &edited, AT).unwrap();
+    assert_eq!(saved.sha256, sha(&gbk.encode_exact(&edited).unwrap()));
+
+    choose(&o.state, o.id, None).unwrap();
+    assert_eq!(
+        open(&o.state, o.id, &README).unwrap().encoding,
+        "Korean (949)"
+    );
+}

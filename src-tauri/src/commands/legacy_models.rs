@@ -15,6 +15,7 @@ use tauri::ipc::Response;
 
 use crate::commands::models::{Decoded, Located, ModelDoc, ModelInfo, model_info, read_bytes};
 use crate::error::{CommandError, CommandResult};
+use crate::legacy::mesh_doc;
 use crate::legacy::row_files::entry_now;
 use crate::state::{AppState, OpenArchive};
 
@@ -189,6 +190,36 @@ pub(crate) fn read(
     Ok(legacy::read(reader, &bytes, episode8, frame)?)
 }
 
+/// [`read`] for a view: through the file's document when it is being edited ([`mesh_doc`]), so every view of the file
+/// draws the document's steps and its preview. What is exported, copied as text or checked reads the file itself.
+pub(crate) fn read_shown(
+    state: &AppState,
+    archive: &OpenArchive,
+    archive_id: u64,
+    entry: usize,
+    reader: Reader,
+    frame: u32,
+) -> CommandResult<legacy::Opened> {
+    match shown_now(state, archive, archive_id, entry, reader, frame) {
+        Some(read) => read,
+        None => read(state, archive, archive_id, entry, reader, frame),
+    }
+}
+
+/// [`read_shown`] when the file's document shows a step or a preview; else none, and the view reads the file.
+pub(crate) fn shown_now(
+    state: &AppState,
+    archive: &OpenArchive,
+    archive_id: u64,
+    entry: usize,
+    reader: Reader,
+    frame: u32,
+) -> Option<CommandResult<legacy::Opened>> {
+    let bytes = mesh_doc::shown(state, archive, archive_id, entry)?;
+    let episode8 = archive.pack.client().index().version == 1;
+    Some(legacy::read(reader, &bytes, episode8, frame).map_err(Into::into))
+}
+
 /// The entry of `pack` named `path` (Windows-1252), as the client's lookup finds it: under the root `data` too.
 pub(crate) fn find(pack: &ClientArchive, path: &[u8]) -> Option<usize> {
     let ids = ids_of(path);
@@ -305,7 +336,7 @@ pub(crate) fn open(
             ),
         )
     })?;
-    let opened = read(state, &archive, archive_id, entry, reader, 0)?;
+    let opened = read_shown(state, &archive, archive_id, entry, reader, 0)?;
     let mut model = opened.model;
     to_right_handed(&mut model);
     let located = textures(state, &mut model, &archive, archive_id, &title, reader);
@@ -327,6 +358,55 @@ pub(crate) fn open(
         reader,
         by_path,
     })
+}
+
+/// Reads the item or character mesh the open view `id` shows again, as its document has it now ([`read_shown`]), keeping the
+/// textures and the notes shown on it: the same view, drawn anew.
+#[tauri::command]
+pub async fn legacy_model_reshow(app: AppHandle, model_id: u64) -> CommandResult<ModelInfo> {
+    crate::state::on_state(&app, move |state| reshow(state, model_id)).await
+}
+
+/// [`legacy_model_reshow`] on the app state.
+pub(crate) fn reshow(state: &AppState, id: u64) -> CommandResult<ModelInfo> {
+    let (archive_id, entry) = opened(state, id)?;
+    let archive = state.archive(archive_id)?;
+    let title = archive.pack.display_name(entry);
+    let reader = match legacy::reader_of(&title) {
+        Some(reader @ (Reader::Item | Reader::Character)) => reader,
+        _ => {
+            return Err(CommandError::new(
+                "invalid_input",
+                format!(
+                    "{title} is no .3DO item mesh and no .3DC character mesh: only those are drawn anew from a \
+                     document"
+                ),
+            ));
+        }
+    };
+    let read = read_shown(state, &archive, archive_id, entry, reader, 0)?;
+    let mut model = read.model;
+    to_right_handed(&mut model);
+    let mut docs = state.models();
+    let d = docs
+        .get_mut(&id)
+        .ok_or_else(|| CommandError::not_found(NOT_OPEN))?;
+    let Decoded::Model(old) = &mut d.decoded else {
+        return Err(CommandError::not_found(NOT_OPEN));
+    };
+    if d.look || old.meshes.len() != model.meshes.len() {
+        return Err(CommandError::new(
+            "invalid_input",
+            "this view is not this file alone, or its file changed: open it again",
+        ));
+    }
+    for (new, was) in model.meshes.iter_mut().zip(&old.meshes) {
+        new.texture = was.texture;
+    }
+    model.textures = std::mem::take(&mut old.textures);
+    model.notes = std::mem::take(&mut old.notes);
+    **old = model;
+    describe(state, id, d, &archive, reader, &read.layout)
 }
 
 /// The archive and entry of the open legacy model `id`, with its model.

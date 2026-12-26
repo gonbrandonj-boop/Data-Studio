@@ -33,11 +33,16 @@ test("a tab's menu puts it beside the others and back, and the strip says which 
   // Offered only where it can be done: a tab already beside goes back; one that may not go beside is not asked.
   assert.match(menu, /\.\.\.\(beside \? \[\{ action: "back" as const, label: "Move back to the first area"/);
   assert.match(menu, /\.\.\.\(!beside && !narrow && tab && canGoBeside\(tab, isMapTab\(tab, tables\)\) \? \[\{ action: "beside" as const, label: "Show beside the others"/);
-  assert.match(menu, /\.\.\.\(layout\.side\.length \? \[\{ action: "one" as const, label: "One area again" \}\] : \[\]\)/);
+  assert.match(menu, /\.\.\.\(layout\.side\.length \? \[\{ action: "one" as const, label: "One area again", group: 3 \}\] : \[\]\)/);
   assert.match(menu, /const why = moveTab\(key, to\);\s+if \(why\) toast\("warn", why\);/, "a refusal says why");
   const strip = readFileSync("src/components/Shell.tsx", "utf8");
   assert.match(strip, /aria-selected=\{active\}\s+data-shown=\{behind \? "" : undefined\}/, "one tab is selected: the one keys go to; the other on screen is marked, not selected");
-  assert.match(strip, /\{beside && <PanelRight size=\{12\} aria-label="In the second area"/);
+  assert.match(strip, /const where = `In the \$\{AREA_NAMES\[area\]\} area`;/, "the second, the third or the fourth");
+  assert.match(strip, /\{beside && <PanelRight size=\{12\} aria-label=\{where\}/);
+  // With several areas a tab goes to any other one in use, or to the next free one; alone in its area it is not
+  // offered a new one, which would only move its place.
+  assert.match(menu, /const further = \(\[1, 2, 3\] as const\)\.filter\(\(a\) => may && used > 1 && a !== own && a <= Math\.min\(used, 3\) && !\(a === 1 && own === 0\) && !\(a === used && lone\)\);/);
+  assert.match(menu, /label: a < used \? `Move to the \$\{AREA_NAMES\[a\]\} area` : `Move to a new area, the \$\{AREA_NAMES\[a\]\}`/);
   assert.match(strip, /Keys go to <span className="text-text-0">\{target\}<\/span>/, "in words too, in the status line");
   const css = readFileSync("src/styles/studio.css", "utf8");
   assert.match(css, /\.studio-tabs \[role=tab\]\[data-shown\]::after \{[^}]*background: var\(--color-line-strong\);/, "not the gold of the tab in front");

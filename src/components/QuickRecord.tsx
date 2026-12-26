@@ -11,8 +11,9 @@ import { tableTitle, useApp } from "../stores/app";
 import { recordId, type RecordKind } from "../features/findRules";
 import { useReviewAsk } from "../features/review/ask";
 import { nameView } from "../features/record/names";
-import { track } from "../features/table/pending";
+import { runningChange, track } from "../features/table/pending";
 import { seenAt } from "../features/table/seen";
+import { keepTyped, typedDone } from "../features/table/typedSend";
 import { findFields, FIRST_SHOWN, kindFilter, quickFields, rowKey, type QuickField } from "./quickFields";
 import QuickClone from "./QuickClone";
 import QuickServer from "./QuickServer";
@@ -90,6 +91,19 @@ export default function QuickRecord({ at, onBack, run, review, onGo }: { at: Qui
   }, [place, revision]);
   const ready = shown && place && shown.row.index === place.row ? shown : null;
   const fields = useMemo(() => (ready ? quickFields(ready.view, ready.row) : []), [ready]);
+  // What is typed and not written yet is kept on every key, so a stop before it is written loses none of it.
+  useEffect(() => {
+    if (!place || !ready) return;
+    const { tableId, list } = place;
+    const kept = fields.flatMap((f) => {
+      const text = typed[f.key];
+      return text === undefined || text === f.text ? [] : [{ path: [list, ready.row.step, f.step], text, was: f.text }];
+    });
+    if (kept.length > 0) keepTyped(tableId, "quick", kept);
+    else typedDone(tableId, "quick");
+  }, [place, ready, fields, typed]);
+  const typedTable = place?.tableId;
+  useEffect(() => () => void (typedTable !== undefined && typedDone(typedTable, "quick")), [typedTable]);
 
   /** Writes what was typed for `f`, after the writes before it. False: refused, with the text still in its box. */
   const write = useCallback((of: Shown, tableId: number, list: string, f: QuickField, text: string): Promise<boolean> => {
@@ -123,7 +137,10 @@ export default function QuickRecord({ at, onBack, run, review, onGo }: { at: Qui
       if (ready && place) for (const f of fields) if (typed[f.key] !== undefined && typed[f.key] !== f.text) void write(ready, place.tableId, place.list, f, typed[f.key]!);
       const id = added.current;
       if (id === null) return;
-      void queue.current.then(() => {
+      // A change of the table still on its way (a clone just sent) is waited for: its tab is not closed unasked, and
+      // not asked about, before the table says whether it changed.
+      const settled = queue.current.then(() => runningChange(id)).catch(() => undefined);
+      void settled.then(() => {
         const s = useApp.getState();
         const table = s.tables[id];
         // Its tab stays while values typed for the server wait: their review is this table's.
@@ -196,6 +213,8 @@ export default function QuickRecord({ at, onBack, run, review, onGo }: { at: Qui
   const toReview = () => void settle().then((kept) => kept && place && review(place.tableId, { ...at, row: place.row }));
 
   const onKeyDown = (e: KeyboardEvent) => {
+    // A key that belongs to a word being composed (Korean, Chinese, Japanese input) is no command.
+    if (e.nativeEvent.isComposing) return;
     const by = e.altKey ? { ArrowDown: 1, ArrowUp: -1 }[e.key] : undefined;
     if (by) return e.preventDefault(), e.stopPropagation(), void go(by);
     if (e.ctrlKey && e.key === "Enter") return e.preventDefault(), e.stopPropagation(), toReview();
@@ -272,7 +291,7 @@ export default function QuickRecord({ at, onBack, run, review, onGo }: { at: Qui
               onReview={(tableId) => void settle().then((kept) => kept && review(tableId, { ...at, row: place.row }))}
             />
           )}
-          {cloning && thing && place && <QuickClone tableId={place.tableId} list={place.list} thing={thing} view={ready.view} row={ready.row} name={name} onDone={cloned} onClose={() => setCloning(false)} />}
+          {cloning && thing && place && <QuickClone key={`${place.tableId}/${ready.row.index}/${rowKey(ready.view, ready.row) ?? name}`} archiveId={at.archiveId} tableId={place.tableId} list={place.list} thing={thing} view={ready.view} row={ready.row} name={name} onDone={cloned} onClose={() => setCloning(false)} />}
           <div className="mt-2 flex items-center gap-1.5 border-t border-line pt-2">
             <IconButton icon={Undo2} label={info?.state.undoWhy ?? "Undo the last change of this table"} disabled={!info?.state.canUndo} onClick={() => void undo()} />
             {thing && <IconButton icon={CopyPlus} label={`Clone this ${thing}: a copy with the next free number`} disabled={!info?.editable || cloning} onClick={clone} />}

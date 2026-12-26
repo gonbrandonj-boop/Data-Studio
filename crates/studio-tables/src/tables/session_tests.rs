@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicU64;
 
 use super::records::is_header_row;
@@ -250,6 +250,7 @@ pub(super) fn session(root: Table) -> Session {
         note: None,
         undo: Vec::new(),
         redo: Vec::new(),
+        fallen: 0,
         saved: Saved::default(),
         revision: 0,
         shape: 0,
@@ -257,6 +258,7 @@ pub(super) fn session(root: Table) -> Session {
         moved: (0, Vec::new()),
         order_builds: AtomicU64::new(0),
         base: None,
+        journal: None,
     }
 }
 
@@ -1109,6 +1111,7 @@ fn session_of(schema_id: [u8; 4], layout: u32, schema: Schema, root: Table) -> S
         note: None,
         undo: Vec::new(),
         redo: Vec::new(),
+        fallen: 0,
         saved: Saved::default(),
         revision: 0,
         shape: 0,
@@ -1116,6 +1119,7 @@ fn session_of(schema_id: [u8; 4], layout: u32, schema: Schema, root: Table) -> S
         moved: (0, Vec::new()),
         order_builds: AtomicU64::new(0),
         base: None,
+        journal: None,
     }
 }
 
@@ -2265,6 +2269,198 @@ fn filters_written_before_expressions_read_as_they_did() {
     );
     // A value with && in it and no quotes: the rows it found, and a word about how it reads now.
     assert_eq!(rows(&s, "name~rock && roll"), (vec![0], 1, vec![]));
+}
+
+/// `:edited` leaves the rows that hold a change since the last save, beside the filter's other parts. A save empties
+/// it though the document is the same, and so does taking the change back.
+#[test]
+fn filter_edited_leaves_the_rows_changed_since_the_last_save() {
+    let mut s = session(document());
+    let rows = |s: &Session, filter: &str| {
+        let v = s.view_sorted(&quests(), 0, 10, filter, &[], None).unwrap();
+        assert_eq!(v.filter_problems, vec![], "{filter}");
+        (matched(&v), v.matched)
+    };
+    let none = (Vec::<usize>::new(), 0);
+    assert_eq!(rows(&s, ":edited"), none, "a table as it was opened");
+    assert_eq!(rows(&s, "").0, vec![0, 1, 2]);
+
+    s.set(&path(&["quests", "1", "previous_quest_id"]), "7")
+        .unwrap();
+    assert_eq!(rows(&s, ":edited"), (vec![1], 1));
+    assert_eq!(rows(&s, ":EDITED"), (vec![1], 1), "any case");
+    assert_eq!(rows(&s, " :edited "), (vec![1], 1), "as a part, trimmed");
+    // A value inside a row's own list is a change of that row.
+    s.set(&path(&["quests", "0", "start_items", "0", "type_id"]), "9")
+        .unwrap();
+    assert_eq!(rows(&s, ":edited"), (vec![0, 1], 2));
+    // Beside the other parts every part must hold, in any order; sorted like any other view.
+    assert_eq!(rows(&s, ":edited, id>=2"), (vec![1], 1));
+    assert_eq!(rows(&s, "start_npc_type=8, :edited"), (vec![0], 1));
+    assert_eq!(rows(&s, "second, :edited"), (vec![1], 1));
+    assert_eq!(rows(&s, ":edited, third"), none);
+    let sorted = s
+        .view_sorted(&quests(), 0, 10, ":edited", &[("id", true)], None)
+        .unwrap();
+    assert_eq!(matched(&sorted), vec![1, 0]);
+    // Inside a row, the part asks for the rows of that list.
+    let inside = path(&["quests", "0", "start_items"]);
+    let items =
+        |s: &Session| matched(&s.view_sorted(&inside, 0, 10, ":edited", &[], None).unwrap());
+    assert_eq!(items(&s), vec![0]);
+
+    // An added row is one, and gone again when it is removed.
+    let added = s.insert_row(&quests(), None, None).unwrap();
+    assert_eq!(added, 3);
+    assert_eq!(rows(&s, ":edited"), (vec![0, 1, 3], 3));
+    s.remove_rows(&quests(), &[3]).unwrap();
+    assert_eq!(rows(&s, ":edited"), (vec![0, 1], 2));
+    // A removed row is in no list, and the rows after it are found at the places they have now.
+    let npcs = path(&["npcs"]);
+    let of_npcs =
+        |s: &Session| matched(&s.view_sorted(&npcs, 0, 10, ":edited", &[], None).unwrap());
+    s.set(&path(&["npcs", "1", "name"]), "Second").unwrap();
+    assert_eq!(of_npcs(&s), vec![1]);
+    s.remove_rows(&npcs, &[0]).unwrap();
+    assert_eq!(of_npcs(&s), vec![0]);
+    assert_eq!(s.changed_rows(&npcs).unwrap(), HashSet::from([0]));
+    assert_eq!(s.changed_rows(&quests()).unwrap(), HashSet::from([0, 1]));
+
+    // Saved: no row holds a change, though the document is the one it was (the order kept for the view is not used).
+    let revision = s.revision();
+    s.mark_saved();
+    assert_eq!(s.revision(), revision);
+    assert_eq!(rows(&s, ":edited"), none);
+    assert_eq!(of_npcs(&s), Vec::<usize>::new());
+    assert_eq!(rows(&s, "").1, 3);
+    // A change after the save, and taken back again.
+    s.set(&path(&["quests", "1", "previous_quest_id"]), "8")
+        .unwrap();
+    assert_eq!(rows(&s, ":edited"), (vec![1], 1));
+    assert!(s.undo().unwrap());
+    assert_eq!(rows(&s, ":edited"), none);
+    // Undone past the save, the open rows differ from the saved ones again: the removed row is back, unsaved.
+    assert!(s.undo().unwrap());
+    assert_eq!(of_npcs(&s), vec![0]);
+    assert_eq!(rows(&s, ":edited"), none);
+}
+
+/// A row removed from a list inside a row is a change of that row; `:edited` is a part of its own, never a word, a
+/// value or a side of `||`.
+#[test]
+fn filter_edited_counts_a_row_removed_inside_and_reads_as_a_part_only() {
+    let mut s = session(document());
+    let rows = |s: &Session, filter: &str| {
+        matched(&s.view_sorted(&quests(), 0, 10, filter, &[], None).unwrap())
+    };
+    let goods = path(&["npcs", "0", "shop_items"]);
+    s.remove_rows(&goods, &[1]).unwrap();
+    assert_eq!(
+        s.changed_rows(&path(&["npcs"])).unwrap(),
+        HashSet::from([0])
+    );
+    assert_eq!(
+        s.changed_rows(&goods).unwrap(),
+        HashSet::new(),
+        "in its own list the removed row is no row, and the rows after it did not change"
+    );
+    assert_eq!(rows(&s, ":edited"), Vec::<usize>::new());
+    // Quoted, it is the plain word it always was; so is a longer word and a side of `||`.
+    s.set(&path(&["quests", "2", "name"]), "an :edited name")
+        .unwrap();
+    assert_eq!(rows(&s, "\":edited\""), vec![2]);
+    assert_eq!(rows(&s, ":edited name"), vec![2]);
+    assert_eq!(rows(&s, "name~:edited"), vec![2]);
+    assert_eq!(rows(&s, ":edited"), vec![2], "and the part itself");
+    let seen = |s: &Session, list: &[Step], filter: &str| {
+        let v = s.view_sorted(list, 0, 10, filter, &[], None).unwrap();
+        let said: Vec<String> = (v.filter_problems.iter())
+            .map(|p| format!("{}..{} {}", p.from, p.to, p.message))
+            .collect();
+        (matched(&v), said)
+    };
+    assert_eq!(seen(&s, &path(&["npcs"]), ":edited").0, vec![0]);
+    // As a side of `||` or `&&`, or in brackets, it is plain text and finds no row: the list says it was not the part.
+    for text in [
+        ":edited || id=1",
+        "(:edited)",
+        "id=1 && :Edited",
+        "!( :edited )",
+    ] {
+        let (_, said) = seen(&s, &quests(), text);
+        assert!(
+            said.iter().any(|p| p.contains("a part of its own")),
+            "{text}: {said:?}"
+        );
+    }
+    for text in [
+        ":edited",
+        ":edited name",
+        "\":edited\" || id=1",
+        "name~:edited",
+    ] {
+        assert_eq!(seen(&s, &quests(), text).1, Vec::<String>::new(), "{text}");
+    }
+
+    // A list of single values has no rows to tell apart: none is found, and the place of the part is given with why.
+    let ids = path(&["npcs", "0", "start_quests"]);
+    s.set(&ids, "1 2").unwrap();
+    let (found, said) = seen(&s, &ids, "1, :EDITED ");
+    assert_eq!(found, Vec::<usize>::new());
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with("3..10 :edited is for lists of rows"),
+        "{said:?}"
+    );
+
+    // Saved, and that saved copy taken back: the changes since are none, and the list says what that leaves unknown.
+    s.mark_saved();
+    assert_eq!(seen(&s, &quests(), ":edited"), (vec![], vec![]));
+    s.mark_unsaved();
+    let (found, said) = seen(&s, &quests(), ":edited");
+    assert_eq!(found, Vec::<usize>::new());
+    assert!(
+        said.len() == 1 && said[0].contains("that saved copy was taken back"),
+        "{said:?}"
+    );
+    s.set(&path(&["quests", "0", "previous_quest_id"]), "5")
+        .unwrap();
+    assert_eq!(seen(&s, &quests(), ":edited").0, vec![0]);
+}
+
+/// The rows that hold a change are found once for a document and a list: a word typed beside `:edited` builds another
+/// order and does not compare the whole document again; an edit and a save do.
+#[test]
+fn filter_edited_finds_the_changed_rows_once_for_each_state_of_the_table() {
+    let mut s = session(document());
+    let rows = |s: &Session, filter: &str| {
+        matched(&s.view_sorted(&quests(), 0, 10, filter, &[], None).unwrap())
+    };
+    s.set(&path(&["quests", "1", "previous_quest_id"]), "7")
+        .unwrap();
+    let key = |s: &Session| ChangedKey {
+        revision: s.revision(),
+        saved: s.saved_key(),
+        path: quests(),
+    };
+    assert_eq!(rows(&s, ":edited"), vec![1]);
+    // Kept: asked again under the same key, nothing is found anew.
+    let kept = (s.views).changed(key(&s), || -> Result<HashSet<usize>> {
+        panic!("found a second time")
+    });
+    assert_eq!(*kept.unwrap(), HashSet::from([1]));
+    assert_eq!(rows(&s, ":edited, second"), vec![1]);
+    assert_eq!(rows(&s, ":edited, first"), Vec::<usize>::new());
+    // Another state of the table is another key: an edit, and a save (which leaves the revision as it is).
+    let before = key(&s);
+    s.set(&path(&["quests", "0", "previous_quest_id"]), "3")
+        .unwrap();
+    assert_ne!(key(&s), before);
+    assert_eq!(rows(&s, ":edited"), vec![0, 1]);
+    let before = key(&s);
+    s.mark_saved();
+    assert_ne!(key(&s), before);
+    assert_eq!(rows(&s, ":edited"), Vec::<usize>::new());
 }
 
 #[test]

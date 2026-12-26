@@ -3,7 +3,7 @@
 // a number shows how far it is from the first item's. Pure: no React.
 
 import type { Step } from "../../lib/api";
-import { checkField, nameShown, otherCopy, placesOf, readField, writeField, type Field, type Get, type Group, type Write } from "./form.ts";
+import { checkField, nameShown, otherCopy, placesOf, readField, storedField, writeField, type Field, type Get, type Group, type Write } from "./form.ts";
 import { COLORS } from "./goods.ts";
 import { typeWords } from "./item.ts";
 import type { OwnNames } from "../table/ownShown.ts";
@@ -44,7 +44,7 @@ export const NAMES_A_THING = [
 ];
 /** The same of a monster (clientCopies.ts `MONSTER_COPIES`). */
 export const MONSTER_NAMES_A_THING = ["Skill of attack 1", "Skill of attack 2", "Skill of attack 3", "Quest item"];
-const FORM_ENDS = ["Other values", "Values"]; // columns no form names: what their numbers mean is not known
+export const FORM_ENDS = ["Other values", "Values"]; // columns no form names: what their numbers mean is not known
 
 const WHOLE = /^-?\d+$/;
 const delta = (first: string, here: string): string | undefined => {
@@ -56,14 +56,17 @@ const delta = (first: string, here: string): string | undefined => {
 type Draft = Omit<CompareRow, "cells" | "differs"> & { of: (Field[] | null)[]; counts: boolean };
 
 /** The fields of every item, each once, in the order of the forms: one only a later item has goes after the one before it
- *  there. Flags of one set (the classes) are one row. */
+ *  there. Flags of one set (the classes) are one row. Each as the row stores it (`storedField`: an item's attack and
+ *  its spread, not its highest attack), so a value given to the first row writes its own places and no other value's:
+ *  any of them can be ticked without the rest, and what is given is what the other row holds. */
 function drafts(items: Compared[]): Draft[] {
   const rows: Draft[] = [];
   items.forEach((item, i) => {
     let last = -1;
     for (const g of item.groups) {
       let inGroup = false;
-      for (const f of g.fields) {
+      for (const shown of g.fields) {
+        const f = storedField(shown);
         const set = f.control === "flag" ? f.set : undefined;
         const id = set ? `set:${set}` : JSON.stringify([f.label, f.at[0]]);
         let at = rows.findIndex((r) => r.id === id);

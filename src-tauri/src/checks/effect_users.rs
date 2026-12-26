@@ -19,9 +19,9 @@ use tauri::AppHandle;
 use super::files::{ClientTables, client_tables};
 use super::links::at_row;
 use crate::commands::models::read_bytes;
-use crate::commands::tables::code_page;
 use crate::error::CommandResult;
 use crate::legacy::changes;
+use crate::legacy::route::page_of::PageAt;
 use crate::state::on_state;
 use crate::state::{AppState, OpenArchive};
 
@@ -163,14 +163,15 @@ fn of_client(
         tables,
         unread,
         moved,
+        pages,
         ..
     }) = tables
     else {
         return Ok(());
     };
-    let page = code_page(state);
-    for (_, path, doc) in &tables {
-        found.look(path, doc, page, key);
+    for (place, path, doc) in &tables {
+        // Its rows are named as the table itself shows them.
+        found.look(path, doc, pages.at(place.entry), key);
     }
     for table in unread {
         found.unread(&table.title, &table.why);

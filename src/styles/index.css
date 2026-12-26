@@ -1,10 +1,20 @@
 @import "tailwindcss";
 @import "./studio.css";
+@import "./home.css";
 
 /* While a window with a footer is open (Find has none). */
 @custom-variant over-footer (body:has([aria-modal="true"] footer) &);
 
-/* Data Studio: dark by default, white one click away, gold in both.
+/* The one shadow of what floats over the work: a menu, a picker, a list, a window (`--shadow-float` below). A
+   component names this and writes no shadow of its own (tests/ui/shadows.test.ts). */
+@utility float-shadow {
+  box-shadow: var(--shadow-float);
+}
+
+/* Data Studio in Direction D v31 (docs/REDESIGN.md, section 0): a blue graphite frame, quiet surfaces, thin lines,
+   one blue. Dark by default, light one click away. Every colour below is the reference's own, read from its running
+   page (its role is named beside each: canvas, rail, surface, surface 2, field, line, line 2, ink, sub, muted, hi,
+   hover, accent, blue). The token names are the studio's older ones, so no class changed: only what they stand for.
    `@theme static` holds dark (static keeps unused tokens in the build); `:root.light` (in the base layer below) overrides only the colours. */
 
 @font-face {
@@ -25,35 +35,42 @@
   --font-sans: "Geist", "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono", "JetBrains Mono Variable", ui-monospace, "Cascadia Mono", monospace;
 
-  --color-bg-0: #17191e; /* card */
-  --color-bg-1: #0e0f12; /* window */
-  --color-bg-2: #22252b; /* inputs */
-  --color-bg-3: #2c3037; /* hover */
-  --color-bg-4: #373c45; /* pressed / selected */
-  --color-line: #30333b;
-  --color-line-strong: #505560;
-  /* The edge of a box that is typed into or chosen from, and of a switch that is off: 3:1 on bg-0, bg-1 and bg-2, where
-     line-strong is a quieter line (tests/ui/theme.test.ts). */
-  --color-edge: #6b707c;
+  --color-bg-0: #151e2b; /* surface: a panel, a card, a document */
+  --color-bg-1: #0c1119; /* canvas: the window behind them */
+  --color-bg-2: #1b2738; /* surface 2: what is raised on a surface */
+  --color-bg-3: #202f44; /* hover */
+  --color-bg-4: #1a385a; /* hi: pressed, chosen */
+  --color-line: #24303f; /* line */
+  --color-line-strong: #334257; /* line 2 */
+  /* The edge of a box that is typed into or chosen from, and of a switch that is off: 3:1 on every surface it stands
+     on (WCAG 1.4.11; tests/ui/theme.test.ts measures it). The design's own field edge is its line 2, which is under
+     2:1; the contrast rule is kept, in a blue of the design's own (its rail marks' face). */
+  --color-edge: #5b7392;
 
-  --color-text-0: #f6f6f8;
-  --color-text-1: #d5d8de;
-  --color-text-2: #aeb3bf;
-  --color-text-3: #a3a9b6;
+  --color-text-0: #f0f5fd; /* ink */
+  --color-text-1: #c1cfdf; /* sub */
+  --color-text-2: #b6c4d6; /* between sub and muted: the reference's quiet text */
+  --color-text-3: #9cacc2; /* muted */
 
-  /* Gold text, gold fill and gold lines are separate tokens: text-gold, bg-gold and border-gold keep their names. */
-  --text-color-gold: #f3c65f;
-  --text-color-gold-strong: #f3c65f;
-  --background-color-gold: #ecb53c;
-  --background-color-gold-strong: #f3c65f;
-  --color-gold: #ecb53c;
-  --color-gold-strong: #f3c65f;
-  --color-gold-ink: #1c1300;
+  /* The accent: v31's blue. Its text, its fill and its lines are separate tokens. They keep the names they had when
+     the accent was gold (text-gold, bg-gold, border-gold), so no class changed: only what the names stand for. */
+  --text-color-gold: #92c6ff; /* accent */
+  --text-color-gold-strong: #aed4fe;
+  --background-color-gold: #7fbaff; /* blue: a flat fill; the main button's own fill is the pair below */
+  --background-color-gold-strong: #94c8ff;
+  --color-gold: #7fbaff;
+  --color-gold-strong: #92c6ff;
+  --color-gold-ink: #061a35; /* the label on a blue fill */
+  /* The main button, top to bottom. */
+  --color-main-0: #94c8ff;
+  --color-main-1: #73b4fc;
+  /* Unsaved work: a draft is amber in v31, never the accent. */
+  --color-draft: #ffca7a;
 
-  --color-ok: #74c48a;
-  --color-warn: #f0a860;
-  --color-err: #f08a83;
-  --color-info: #8db8ee;
+  --color-ok: #71d8bf;
+  --color-warn: #ffc580;
+  --color-err: #ff9998;
+  --color-info: #92c6ff;
 
   /* The 3D backdrop: Home's cards, the start screen and the record editor's stage. */
   --color-stage-0: #74747f;
@@ -66,76 +83,189 @@
   --glow-head: 17%;
   --glow-name: 85%;
 
+  /* Shape and type, as measured on Direction D v31: a field's and a chip's corner is 4, a button's and a row's 5, a
+     panel's and a tab's 6. What floats is rounder and says so where it is drawn (studio.css: a menu 9, a window 11).
+     Small print is 12 and nothing is smaller; labels, buttons and values are 13. */
+  /* Motion: two times and one curve. A colour changes in the short one; a part that opens or slides takes the long
+     one. Tailwind's `transition-*` classes take the short one by default. With reduced motion, nothing moves (below). */
+  --motion-fast: 100ms;
+  --motion: 160ms;
+  --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+  --default-transition-duration: 100ms;
+  --default-transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  --radius-xs: 4px;
+  --radius-sm: 5px;
+  --radius-md: 6px;
+
+  --text-2xs: 12px;
+  --text-xs: 12.5px;
+  --text-sm: 13px;
+  --text-base: 13.5px;
+  /* The two heads: a section's or a window's (15), and a document's title (18). With the four above these are the
+     six sizes; no component writes a size of its own (tests/ui/theme.test.ts counts). */
+  --text-md: 15px;
+  --text-md--line-height: 20px;
+  --text-lg: 18px;
+  --text-lg--line-height: 24px;
+  /* Direction D v31's display sizes, for a page's own name and nothing else: a document's header (22), Home's name
+     and its lit card in a low window (26, 32), the lit card's title (46). */
+  --text-xl: 22px;
+  --text-xl--line-height: 26px;
+  --text-2xl: 26px;
+  --text-2xl--line-height: 30px;
+  --text-3xl: 32px;
+  --text-3xl--line-height: 38px;
+  --text-4xl: 46px;
+  --text-4xl--line-height: 50px;
+}
+
+/* The world editor keeps the shape and type it was approved with: its files are frozen, and these are its own. */
+.workspace {
   --radius-xs: 5px;
   --radius-sm: 7px;
   --radius-md: 10px;
-
-  --text-2xs: 12px;
   --text-xs: 13px;
   --text-sm: 14px;
   --text-base: 14.5px;
+  font-size: var(--text-base);
 }
 
 @layer base {
   :root {
     color-scheme: dark;
-    --edge-light: rgb(255 255 255 / 8%);
-    --edge-shadow: rgb(0 0 0 / 24%);
-    --raised: #1c1f25;
-    --well: #111317;
+    /* Flat planes divided by hairlines (docs/REDESIGN.md, section 2): no bevel, no lit edge, no raised band. A shadow
+       is for what floats over the page (a menu, a window), nothing else. */
+    --edge-light: transparent;
+    --edge-shadow: rgb(0 0 0 / 32%);
+    --raised: var(--color-bg-0);
+    --well: #0b131f; /* field: what is typed into is darker than its panel */
+    /* The frame round the work. The design's running page draws the top bar and the rail #0b0f14 (measured; its role
+       table names #101721, which is what the bottom bar and the side panels carry): the measured page is followed. */
+    --chrome: #0b0f14;
+    --chrome-low: #101721; /* the bottom bar, the menus' column */
+    --frame-quiet: #a3b2c7; /* a tab not in front, a quiet word of the frame */
+    --rail-lit: #17212e; /* where the rail's lit entry fades to */
+    --hair: rgb(240 245 253 / 9%); /* a rule inside the frame */
+    --hi: var(--color-bg-4); /* the chosen thing's fill */
+    --color-main-ink: #08192d; /* the words on the main button */
+    /* A data grid, as the design draws its Items grid: rows on the panel's surface, every second one a shade down,
+       the header one up; the row in front, its name's cell, and the cell in front lit in steps. */
+    --grid-head: #192434;
+    --grid-row: #151e2b;
+    --grid-row-alt: #131c28;
+    --grid-current: #202e40;
+    --grid-current-name: #27394f;
+    --grid-cell: #28415c;
+    /* Home's lit card (home.css), the design's own: a blue that fades to the canvas round its picture. */
+    --home-glow: rgb(23 39 62 / 50%);
+    --home-tint-edge: #4e6f97;
+    --hero-0: #336bb4;
+    --hero-1: #123662;
+    --hero-2: #0b213f;
+    --hero-3: #0c1a2f;
+    --hero-edge: #36567b;
+    --hero-lip: rgb(182 224 255 / 5.5%);
+    --hero-ink: #f0f5fd;
+    --hero-sub: #c1cfdf;
+    --hero-warn: #ffca7a;
+    --hero-chip: #1a385a;
+    --hero-quiet: rgb(127 186 255 / 14%);
+    --hero-thumb: rgb(3 12 24 / 45%);
+    --hero-thumb-edge: rgb(99 138 196 / 41%);
+    --hero-mark-lip: #e1efff;
+    --hero-mark-face: #7fbaff;
+    --hero-mark-shade: #1d4f95;
+    --hero-mark-wire: #b6e0ff;
+    --hero-mark-edge: #0b213f;
+    --chrome-2: var(--color-bg-0);
+    --chrome-3: var(--color-bg-2);
+    --chrome-4: #202f44;
+    --chrome-line: var(--color-line);
+    --chrome-line-strong: var(--color-line-strong);
+    /* What floats (a menu, a window) and what is lifted a little (a card, a main button): v31's two shadows. */
+    --shadow-float: 0 12px 32px #02081340, 0 2px 7px #02081318;
+    --shadow-rise: 0 1px 0 #fcffff0c inset, 0 5px 14px #05132410;
     --tint: color-mix(in srgb, var(--color-gold) 10%, var(--color-bg-0));
     --soft-border: color-mix(in srgb, var(--color-line-strong) 62%, var(--color-line));
-    --raised-edge: inset 0 1px var(--edge-light), 0 1px 2px var(--edge-shadow);
+    --raised-edge: 0 0 #0000;
+    /* A warning that must be seen in either theme stands on a fill of its own with a line round it (.studio-warn). */
+    --warn-fill: color-mix(in srgb, var(--color-warn) 13%, transparent);
+    --warn-line: color-mix(in srgb, var(--color-warn) 55%, transparent);
   }
-  /* The world editor's workspace: graphite with a quiet blue where the rest of the studio is gold. The accent's names
-     stay (text-gold, bg-gold, border-gold): only what they stand for changes inside it. */
-  .workspace {
-    --text-color-gold: #8fbaf5;
-    --text-color-gold-strong: #a9cbfa;
-    --background-color-gold: #4c8fe6;
-    --background-color-gold-strong: #6aa5f0;
-    --color-gold: #4c8fe6;
-    --color-gold-strong: #8fbaf5;
-    --color-gold-ink: #04101f;
-    --tint: color-mix(in srgb, var(--color-gold) 10%, var(--color-bg-0));
-  }
-  :root.light .workspace {
-    --text-color-gold: #1b56b0;
-    --text-color-gold-strong: #1b56b0;
-    --background-color-gold: #3f86e8;
-    --background-color-gold-strong: #5a9bf0;
-    --color-gold: #2f74d6;
-    --color-gold-strong: #1b56b0;
-    --color-gold-ink: #ffffff;
-  }
+  /* The world editor's workspace (.workspace) had this blue first, as its own; it is the studio's now, so the
+     workspace sets no colour of its own any more. */
   :root.light {
     color-scheme: light;
-    --edge-light: rgb(255 255 255 / 85%);
-    --edge-shadow: rgb(21 34 39 / 8%);
-    --raised: #fff;
-    --well: #f2f5f6;
-    --color-bg-0: #ffffff;
-    --color-bg-1: #f3f5f5;
-    --color-bg-2: #f9fafa;
-    --color-bg-3: #eaeeee;
-    --color-bg-4: #dde3e3;
-    --color-line: #dde3e3;
-    --color-line-strong: #c3cccc;
-    --color-edge: #818b8b;
-    --color-text-0: #0f1716;
-    --color-text-1: #36423f;
-    --color-text-2: #55625f;
-    --color-text-3: #5f6c69;
-    --text-color-gold: #885700;
-    --text-color-gold-strong: #885700;
-    --background-color-gold: #ecb02e;
-    --background-color-gold-strong: #f5c04a;
-    --color-gold: #b87e00; /* a line of it is 3:1 on bg-0, bg-1 and bg-2: the keyboard's ring and the active cell */
-    --color-gold-strong: #885700;
-    --color-ok: #1a6933;
-    --color-warn: #8d5300;
-    --color-err: #b3261e;
-    --color-info: #1f5fa8;
+    --edge-light: transparent;
+    --edge-shadow: rgb(21 34 39 / 12%);
+    --raised: var(--color-bg-0);
+    --well: #f7f9fe; /* field */
+    --warn-fill: #fdefcf;
+    --warn-line: #d99a1c;
+    --chrome: #f8fafd; /* the top bar, the rail and the bottom bar alike */
+    --chrome-low: #f8fafd;
+    --frame-quiet: #4b5f78;
+    --rail-lit: #ebf1f9;
+    --hair: rgb(17 34 57 / 10%);
+    --color-main-ink: #ffffff;
+    --grid-head: #f2f6fa;
+    --grid-row: #ffffff;
+    --grid-row-alt: #fdfdfe;
+    --grid-current: #e8eff9;
+    --grid-current-name: #d8e4f4;
+    --grid-cell: #d7e2f0;
+    --home-glow: #dceafb;
+    --home-tint-edge: #82a7d9;
+    --hero-0: #e7faff;
+    --hero-1: #d3e9ff;
+    --hero-2: #f3f9ff;
+    --hero-3: #f3f9ff;
+    --hero-edge: #bbd0e4;
+    --hero-lip: rgb(255 255 255 / 70%);
+    --hero-ink: #122d50;
+    --hero-sub: #3d5371;
+    --hero-warn: #7a4705;
+    --hero-chip: #dcecff;
+    --hero-quiet: rgb(11 88 175 / 10%);
+    --hero-thumb: rgb(255 255 255 / 62%);
+    --hero-thumb-edge: rgb(52 78 112 / 28%);
+    --hero-mark-lip: #ffffff;
+    --hero-mark-face: #5c9df0;
+    --hero-mark-shade: #185fc0;
+    --hero-mark-wire: #0b58af;
+    --hero-mark-edge: #d3e9ff;
+    --chrome-2: var(--color-bg-0);
+    --chrome-3: var(--color-bg-3);
+    --chrome-4: var(--color-bg-4);
+    --chrome-line: var(--color-line);
+    --chrome-line-strong: var(--color-line-strong);
+    --color-bg-0: #ffffff; /* surface */
+    --color-bg-1: #f0f4fa; /* canvas */
+    --color-bg-2: #edf2f8; /* surface 2 */
+    --color-bg-3: #e6eefb; /* hover */
+    --color-bg-4: #dcecff; /* hi */
+    --color-line: #dce4ef;
+    --color-line-strong: #c8d4e4;
+    --color-edge: #6582a6; /* 3:1 on the light surfaces; the design's light line 2 is 1.5:1 */
+    --color-text-0: #112239; /* ink */
+    --color-text-1: #3e536c; /* sub */
+    --color-text-2: #435871;
+    --color-text-3: #50647e; /* muted */
+    --text-color-gold: #0b58af; /* accent */
+    --text-color-gold-strong: #0d488c;
+    --background-color-gold: #185fc0; /* blue */
+    --background-color-gold-strong: #2370d5;
+    --color-gold: #185fc0; /* a line of it is 3:1 on every surface: the keyboard's ring and the active cell */
+    --color-gold-strong: #0b58af;
+    /* On v31's light blue fills the label is white (5.0:1 on the lighter end of the main button, measured in the test). */
+    --color-gold-ink: #ffffff;
+    --color-main-0: #2370d5;
+    --color-main-1: #1056b5;
+    --color-draft: #8f4c00;
+    --color-ok: #006955;
+    --color-warn: #88500d;
+    --color-err: #ab302b;
+    --color-info: #0b58af;
     --color-stage-0: #ffffff;
     --color-stage-1: #dfe6e5;
     --glow-in: 30%;
@@ -172,8 +302,13 @@
   [data-selectable] {
     user-select: text;
   }
+  /* The keyboard's ring, as the design draws it: two pixels of the blue, inside the control, so no panel's edge cuts
+     it. A box too small to hold a ring keeps it round itself. */
   :focus-visible {
     outline: 2px solid var(--color-gold);
+    outline-offset: -2px;
+  }
+  :where(input[type="checkbox"], input[type="radio"], [role="switch"]):focus-visible {
     outline-offset: 1px;
   }
   /* A field's edge is what shows it is one: it takes the stronger line wherever its classes ask for a line, and a
@@ -208,6 +343,11 @@
     transition-duration: 0ms !important;
     animation-duration: 0ms !important;
   }
+}
+/* The same by the studio's own choice (Settings, Look; lib/motion.ts), whatever Windows asks. */
+.less-motion * {
+  transition-duration: 0ms !important;
+  animation-duration: 0ms !important;
 }
 
 /* The game view: while the game's own picture is under the 3D box (`data-game-box`, useGameView.ts), the page is

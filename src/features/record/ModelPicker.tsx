@@ -10,6 +10,8 @@ import { cx, IconButton } from "../../components/ui/primitives";
 import { comboKey, listStart, marked, modelLabel, moveActive, nameOf, notInCatalog, openable, searchModels, usedBy, type Choice, type Choices } from "./modelPick.ts";
 
 const BOX = "h-7 min-w-0 rounded-sm border bg-bg-2 px-2 text-sm text-text-0 focus:border-gold/70 focus:outline-none focus-visible:ring-1 focus-visible:ring-gold/60";
+/** The boxes as the Properties panel draws its fields (`well`). */
+const WELL = "h-[33px] min-w-0 rounded-xs border bg-[var(--well)] px-2 text-base text-text-0 focus:border-gold focus:outline-none focus:shadow-[0_0_0_2px_color-mix(in_srgb,var(--color-gold)_25%,transparent)]";
 /** Options drawn at once; typing narrows the rest. */
 const SHOWN = 300;
 
@@ -31,9 +33,15 @@ interface ModelPickerProps {
   onOpen?: (c: Choice) => void;
   /** The number typed is left with Enter or by leaving the box (a weapon skin's, written then). */
   onCommit?: () => void;
+  /** Drawn as a field of the Properties panel; left out, as the record editor's. There the name box keeps the keyboard
+   *  while the list is read again (it takes no typing meanwhile), as no field of that panel is switched off by a write. */
+  well?: boolean;
+  /** The table cannot be edited: neither box takes typing. */
+  locked?: boolean;
 }
 
-export function ModelPicker({ label, text, choices, reading = false, changed, bad, onType, onLook, onChoose, onOpen, onCommit }: ModelPickerProps) {
+export function ModelPicker({ label, text, choices, reading = false, changed, bad, onType, onLook, onChoose, onOpen, onCommit, well = false, locked = false }: ModelPickerProps) {
+  const box = well ? WELL : BOX;
   const id = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -46,7 +54,7 @@ export function ModelPicker({ label, text, choices, reading = false, changed, ba
   const shown = hits.slice(start, start + SHOWN);
   const current = catalog?.models.find((c) => String(c.model) === text.trim());
   const target = openable(choices, text);
-  const line = bad ? "border-err" : changed ? "border-gold/70" : "border-line-strong";
+  const line = bad ? "border-err" : changed ? "border-gold/70" : well ? "border-text-0/5 hover:border-line-strong" : "border-line-strong";
   const words = notInCatalog(choices, text);
 
   // Scrolled to by the keys only: a row the mouse points at is where the mouse is, and scrolling to it moved the list.
@@ -104,17 +112,17 @@ export function ModelPicker({ label, text, choices, reading = false, changed, ba
     <div className="flex min-w-0 flex-col gap-1">
       <div className="relative flex min-w-0 items-center gap-1.5">
         <input
-          aria-label={label} aria-invalid={bad || undefined} inputMode="numeric" value={text} onKeyDown={step} onFocus={(e) => e.target.select()} onBlur={onCommit} onChange={(e) => onType(e.target.value)}
-          className={cx(BOX, line, "font-mono tabular", catalog ? "w-16 shrink-0" : "w-full")}
+          aria-label={label} aria-invalid={bad || undefined} inputMode="numeric" disabled={locked} value={text} onKeyDown={step} onFocus={(e) => e.target.select()} onBlur={onCommit} onChange={(e) => onType(e.target.value)}
+          className={cx(box, line, "font-mono tabular", catalog ? "w-16 shrink-0" : "w-full")}
         />
         {catalog && (
           <div className="relative min-w-0 flex-1">
             <input
               role="combobox" aria-label={`${label}, by name`} aria-expanded={open} aria-controls={`${id}-list`} aria-autocomplete="list"
               aria-activedescendant={open && active >= 0 ? `${id}-${active}` : undefined}
-              placeholder="Type a name or number" spellCheck={false} disabled={reading} value={open ? query : modelLabel(choices, text)}
-              onKeyDown={onKey} onChange={(e) => show(e.target.value)} onClick={() => !open && show("")} onBlur={() => open && putBack()}
-              className={cx(BOX, line, "w-full pr-6", !open && !current && "text-text-2")}
+              placeholder="Type a name or number" spellCheck={false} disabled={locked || (reading && !well)} readOnly={well && reading} aria-busy={reading || undefined} value={open ? query : modelLabel(choices, text)}
+              onKeyDown={onKey} onChange={(e) => show(e.target.value)} onClick={() => !open && !reading && show("")} onBlur={() => open && putBack()}
+              className={cx(box, line, "w-full pr-6", !open && !current && "text-text-2")}
             />
             <ChevronDown size={12} aria-hidden className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-text-2" />
             {open && !reading && (
@@ -122,7 +130,7 @@ export function ModelPicker({ label, text, choices, reading = false, changed, ba
                 ref={listRef} id={`${id}-list`} role="listbox" aria-label={`${label}s of ${catalog.catalog}`}
                 // Its scrollbar is pressed without the box losing the keys, which would close the list.
                 onMouseDown={(e) => e.preventDefault()}
-                className="absolute top-full right-0 left-0 z-30 mt-1 max-h-72 overflow-y-auto rounded-sm border border-line-strong bg-bg-1 py-1 shadow-lg"
+                className="absolute top-full right-0 left-0 z-30 mt-1 max-h-72 overflow-y-auto rounded-sm border border-line-strong bg-bg-1 py-1 float-shadow"
               >
                 {start > 0 && <li className="px-2 py-1 text-xs text-text-2">{start} before: type to narrow</li>}
                 {shown.map((c, at) => (
@@ -133,7 +141,7 @@ export function ModelPicker({ label, text, choices, reading = false, changed, ba
                   >
                     <span className="w-10 shrink-0 text-right font-mono text-xs text-text-2 tabular">{c.model}</span>
                     <span className="min-w-0 flex-1 truncate" title={nameOf(c)}>
-                      {marked(nameOf(c), query).map((part, i) => (part.hit ? <mark key={i} className="rounded-[2px] bg-gold/30 text-text-0">{part.text}</mark> : <span key={i}>{part.text}</span>))}
+                      {marked(nameOf(c), query).map((part, i) => (part.hit ? <mark key={i} className="rounded-xs bg-gold/30 text-text-0">{part.text}</mark> : <span key={i}>{part.text}</span>))}
                     </span>
                     <span className="shrink-0 text-xs text-text-2">{usedBy(c.uses, catalog.rows)}</span>
                   </li>

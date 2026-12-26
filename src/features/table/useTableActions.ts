@@ -1,16 +1,19 @@
 import { useCallback, useRef, type Dispatch, type SetStateAction } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { api, errorMessage, type Identity, type NewRowForm, type Step, type TableChange, type TableInfo, type TableState } from "../../lib/api";
-import { useApp } from "../../stores/app";
+import { tableTitle, useApp } from "../../stores/app";
 import { useAnnounce } from "./Announcer";
 import { afterStep, identityText, listsAbove } from "./common";
 import { takeLine } from "./compared";
 import { growReason, removeReason } from "./menu";
 import { askAboutGap } from "./npcAsk";
+import { askBeforeRemoving, isImpact } from "../uses/ofRow";
 import { nextGroup } from "./undoGroup";
 import { stepLinks } from "./stepLinks";
 import { leftLists } from "./useCellEdit";
 import { forgetCells, lastPath } from "./usePlace";
 import { mustSee, type Seen } from "./seen";
+import { AUTOMATIC, notKeptWords, siblingWords, type PageChange } from "./pageAdvice";
 
 /** The editor's commands (undo, row and TSV operations); state stays in the editor, passed in. Saving: useSave. */
 export function useTableActions(a: {
@@ -150,23 +153,54 @@ export function useTableActions(a: {
     if (!refuse(refusal(g) ?? (g.canRemove ? null : removeReason(g.canGrow, g.identity?.by ?? null, identityText(g.identity))))) removeRows();
   };
 
-  const removeRows = () => {
+  /** `impact`: the answer to the question about what names the rows' records, once it was put and answered. The
+   *  backend decides whether there is one: it refuses the removal until then, and the question is put here. */
+  const removeNow = (impact?: string) => {
     const read = a.seen(); // the rows selected are rows of this read
     void run(async () => {
       const seen = mustSee(read);
       const rows = await rowIndexes(undefined, seen);
-      const r = await api.tableRemoveRows(tableId, path, rows, seen).catch((e: unknown) => askAboutGap(e, tableId, rows));
+      const r = await api.tableRemoveRows(tableId, path, rows, seen, impact).catch((e: unknown) => {
+        if (!isImpact(e)) return askAboutGap(e, tableId, rows);
+        askBeforeRemoving(tableId, path, rows, removeNow); // a yes removes them with its answer
+      });
       if (!r) return; // asked
       toast("ok", `Removed ${rows.length} row${rows.length === 1 ? "" : "s"}`);
       return r.state;
     }, undefined, false);
   };
 
+  // A button hands its click to what it calls: that is no answer.
+  const removeRows = () => removeNow();
+
+  /** This table only: the tables of another client, and of this one, keep theirs. A page chosen is kept for the
+   *  table, also the next time it opens; Automatic gives it back to what its client, the project or its texts tell. */
   const setCodePage = async (label: string) => {
+    const titleOf = (id: number) => { const t = useApp.getState().tables[id]; return t ? tableTitle(t) : "Another table"; };
     try {
-      const { codePage, changed, kept } = await api.tableSetCodePage(label);
-      useApp.getState().setCodePageAll(codePage, changed);
-      if (kept) toast("warn", kept);
+      // The answer is this table first, then every other open table of the same text file: they follow it.
+      if (label === AUTOMATIC) {
+        const all = await invoke<PageChange[]>("table_reset_pages", { tableIds: [tableId] });
+        const said = all[0];
+        // What Automatic gave each, and whether that is unsure, is the studio's answer.
+        for (const c of all.filter((c) => c.why === null)) {
+          const now = await api.tableInfo(c.tableId).catch(() => null);
+          if (now) useApp.getState().setCodePageAll(now.codePage, [c.tableId], now.pageFrom, now.pageUnsure);
+        }
+        if (said?.why != null) toast("warn", `The code page was not changed: ${said.why}.`);
+        const lost = notKeptWords(said);
+        if (lost) toast("warn", lost);
+        for (const words of siblingWords(all, titleOf)) toast("warn", words);
+        return setRevision((r) => r + 1);
+      }
+      const all = await invoke<PageChange[]>("table_set_pages", { tableIds: [tableId], label });
+      const said = all[0];
+      const took = all.filter((c) => c.why === null).map((c) => c.tableId);
+      if (took.length) useApp.getState().setCodePageAll(label, took, "table");
+      if (said?.why != null) toast("warn", `The code page was not changed: ${said.why}.`);
+      const lost = notKeptWords(said);
+      if (lost) toast("warn", lost);
+      for (const words of siblingWords(all, titleOf)) toast("warn", words);
       setRevision((r) => r + 1);
     } catch (e) {
       toast("error", errorMessage(e));

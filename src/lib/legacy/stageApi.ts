@@ -7,14 +7,17 @@ import type { FieldEdit, ItemLook, LookBody, ModelInfo, Step } from "../api";
 import { useApp } from "../../stores/app";
 import type { MeshReader } from "./modelsApi";
 
-/** One mesh the row draws: its file in the client, the client's reader for it, its texture (null: drawn white). */
-export interface ClientPart { mesh: string; reader: MeshReader; texture: string | null; alpha: number }
+/** One mesh the row draws: its file in the client, the client's reader for it, its texture (null: drawn white).
+ *  `hold`: a weapon or shield in a character's hand, drawn at that bone of the motion (hold.rs). */
+export interface ClientPart { mesh: string; reader: MeshReader; texture: string | null; alpha: number; hold?: { bone: number; turned: boolean } }
 
 /** What a client's row draws: its parts, what kind of thing it is (the stage turns a held one one way, a body another),
  *  and notes on how it is drawn. `clips`: the clips in the client that move it, the idle one first (a `clip`: the clip at
  *  `entry`, no parts); `worn`: on a body, a part keeps only the bones it uses. An item's row worn on a body has its `look`
  *  and the `bodies` that may wear it (empty: any); `refused`: why this body draws nothing (no parts), the look and bodies
- *  kept for the body bar. */
+ *  kept for the body bar. `heldBy`: a weapon or shield drawn in the hand of that character (`kind` is `equipped`): its
+ *  `clips` are the motion it stands ready in, first, then those it attacks with, and `bodies` those that may hold it.
+ *  `canHold`: the row is a weapon's or a shield's, so it may be asked for in a hand (`target`'s `held`). */
 export interface ClientTarget {
   archiveId: number;
   entry: number;
@@ -28,6 +31,8 @@ export interface ClientTarget {
   worn: boolean;
   bodies: LookBody[];
   refused: string | null;
+  heldBy: LookBody | null;
+  canHold: boolean;
 }
 
 /** How a weapon skin is drawn (legacy_stage.rs `SkinLook`): `model`, the one the picker looks at, else its row's;
@@ -44,9 +49,10 @@ export const pickBody = (tableId: number, list: Step[], row: number, body: LookB
 
 export const stageApi = {
   /** The model the row `row` of the list `list` draws, the record editor's `draft` in it, on `body` when it is worn;
-   *  a weapon skin drawn as `skin` says: its model looked at, the faction it is drawn for. */
-  target: (tableId: number, list: Step[], row: number, draft: FieldEdit[], body?: LookBody, skin?: SkinDraw | null) =>
-    invoke<ClientTarget>("legacy_table_model", { tableId, list, row, draft, body: body ?? null, skin: skin ?? null }),
+   *  a weapon skin drawn as `skin` says: its model looked at, the faction it is drawn for. `held`: a weapon or shield
+   *  in the hand of a character (`body`, else the first that may hold it); a row no hand holds is drawn as it is. */
+  target: (tableId: number, list: Step[], row: number, draft: FieldEdit[], body?: LookBody, skin?: SkinDraw | null, held?: boolean) =>
+    invoke<ClientTarget>("legacy_table_model", { tableId, list, row, draft, body: body ?? null, skin: skin ?? null, held: held ?? null }),
   /** Refused, in the target's own words, when its body draws nothing. */
   open: (t: Pick<ClientTarget, "archiveId" | "parts"> & { refused?: string | null }) =>
     t.refused ? Promise.reject(new Error(t.refused)) : invoke<ModelInfo>("legacy_model_open_parts", { archiveId: t.archiveId, parts: t.parts }),

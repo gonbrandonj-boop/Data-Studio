@@ -27,7 +27,7 @@ export default function BlessingLadder({ form }: { form: Form }) {
   const hidden = view.count - view.rows.length;
   return (
     <section data-group="Ladder" data-preview className="scroll-mt-2 border-b border-line py-4">
-      <h3 className="mb-1 text-[15px] font-semibold text-text-0">The levels as a ladder</h3>
+      <h3 className="mb-1 text-md font-semibold text-text-0">The levels as a ladder</h3>
       <p role="status" className="mb-3 text-xs text-text-1">{ladderSummary(levels, BLESSINGS)}.{hidden > 0 ? ` The other ${hidden} levels are only in the table.` : ""}</p>
       <div className="max-h-[420px] overflow-y-auto rounded-sm border border-line">
         <table className="w-full border-collapse text-xs">

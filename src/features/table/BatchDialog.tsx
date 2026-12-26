@@ -148,7 +148,7 @@ export default function BatchDialog({
   const numeric = c && ["integer", "float", "bool"].includes(c.kind);
   return (
     <Modal
-      title={title ?? `Batch edit ${formatCount(count)} rows`}
+      title={title ?? `Batch edit ${formatCount(count)} ${count === 1 ? "row" : "rows"}`}
       onClose={onClose}
       footer={
         <>

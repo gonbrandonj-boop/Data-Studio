@@ -106,7 +106,7 @@ function Tiers({ form, f, tiers, read, ready, loaded, failed }: { form: Form; f:
   return (
     <section data-group={f.label} data-field="bonuses" className="scroll-mt-2 border-b border-line py-4 last:border-b-0">
       <div className="mb-2 flex items-center gap-3">
-        <h3 className="text-[15px] font-semibold text-text-0">Bonuses by pieces worn</h3>
+        <h3 className="text-md font-semibold text-text-0">Bonuses by pieces worn</h3>
         <button type="button" title="The 13 places as the file stores them" onClick={() => form.openList(BONUSES)} className="ml-auto inline-flex items-center gap-1 text-xs text-text-2 hover:text-gold-strong">
           <ListTree size={12} />
           Open in the table

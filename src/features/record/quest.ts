@@ -5,6 +5,7 @@
 import type { ColumnView, GridView, Step } from "../../lib/api";
 import { fieldMatches, isId, keyOf, otherFields, plainField, within, words, type Field, type Get, type Group, type Option } from "./form.ts";
 import { LATER_QUESTS, ROLES } from "./forms.ts";
+import { noted } from "./smallForms.ts";
 import { CLASSES, FACTIONS } from "./item.ts";
 
 /** What a number names; `byId`: a quest the backend has no label for, found by its id (FindQuest: id N is row N - 1). */
@@ -55,6 +56,8 @@ interface Layout {
 }
 
 export const QUEST = "Quest";
+/** The quest as it is played (questFlow.ts): drawn after the quest's own lines, and a place to jump to. */
+export const FLOW = "Flow";
 export const ITEMS = "Items and mobs";
 export const TEXTS = "Texts";
 export const REWARDS = "Rewards";
@@ -85,14 +88,14 @@ const names = (list: string[]): Option[] => list.map((n, i) => [i, n]);
 const one = (label: string, key: string, more?: Partial<Field>, hint?: string): Line => ({ label, parts: [{ cells: [f(label, [key], more)] }], ...(hint && { hint }) });
 
 /** `end_type`; shStudio calls 2 "PvE" and 3 "PvP". */
-const KINDS = names(["Talk to an NPC", "Deliver items", "PvE: kill mobs", "PvP: kill players"]);
+export const KINDS = names(["Talk to an NPC", "Deliver items", "PvE: kill mobs", "PvP: kill players"]);
 /** `start_type` (3 and 4 are the server's). */
-const STARTS = names(["Given by an NPC (its type must be set)", "Standard quest given by an NPC", "Given by an NPC to who holds the start item", "Using the start item", "A timed flag"]);
+export const STARTS = names(["Given by an NPC (its type must be set)", "Standard quest given by an NPC", "Given by an NPC to who holds the start item", "Using the start item", "A timed flag"]);
 /** `growth > player.growth` refuses. */
 const IN_MODE = names(["Easy or higher", "Normal or higher", "Hard or higher", "Ultimate"]);
 /** `result_user_select`: not 0, the player picks ("Choice N"); the server
  *  takes a choice below it only, and in every quest it is the number of rewards filled. */
-const PICKS: Option[] = [[0, "Give all rewards or the one matching above criteria"], [1, "The player takes reward 1"], ...[2, 3, 4, 5, 6].map((n): Option => [n, `The player chooses one of rewards 1 to ${n}`])];
+export const PICKS: Option[] = [[0, "Give all rewards or the one matching above criteria"], [1, "The player takes reward 1"], ...[2, 3, 4, 5, 6].map((n): Option => [n, `The player chooses one of rewards 1 to ${n}`])];
 /** `receive_time`: the client repeats only 1, the server any number but 0. */
 const REPEATS = names(["No", "Yes, repeats", "The server repeats it; this client keeps it done"]);
 /** need_mob_id: 1 the first counter, any other the second. */
@@ -169,7 +172,7 @@ function reward(r: number): Line {
 export const rewardOthers = (columns: readonly ColumnView[], r: number): Field[] =>
   columns.filter((c) => !REWARD_KEYS.includes(c.key) && !isId(c)).map((c) => {
     const more = REWARD_OTHERS[c.key];
-    return within(["results", r], { ...plainField(c), ...more, label: `Reward ${r + 1}, ${more?.label ?? words(c.key).toLowerCase()}` });
+    return within(["results", r], { ...noted("QuestResult", [plainField(c)])[0]!, ...more, label: `Reward ${r + 1}, ${more?.label ?? words(c.key).toLowerCase()}` });
   });
 
 function texts(c: Counts): Text[] {
@@ -269,5 +272,5 @@ export function questGroups(head: GridView, views: ReadonlyMap<string, GridView>
     { name: REWARDS, fields: [...cellsOf(l.rewards), ...l.rewards.flatMap((_, r) => rewardOthers(results, r)), ...cellsOf(l.footer)] },
   ];
   const rest = [...l.others, ...otherFields([...groups, { name: "", fields: l.others }], head.columns)];
-  return [...groups, { name: "Other values", fields: rest, folded: true }];
+  return [...groups, { name: "Other values", fields: noted("Quest", rest), folded: true }];
 }

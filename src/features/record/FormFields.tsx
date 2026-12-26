@@ -2,16 +2,18 @@
 // Nothing here writes: every control hands its text to the editor's draft (`Form`).
 
 import { lazy, memo, Suspense, useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, CopyCheck, ListTree, Lock, Plus, RotateCcw, Search, TriangleAlert, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, ChevronRight, CopyCheck, ListTree, Lock, Plus, RotateCcw, Search, TriangleAlert, X } from "lucide-react";
 import type { CellView, GridView, IconCell, LabelTarget, RowView, Step } from "../../lib/api";
 import { picksNames } from "../../lib/legacyTables";
 import { useApp } from "../../stores/app";
 import { Button, cx, IconButton, Switch, TextInput } from "../../components/ui/primitives";
 import { IconSprite } from "../table/IconSprite";
 import { parseInteger, rangeOf } from "../table/numbers";
+import { TABLE_NAMED } from "../../lib/recordRules";
 import { isLongText } from "../table/record";
-import { columnAt, fieldMatches, keyOf, listGrows, removable, nameShown, otherCopy, otherFields, placesOf, readField, readPlace, sameShown, smallList, typeAt, within, writeField, type Field, type Get, type Group, type Place, type Write } from "./form.ts";
+import { columnAt, fieldMatches, isBound, keyOf, listGrows, removable, nameShown, otherCopy, otherFields, placesOf, readField, sameShown, smallList, typeAt, within, writeField, type Field, type Get, type Group, type Place, type Write } from "./form.ts";
 import { formOf, isUnused } from "./forms.ts";
+import { noted } from "./smallForms.ts";
 import { NAME_COLORS } from "./item.ts";
 import { SERVER } from "./monsterGroups.ts";
 import { AddMaterial } from "./AddMaterial";
@@ -65,6 +67,10 @@ export interface Form {
   load: (path: Step[]) => void;
   pickIcon: (path: Step[]) => void;
   pickRef: (path: Step[], anchor: DOMRect) => void;
+  /** Goes to the record that the number at `path` names (the record's own column, or a column of a row of one of its
+   *  lists), as the table holds it: the form asks first when values in it are not applied. `key`: the number is the
+   *  record's own, where the table has no rule for what the value names (a quest's later required quests). */
+  goRef: (path: Step[], name: string, value: string, target: LabelTarget, key?: number) => void;
   openList: (path: Step[]) => void;
   /** Gives every other row of the list the values changed in this one. */
   copyToAll: (list: Step[], from: Step, skip: Step[]) => void;
@@ -76,6 +82,8 @@ export interface Form {
   rows: { add: (list: Step[]) => void; remove: (list: Step[], step: Step) => void; grows: (list: Step[]) => boolean } | null;
   /** The picker of the row's model field (`control: "model"`), when the row has one. */
   models?: ModelPick;
+  /** Shows another row of the same list in the editor, asking first about changes not applied. */
+  showRow?: (row: number) => void;
 }
 
 // A field's id, worked out once per place (a render asks for it many times).
@@ -146,11 +154,14 @@ function Control({ form, f, path, text, label }: { form: Form; f: Field; path: S
       {f.options ? (
         <NumberChoice label={label} text={text} options={f.options} onType={(to) => form.type(f, to)} bad={bad} className={cx(BOX, line, "h-7")} />
       ) : (
-        <input {...common} inputMode="numeric" onKeyDown={onKey} onFocus={(e) => e.target.select()} onChange={(e) => form.type(f, e.target.value)} className={cx(BOX, line, "h-7 w-full min-w-0 font-mono tabular")} />
+        <input {...common} inputMode="numeric" data-bound={isBound(f) ? "" : undefined} onBlur={isBound(f) ? () => form.settle(f) : undefined} onKeyDown={onKey} onFocus={(e) => e.target.select()} onChange={(e) => form.type(f, e.target.value)} className={cx(BOX, line, "h-7 w-full min-w-10 font-mono tabular") /* never narrower than three digits: in a small table's cell the buttons beside it took it all */} />
       )}
       {f.control === "rgb" && <input type="color" aria-label={`${label}, by eye`} value={`#${(Number(text) % 0x1000000 || 0).toString(16).padStart(6, "0")}`} onChange={(e) => form.type(f, String(parseInt(e.target.value.slice(1), 16)))} className="h-7 w-10 shrink-0 cursor-pointer rounded-sm border border-line-strong bg-bg-2 p-0.5" />}
       {f.unit && <span className="shrink-0 text-xs text-text-2">{f.unit}</span>}
       {refers?.inside === 0 && picksByName(form.tableId, refers.column.refers) && <IconButton icon={Search} label={`Pick ${label} by name`} onClick={(e) => form.pickRef(path, e.currentTarget.getBoundingClientRect())} />}
+      {refers?.inside === 0 && path[path.length - 1] === refers.column.key && refers.column.refers && TABLE_NAMED[refers.column.refers] && (
+        <IconButton icon={ArrowUpRight} label={`Go to the record ${label} names, in ${TABLE_NAMED[refers.column.refers]}`} disabled={parseInteger(text) === null} onClick={() => form.goRef(path, label, text, refers.column.refers!)} />
+      )}
     </div>
   );
 }
@@ -172,7 +183,7 @@ const same = (b: Beside): string => `${b.where ?? "The database"} has the same v
 /** What a field shows, read once per render of the form: a field whose reading is the same is not drawn again. */
 function shownOf(form: Form, f: Field) {
   const place = placesOf(f, form.get)[0];
-  const value = place && readPlace(place, form.get);
+  const value = place && readField(f, form.get); // the first place's text; a bound number as it is shown (form.ts `over`)
   if (!place || value === undefined) return null; // the row has no such value
   const path = pathOf(place);
   const problem = form.problem(f);
@@ -350,7 +361,10 @@ function shows(form: Form, f: Field): boolean {
 export function rowGroups(view: GridView, get: Get): Group[] {
   const groups = formOf(view.typeName, get);
   const rest = otherFields(groups, view.columns);
-  return rest.length === 0 ? groups : [...groups, { name: groups.length ? "Other values" : "Values", fields: rest, folded: groups.length > 0 }];
+  if (rest.length === 0) return groups;
+  // A row type with a form: what it leaves out is what no form names, each with what is known of it. A type without
+  // one (a table of another layout): its columns under their own names, and nothing said of them.
+  return groups.length ? [...groups, { name: "Other values", fields: noted(view.typeName, rest), folded: true }] : [{ name: "Values", fields: rest, folded: false }];
 }
 
 export function Groups({ form, groups, opened, level = 3 }: { form: Form; groups: Group[]; opened?: string; level?: 3 | 4 }) {
@@ -375,7 +389,7 @@ function GroupView({ form, group, opened, level }: { form: Form; group: Group; o
   }
   return (
     <section data-group={level === 3 ? group.name : undefined} className="scroll-mt-2 border-b border-line py-4 last:border-b-0">
-      <Heading className={cx("font-semibold text-text-0", level === 3 ? "text-[16px] tracking-tight" : "text-sm", open && "mb-3")}>
+      <Heading className={cx("font-semibold text-text-0", level === 3 ? "text-md tracking-tight" : "text-sm", open && "mb-3")}>
         {group.folded ? (
           <button type="button" aria-expanded={open} onClick={() => setFold((x) => !x)} className="inline-flex min-h-6 items-center gap-1 hover:text-gold-strong">
             {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}

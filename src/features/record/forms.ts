@@ -1,7 +1,7 @@
 // The forms of every table but the items', by the row's schema type (`GridView.typeName`). Names and meanings need a
 // proof in official files (addresses below: ps_game_original.exe of 2011, EP4 to EP6, ps0032) or say "(unconfirmed)".
-// A number without a known name stays a number. Columns no form names are shown after it, under "Other values". Pure: no
-// React.
+// A number without a known name stays a number. Columns no form names are shown after it, under "Other values", each
+// with what is known of it (smallForms.ts `NOTES`). Pure: no React.
 
 import { itemIdOf } from "../../lib/format.ts";
 import { MONSTER_COPIES, skillCopies } from "./clientCopies.ts";
@@ -9,6 +9,8 @@ import { monsterGroups, rateHint } from "./monsterGroups.ts";
 import type { Field, Get, Group, Option } from "./form.ts";
 import { CLASSES, CONDITIONS, FACTIONS, itemForm, itemKind, itemType, MODES, WEAPONS } from "./item.ts";
 import { forms8, sigilEffectWords } from "./forms8.ts";
+import { guildForms, guildServiceWords } from "./guildHouse.ts";
+import { smallForms } from "./smallForms.ts";
 
 const f = (label: string, key: string, more?: Partial<Field>): Field => ({ label, at: [[key]], ...more });
 const names = (list: string[], from = 0): Option[] => list.map((n, i) => [i + from, n]);
@@ -22,6 +24,10 @@ const ELEMENTS = names(["None", "Fire", "Water", "Earth", "Wind"]);
 const SIZES = names(["60%", "100%", "130%", "160%", "200%", "500%", "40%", "250%", "300%", "350%", "400%", "450%"]);
 const ATTACKS = names(["Attack 1", "Attack 1", "Attack 2", "Attack 3"]);
 
+/** Episode 8's colour of a monster. The client of 2026: 0x14004F2D0 reads `colortype`, `colorhue`, `colorsaturation` and
+ *  `colorlight` of DBMonsterData (the record's +46, +48, +50, +51), and 0x1401AC060, setting a monster up, gives one
+ *  whose colortype is not 0 that number as its dye mode and hue << 16 | saturation << 8 | light as the dye's value. */
+const DYE = "Episode 8 only: the dye the game draws the monster with when Color mode is not 0";
 const monster = (): Group[] => [
   { name: "Monster", fields: [f("Name", "display_name"), f("Level", "level"), f("Element", "element", { options: [...ELEMENTS, [5, "Quest marker"]] })] },
   {
@@ -30,6 +36,8 @@ const monster = (): Group[] => [
       f("Model", "model", { control: "model", hint: "A row of Monster.MON; at level 1000, of the wings' Wing.MON" }),
       f("Size", "source_size", { options: SIZES, hint: "Above 100: the number minus 100 is the percentage" }),
       f("Body radius", "movement_speed", { hint: "How wide it is to click, and where hits land. Not a speed, whatever the column is called" }),
+      f("Color mode", "colortype", { hint: "Episode 8 only. 0: the monster keeps its own colors. Any other number is the dye mode the game draws it with, from the three numbers after it" }),
+      f("Color hue", "colorhue", { hint: DYE }), f("Color saturation", "colorsaturation", { hint: DYE }), f("Color light", "colorlight", { hint: DYE }),
     ],
   },
   {
@@ -116,7 +124,10 @@ export const DAMAGE_HINT = "How the three damage numbers are read. 4 takes that 
 export const OVER_TIME_HINT = "How the three numbers are read, every 3 s. 1 is in the data, but the server's code has no such kind";
 
 export const SKILL_TABS = names(["Not listed", "Passive", "Basic", "Combat", "Special"]);
-/** A cost of 1 is all there is: ps_game_original.exe 0x490BF0, 0x490C13. Cast time x 250 ms: 0x45B1AA. */
+/** A cost of 1 is all there is: ps_game_original.exe 0x490BF0, 0x490C13. Cast time x 250 ms: 0x45B1AA.
+ *  Effect and Sound are the game's own names for the record's bytes 4-5 and 7-8: the client of 2026 reads DBSkillData's
+ *  columns `effect` and `sound` into them (0x140050FE0: the record's +20 and +24). By the first it finds the effect a
+ *  character plays for the skill (0x1401FD830, in the table 0x1400DE8C0 looks in); no reader of the second was found. */
 const skill = (get: Get): Group[] => [
   {
     name: "Name and look",
@@ -124,6 +135,8 @@ const skill = (get: Get): Group[] => [
       f("Name", "name"), f("Description", "description", { control: "long" }), f("Icon", "icon", { control: "icon" }),
       f("Tab", "type_show", { options: SKILL_TABS }),
       f("Motion", "animation_selector", { hint: "1: the second cast motion. 100 to 110: that motion, for physical skills" }),
+      f("Effect", "unknown04", { hint: "The number the game finds the skill's effect by (read in Episode 8's game, which calls the column effect)" }),
+      f("Sound", "unknown07", { hint: "Episode 8's game calls this column sound. No code that reads it was found there, so what a number does is not known" }),
     ],
   },
   {
@@ -449,8 +462,11 @@ export const FORMS: Record<string, (get: Get) => Group[]> = {
   ShopItem: () => slot("type", "type_id"),
   QuestItem: () => slot("type", "type_id", "count"),
   DualLayerClothes: parts(f("Costume model", "index", { hint: "The model number of the costume item" }), "A row of the MLT list; 0 is row 0, a real part"),
-  TransformModel: parts(f("Id", "id"), "A row of the MLT list; 0 draws no part, except for the head"),
+  // The client of 2026: 0x140074CC0 (0 is no part, for each of the six), 0x1400750E0 (the transformed character's own lists).
+  TransformModel: parts(f("Id", "id"), "A row of that list of whoever is transformed; 0 draws no part"),
   ...forms8(BONUS, WEAPONS),
+  ...guildForms,
+  ...smallForms,
 };
 
 /** The form of a row; empty for a type without one (every column is then under its own name). */
@@ -472,6 +488,7 @@ export function subtitleOf(typeName: string, get: Get): string {
     case "Quest": return `Quest ${at("id")}, level ${at("minimum_level")} to ${at("maximum_level")}`;
     case "CashProduct": return `Item mall product, ${at("price")} points`;
     case "SigilEffect": return sigilEffectWords(get, BONUS);
+    case "GuildHouseService": return guildServiceWords(get);
     default: return "";
   }
 }

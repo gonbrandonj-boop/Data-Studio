@@ -403,6 +403,10 @@ fn an_item_moved_in_a_client_is_staged_with_every_byte() {
     );
     let mut sword = was.groups[0][0].clone();
     sword.fixed[1] = 5;
+    // Its empty description is no bytes in this made-up file. Written at its new key it is the NUL alone, as the
+    // clients' own files store an empty text; the item that did not move keeps its bytes as they are.
+    assert!(sword.texts[1].is_empty() && was.groups[0][1].texts[1].is_empty());
+    sword.texts[1] = vec![0];
     assert_eq!(now.groups[0][4], sword);
     assert_eq!(now.groups[0][1], was.groups[0][1]);
     assert_eq!(now.keyed().count(), 2);

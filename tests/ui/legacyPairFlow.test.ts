@@ -5,7 +5,8 @@
 // choice.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NO_PAIR_DRAFT, pairFlow, pendingWords, type PairDraft, type PairSaved, type PairState, type Side, type Typing } from "../../src/features/legacy/pairFlow.ts";
+import { readFileSync } from "node:fs";
+import { NO_PAIR_DRAFT, pageGuess, pairFlow, pendingWords, pickedRow, type PairDraft, type PairSaved, type PairState, type Side, type Typing } from "../../src/features/legacy/pairFlow.ts";
 import { pairedUndoAsk } from "../../src/features/legacy/changes.ts";
 import type { ChangeRow } from "../../src/lib/legacy/editApi.ts";
 
@@ -166,4 +167,39 @@ test("the Undo of a paired change asks with the server's file and its kept copy,
   ask.also!.onClick();
   assert.deepEqual(runs, ["both", "client"]);
   assert.equal(pairedUndoAsk({ ...row, paired: null }, () => {}), null);
+});
+
+test("the picked cell's values and its row are those of its own row, wherever the rows stand now", () => {
+  const rows = [{ step: 4 }, { step: 7 }, { step: 9 }];
+  const list = ["quests"];
+  // Picked as the second row shown; found by its step.
+  assert.equal(pickedRow(rows, list, { path: ["quests", 7, "name"] }), 1);
+  // Its row left the rows shown (a filter, a value used that made both sides the same): the next row has its place,
+  // and is not taken for it.
+  assert.equal(pickedRow([{ step: 4 }, { step: 9 }], list, { path: ["quests", 7, "name"] }), -1);
+  // The rows moved up one: it is found where it stands now.
+  assert.equal(pickedRow([{ step: 7 }, { step: 9 }], list, { path: ["quests", 7, "name"] }), 0);
+  // A whole row picked (no column step), a pick of another list, and a pick of the list itself.
+  assert.equal(pickedRow(rows, list, { path: ["quests", 9] }), 2);
+  assert.equal(pickedRow(rows, ["npcs"], { path: ["quests", 7, "name"] }), -1);
+  assert.equal(pickedRow(rows, list, { path: ["quests"] }), -1);
+  // The view asks it for the values it shows and for the row a whole-row Use takes, never the pick's old place.
+  const view = readFileSync("src/features/legacy/PairView.tsx", "utf8");
+  assert.match(view, /const pickedAt = picked && g \? pickedRow\(g\.rows, path, picked\) : -1;/);
+  assert.match(view, /const rowPath = picked && pickedAt >= 0 \? \[\.\.\.path, g!\.rows\[pickedAt\]!\.step\] : null;/);
+  assert.doesNotMatch(view, /rows\[picked\.row\]|server\[picked\.row\]|same\[picked\.row\]/);
+});
+
+test("a pair whose code page is a guess says so, since what is typed goes into two files in it", () => {
+  assert.equal(pageGuess({ codePage: "EUC-KR", pageUnsure: false }), null);
+  assert.equal(pageGuess({}), null, "an answer without the page says nothing");
+  assert.equal(
+    pageGuess({ codePage: "windows-1252", pageUnsure: true }),
+    "Nothing settles the code page of this table, so both files are read and written as windows-1252. If names read wrong here, close this, open the client's table and choose its code page there first.",
+  );
+  assert.match(readFileSync("src/features/legacy/PairView.tsx", "utf8"), /\{pageGuess\(state\) && <p role="alert"/);
+  // The studio's answer carries both with the pair's state.
+  const pairs = readFileSync("src-tauri/src/legacy/pairs.rs", "utf8");
+  assert.match(pairs, /code_page/);
+  assert.match(pairs, /page_unsure/);
 });

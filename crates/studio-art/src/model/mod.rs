@@ -19,6 +19,7 @@ mod assemble;
 pub mod atlas;
 mod convert;
 pub mod fbx;
+pub mod fbx_host;
 pub mod glb;
 pub mod math;
 pub mod obj;
@@ -29,7 +30,7 @@ pub use anim::{
     Animation, JointPose, Pose, RotationKey, Track, TranslationKey, mirror_pose, sample,
     sample_frame,
 };
-pub use assemble::{AssemblyPart, assemble};
+pub use assemble::{AssemblyPart, HeldAt, assemble, assemble_held};
 pub use convert::to_right_handed;
 pub use skin::{SkinnedGeometry, skin_mesh};
 pub use texture_ref::{TextureRef, asset_ref};

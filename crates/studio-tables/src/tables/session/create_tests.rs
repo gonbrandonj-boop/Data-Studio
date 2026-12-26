@@ -9,6 +9,7 @@ use crate::sdata::monster::{MonsterFile, MonsterRecord, TAIL as MONSTER_TAIL};
 use crate::sdata::skill::{LEVELS, SkillFile, SkillRecord, TAIL};
 use crate::sdata::{envelope, file};
 use crate::tables::legacy_layout::{LAYOUT, store};
+use crate::tables::session::tests::path;
 use crate::tables::text::CodePage;
 use crate::tables::{GridView, LayoutStore, Session, Step};
 
@@ -81,6 +82,49 @@ pub(super) fn item_file() -> Vec<u8> {
         ],
     };
     envelope::seal(&file.write()).unwrap()
+}
+
+/// The clients' own item files store no text of no bytes: an empty one is its NUL alone (real files of Episodes 4,
+/// 5 and 6, `sdata/tests/item_texts_real.rs`), and the reader counts on it, as the client's does. So whatever is
+/// removed or emptied, the saved file is one the studio reads again: the only item of the highest type taken out,
+/// every item taken out, and a description typed empty.
+#[test]
+fn an_item_table_saves_as_a_file_that_reads_again_whatever_is_removed_or_emptied() {
+    let bytes = item_file();
+    let list = path(&["items"]);
+    let stored = |saved: &[u8]| ItemFile::parse(&envelope::open(saved).unwrap()).unwrap();
+    for gone in [&[2][..], &[0], &[1], &[0, 1, 2]] {
+        let (mut s, format, store) = open("Item.SData", &bytes);
+        s.remove_rows(&list, gone).unwrap();
+        let saved = save(&s, &format, &bytes, &store);
+        let (again, ..) = open("Item.SData", &saved);
+        assert_eq!(all(&again, &list).rows.len(), 3 - gone.len(), "{gone:?}");
+        round_trips("Item.SData", &saved);
+        // The slot of each item taken out: both texts the NUL alone. (Rows 0, 1 and 2 are 1:1, 1:3 and 3:1.)
+        let file = stored(&saved);
+        for &row in gone {
+            let (group, place) = [(0, 0), (0, 2), (2, 0)][row];
+            let texts = &file.groups[group][place].texts;
+            assert_eq!(texts, &[vec![0], vec![0]], "{gone:?}");
+        }
+    }
+    // A name and a description typed empty are each their NUL alone.
+    let (mut s, format, store) = open("Item.SData", &bytes);
+    s.set(&path(&["items", "2", "name"]), "").unwrap();
+    s.set(&path(&["items", "2", "description"]), "").unwrap();
+    let saved = save(&s, &format, &bytes, &store);
+    assert_eq!(stored(&saved).groups[2][0].texts, [vec![0], vec![0]]);
+    round_trips("Item.SData", &saved);
+    // An item made in a slot that held no record, whose texts the file has with no bytes: its empty description
+    // is written as a new item's, not as the slot's.
+    let (mut s, format, store) = open("Item.SData", &bytes);
+    assert!(stored(&bytes).groups[0][1].texts[1].is_empty());
+    let key = Some(1 << 8 | 2);
+    s.create_row(&[f("items")], Some(1 << 8), key, None, "Dagger")
+        .unwrap();
+    let saved = save(&s, &format, &bytes, &store);
+    assert_eq!(stored(&saved).groups[0][1].texts[1], [0]);
+    round_trips("Item.SData", &saved);
 }
 
 #[test]

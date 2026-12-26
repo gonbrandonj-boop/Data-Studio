@@ -16,3 +16,10 @@ export const nextGroup = (verb: "Undo" | "Redo", state?: TableState): UndoGroup 
 
 /** What was stepped with the table: an undone step waits in Redo, a redone one in Undo. */
 export const stepped = (verb: "Undo" | "Redo", state: TableState): UndoGroup | null => nextGroup(verb === "Undo" ? "Redo" : "Undo", state);
+
+/** What is said once an action was stepped. `note`: what the backend says of files it left alone, in place of
+ *  "with its files". */
+export const steppedWords = (verb: "Undo" | "Redo", group: UndoGroup, note?: string): string => {
+  const where = note ? size({ ...group, archives: [] }) : size(group);
+  return `“${group.name}” ${verb === "Undo" ? "undone" : "redone"}${where ? ` ${where}` : ""}.${note ? ` ${note}` : ""}`;
+};

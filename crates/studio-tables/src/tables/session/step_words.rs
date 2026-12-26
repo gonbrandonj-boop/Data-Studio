@@ -2,9 +2,11 @@
 //! from the step itself (its paths), never kept beside it. A step that is a part of an action over several tables has
 //! the action's name ([`super::group::StepGroup`]).
 
+use std::collections::HashSet;
+
 use serde::Serialize;
 
-use super::{Edit, MAX_UNDO, Session};
+use super::{Edit, MAX_UNDO, Session, item_record};
 use crate::tables::Step;
 
 /// The steps a session holds, in words.
@@ -29,7 +31,7 @@ pub struct StepsHeld {
 const NAMED: usize = 4;
 
 /// `path` in words, the innermost first: `x of row 3 of ladders`.
-fn place(path: &[Step]) -> String {
+pub(super) fn place(path: &[Step]) -> String {
     place_from(path, 0)
 }
 
@@ -46,6 +48,34 @@ fn place_from(path: &[Step], under: usize) -> String {
     match words.is_empty() {
         true => "the table".to_owned(),
         false => words.join(" of "),
+    }
+}
+
+/// The fields that a step's parts change in their rows (each path at least a list, a row and a field), each once and
+/// in the parts' order, the first [`NAMED`] by name: `x, z`, or `a, b, c, d, and 2 more`. A value that an item's
+/// record repeats ([`item_record::RECORD`], written with its column by `Session::record_copies`) is one value: the
+/// record's entry is left out beside the columns, and named only in a step that changes nothing else.
+fn fields(parts: &[(&'static str, &[Step], Option<usize>)]) -> String {
+    let copy = |path: &[Step]| matches!(path, [_, _, Step::Field(name), Step::Index(_)] if name == item_record::RECORD);
+    let named = |all: bool| {
+        let mut names: Vec<String> = Vec::new();
+        for (_, path, _) in parts.iter().filter(|(_, path, _)| all || !copy(path)) {
+            let name = place_from(&path[2..], 2);
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    };
+    let mut names = named(false);
+    if names.is_empty() {
+        names = named(true);
+    }
+    let more = names.len().saturating_sub(NAMED);
+    names.truncate(NAMED);
+    match more {
+        0 => names.join(", "),
+        more => format!("{}, and {more} more", names.join(", ")),
     }
 }
 
@@ -99,26 +129,33 @@ impl Edit {
             .get(..2)
             .filter(|row| matches!(row, [_, Step::Index(_)]));
         let of_row = |(verb, path, _): &(&str, &[Step], Option<usize>)| {
-            *verb == "Changed" && path.len() > 2 && path.get(..2) == row
+            // A value given its default is stored as none ("Cleared" by itself): among others it is one more changed.
+            *verb != "Added" && *verb != "Removed" && path.len() > 2 && path.get(..2) == row
         };
         if row.is_some() && parts.iter().all(of_row) {
-            let mut names: Vec<String> = Vec::new();
-            for (_, path, _) in &parts {
-                let name = place_from(&path[2..], 2);
-                if !names.contains(&name) {
-                    names.push(name);
-                }
-            }
-            let more = names.len().saturating_sub(NAMED);
-            names.truncate(NAMED);
-            let rest = match more {
-                0 => String::new(),
-                more => format!(", and {more} more"),
-            };
             return format!(
-                "Changed {}: {}{rest}",
+                "Changed {}: {}",
                 place(row.unwrap_or_default()),
-                names.join(", ")
+                fields(&parts)
+            );
+        }
+        // Values of several rows of one list (a batch edit, "Balance by level"): the fields by name, and how many
+        // rows. Counted as values they read as more rows than there are: a row's value can be stored in two places.
+        let of_list = |(verb, path, _): &(&str, &[Step], Option<usize>)| {
+            *verb != "Added"
+                && *verb != "Removed"
+                && path.len() > 2
+                && path.first() == first.1.first()
+                && matches!(path[1], Step::Index(_))
+        };
+        if parts.iter().all(of_list) {
+            // Each row once, in whatever order the step's parts name them.
+            let rows: HashSet<&Step> = parts.iter().map(|(_, path, _)| &path[1]).collect();
+            return format!(
+                "Changed {} of {} rows of {}",
+                fields(&parts),
+                rows.len(),
+                list(&first.1[..1])
             );
         }
         format!("{}, and {} more with it", one(first), parts.len() - 1)
@@ -256,5 +293,40 @@ mod tests {
         let rows = s.remove_rows(&path("ladders"), &[0]).unwrap();
         assert_eq!(rows, 1);
         assert_eq!(s.steps_held(10).undo, vec!["Removed row 0 of ladders"]);
+    }
+
+    /// A step over several rows of one list names the fields and counts the rows, never the values: a value of an
+    /// item's row can be stored in two places, and counted so the step would read as more rows than it has.
+    #[test]
+    fn values_of_several_rows_of_one_list_are_said_by_field_and_counted_by_row() {
+        use super::super::create_tests::{item_file, open as open_table};
+        let (mut s, ..) = open_table("Item.SData", &item_file());
+        s.edit_rows(&[
+            set("items/0", &[("required_level", "7")]),
+            set("items/1", &[("required_level", "8")]),
+            set("items/2", &[("attack", "3"), ("attack_spread", "4")]),
+        ])
+        .unwrap();
+        let said = s.steps_held(1).undo.remove(0);
+        assert!(said.starts_with("Changed required_level"), "{said}");
+        assert!(said.contains("attack_spread"), "{said}");
+        assert!(said.ends_with(" of 3 rows of items"), "{said}");
+        // A row named twice, with other rows between, is one row; a value given its default is one more changed.
+        s.edit_rows(&[
+            set("items/0", &[("required_level", "1")]),
+            set("items/1", &[("required_level", "0")]),
+            set("items/0", &[("required_level", "2")]),
+        ])
+        .unwrap();
+        let twice = s.steps_held(1).undo.remove(0);
+        assert_eq!(twice, "Changed required_level of 2 rows of items");
+        // One row is still said as a row.
+        s.edit_rows(&[set("items/0", &[("required_level", "9")])])
+            .unwrap();
+        let one = s.steps_held(1).undo.remove(0);
+        assert_eq!(
+            one, "Changed row 0 of items: required_level",
+            "the record's copy of the value is not a second value"
+        );
     }
 }

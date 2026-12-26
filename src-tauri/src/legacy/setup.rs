@@ -40,6 +40,14 @@ pub struct Setup {
     /// Where a monster's window takes the server's values from, once the user chose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub monster_source: Option<MonsterSource>,
+    /// The code page chosen for this client's texts, by its label; none leaves it to what the texts say
+    /// ([`super::route::page_of`]). Kept here, in the client's own place, so it is no other client's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_page: Option<String>,
+    /// The code page chosen by hand for single tables of this client, by the table's path in the client, in small
+    /// letters; it comes before the client's own ([`super::route::page_of::of_table`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub table_pages: std::collections::BTreeMap<String, String>,
 }
 
 /// What holds a monster's stats, money and drops, which the client's own list does not.

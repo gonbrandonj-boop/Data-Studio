@@ -172,6 +172,23 @@ pub fn copies(column: &str, index: Option<usize>) -> Vec<(usize, usize)> {
     }
 }
 
+/// The bytes of a record of `len` bytes that no column holds or repeats: not a column's copy ([`copies`]), not one of
+/// [`STATS`], not the type or the id ([`ids`]). What only some kinds of item use is among them (a mount's speed).
+pub fn unnamed(len: usize) -> Vec<usize> {
+    let mut named = vec![false; len];
+    let slots = EP64_SLOTS.iter().flat_map(|(name, _)| copies(name, None));
+    let stats = STATS.iter().map(|s| (s.at, s.base.size()));
+    let own = ids(0, 0).into_iter().map(|(at, _)| (at, 1));
+    for (at, width) in slots.chain(stats).chain(own) {
+        named
+            .iter_mut()
+            .skip(at)
+            .take(width)
+            .for_each(|n| *n = true);
+    }
+    (0..len).filter(|&at| !named[at]).collect()
+}
+
 /// The bytes that repeat an item's type and id: the tooltip, mounts and wings read the type
 /// at 0, the mall and the guild store at 15.
 pub fn ids(kind: u8, id: u8) -> [(usize, u8); 4] {

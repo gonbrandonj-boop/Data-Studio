@@ -14,6 +14,28 @@ export const DRAWER_LABEL: Record<DrawerTab, string> = { properties: "Properties
 export interface DrawerState {
   open: boolean | null;
   tab: DrawerTab;
+  /** What the user chose beside each kind of document (`chosen`); a kind without a choice of its own goes by `open`.
+   *  Left out while no kind has one. */
+  by?: Partial<Record<DetailsKind, boolean>>;
+}
+
+/** The kinds of document Details stands beside, each with its own "shown or hidden". */
+export const DETAILS_KINDS = ["client", "table"] as const;
+export type DetailsKind = (typeof DETAILS_KINDS)[number];
+
+/** The kind of the tab in front, for Details; null for a tab it says nothing of. */
+export const detailsKindOf = (tab: { kind: string; tableId?: number } | undefined): DetailsKind | null =>
+  tab?.kind === "archive" ? "client" : tab?.kind === "table" && tab.tableId !== undefined ? "table" : null;
+
+/** What the user chose for Details beside a document of `kind`; null while they have not chosen. */
+export const choiceOf = (state: DrawerState, kind: DetailsKind | null): boolean | null => (kind ? (state.by?.[kind] ?? state.open) : state.open);
+
+/** `state` after the user showed or hid Details with a document of `kind` in front: the choice is that kind's, and
+ *  the other kind stays as it is shown now. With no such document in front it is the choice of the kinds that have
+ *  none of their own, and no kind's own choice is lost. */
+export function chosen(state: DrawerState, kind: DetailsKind | null, open: boolean): DrawerState {
+  if (kind === null) return { ...state, open };
+  return { ...state, by: { ...state.by, [kind]: open } };
 }
 
 /** What the drawer is about: a client's page (its file details), a table (its rows), or nothing it can say more of. */
@@ -32,7 +54,7 @@ export const isDrawerKey = (e: ShortcutKey): boolean => e.ctrlKey && e.altKey &&
 
 /** Whether the drawer is open for `subject`. Until the user chooses: beside a client's files, as the inspector stood
  *  there, and not beside a table, which starts with the whole width. */
-export const isOpen = (state: DrawerState, subject: Subject): boolean => subject !== "none" && (state.open ?? subject === "client");
+export const isOpen = (state: DrawerState, subject: Subject): boolean => subject !== "none" && (state.by?.[subject] ?? state.open ?? subject === "client");
 
 /** The drawer's widest, in CSS pixels (Drawer.tsx clamps it between 340 and this). */
 export const DRAWER_WIDTH = 370;
@@ -51,17 +73,25 @@ const KEPT_VERSION = 1;
 const PLAIN: DrawerState = { open: null, tab: "properties" };
 
 /** What is kept between runs: whether the user opened or closed it, and the tab. */
-export const drawerToKeep = (s: DrawerState): string => JSON.stringify({ v: KEPT_VERSION, open: s.open, tab: s.tab });
+export const drawerToKeep = (s: DrawerState): string => JSON.stringify({ v: KEPT_VERSION, open: s.open, tab: s.tab, ...(s.by && { by: s.by }) });
 
 /** The state kept by `drawerToKeep`; anything else (nothing kept, another version, a value it never wrote): the plain one. */
 export function drawerFromKept(text: string | null): DrawerState {
   try {
     const kept: unknown = JSON.parse(text ?? "null");
     if (typeof kept !== "object" || kept === null) return { ...PLAIN };
-    const { v, open, tab } = kept as { v?: unknown; open?: unknown; tab?: unknown };
+    const { v, open, tab, by } = kept as { v?: unknown; open?: unknown; tab?: unknown; by?: unknown };
     const known = DRAWER_TABS.find((t) => t === tab);
     if (v !== KEPT_VERSION || !known || !(open === null || typeof open === "boolean")) return { ...PLAIN };
-    return { open, tab: known };
+    // Each kind's own choice, read one by one: an older run kept none, and a value it never wrote is no choice.
+    const each: Partial<Record<DetailsKind, boolean>> = {};
+    if (typeof by === "object" && by !== null) {
+      for (const kind of DETAILS_KINDS) {
+        const was = (by as Record<string, unknown>)[kind];
+        if (typeof was === "boolean") each[kind] = was;
+      }
+    }
+    return { open, tab: known, ...(Object.keys(each).length > 0 && { by: each }) };
   } catch {
     return { ...PLAIN };
   }
@@ -95,6 +125,45 @@ export function firstFields(columns: readonly ColumnView[], identityField: strin
   const placed = rest.filter(({ c }) => c.place !== undefined).sort((a, b) => a.c.place! - b.c.place!);
   const others = rest.filter(({ c }) => c.place === undefined);
   return [...identity, ...placed, ...others].slice(0, limit).map(({ i }) => i);
+}
+
+/** The values of a row that a typed `query` asks for, as places in `columns`: every word is in the column's title,
+ *  its key, the value, or the name the table read for the value. Letters' case is nothing. In the columns' order,
+ *  over every value of the row and not only the first ones shown; an empty query asks for none. */
+export function fieldsFound(columns: readonly ColumnView[], cells: readonly (Pick<CellView, "text" | "label"> | undefined)[], query: string): number[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  return columns
+    .map((c, i) => ({ c, i, cell: cells[i] }))
+    .filter(({ c, cell }) => !NOT_A_VALUE.includes(c.kind) && cell !== undefined)
+    .filter(({ c, cell }) => {
+      const hay = `${c.title ?? ""}\n${c.key}\n${cell!.text}\n${cell!.label ?? ""}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    })
+    .map(({ i }) => i);
+}
+
+/** How many of the other open tables Problems checks: each check reads its whole table. */
+export const MOST_OTHERS = 12;
+
+/** The open tables other than the one in front, for Problems: each once (a table shown in two tabs is one table), in
+ *  the tabs' order. `rest`: how many more are open past `MOST_OTHERS` and are not checked. */
+export function otherTables<T extends { kind: string; tableId?: number }>(tabs: readonly T[], front: number | null): { tables: (T & { tableId: number })[]; rest: number } {
+  const seen = new Set<number>(front === null ? [] : [front]);
+  const all: (T & { tableId: number })[] = [];
+  for (const t of tabs) {
+    if (t.kind !== "table" || t.tableId === undefined || seen.has(t.tableId)) continue;
+    seen.add(t.tableId);
+    all.push(t as T & { tableId: number });
+  }
+  return { tables: all.slice(0, MOST_OTHERS), rest: Math.max(0, all.length - MOST_OTHERS) };
+}
+
+/** What a table's check found, in words: "No problems", "2 errors, 1 warning". */
+export function checkWords(errors: number, warnings: number): string {
+  if (errors === 0 && warnings === 0) return "No problems";
+  const n = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+  return [errors > 0 ? n(errors, "error") : "", warnings > 0 ? n(warnings, "warning") : ""].filter(Boolean).join(", ");
 }
 
 /** The row a change or a problem at `path` is about, and its field in that row, for the table to select (stores/app.ts

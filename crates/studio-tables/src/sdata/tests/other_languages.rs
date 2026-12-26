@@ -389,3 +389,46 @@ fn a_products_texts_follow_it_to_its_new_goods_id() {
     assert_eq!(words(&twice, 3), "the N");
     assert_eq!(words(&twice, 4), "der D");
 }
+
+/// A new row's texts reach a language that is read in another code page as the text that was typed, in that file's
+/// page, and never as the saved language's bytes; a text that page has no letters for refuses, naming the row, the
+/// column and both pages. Made-up names.
+#[test]
+fn a_new_rows_texts_reach_a_file_of_another_page_as_text_or_not_at_all() {
+    let page = |label: &str| CodePage::from_label(label).unwrap();
+    let (gbk, korean) = (page("GBK"), page("EUC-KR"));
+    let columns = ["id", "name"];
+    // 大王 is in both pages, with other bytes in each.
+    let both = (
+        gbk.encode_exact("大王").unwrap(),
+        korean.encode_exact("大王").unwrap(),
+    );
+    assert_ne!(both.0, both.1);
+    let usa = ep8_texts(&columns, &[(0, &[b"A"])]);
+    let usa2 = ep8_texts(&columns, &[(0, &[b"A"]), (1, &[&both.0])]);
+    let ger = ep8_texts(&columns, &[(0, &[b"A de"])]);
+    let monsters = format("DBMonsterData.SData");
+    let (data, data2) = (self::monsters(&[0]), self::monsters(&[0, 1]));
+    let made = monsters
+        .other_language_in((&data, &usa), (&data2, &usa2), &ger, (gbk, korean))
+        .unwrap();
+    let expected = ep8_texts(&columns, &[(0, &[b"A de"]), (1, &[&both.1])]);
+    assert!(made.as_deref() == Some(&expected[..]));
+    // Read in one page, the bytes go as they are, as they always did.
+    let same = monsters
+        .other_language_in((&data, &usa), (&data2, &usa2), &ger, (gbk, gbk))
+        .unwrap();
+    let expected = ep8_texts(&columns, &[(0, &[b"A de"]), (1, &[&both.0])]);
+    assert!(same.as_deref() == Some(&expected[..]));
+
+    // 骑 is a letter GBK has and EUC-KR has not.
+    let only = gbk.encode_exact("骑士").unwrap();
+    let usa3 = ep8_texts(&columns, &[(0, &[b"A"]), (1, &[&only])]);
+    let why = monsters
+        .other_language_in((&data, &usa), (&data2, &usa3), &ger, (gbk, korean))
+        .unwrap_err()
+        .to_string();
+    for part in ["骑士", "GBK", "EUC-KR", "name", "1"] {
+        assert!(why.contains(part), "{part}: {why}");
+    }
+}

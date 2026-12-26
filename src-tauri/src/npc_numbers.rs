@@ -515,22 +515,32 @@ pub(crate) fn apply(
         last.push(open_doc(&tables, table_id)?.session.npc_follow(&moves)?);
     }
     let after_edit = matches!(change, NpcChange::Moved { .. });
+    // In every table or in none, also for a studio that stops part way: no journal is told of a part before all
+    // are made ([`undo_group::Together`]).
+    let ids = steps.iter().map(|(id, _)| *id).chain([table_id]);
+    let mut together = undo_group::Together::begin(state, &mut tables, ids);
     let mut done: Vec<u64> = Vec::new();
     let all = || -> CommandResult<usize> {
         for (id, step) in steps {
-            with(&mut tables, id, |s| s.npc_apply(vec![step]))?;
+            together.step(&mut tables, id, |doc| on(doc, |s| s.npc_apply(vec![step])))?;
             done.push(id);
         }
-        with(&mut tables, table_id, |s| match after_edit {
-            true => s.npc_apply_to_last(last),
-            false => s.npc_apply(last),
+        // This table is the last: its step may join the edit before it, and is never taken back alone.
+        together.last(&mut tables, table_id, |doc| {
+            on(doc, |s| match after_edit {
+                true => s.npc_apply_to_last(last),
+                false => s.npc_apply(last),
+            })
         })
     };
     let own = match all() {
         Ok(own) => own,
         Err(why) => {
-            for id in done {
-                with(&mut tables, id, Session::undo)?;
+            let why = together.give_up(&mut tables, why);
+            // A table that could not be taken back was changed, and the refusal says where: nothing is added that
+            // says otherwise.
+            if why.message.contains(crate::undo_group::STUCK) {
+                return Err(refuse(why.message));
             }
             return Err(refuse(format!("{}. Nothing was changed", why.message)));
         }
@@ -540,22 +550,17 @@ pub(crate) fn apply(
     if own > 0 || tie {
         done.push(table_id);
     }
-    if done.len() > 1 {
-        undo_group::tie_tables(state, &mut tables, name_of(change), &done);
-    }
+    together.done(state, &mut tables, name_of(change), &done);
     let changed = done
         .iter()
         .filter_map(|id| Some(info(*id, tables.get(id)?)));
     Ok(changed.collect())
 }
 
-fn with<T>(
-    tables: &mut std::collections::HashMap<u64, TableDoc>,
-    id: u64,
+fn on<T>(
+    doc: &mut TableDoc,
     act: impl FnOnce(&mut Session) -> studio_formats::Result<T>,
 ) -> CommandResult<T> {
-    let doc = tables.get_mut(&id);
-    let doc = doc.ok_or_else(|| CommandError::not_found(format!("table {id} is not open")))?;
     act(&mut doc.session).map_err(|e| refuse(format!("{}: {e}", doc.title)))
 }
 

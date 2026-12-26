@@ -23,9 +23,18 @@ export interface ClientsKept {
   order: string[];
   /** "Automatically collapse inactive clients": the client in front stays unfolded, the others fold when it changes. */
   auto: boolean;
+  /** The colour tag the user gave a client. */
+  tags: Record<string, Tag>;
+  /** The group the user put a client in, by the group's name. */
+  groups: Record<string, string>;
 }
 
-export const NO_CLIENTS: ClientsKept = { folded: [], names: {}, pinned: [], order: [], auto: false };
+/** The colour tags, each with a name: a tag is never told by its colour alone. */
+export const TAGS = ["red", "amber", "green", "blue", "violet"] as const;
+export type Tag = (typeof TAGS)[number];
+export const TAG_LABEL: Record<Tag, string> = { red: "Red", amber: "Amber", green: "Green", blue: "Blue", violet: "Violet" };
+
+export const NO_CLIENTS: ClientsKept = { folded: [], names: {}, pinned: [], order: [], auto: false, tags: {}, groups: {} };
 
 /** A client's identity here: its place (its work folder's name, made from where it is), else its path. */
 export const identityOf = (a: { path: string; client?: { place: string } | null }): string => a.client?.place || a.path;
@@ -53,7 +62,22 @@ export function clientsFromKept(text: string | null): ClientsKept {
       if (isId(id) && clean) names[id] = clean;
     }
   }
-  return { folded: ids(k.folded), names, pinned: ids(k.pinned), order: ids(k.order), auto: k.auto === true };
+  // Kept by an older run: no tags and no groups, which is none of either.
+  const tags: Record<string, Tag> = {};
+  const groups: Record<string, string> = {};
+  if (typeof k.tags === "object" && k.tags !== null) {
+    for (const [id, tag] of Object.entries(k.tags).slice(-MOST_KEPT)) {
+      const known = TAGS.find((t) => t === tag);
+      if (isId(id) && known) tags[id] = known;
+    }
+  }
+  if (typeof k.groups === "object" && k.groups !== null) {
+    for (const [id, name] of Object.entries(k.groups).slice(-MOST_KEPT)) {
+      const clean = typeof name === "string" ? cleanName(name) : "";
+      if (isId(id) && clean) groups[id] = clean;
+    }
+  }
+  return { folded: ids(k.folded), names, pinned: ids(k.pinned), order: ids(k.order), auto: k.auto === true, tags, groups };
 }
 
 /** A typed name as it is kept: one line, no spaces around it, at most `MOST_NAME` letters. Empty: no name. */
@@ -94,22 +118,89 @@ export const shownName = (k: ClientsKept, id: string, own: string): string => k.
 
 export const pin = (k: ClientsKept, id: string, to: boolean): ClientsKept => (isPinned(k, id) === to ? k : { ...k, pinned: to ? withId(k.pinned, id) : without(k.pinned, id) });
 
-/** `clients` as the list shows them: the pinned first, then the others; inside each, by the order the user gave, and
- *  those never moved after them as they opened. */
+export const tagOf = (k: ClientsKept, id: string): Tag | null => k.tags[id] ?? null;
+
+/** `id` tagged `to`, or with no tag (null). */
+export function tag(k: ClientsKept, id: string, to: Tag | null): ClientsKept {
+  if (tagOf(k, id) === to) return k;
+  const tags = { ...k.tags };
+  delete tags[id];
+  if (to) tags[id] = to;
+  return { ...k, tags };
+}
+
+/** The group a client stands in below the pinned ones, or null. A pinned client keeps its group and stands at the top. */
+export const groupOf = (k: ClientsKept, id: string): string | null => k.groups[id] ?? null;
+
+/** `id` put in the group `typed` names; an empty name takes it out of its group. Two names that differ only in their
+ *  letters' case are one group, under the name it was first given. */
+export function group(k: ClientsKept, id: string, typed: string): ClientsKept {
+  const name = cleanName(typed);
+  const groups = { ...k.groups };
+  delete groups[id];
+  // Among the others: a group's only client gives it new capitals by typing them.
+  const known = Object.values(groups).find((g) => g.toLowerCase() === name.toLowerCase());
+  if (name) groups[id] = known ?? name;
+  return { ...k, groups };
+}
+
+/** The names of the groups the clients `shown` stand in, in the order the list shows them: by name. */
+export function groupsOf(k: ClientsKept, shown: readonly string[]): string[] {
+  const names = new Set(shown.flatMap((id) => (isPinned(k, id) ? [] : (groupOf(k, id) ?? []))));
+  return [...names].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+}
+
+/** Where a client stands among the unpinned: those in no group first, then each group by its name. */
+const groupRank = (k: ClientsKept, id: string, names: readonly string[]): number => (isPinned(k, id) ? 0 : names.indexOf(groupOf(k, id) ?? "") + 1);
+
+/** `clients` as the list shows them: the pinned first, then those in no group, then each group by its name; inside
+ *  each, by the order the user gave, and those never moved after them as they opened. */
 export function ordered<T extends { identity: string }>(k: ClientsKept, clients: readonly T[]): T[] {
-  const place = (c: T, i: number): [number, number, number] => {
+  const names = groupsOf(k, clients.map((c) => c.identity));
+  const place = (c: T, i: number): [number, number, number, number] => {
     const at = k.order.indexOf(c.identity);
-    return [isPinned(k, c.identity) ? 0 : 1, at < 0 ? Number.MAX_SAFE_INTEGER : at, i];
+    return [isPinned(k, c.identity) ? 0 : 1, groupRank(k, c.identity, names), at < 0 ? Number.MAX_SAFE_INTEGER : at, i];
   };
   return clients
     .map((c, i) => ({ c, p: place(c, i) }))
-    .sort((a, b) => a.p[0] - b.p[0] || a.p[1] - b.p[1] || a.p[2] - b.p[2])
+    .sort((a, b) => a.p[0] - b.p[0] || a.p[1] - b.p[1] || a.p[2] - b.p[2] || a.p[3] - b.p[3])
     .map((x) => x.c);
 }
 
-/** Why `id` cannot be put beside `target`, or null: a pinned client stays among the pinned, at the top. */
+/** Whether two clients stand in one run of the list: both pinned, or both in the same group (or in none). */
+const together = (k: ClientsKept, a: string, b: string): boolean => isPinned(k, a) === isPinned(k, b) && (isPinned(k, a) || groupOf(k, a) === groupOf(k, b));
+
+/** Why `id` cannot be put beside `target`, or null: a pinned client stays among the pinned, at the top, and a client
+ *  stays in its group until its menu gives it another. */
 export const moveWhy = (k: ClientsKept, id: string, target: string): string | null =>
-  id === target ? "It is there already" : isPinned(k, id) === isPinned(k, target) ? null : isPinned(k, id) ? "A pinned client stays among the pinned ones: unpin it first" : "The pinned clients stay at the top: pin this one first";
+  id === target
+    ? "It is there already"
+    : isPinned(k, id) !== isPinned(k, target)
+      ? isPinned(k, id)
+        ? "A pinned client stays among the pinned ones: unpin it first"
+        : "The pinned clients stay at the top: pin this one first"
+      : together(k, id, target)
+        ? null
+        : "It is in another group: give it that group from its menu first";
+
+/** What the filter above the list is asked of a client. */
+export interface ClientWords {
+  name: string;
+  own: string;
+  path: string;
+  profile: string | null;
+  tag: Tag | null;
+  group: string | null;
+}
+
+/** Whether a client is one the typed `query` asks for: every word of it is in the client's name here, its own name,
+ *  its path, its profile, its tag's name or its group. Letters' case is nothing; an empty query asks for all. */
+export function clientMatches(query: string, c: ClientWords): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  // The profile in full and as the row's chip writes it ("EP4–6"): what is read on the row is what gets typed.
+  const hay = [c.name, c.own, c.path, c.profile ?? "", profileChip(c.profile) ?? "", c.tag ? TAG_LABEL[c.tag] : "", c.group ?? ""].join("\n").toLowerCase();
+  return words.every((w) => hay.includes(w));
+}
 
 /** `id` put just before `target`, or after it (`after`), in the list `shown` (identities as shown now). A move
  *  `moveWhy` refuses changes nothing. The order kept is the whole shown list's, then what was kept of clients not open. */
@@ -121,9 +212,11 @@ export function move(k: ClientsKept, shown: readonly string[], id: string, targe
   return { ...k, order: [...k.order.filter((x) => !next.includes(x)), ...next].slice(-MOST_KEPT) };
 }
 
-/** One place up (`by` -1) or down (+1) among the clients `id` may stand beside; unchanged at an end. */
-export function step(k: ClientsKept, shown: readonly string[], id: string, by: -1 | 1): ClientsKept {
-  const peers = shown.filter((x) => isPinned(k, x) === isPinned(k, id));
+/** One place up (`by` -1) or down (+1) among the clients `id` may stand beside; unchanged at an end. `among`: the
+ *  ones on screen when the list is narrowed, so the client passes its next neighbour that is seen and the move shows;
+ *  the ones not seen keep their places among themselves. */
+export function step(k: ClientsKept, shown: readonly string[], id: string, by: -1 | 1, among: readonly string[] = shown): ClientsKept {
+  const peers = among.filter((x) => together(k, x, id));
   const target = peers[peers.indexOf(id) + by];
   return target === undefined ? k : move(k, shown, id, target, by === 1);
 }
@@ -185,9 +278,19 @@ export function marksOf(f: MarkFacts): ClientMarks {
   return { unsaved: f.unsaved, warnings, writing };
 }
 
+/** A client's format profile as the chip its row carries: "Episodes 4 to 6" is "EP4–6", "Episode 8" is "EP8". Null for
+ *  words that name no episode and for a profile not known: the row's warning says that, a chip would guess. The chip
+ *  names the family of file formats, as the bottom bar does, not the episode the client's rules follow. */
+export function profileChip(profile: string | null | undefined): string | null {
+  const m = /^Episodes? (\d+)(?: to (\d+))?$/.exec(profile ?? "");
+  return m ? `EP${m[1]}${m[2] ? `–${m[2]}` : ""}` : null;
+}
+
 /** A client's row in words, for its tooltip and a screen reader: its name, where it is, and its marks. */
-export function rowTitle(name: string, path: string, profile: string | null, marks: ClientMarks, pinned: boolean): string {
+export function rowTitle(name: string, path: string, profile: string | null, marks: ClientMarks, pinned: boolean, more: { tag?: Tag | null; group?: string | null } = {}): string {
   const said = [path, profile ?? "Profile not known"];
+  if (more.group) said.push(`Group: ${more.group}`);
+  if (more.tag) said.push(`Tag: ${TAG_LABEL[more.tag]}`);
   if (pinned) said.push("Pinned");
   if (marks.unsaved) said.push(`${marks.unsaved} unsaved document${marks.unsaved === 1 ? "" : "s"}`);
   return [`${name}`, ...said, ...marks.warnings].join("\n");

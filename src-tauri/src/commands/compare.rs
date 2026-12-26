@@ -13,7 +13,7 @@ use studio_formats::tables::path::Path;
 use studio_formats::tables::session::{ChangeKind, Changes, Differences};
 use tauri::AppHandle;
 
-use crate::commands::legacy_stage::{client, table_at};
+use crate::commands::legacy_stage::{client, table_told};
 use crate::commands::table_files::read_file;
 use crate::commands::tables::{TableState, labels_read, state_of, with_doc, with_edit};
 use crate::error::{CommandError, CommandResult};
@@ -43,7 +43,10 @@ pub enum Other {
 pub struct Beside {
     /// Another for each start, so that a line is taken from the file it was shown of.
     run: u64,
+    /// Read in the page its own table tells ([`Session::beside_in`]).
     other: Session,
+    /// The page the open table had when the comparison started: it ends when the table is shown in another.
+    page: &'static str,
     /// What was found last, by the number of the page that asked for it.
     found: Mutex<(u64, Option<Arc<Differences>>)>,
     asked: AtomicU64,
@@ -81,8 +84,13 @@ pub async fn table_compare_start(
 }
 
 pub(crate) fn start(state: &AppState, table_id: u64, other: &Other) -> CommandResult<Started> {
-    let (name, doc) = match other {
-        Other::File { path } => (shown(path), read_file(state, path)?.0.doc),
+    // The other file with the page its own table tells: its texts are shown in it, not in the open table's.
+    let (name, (doc, theirs)) = match other {
+        Other::File { path } => {
+            let session = read_file(state, path)?.0;
+            let page = session.code_page;
+            (shown(path), (session.doc, page))
+        }
         Other::Entry {
             archive_id,
             entry,
@@ -92,20 +100,24 @@ pub(crate) fn start(state: &AppState, table_id: u64, other: &Other) -> CommandRe
             let archive = client(state, *archive_id)?;
             still(state, *archive_id, index)?;
             still(state, with_doc(state, table_id, |t| Ok(t.archive_id))?, own)?;
-            let doc = table_at(state, &archive, *archive_id, *entry)
+            let read = table_told(state, &archive, *archive_id, *entry)
                 .map_err(|e| CommandError::new("invalid_data", e))?;
             let path = archive.pack.display_name(*entry);
-            (format!("{path} of {}", shown(archive.pack.path())), doc)
+            (format!("{path} of {}", shown(archive.pack.path())), read)
         }
     };
-    let (other, page) = with_doc(state, table_id, |t| {
-        Ok((t.session.beside(doc)?, t.session.code_page.label()))
+    let (other, own) = with_doc(state, table_id, |t| {
+        Ok((
+            t.session.beside_in(doc, theirs)?,
+            t.session.code_page.label(),
+        ))
     })?;
-    let code_page = other.needs_code_page().then_some(page);
+    let code_page = other.needs_code_page().then_some(theirs.label());
     let run = RUNS.fetch_add(1, Ordering::Relaxed);
     let beside = Beside {
         run,
         other,
+        page: own,
         found: Mutex::default(),
         asked: AtomicU64::new(0),
     };
@@ -150,7 +162,7 @@ fn held(
 
 /// Ends the comparison when the table is read another way than the other file was: their values no longer compare.
 fn fits(state: &AppState, table_id: u64, session: &Session, held: &Beside) -> CommandResult<()> {
-    if session.still_beside(&held.other) {
+    if session.code_page.label() == held.page && session.still_beside_in(&held.other) {
         return Ok(());
     }
     stop(state, table_id);

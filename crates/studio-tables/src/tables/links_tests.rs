@@ -240,3 +240,62 @@ fn it_stops_when_asked() {
     let stopped = links(&doc, rules, &Names(ALL), &|| true).unwrap();
     assert!(stopped.is_none());
 }
+
+/// Every reference of a table is listed once, with the row it names, and what [`users`] finds of one row is exactly
+/// the listed references to it.
+#[test]
+fn every_reference_is_listed_with_the_row_it_names() {
+    // The merchant sells 1:5 twice and 1:6; one slot is empty and one holds the data's "no item" (0, 86).
+    let root = quests(
+        &[(1, 5), (0, 0), (1, 6), (1, 5), (0, 86)],
+        &[1, 2],
+        (1 << 16) | 1,
+        7,
+        9999,
+    );
+    let doc = TableDocument::from_root(*b"NPCQ", LAYOUT, &store().unwrap(), root).unwrap();
+    let rules = rules_for(b"NPCQ").unwrap();
+    let found = edges(&doc, rules, &|| false).unwrap().unwrap();
+    let step = |s: &Step| match s {
+        Step::Index(i) => i.to_string(),
+        Step::Field(f) => f.clone(),
+    };
+    let text = |p: &Path| p.iter().map(step).collect::<Vec<_>>().join("/");
+    let listed: Vec<_> = (found.iter())
+        .map(|e| (text(&e.path), e.target, e.key))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("npcs/0/start_quests/0".to_owned(), Target::Quest, 1),
+            ("npcs/0/start_quests/1".to_owned(), Target::Quest, 2),
+            ("npcs/0/shop_items/0/type_id".to_owned(), Target::Item, 261),
+            ("npcs/0/shop_items/2/type_id".to_owned(), Target::Item, 262),
+            ("npcs/0/shop_items/3/type_id".to_owned(), Target::Item, 261),
+            (
+                "quests/1/start_npc_template_id".to_owned(),
+                Target::Npc,
+                (1 << 16) | 1
+            ),
+            ("quests/1/required_mob_id1".to_owned(), Target::Monster, 7),
+        ],
+        "the empty slot, item (0, 86) and quest 9999 are no references"
+    );
+    // The reverse lookup of each row named is the listed references to it, no more and no fewer.
+    for (target, key) in [
+        (Target::Item, 261),
+        (Target::Item, 262),
+        (Target::Quest, 1),
+        (Target::Quest, 2),
+        (Target::Npc, (1 << 16) | 1),
+        (Target::Monster, 7),
+    ] {
+        let by_users = users(&doc, rules, target, key, &|| false).unwrap().unwrap();
+        let by_edges: Vec<Path> = (found.iter())
+            .filter(|e| (e.target, e.key) == (target, key))
+            .map(|e| e.path.clone())
+            .collect();
+        assert_eq!(by_users, by_edges, "{target:?} {key}");
+    }
+    assert!(edges(&doc, rules, &|| true).unwrap().is_none());
+}

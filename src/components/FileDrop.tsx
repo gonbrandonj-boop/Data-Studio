@@ -38,7 +38,7 @@ export function FileDrop() {
   return (
     <div className="pointer-events-none fixed inset-2 z-50 flex flex-col items-center justify-center gap-3 rounded-md border-2 border-dashed border-gold/70 bg-bg-0/95">
       <FileDown size={34} strokeWidth={1.4} className={over.length ? "text-gold" : "text-text-3"} />
-      <div className="max-w-[80%] truncate text-[17px] font-medium text-text-0">{over.length ? `Drop to open ${over.join(", ")}` : `Drop here: a client's data.sah, data.saf or data.spk, a folder named Data, a picture, ${TABLE_FILES_TEXT}`}</div>
+      <div className="max-w-[80%] truncate text-lg font-medium text-text-0">{over.length ? `Drop to open ${over.join(", ")}` : `Drop here: a client's data.sah, data.saf or data.spk, a folder named Data, a picture, ${TABLE_FILES_TEXT}`}</div>
       <div className="max-w-[80%] text-center text-xs text-text-2">On an old client's page, what is dropped on its Client root is added after one question, and a folder dropped on its Server root is linked.</div>
     </div>
   );

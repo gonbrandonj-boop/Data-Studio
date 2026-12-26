@@ -817,6 +817,42 @@ pub(crate) fn staged_copies(state: &AppState, id: u64) -> HashMap<usize, std::pa
     read().unwrap_or_default()
 }
 
+/// The files of an open client that its change list names, for a search that says how a file it found stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedEntries {
+    /// The entries a change replaces, renames or deletes.
+    pub entries: Vec<usize>,
+    /// The list also changes whole folders, or holds a change that lost its file: a file not among `entries` may
+    /// be changed by it all the same, so it is not known to be as saved.
+    pub unsure: bool,
+}
+
+/// [`ListedEntries`] of the open client `id`; `None`: its change list could not be read, so nothing is known.
+pub(crate) fn listed_entries(state: &AppState, id: u64) -> Option<ListedEntries> {
+    let archive = state.archive(id).ok()?;
+    let work = work_of(state, &archive).ok()?;
+    let list = super::row_files::list_now(&archive, &work).ok()?;
+    Some(listed_in(&list))
+}
+
+fn listed_in(list: &ChangeList) -> ListedEntries {
+    let (mut entries, mut unsure) = (Vec::new(), false);
+    for staged in &list.changes {
+        match &staged.change {
+            _ if staged.lost.is_some() => unsure = true,
+            Change::Replace { entry, .. }
+            | Change::RenameFile { entry, .. }
+            | Change::DeleteFile { entry, .. } => entries.push(*entry),
+            Change::RenameFolder { .. } | Change::DeleteFolder { .. } => unsure = true,
+            Change::Add { .. } | Change::CreateFolder { .. } => {}
+        }
+    }
+    entries.sort_unstable();
+    entries.dedup();
+    ListedEntries { entries, unsure }
+}
+
 /// [`staged_copy`] of the file the change list adds at `path`, as the client's own lists name it.
 pub(crate) fn added_copy(state: &AppState, id: u64, path: &str) -> Option<std::path::PathBuf> {
     let wanted = fold(&encode_ansi(in_client(path))?);

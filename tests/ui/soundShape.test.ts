@@ -70,7 +70,7 @@ test("Build is offered only for a recipe other than the one built", () => {
 
 test("the sound editor shows the panel for a sound written back here, and a refusal stays on the page", () => {
   const editor = readFileSync("src/features/AudioEditor.tsx", "utf8");
-  assert.match(editor, /\{!readOnly\(info\) && <SoundShape info=\{info\} after=\{after\} \/>\}/);
+  assert.match(editor, /\{!readOnly\(info\) && <SoundShape info=\{info\} after=\{after\} range=\{range\} setRange=\{setRange\} onBase=\{setBase\} \/>\}/);
   const panel = readFileSync("src/features/legacy/SoundShape.tsx", "utf8");
   assert.match(panel, /invoke<SoundLevels>\("legacy_sound_levels", \{ soundId \}\)/);
   assert.match(panel, /invoke<\{ notes: string\[\] \}>\("legacy_sound_shape", \{ soundId, shape: next \}\)/);

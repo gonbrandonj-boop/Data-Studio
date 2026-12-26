@@ -2,13 +2,14 @@
 //!
 //! Nothing here depends on Tauri or the UI.
 
+pub mod evidence;
 pub mod registry;
 
 pub mod tables {
     pub use studio_tables::tables::*;
 }
 
-pub use studio_art::{effect, legacy, model};
+pub use studio_art::{edit, effect, legacy, model, scene};
 pub use studio_base::{
     FormatError, Result, binary, crypto, error, exact, fb, file_name, fileio, ini, table_kind,
 };

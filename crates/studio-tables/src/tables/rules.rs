@@ -230,7 +230,7 @@ pub const ROOTS: &[RootRules] = &[
         recipes: &[],
         notes: &[
             "A row removed here comes back if the pack still holds Item\\item.SData: the client merges its rows in.",
-            "On the world path ItemAddOptionData.xml overwrites record_a8 for the keys it lists.",
+            "On the world path ItemAddOptionData.xml overwrites record_a8 for the keys it lists: its CriticalHitDamage column, which the tooltip shows as critical damage in percent.",
         ],
     },
     RootRules {
@@ -348,19 +348,79 @@ pub const ROOTS: &[RootRules] = &[
         )],
         notes: &[],
     },
+    // The lists of the built-in layout; a game's own layout keeps the file as `bytes`.
     RootRules {
         schema_id: "GILD",
-        rows: &[],
-        fields: &[f(
-            "GuildHouseTable",
-            "bytes",
-            Opaque,
-            "the legacy GuildHouse.SData bytes (648 for a full table); the game reads them field by field and keeps built-in values past the end",
-        )],
+        rows: &[
+            RowRule {
+                field: "services",
+                identity: Identity::Locked,
+                referenced_by: "the file has 36 of them, each read by its place",
+                inner: None,
+                label: None,
+                names: None,
+            },
+            RowRule {
+                field: "npcs",
+                identity: Identity::Locked,
+                referenced_by: "the file has 24 of them, each read by its place",
+                inner: None,
+                label: None,
+                names: None,
+            },
+            RowRule {
+                field: "prices",
+                identity: Identity::Locked,
+                referenced_by: "the file has these three numbers once",
+                inner: None,
+                label: None,
+                names: None,
+            },
+        ],
+        fields: &[
+            f(
+                "GuildHouseTable",
+                "bytes",
+                Opaque,
+                "the legacy GuildHouse.SData bytes (648 for a full table); the game reads them field by field and keeps built-in values past the end",
+            ),
+            f(
+                "GuildHouseTable",
+                "rest",
+                Opaque,
+                "the bytes after a full file's 648, or the whole of a shorter file, kept as they are",
+            ),
+            f(
+                "GuildHousePrices",
+                "unknown",
+                FieldKind::UpTo(0xFFFF_FFFF),
+                "the file's first number; what reads it is not known",
+            ),
+            f(
+                "GuildHouseService",
+                "text",
+                FieldKind::UpTo(0xFFFF),
+                "the number of the line of the client's messages that names the service",
+            ),
+            f(
+                "GuildHouseService",
+                "kind",
+                FieldKind::UpTo(255),
+                "the NPC type the service is of: 1 a merchant, 2 a gate keeper",
+            ),
+            f(
+                "GuildHouseNpc",
+                "npc",
+                FieldKind::UpTo(0xFFFF_FFFF),
+                "an NPC's id; the server's GuildHouse.ini names the same NPCs for each faction",
+            ),
+        ],
         refs: &[],
         semantic: None,
         recipes: &[],
-        notes: &[],
+        notes: &[
+            "The fields are as the public Parsec library reads the file; the game's own reader was not read for their names. A file shorter than 648 bytes is kept as its bytes.",
+        ],
     },
     RootRules {
         schema_id: "SKIL",
@@ -493,7 +553,8 @@ pub const ROOTS: &[RootRules] = &[
                 "TransformModel",
                 "parts",
                 Fixed(6),
-                "upper, hands, lower, feet, face, head; 0 draws no part, except for the head, where it is row 0",
+                // The client of 2026: 0x140074CC0 turns each of the six 0s into "no row".
+                "upper, hands, lower, feet, face, head: rows of the lists of whoever is transformed; 0 draws no part",
             ),
         ],
         semantic: None,
@@ -524,6 +585,28 @@ pub const ROOTS: &[RootRules] = &[
     super::ep8_sigils::SIGILS,
     super::ep8_sigils::SIGIL_EFFECTS,
     super::ep8_sigils::WEAPON_SKINS,
+    // No table of its own: an Episode 8 table the studio has no form for, by the columns its file names
+    // (`sdata/ep8_own.rs`). What a column means, and by which one the game finds a row, the file does not say.
+    RootRules {
+        schema_id: "COLS",
+        rows: &[RowRule {
+            field: "records",
+            identity: Identity::Free,
+            referenced_by: "whatever the game reads this table for: the file does not say",
+            inner: None,
+            label: None,
+            names: None,
+        }],
+        refs: &[],
+        fields: &[f("ColumnsTable", "records", Variable, "")],
+        semantic: None,
+        recipes: &[],
+        notes: &[
+            "The studio has no form for this table: it is shown by the columns its own file names. A cell is a whole \
+             number, as the file holds it, and nothing else is checked: what a column means, which values the game \
+             takes, and by which column it finds a row, the file does not say.",
+        ],
+    },
     // Not the client's: the studio's own table for Npc\PriestTalk.SData, in the built-in layout only.
     RootRules {
         schema_id: "PRST",

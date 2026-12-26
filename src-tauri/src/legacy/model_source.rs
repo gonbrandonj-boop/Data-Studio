@@ -8,7 +8,7 @@ use std::path::Path;
 
 use studio_formats::model::glb::from_gltf;
 use studio_formats::model::obj::beside;
-use studio_formats::model::{fbx, obj};
+use studio_formats::model::{fbx, fbx_host, obj};
 
 use super::import::read_own;
 use crate::error::CommandResult;
@@ -19,6 +19,21 @@ pub(super) struct Source {
     pub glb: Vec<u8>,
     /// What the file is and what of it was passed over; empty for a `.glb`.
     pub notes: Vec<String>,
+}
+
+/// An `.fbx` as a `.glb` of at most `most` bytes. Its reader is C code (ufbx) given a stranger's file, so it runs in
+/// a jailed child of this exe ([`fbx_host`]), in an AppContainer profile of its own, and never in the studio's own
+/// process: when the child cannot start, the file is refused with the reason. A unit test's exe is no reader, and
+/// reads in place.
+fn read_fbx(bytes: &[u8], open: &mut obj::Open, most: u64) -> CommandResult<fbx::FromFbx> {
+    if cfg!(test) {
+        return Ok(fbx::to_glb(bytes, open)?);
+    }
+    // No exe known: the start fails, and says so.
+    let exe = std::env::current_exe().unwrap_or_default();
+    let mut host = fbx_host::FbxHost::new(exe, fbx_host::PROFILE);
+    host.most = usize::try_from(most).map_or(host.most, |m| m.min(host.most));
+    Ok(fbx_host::to_glb(&host, bytes, open)?)
 }
 
 /// The file at `path`, by its name's ending (`fbx`, `gltf`, `obj`); any other is read as a `.glb` of at most `most`
@@ -41,7 +56,7 @@ pub(super) fn read(state: &AppState, path: &Path, most: u64) -> CommandResult<So
     };
     let (glb, notes) = match ending.as_deref() {
         Some("fbx") => {
-            let made = fbx::to_glb(&read_own(state, path, fbx::MAX_FBX_BYTES)?, &mut open)?;
+            let made = read_fbx(&read_own(state, path, fbx::MAX_FBX_BYTES)?, &mut open, most)?;
             (made.glb, made.notes)
         }
         Some("gltf") => {

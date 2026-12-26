@@ -307,8 +307,11 @@ pub fn from_doc(
             "the base item.SData is Episode 5.4; only an Episode 6.4 base can be used",
         ));
     }
+    // A slot no item is in. Its texts are each the NUL alone, as every empty text of the clients' own files is
+    // (Episodes 4, 5 and 6: no text of no bytes in any, `studio-tables` `sdata/tests/item_texts_real.rs`); the
+    // reader, as the client's, counts on at least that much for every record ([`ItemFile::parse`]).
     let empty = || ItemRecord {
-        texts: [Vec::new(), Vec::new()],
+        texts: [vec![0], vec![0]],
         fixed: vec![0; EP64_RECORD],
     };
     let mut groups: Vec<Vec<ItemRecord>> = base.map(|b| b.groups.clone()).unwrap_or_default();
@@ -459,9 +462,20 @@ impl Names {
             }
         };
         let was = |i: usize| previous.map(|p| p.texts[i].as_slice());
+        // An empty text is its NUL alone, as the clients' files have it, never no bytes at all; but a text the
+        // file itself holds with no bytes, and that was not edited, stays as the file has it. A slot that held no
+        // record has no text of its own to keep: an item made there is written as any new one.
+        let record = previous.filter(|p| p.fixed[0] != 0 || p.fixed[1] != 0);
+        let nul_alone = |i: usize, text: Vec<u8>| match text.is_empty() {
+            true if record.map(|p| p.texts[i].as_slice()) != Some(&[]) => vec![0],
+            _ => text,
+        };
         Ok([
-            stored_text(&text0, was(0), cut),
-            stored_text(&bytes_of(schema, row, "description")?, was(1), cut),
+            nul_alone(0, stored_text(&text0, was(0), cut)),
+            nul_alone(
+                1,
+                stored_text(&bytes_of(schema, row, "description")?, was(1), cut),
+            ),
         ])
     }
 

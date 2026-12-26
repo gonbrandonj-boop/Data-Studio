@@ -1,5 +1,6 @@
-// The left rail, wide or collapsed to icons (src/components/railRules.ts): the choice is kept between runs, Ctrl+B
-// switches it, and a collapsed row's label shows beside it on hover and on keyboard focus.
+// The left side's kept word and its keys (src/components/railRules.ts): "wide" shows the Clients list beside the rail
+// on a client's page and "icons" hides it; the choice is kept between runs, Ctrl+B switches it, and in Slim an entry's
+// label shows beside it on hover and on keyboard focus.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -48,18 +49,25 @@ test("the label stands beside its row, inside the window", () => {
   assert.deepEqual(tipPlace({ top: -10, bottom: 20, right: 46 }, 680), { left: 54, top: 16 });
 });
 
-test("the rail's wiring: kept, switched by its button and by Ctrl+B, labels on hover and on focus", () => {
+// Direction D v31: the rail is the design's column of pages, and what Ctrl+B and its kept word switch is the Clients
+// list beside it. Slim, the rail as icons alone, is a choice of its own (tests/ui/frame.test.ts).
+test("the rail's wiring: the list kept, switched by the rail's Clients and by Ctrl+B; Slim's labels on hover and on focus", () => {
   const shell = read("src/components/Shell.tsx");
   const store = read("src/stores/app.ts");
   assert.match(store, /rail: railFromKept\(keptRail\(\)\),/);
   assert.match(store, /if \(s\.rail !== was\.rail\) \{\s+try \{\s+localStorage\.setItem\(RAIL_KEPT, s\.rail\);/);
   assert.match(shell, /<nav aria-label="Studio" data-rail=\{rail\}/);
-  assert.match(shell, /aria-pressed=\{rail === "icons"\}/);
-  assert.match(shell, /if \(!isRailKey\(e\) \|\| document\.querySelector\('\[role="dialog"\], \[aria-modal\]'\)\) return;/);
+  assert.match(shell, /aria-expanded=\{item\.id === "clients" \? list : undefined\}/, "the rail's Clients says whether its list is shown");
+  assert.match(shell, /if \(!isRailKey\(e\) \|\| document\.querySelector\('\[role="dialog"\], \[aria-modal\]'\)\) return;\s+e\.preventDefault\(\);\s+void railGo\("clients"\);/);
+  assert.match(read("src/features/commands.ts"), /"view\.sidebar": \(\) => railGo\("clients"\),/, "the command does what the key does");
+  const go = read("src/components/frame/railGo.ts");
+  assert.match(go, /s\.setRail\(s\.rail === "wide" \? "icons" : "wide"\)/, "on a client's page the kept word is switched");
+  assert.match(shell, /aria-pressed=\{slim\}/);
+  assert.match(shell, /useRailTip\(slim\)/);
   assert.match(shell, /onMouseOver=\{tip\} onFocus=\{tip\} onMouseLeave=\{hide\} onBlur=\{hide\}/);
   assert.match(shell, /role="tooltip"/);
-  // Every row keeps its words for a screen reader: collapsed, they are only drawn at no size.
+  // Every entry keeps its words for a screen reader: in Slim they are only drawn at no size.
   const css = read("src/styles/studio.css");
-  assert.match(css, /\.studio-sidebar\[data-rail="icons"\] :is\(\.nav-row, \.studio-find, \.studio-quick > button\) \{[^}]*font-size: 0;/);
-  assert.doesNotMatch(shell, /rail === "icons" \? null : label/, "no label is taken out of the page");
+  assert.match(css, /\.studio-rail\[data-slim\] :is\(\.rail-item, \.rail-tool\) \{[^}]*font-size: 0;/);
+  assert.doesNotMatch(shell, /slim \? null : /, "no label is taken out of the page");
 });

@@ -24,7 +24,7 @@ export function Signature() {
         alt=""
         draggable={false}
         src={theme === "light" ? graphite : platinum}
-        className="absolute top-1/2 left-[36%] h-[min(86%,22cqw)] aspect-square max-w-none -translate-1/2 [mask-image:linear-gradient(to_right,transparent,black_8%,black_92%,transparent),linear-gradient(transparent,black_6%,black_94%,transparent)] [mask-composite:intersect]"
+        className="absolute top-1/2 left-[74%] h-[min(92%,22cqw)] aspect-square max-w-none -translate-1/2 [mask-image:linear-gradient(to_right,transparent,black_8%,black_92%,transparent),linear-gradient(transparent,black_6%,black_94%,transparent)] [mask-composite:intersect]"
       />
     </div>
   );

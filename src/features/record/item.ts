@@ -3,7 +3,7 @@
 // files or says "(unconfirmed)". Pure: no React.
 
 import type { OwnNames } from "../table/ownShown.ts";
-import type { Field, Get, Group, Option, Place } from "./form.ts";
+import { readPlace, type Field, type Get, type Group, type Option, type Place } from "./form.ts";
 
 const rec = (byte: number, size: 1 | 2 | 4 = 1): Place => ({ list: "fixed_record", byte, size });
 const both = (key: string, byte: number, size: 1 | 2 | 4 = 1): Place[] => [[key], rec(byte, size)];
@@ -191,18 +191,18 @@ export function itemForm(get: Get): Group[] {
   const req: Place[][] = [both("required_level", 4, 2), both("family", 6), ...CLASSES.map((_, i) => nth("jobs", i, 7 + i)), both("mode", 13), both("record16", 16, 2)];
   const stat = (label: string, byte: number): Field => ({ label, at: [rec(byte, 2)] });
   const vital = (label: string, i: number): Field => ({ label, at: nth("restore", i, 50 + 2 * i, 2) });
+  // A class's button says the name the item's faction has for it; an item of both says the Alliance's (asked, it says both).
+  const fury = ["3", "4", "5"].includes(readPlace(req[1]![0]!, get) ?? readPlace(req[1]![1]!, get) ?? "");
+  const quest = k.kind === "Quest item";
+  const endurance: Field = { label: quest ? "Drop chance" : "Endurance", at: both("quality", 40, 2), ...(quest && { unit: "%", hint: "How often a monster that has it drops it" }) };
+  // The groups and their order are Direction D v31's (General, Requirements, Combat, Stat bonuses, Economy & sockets,
+  // Appearance); what the game's items hold beyond the reference's sample has its place in them, or a group after them.
   const groups: Group[] = [
     {
-      name: "Name and look",
+      name: "General",
       fields: [
         { label: "Name", at: [["name"], ["name_text"]] },
         { label: "Description", at: [["description"]], control: "long", material: ["record20"] },
-        { label: "Icon", at: both("icon", 3), control: "icon" },
-        // A wing draws the monster template of record bytes 114-115 (looks.rs `item_look`), so its Model picker is those bytes.
-        wing
-          ? { label: "Model", at: [rec(114, 2)], control: "model", hint: "A monster template: a wing of level 1000, or any monster" }
-          : { label: "Model", at: both("model", 2), control: "model" },
-        { label: "Name color", at: [["record18"], ["stroke"], rec(18, 2)], control: "color" },
       ],
     },
     gem
@@ -216,43 +216,48 @@ export function itemForm(get: Get): Group[] {
           ],
         }
       : {
-          name: "Who can use it",
+          name: "Requirements",
           fields: [
-            { label: "Level", at: req[0]!, hint: "0: no requirement" },
+            { label: "Required level", at: req[0]!, hint: "0: no requirement" },
             { label: "Faction", at: req[1]!, options: FACTIONS },
             { label: "Lowest mode", at: req[8]!, options: MODES },
-            ...CLASSES.map((label, i): Field => ({ label, at: req[2 + i]!, control: "flag", set: "Classes" })),
+            ...CLASSES.map((label, i): Field => ({ label, short: label.split(" / ")[fury ? 1 : 0], at: req[2 + i]!, control: "flag", set: "Classes" })),
           ],
         },
     {
-      name: "Attack and defense",
+      name: "Combat",
       fields: [
-        { label: "Attack", at: [rec(42, 2)], hint: "The lowest attack" },
-        { label: "Attack spread", at: [rec(44, 2)], hint: "Highest attack = attack + spread" },
+        // The game stores the lowest attack and how far the highest is above it (the spread, record bytes 44-45): the
+        // two are shown as the tooltip says them, and a change of the lowest leaves the highest where it is.
+        { label: "Min attack", at: [rec(42, 2)], holds: { at: [rec(44, 2)], name: "Max attack" }, asStored: { label: "Min attack", hint: "The lowest attack" }, hint: "The lowest attack. The highest stays where it is: the item stores how far it is above this one" },
+        { label: "Max attack", at: [rec(44, 2)], over: { at: [rec(42, 2)], name: "Min attack" }, asStored: { label: "Attack spread", hint: "Highest attack = lowest attack + spread" }, hint: "The highest attack. The item stores it as its spread: how far it is above the lowest" },
         ...(k.weapon ? [k.record2a, k.range] : []),
+        ...(quest ? [] : [endurance]),
         stat("Defense", 46),
         stat("Resistance", 48),
         { label: "Absorption", at: [rec(69)] },
-        { label: "Element", at: [rec(37)], options: ELEMENTS },
         { label: "Moves faster", at: [rec(68)], hint: "The tooltip shows no number" },
+        { label: "Element", at: [rec(37)], options: ELEMENTS },
         ...(k.kind === "Pet" ? [{ label: "Critical damage", at: [rec(96)], unit: "%",
           // ps0032 0x497680, 0x4E1A00; EP6.4 0x55E7C6-0x55E830, 0x4BB1CB.
           hint: "The game does not read it: a pet's critical damage comes from ItemAddOptionData.xml" }] : []),
-        ...(k.weapon ? [k.effect] : []),
       ],
     },
     {
-      name: k.kind === "Consumable" ? "Restores and bonuses" : "Bonuses",
+      name: k.kind === "Consumable" ? "Restores and bonuses" : "Stat bonuses",
       fields: [
         vital("HP", 0), vital("SP", 1), vital("MP", 2),
         ...["STR", "DEX", "REC", "INT", "WIS", "LUC"].map((n, i) => stat(n, 56 + 2 * i)),
       ],
     },
     {
-      name: "Slots and endurance",
+      name: "Economy & sockets",
       fields: [
         { label: gem ? "Slots it takes" : "Lapis slots", at: both("slots", 39), hint: gem ? undefined : "Six at most are shown" },
-        { label: k.kind === "Quest item" ? "Drop chance" : "Endurance", at: both("quality", 40, 2), ...(k.kind === "Quest item" && { unit: "%", hint: "How often a monster that has it drops it" }) },
+        { label: "Purchasing price", at: both("record4c", 70, 4), unit: "gold" },
+        { label: "Selling price", at: both("record50", 74, 4), unit: "gold" },
+        { label: "Stack", at: both("stack_maximum", 83) },
+        { label: "Trade", at: both("record26", 32), options: [[0, "Tradeable"], [1, "Account bound"], [2, "Character bound"]], hint: "The games and the old server treat 1 and 2 alike: no trade, guild warehouse or auction" },
         { label: "Enchant material", at: both("record20", 26, 4), hint: "Item type x 1000 + id, five digits (types 10 to 99); 0 is none", zero: "none", warn: notConsumable },
         { label: "Random stats", at: [rec(82)], hint: SERVER },
         k.record1e,
@@ -260,16 +265,21 @@ export function itemForm(get: Get): Group[] {
       ],
     },
     {
-      name: "Use",
-      fields: [{ label: "Effect", at: both("special", 38), options: k.specials }, ...(gem ? [] : [k.record27, k.word24, ...(k.weapon ? [] : [k.range, k.record2a])])],
+      name: "Appearance",
+      fields: [
+        { label: "Icon", at: both("icon", 3), control: "icon" },
+        // A wing draws the monster template of record bytes 114-115 (looks.rs `item_look`), so its Model picker is those bytes.
+        wing
+          ? { label: "Model", at: [rec(114, 2)], control: "model", hint: "A monster template: a wing of level 1000, or any monster" }
+          : { label: "Model", at: both("model", 2), control: "model" },
+        { label: "Name color", at: [["record18"], ["stroke"], rec(18, 2)], control: "color" },
+        ...(k.weapon ? [k.effect] : []),
+      ],
     },
     {
-      name: "Price and trade",
+      name: "Use",
       fields: [
-        { label: "Purchasing price", at: both("record4c", 70, 4), unit: "gold" },
-        { label: "Selling price", at: both("record50", 74, 4), unit: "gold" },
-        { label: "Stack", at: both("stack_maximum", 83) },
-        { label: "Trade", at: both("record26", 32), options: [[0, "Tradeable"], [1, "Account bound"], [2, "Character bound"]], hint: "The games and the old server treat 1 and 2 alike: no trade, guild warehouse or auction" },
+        { label: "Effect", at: both("special", 38), options: k.specials }, ...(gem ? [] : [k.record27, k.word24, ...(k.weapon ? [] : [k.range, k.record2a])]),
         { label: "Lasts", at: both("record5c", 84, 4), unit: "s", hint: "0: not timed. 86,400 is one day" },
         { label: "Duration text", at: [rec(88)], options: [[0, "None"], [1, "Unexpandable"], [2, "Expandable"]], hint: "A timed item needs one" },
         { label: "Use limit", at: both("record69", 97), options: [[0, "None"], [1, "Character level"], [2, "Kill points"]], hint: "Any limit also stops trading" },
@@ -281,6 +291,7 @@ export function itemForm(get: Get): Group[] {
         // The wait: ps_game_original.exe 0x4D5ED4 and 0x4D65C0. The set: Chinese Episode 8's items and its DBSetItemText (33 to 46).
         { label: "Item set", at: [rec(80, 2)], hint: "A set's number in late Episode 8; 0 is none. The 2011 server reads 1 to 6 as the wait between two drops of it: about 24 min, 4, 8, 12, 24 or 72 hours" },
         { label: "Drop group", at: both("record54", 78, 2), hint: k.lapis ? "From 36 on, combining needs a material" : SERVER },
+        ...(quest ? [endurance] : []),
       ],
     },
   ];

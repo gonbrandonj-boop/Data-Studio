@@ -2,12 +2,14 @@
 // that kind to copy the values of, and a name; then the new row's editor opens. The backend decides and checks the rest
 // (session/create.rs). Loaded when the button is pressed.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage, type NewRowForm, type NewRowPlan, type RowTemplate, type Step } from "../../lib/api";
 import { Button, Field, TextInput } from "../../components/ui/primitives";
 import { useApp } from "../../stores/app";
 import { keepInside } from "./common";
-import { copyShown, freeType, idText, itemKey, itemKinds, kindCount, numberWhy, sampleText, samplesFor, startType, takenIds, typeChoices, type ItemKind, type Thing } from "./newRowWords.ts";
+import { boxEdits, boxHint, contentsWhy, lookLater, samplesWith, type BoxStart, type Looked } from "./newRowCheck.ts";
+import { NewRowLooked } from "./NewRowLooked";
+import { copyShown, freeType, idText, itemKey, itemKinds, kindCount, kindsShown, numberWhy, sampleText, samplesFor, startType, takenIds, typeChoices, type ItemKind, type Thing } from "./newRowWords.ts";
 import { useOwnNames } from "./ownTypes";
 import { RowNumber } from "./RowNumber";
 import { TemplatePick } from "./TemplatePick";
@@ -23,6 +25,8 @@ const ID_WHY: Record<Exclude<Thing, "item">, string> = {
 };
 /** No row to copy: an item or monster starts empty; a skill needs one (its 15 levels). */
 const NONE = -1;
+/** How long the form rests before the row it describes is looked at. */
+const LOOK_AFTER_MS = 300;
 
 /** `near`: the selected item, whose type and row the choice starts at. */
 export default function NewThing({ tableId, path, thing, near, seen, onCreate, onClose }: { tableId: number; path: Step[]; thing: Thing; near: { row: number; type: number } | null; seen: () => Seen | undefined; onCreate: (form: NewRowForm, read: Seen | undefined) => void; onClose: () => void }) {
@@ -58,6 +62,11 @@ export default function NewThing({ tableId, path, thing, near, seen, onCreate, o
   const [template, setTemplate] = useState<RowTemplate | null>(null);
   const [search, setSearch] = useState("");
   const [name, setName] = useState("");
+  /** A random box's contents as typed: the number of the server's list. */
+  const [contents, setContents] = useState("");
+  /** The row as it would be made, looked at; `why`: it would be refused, or could not be looked at. */
+  const [looked, setLooked] = useState<Looked | null>(null);
+  const hintId = useId();
   const valued = useApp((s) => s.tables[tableId]?.schemaId === "MONX"); // its number is a value of the row, not its place
   const chosenId = useRef(id);
   chosenId.current = id;
@@ -94,17 +103,36 @@ export default function NewThing({ tableId, path, thing, near, seen, onCreate, o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tableId, type, item]);
 
-  const shown = plan ? samplesFor(thing, plan.samples, search) : [];
+  /** A kind made by its items' use (a random box): only the rows with that use are copied. */
+  const use = kind?.special;
+  const shown = plan ? samplesFor(thing, samplesWith(plan.samples, use), search) : [];
   const chosen = copyShown(copy, shown, thing !== "skill");
   const taken = takenIds(type ?? 1, plan?.samples ?? []);
   const idWhy = item && id !== null ? numberWhy(id, 1, 255, taken) : null;
-  const why = !plan ? null : plan.free === 0 ? (item ? `Every id of type ${type ?? 1} is taken` : "None free: every id this can take is used") : idWhy ? idWhy : !name.trim() ? "Give it a name" : thing === "skill" && !template && chosen === NONE ? "Choose a skill to copy: a skill needs its 15 levels" : null;
+  const boxStart: BoxStart = template ? "template" : chosen === NONE ? "empty" : "box";
+  const boxWhy = use === undefined ? null : contentsWhy(contents, boxStart);
+  const why = !plan ? null : plan.free === 0 ? (item ? `Every id of type ${type ?? 1} is taken` : "None free: every id this can take is used") : idWhy ? idWhy : !name.trim() ? "Give it a name" : thing === "skill" && !template && chosen === NONE ? "Choose a skill to copy: a skill needs its 15 levels" : boxWhy;
   const nextType = item && kind && plan ? freeType(kind, plan.kinds, type ?? 1) : null;
+  /** The name as it is sent: a space typed after it asks for no new look. */
+  const sent = name.trim();
+  /** What Create sends, once the form can be sent. */
+  const form = useMemo((): NewRowForm | null => {
+    if (!plan || why || (item && !kind)) return null;
+    const like = item ? (type ?? 1) << 8 : undefined;
+    return { like, key: item && id !== null ? itemKey(type ?? 1, Number(id)) : undefined, copy: template || chosen === NONE ? undefined : chosen, template: template ?? undefined, name: sent, edits: use === undefined ? undefined : boxEdits(contents) };
+  }, [plan, why, item, kind, type, id, template, chosen, sent, use, contents]);
+  // The row is looked at as Create would make it, once the form rests: nothing is changed by it.
+  useEffect(() => {
+    // A form that cannot be sent has no row to tell of.
+    if (!form || !read) return setLooked(null);
+    return lookLater(LOOK_AFTER_MS, () => api.tableNewRowCheck(tableId, path, form, read), setLooked, errorMessage);
+    // `path` is the toolbar's list: the same while the form is open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form, read, tableId]);
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!plan || why || (item && !kind)) return;
-    const like = item ? (type ?? 1) << 8 : undefined;
-    onCreate({ like, key: item && id !== null ? itemKey(type ?? 1, Number(id)) : undefined, copy: template || chosen === NONE ? undefined : chosen, template: template ?? undefined, name: name.trim() }, read);
+    if (!form) return;
+    onCreate(form, read);
     onClose();
   };
   const note = own.types[type ?? 1]?.note;
@@ -138,14 +166,14 @@ export default function NewThing({ tableId, path, thing, near, seen, onCreate, o
       aria-label={`Create new ${WORDS[thing]}`}
       onSubmit={submit}
       onKeyDown={(e) => e.key === "Escape" && cancel()}
-      className="absolute top-full right-0 z-30 mt-1 flex max-h-[calc(100vh-100px)] w-80 flex-col gap-2 overflow-y-auto *:shrink-0 rounded-md border border-line-strong bg-bg-2 p-3 text-xs text-text-0 shadow-lg"
+      className="absolute top-full right-0 z-30 mt-1 flex max-h-[calc(100vh-100px)] w-80 flex-col gap-2 overflow-y-auto *:shrink-0 rounded-md border border-line-strong bg-bg-2 p-3 text-xs text-text-0 float-shadow"
     >
       <p className="text-sm text-text-0">Create new {WORDS[thing]}</p>
       {item && !kind ? (
         <div role="menu" aria-label="Kind of item" className="flex flex-col">
           {!plan && !error && <p className="text-2xs text-text-2">Reading the items…</p>}
           {plan &&
-            itemKinds(plan.newer, own).map((k, i) => (
+            kindsShown(plan.newer, own, plan.kinds).map((k, i) => (
               <button key={k.id} type="button" role="menuitem" autoFocus={i === 0} className={KIND} onClick={() => pick(k)}>
                 <span>{k.name}</span>
                 <span className="tabular text-text-2">{kindCount(k, plan.kinds)}</span>
@@ -194,7 +222,7 @@ export default function NewThing({ tableId, path, thing, near, seen, onCreate, o
               <span className="tabular text-sm">{plan ? idText(thing, plan.id) : "…"}</span>
             </Field>
           )}
-          <Field label="Copy the values of" hint={item ? "An item of this type; a new type starts empty" : "Its name changes; every other value is copied"}>
+          <Field label="Copy the values of" hint={use !== undefined ? "A random box of this type; with none, an empty item is made a random box" : item ? "An item of this type; a new type starts empty" : "Its name changes; every other value is copied"}>
             <TextInput aria-label="Search the rows to copy" placeholder="Search by name or number" value={search} onKeyDown={noEnter} onChange={(e) => setSearch(e.target.value)} />
             <select aria-label="Row to copy" className={`${SELECT} h-auto`} size={6} value={chosen} disabled={template !== null} onChange={(e) => setCopy(Number(e.target.value))}>
               {thing !== "skill" && <option value={NONE}>Nothing: an empty {thing}</option>}
@@ -209,6 +237,12 @@ export default function NewThing({ tableId, path, thing, near, seen, onCreate, o
           <Field label="Name">
             <TextInput autoFocus value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
+          {use !== undefined && (
+            <Field label="Box contents" hint={<span id={hintId}>{boxHint(boxStart)}</span>}>
+              <TextInput aria-label="Box contents" aria-describedby={hintId} inputMode="numeric" value={contents} onChange={(e) => setContents(e.target.value)} />
+            </Field>
+          )}
+          <NewRowLooked looked={looked} box={use !== undefined} />
         </>
       )}
       {error && <p className="text-2xs text-err">{error}</p>}

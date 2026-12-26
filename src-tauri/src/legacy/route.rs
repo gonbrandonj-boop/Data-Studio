@@ -19,10 +19,11 @@ use studio_formats::tables::text::CodePage;
 use studio_formats::tables::{LayoutStore, Session, TableDocument, ep8_checks, raw_file};
 
 use super::built_in;
-use crate::commands::tables::code_page;
 use crate::error::{CommandError, CommandResult};
 use crate::state::{AppState, OpenArchive, TableDoc};
 
+pub(crate) mod file_pages;
+pub(crate) mod page_of;
 pub(crate) mod pages;
 
 #[cfg(test)]
@@ -46,7 +47,8 @@ pub(crate) struct Entry {
     archive: Arc<OpenArchive>,
     entry: usize,
     store: LayoutStore,
-    page: CodePage,
+    /// The page it opens in, and where that came from, before its own texts are asked ([`page_of`]).
+    page: page_of::PageNow,
     /// The files beside it that its table reads with it, as the client's change list keeps them now.
     staged: Vec<(usize, std::path::PathBuf)>,
 }
@@ -59,12 +61,15 @@ impl Entry {
         archive: &Arc<OpenArchive>,
         entry: usize,
     ) -> CommandResult<Self> {
-        Self::with(state, archive, entry, &|e| state.staged_replacement(id, e))
+        Self::with(state, id, archive, entry, &|e| {
+            state.staged_replacement(id, e)
+        })
     }
 
     /// [`Entry::of`], the copies the change list keeps of the files beside it given by `staged`.
     pub(crate) fn with(
         state: &AppState,
+        id: u64,
         archive: &Arc<OpenArchive>,
         entry: usize,
         staged: &dyn Fn(usize) -> Option<std::path::PathBuf>,
@@ -73,9 +78,12 @@ impl Entry {
         if !is_table(&title) {
             return Err(no_table(&title));
         }
-        let page = code_page(state);
-        // A pair that cannot be told here is refused, in its words, when the entry is read.
-        let beside = pair_of(&archive.pack, entry, page).ok().flatten();
+        // A pair that cannot be told here is refused, in its words, when the entry is read. Which files it is of does
+        // not hang on the page.
+        let beside = pair_of(&archive.pack, entry, CodePage::default())
+            .ok()
+            .flatten();
+        let page = page_of::of_texts_entry(state, id, archive, texts_of(beside.as_ref(), entry));
         let staged = (beside.iter().flat_map(Pair::entries))
             .filter_map(|e| Some((e, staged(e)?)))
             .collect();
@@ -90,16 +98,50 @@ impl Entry {
 
     /// The entry, whose bytes are `bytes`, as a document, and the form it was read in.
     pub(crate) fn open(self, bytes: Vec<u8>) -> CommandResult<(Session, Form)> {
+        let (session, form, _) = self.open_told(bytes)?;
+        Ok((session, form))
+    }
+
+    /// [`Entry::open`], and what the table says of the page it opened in. When nobody chose a page, its own texts are
+    /// asked first ([`page_of::of_texts`]): an `.SData`, whose names are decoded as it opens, is read in Windows-1252,
+    /// which keeps every byte, and read again in the page its texts settle; any other table keeps its texts as bytes
+    /// and only shows them in that page.
+    pub(crate) fn open_told(self, bytes: Vec<u8>) -> CommandResult<(Session, Form, page_of::Told)> {
         let store = self.store;
         let pack = &self.archive.pack;
         let read = |at: usize| match self.staged.iter().find(|(e, _)| *e == at) {
             Some((_, source)) => crate::file_io::read_source(source),
             None => Ok(pack.read_entry(at)?),
         };
-        let (table, form) = open_table(pack, self.entry, &bytes, &store, self.page, &read)?;
         let path = pack.display_name(self.entry);
-        let session = session_of(&table, &store, self.page, form, &path)?;
-        Ok((session, form))
+        let read_in = |page: CodePage| -> CommandResult<(Session, Form)> {
+            let (table, form) = open_table(pack, self.entry, &bytes, &store, page, &read)?;
+            Ok((session_of(&table, &store, page, form, &path)?, form))
+        };
+        let now = self.page;
+        let decoded = path.to_ascii_lowercase().ends_with(".sdata");
+        if !now.from.told() {
+            let (session, form) = read_in(now.page)?;
+            let told = page_of::Told {
+                from: now.from,
+                unsure: false,
+            };
+            return Ok((session, form, told));
+        }
+        if !decoded {
+            let (mut session, form) = read_in(now.page)?;
+            let (page, told) = page_of::of_texts(now, session.page_texts(None).as_ref());
+            session.code_page = page;
+            return Ok((session, form, told));
+        }
+        let raw = CodePage::default();
+        let (session, form) = read_in(raw)?;
+        let (page, told) = page_of::of_texts(now, session.page_texts(Some(raw)).as_ref());
+        if page == raw {
+            return Ok((session, form, told));
+        }
+        let (session, form) = read_in(page)?;
+        Ok((session, form, told))
     }
 }
 
@@ -194,12 +236,16 @@ pub(crate) fn read_only(client: bool, form: Form) -> Option<String> {
     }
 }
 
-/// How the table file `path` opens: through the built-in layout. The store and the code page.
-pub(crate) fn file(state: &AppState, path: &Path) -> CommandResult<(Arc<LayoutStore>, CodePage)> {
+/// How the table file `path` opens: through the built-in layout. The store, and the page it opens in before its own
+/// texts are asked ([`page_of::of_file`]).
+pub(crate) fn file(
+    state: &AppState,
+    path: &Path,
+) -> CommandResult<(Arc<LayoutStore>, page_of::PageNow)> {
     let name = path.file_name().map(|n| n.to_string_lossy());
     match name.filter(|n| !is_table(n)) {
         Some(name) => Err(no_table(&name)),
-        None => Ok((Arc::new(legacy_layout::store()?), code_page(state))),
+        None => Ok((Arc::new(legacy_layout::store()?), page_of::of_file(state))),
     }
 }
 
@@ -282,7 +328,7 @@ pub(crate) fn bytes_now(state: &AppState, archive_id: u64, entry: usize) -> Comm
 
 /// Entry `entry` of the open archive `archive_id` ([`bytes_now`]), read through the built-in layout in `page`, and the
 /// SHA-256 its save checks ([`on_disk`]).
-fn read_again(
+pub(crate) fn read_again(
     state: &AppState,
     archive_id: u64,
     entry: usize,
@@ -318,6 +364,21 @@ impl Pair {
     pub(crate) fn entries(&self) -> impl Iterator<Item = usize> + '_ {
         std::iter::once(self.data).chain(self.texts.iter().copied())
     }
+}
+
+/// The entry the texts of the table opened from `entry` are in, `pair` its Episode 8 table if it is of one: the
+/// language file a data file opens with, else the entry itself.
+fn texts_of(pair: Option<&Pair>, entry: usize) -> usize {
+    match pair {
+        Some(pair) if !pair.is_text => pair.texts.first().copied().unwrap_or(entry),
+        _ => entry,
+    }
+}
+
+/// [`texts_of`] for entry `entry` of `pack`. A pair that cannot be told gives the entry itself.
+pub(crate) fn texts_entry(pack: &ClientArchive, entry: usize) -> usize {
+    let pair = pair_of(pack, entry, CodePage::default()).ok().flatten();
+    texts_of(pair.as_ref(), entry)
 }
 
 /// The Episode 8 table of entry `entry` of `pack`, by its name; `None` for a file of no Episode 8 table. Refused in words
@@ -405,7 +466,7 @@ pub(crate) fn pair_of(
 /// a language, else the first by name) and a text file with its data file ([`pair_of`]), the other entry read by
 /// `read` (as the client's change list keeps it); `NpcQuest.SData` as Episode 8's when its texts are beside it and
 /// they fit (read only when one of them does not: [`Form::Damaged`]), else as the old file; any other `.SData` by its
-/// name.
+/// name, and one no table goes by, which names its own columns, by those (`Ep8Format::of_bytes`).
 pub(crate) fn open_table(
     pack: &ClientArchive,
     entry: usize,
@@ -456,6 +517,11 @@ pub(crate) fn open_table(
                 Err(e) => return Err(wrong(e.to_string())),
             }
         }
+    }
+    // A file no table goes by, which names its own columns: Episode 8's form, by those.
+    if let Some(format) = Ep8Format::of_bytes(name, bytes, page) {
+        let table = format.open(bytes, None, LAYOUT, store);
+        return Ok((table.map_err(|e| wrong(e.to_string()))?, Form::Ep8(format)));
     }
     match sdata::file::open(name, bytes, LAYOUT, store, page) {
         Ok((table, format)) => Ok((table, Form::SData(format))),

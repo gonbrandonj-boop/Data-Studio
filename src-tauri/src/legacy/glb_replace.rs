@@ -3,6 +3,7 @@
 //! read only below [`MAX_GLB`], by the studio's own reader, which opens no other file.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::Serialize;
 use studio_formats::archive::extract::write_atomically;
@@ -47,6 +48,49 @@ pub struct GlbReplaced {
     pub base: String,
     /// The change list after the change; none on a dry run.
     pub client: Option<ClientChanges>,
+}
+
+/// An item mesh (`.3DO`) made from a model file, for the mesh's own document ([`super::mesh_doc`]): its bytes and what
+/// is said of them. Nothing is written and no list is touched.
+pub(super) struct ItemMesh {
+    pub bytes: Vec<u8>,
+    /// What the file is, and what of it the mesh does not hold.
+    pub notes: Vec<String>,
+}
+
+/// The item mesh the model file `source` gives: a `.glb` as it is, an `.fbx` read in the jailed child, a `.gltf` or an
+/// `.obj` ([`super::model_source`]), with the same limits and the same reader as a replacement in the change list.
+/// `title`: the client's file it stands for, for the words. Its picture is not taken: a `.3DO` names none.
+pub(super) fn item_mesh(state: &AppState, title: &str, source: &Path) -> CommandResult<ItemMesh> {
+    let super::model_source::Source { glb, mut notes } =
+        super::model_source::read(state, source, MAX_GLB)?;
+    let made = to_original::read(&glb, GlbKind::Item, Some(1), None)?;
+    let [part] = &made.parts[..] else {
+        return Err(refuse(format!(
+            "The model file gives {} parts and {title} is one mesh: nothing was replaced.",
+            made.parts.len()
+        )));
+    };
+    if made.packed {
+        return Err(refuse(format!(
+            "The model file draws its meshes with several pictures. As one .3DO they share one packed picture, and the \
+             mesh's UVs are places in that picture, which this step does not take: {title} would be drawn with a \
+             picture that does not fit. Replace from the model file in the row that draws {title}: there the mesh and \
+             the packed picture change together."
+        )));
+    }
+    notes.extend(made.lost.iter().cloned());
+    if !part.is_white() {
+        notes.push(format!(
+            "The picture of {}: a .3DO names no texture, so it is not taken here. Replace from the model file in the \
+             row that draws {title} to bring its picture too.",
+            part.materials
+        ));
+    }
+    Ok(ItemMesh {
+        bytes: part.mesh.clone(),
+        notes,
+    })
 }
 
 /// The files of `of` made from the `.glb` `source`, as one change of the change list. `seen`: the index the view shows;
@@ -115,7 +159,7 @@ pub(crate) fn replace(
     let mut plan = plan(&place, source)?;
     let Some(base) = base else {
         plan.notes.splice(0..0, shape.notes.iter().cloned());
-        let told = told(&place, &archive, &plan.files)?;
+        let told = told(state, (&shape.archive, shape.id), &archive, &plan.files)?;
         plan.notes.extend(told);
         return Ok(shown(plan, None));
     };
@@ -493,7 +537,7 @@ pub(super) fn stage(
 }
 
 /// The path in `index` of a new file the client's lists name `path`; refused when the client cannot hold it.
-fn new_path(index: &Sah, path: &str) -> CommandResult<Vec<u8>> {
+pub(super) fn new_path(index: &Sah, path: &str) -> CommandResult<Vec<u8>> {
     let (folder, name) = path.rsplit_once('\\').unwrap_or(("", path));
     let folder = encode_ansi(folder)
         .ok_or_else(|| refuse(format!("{folder} is no folder of an old client")))?;
@@ -511,11 +555,15 @@ fn new_path(index: &Sah, path: &str) -> CommandResult<Vec<u8>> {
 
 /// What the user is told of `files` before they are written: who else draws them, and the changes of the list whose place
 /// they take. Refused: a new file that cannot be written.
-fn told(place: &Place, archive: &OpenArchive, files: &[Made]) -> CommandResult<Vec<String>> {
-    let Place { state, shape, .. } = *place;
+pub(super) fn told(
+    state: &AppState,
+    of: (&Arc<OpenArchive>, u64),
+    archive: &OpenArchive,
+    files: &[Made],
+) -> CommandResult<Vec<String>> {
     let (mut out, mut read) = (Vec::new(), ReadLists::new());
     for file in files {
-        let found = users_of(state, &shape.archive, shape.id, &file.path, &mut read);
+        let found = users_of(state, of.0, of.1, &file.path, &mut read);
         // A list that does not read, or is new in the change list, has no rows.
         let (users, unread): (Vec<_>, Vec<_>) = match found {
             Ok(users) => users.into_iter().partition(|u| !u.rows.is_empty()),
@@ -586,4 +634,4 @@ fn told(place: &Place, archive: &OpenArchive, files: &[Made]) -> CommandResult<V
 
 #[cfg(test)]
 #[path = "glb_tests.rs"]
-mod tests;
+pub(in crate::legacy) mod tests;

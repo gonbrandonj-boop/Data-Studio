@@ -3,6 +3,7 @@
 import { useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { api, type ColumnView, type RowView, type SortKey, type Step, type TableInfo, type TableState } from "../../lib/api";
 import { useNpcAsk } from "./npcAsk";
+import { impactAnswer, isImpact } from "../uses/ofRow";
 import { afterRefusal, notApplied, rowsMoved } from "./autoSave";
 import { afterRun, reopening } from "./pending";
 import { DRILL, modalUp, stepsEqual, type Editing } from "./common";
@@ -75,6 +76,13 @@ export const typedSet = (tableId: number, e: Pick<Editing, "path" | "rows" | "se
   try {
     return await (write ? write(at) : api.tableSet(tableId, e.path, text, at));
   } catch (refused) {
+    // The text would make the row another record, and something names the one it is, or may: asked first. A yes
+    // writes it with the answer; anything else changes nothing, and the caller's editor comes back with the text.
+    if (!write && isImpact(refused)) {
+      const answer = await impactAnswer(tableId, { op: "set", path: e.path, text }, 1);
+      if (answer === null) throw Object.assign(new Error("The number was not changed."), { saidByCaller: true });
+      return await api.tableSet(tableId, e.path, text, at, answer);
+    }
     const why = staleWrite(refused);
     if (!why) throw refused;
     // No editor comes back at that place, unless the caller answers true: it brings its own back with the text

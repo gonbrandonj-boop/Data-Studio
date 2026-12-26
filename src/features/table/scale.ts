@@ -55,6 +55,36 @@ export function scaleLine(p: ScalePreview): string {
   return `${rows}: ${count(p.changes, "value changes", "values change")} in ${count(p.columns.filter((c) => c.changes > 0).length, "column", "columns")}${rounded ? `, ${count(rounded, "of them rounded", "of them rounded")}` : ""}. One undo step.`;
 }
 
+// ── The monsters of one map ──────────────────────────────────────────────────────
+
+/** One map's monsters as its file was last saved: each monster's number and how many the map holds
+ *  (legacy/map_monsters.rs `MapMonsters`). `problem`: why the file was not read; its monsters are not known then. */
+export interface MapMonsters { number: number; name: string | null; from: string; monsters: [number, number][]; problem: string | null }
+
+/** A map in the list of maps to narrow by. */
+export const mapWords = (m: MapMonsters): string => `${m.number}${m.name ? ` - ${m.name}` : ""} (${m.problem ? "not read" : count(m.monsters.length, "monster", "monsters")})`;
+
+/** Those of `rows` that are a monster of `map`. A monster's number is its row's place in the table counted from
+ *  `first`: 0 as the game reads the table, 1 in a list written without the empty monster 0 (the backend proves which:
+ *  `scale_first_monster`). */
+export function onMap(rows: number[], map: MapMonsters, first: number): number[] {
+  const held = new Set(map.monsters.map(([id]) => id));
+  return rows.filter((r) => held.has(r + first));
+}
+
+/** Why the rows cannot be narrowed to a map when nothing proves which row is which monster. */
+export const NO_FIRST = "Nothing proves which row of this table is which monster: it begins with a monster (the game's own lists begin with a row of level 0 and no HP, their monster 0), and no connected database tells. The rows cannot be narrowed to a map.";
+
+/** What narrowing to `map` leaves: `taken` of the selected rows are its monsters, counted from `first` (null: not
+ *  counted yet). */
+export function mapLine(map: MapMonsters, taken: { rows: number; first: number } | null): string {
+  const all = map.monsters.reduce((n, [, each]) => n + each, 0);
+  const holds = `Map ${map.number} holds ${count(map.monsters.length, "monster", "different monsters")} (${all.toLocaleString("en-US")} in all), read from ${map.from} as last saved`;
+  if (taken === null) return `${holds}.`;
+  const rule = taken.first === 0 ? "A monster's number is its row's place in this table, counted from 0." : `This table has no row for monster 0: a monster's number is its row's place counted from ${taken.first}.`;
+  return `${holds}. ${taken.rows === 0 ? "None of them is" : `${count(taken.rows, "of them is", "of them are")}`} among the selected rows. ${rule}`;
+}
+
 // ── Recipes ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A scale kept by name for the lists of one kind (`of`: views.ts `viewKey`). */

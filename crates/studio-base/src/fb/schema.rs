@@ -158,7 +158,8 @@ pub struct Schema {
     /// ([`crate::tables::item_types`]).
     pub old_client: bool,
     /// The fields of the monsters that are columns of their own file (Episode 8's `DBMonsterData.SData`,
-    /// `sdata/ep8_columns.rs`); none in any other layout.
+    /// `sdata/ep8_columns.rs`), or the columns of a table opened by those its file names (`sdata/ep8_own.rs`); none
+    /// in any other layout.
     pub columns: Vec<String>,
 }
 

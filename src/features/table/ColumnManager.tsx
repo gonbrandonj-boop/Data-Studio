@@ -64,7 +64,7 @@ export default function ColumnManager({ columns, layout, setLayout, groups, fit,
           inFront("[data-columns-button]")?.focus();
         }
       }}
-      className="absolute top-full right-0 z-30 mt-1 flex max-h-[70vh] w-[460px] flex-col rounded-md border border-line-strong bg-bg-1 text-xs shadow-xl outline-none"
+      className="absolute top-full right-0 z-30 mt-1 flex max-h-[70vh] w-[460px] flex-col rounded-md border border-line-strong bg-bg-1 text-xs float-shadow outline-none"
     >
       <div className="flex flex-wrap gap-1 border-b border-line p-2">
         {groups.map((g) => {

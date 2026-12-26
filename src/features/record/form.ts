@@ -27,6 +27,9 @@ export interface Field {
   range?: readonly [number, number];
   /** Flags beside each other with the same `set` are drawn as one row under this name. */
   set?: string;
+  /** A shorter name on its button among the others of its set (a class as the item's faction calls it); `label` stays
+   *  its name everywhere else, and what the button says when it is asked. */
+  short?: string;
   /** Names of its numbers. Any other number can be typed too. */
   options?: readonly Option[];
   unit?: string;
@@ -37,6 +40,21 @@ export interface Field {
   material?: Step[];
   /** Whether the value is one the game's data never holds here: its name is shown in the warn tone. */
   warn?: (value: string) => boolean;
+  /** The number shown stands on another: what is stored here plus the number at `at` (an item's highest attack is its
+   *  attack plus its spread). What is typed is written less that number, and a number under it is refused, naming the
+   *  field `name` that shows the other number. */
+  over?: Beside;
+  /** What is typed here leaves the sum with the number at `at` as it is: what it gains is taken from there (an item's
+   *  lowest attack raised leaves its highest where it is, by a smaller spread). A number above the sum is refused,
+   *  naming the field `name` that shows the sum. */
+  holds?: Beside;
+  /** What the field is called where its stored number is shown as it is (`storedField`): a comparison of rows, a chart. */
+  asStored?: { label: string; hint?: string };
+}
+/** The other number a field's own is bound to (`Field.over`, `Field.holds`), and the name of the field that shows it. */
+export interface Beside {
+  at: Place[];
+  name: string;
 }
 export interface Group {
   name: string;
@@ -126,10 +144,36 @@ export const nameShown = (f: Field, value: string, name: string | undefined): st
 
 /** The places of a field this row has. */
 export const placesOf = (f: Field, get: Get): Place[] => f.at.filter((p) => readPlace(p, get) !== undefined);
-/** What the field shows: the first place the row has. */
+const whole = (text: string | undefined): number | null => (text !== undefined && /^\d+$/.test(text) ? Number(text) : null);
+/** The number a field stands on or shares a sum with; null where the row has no such place, or holds no whole number there. */
+function beside(b: Beside | undefined, get: Get): number | null {
+  const p = b?.at.find((x) => readPlace(x, get) !== undefined);
+  return p ? whole(readPlace(p, get)) : null;
+}
+/** Whether the field's number is bound to another's (`over`, `holds`): its places alone do not say what it shows or writes. */
+export const isBound = (f: Field): boolean => !!f.over || !!f.holds;
+const STORED = new WeakMap<Field, Field>();
+/** The field as the row stores it: its own number alone, under the name that number has (`asStored`). Values given
+ *  from one row to another and a chart's dot work on these: each writes its own places and no other's, so any of them
+ *  can be taken without the rest. The same field when it is bound to no other; one object for each field. */
+export function storedField(f: Field): Field {
+  if (!isBound(f)) return f;
+  let s = STORED.get(f);
+  if (!s) {
+    s = { ...f, ...f.asStored };
+    delete s.over;
+    delete s.holds;
+    delete s.asStored;
+    STORED.set(f, s);
+  }
+  return s;
+}
+/** What the field shows: the first place the row has; with the number it stands on added (`over`). */
 export function readField(f: Field, get: Get): string | undefined {
   const p = placesOf(f, get)[0];
-  return p && readPlace(p, get);
+  const text = p && readPlace(p, get);
+  const under = beside(f.over, get), own = whole(text);
+  return under !== null && own !== null ? String(own + under) : text;
 }
 /** The text another place holds, when it is not the one shown: the game then reads two values for one field. */
 export function otherCopy(f: Field, get: Get): string | null {
@@ -139,8 +183,27 @@ export function otherCopy(f: Field, get: Get): string | null {
 
 /** Why `text` cannot be written to every place of the field, or null. `type`: the type of the value at a path. */
 export function checkField(f: Field, get: Get, text: string, type: (path: Step[]) => string | undefined): string | null {
+  const typeOf = (p: Place): string => (isBytes(p) ? BYTE_TYPE[p.size] : (type(p) ?? ""));
+  const typed = isBound(f) ? parseInteger(text) : null;
+  // A number that stands on another is stored as how far it is above: that is what must fit the place.
+  const under = beside(f.over, get);
+  let stored = text;
+  if (under !== null && typed !== null) {
+    if (typed < under) return `must be ${under} or more: ${f.over!.name} is ${under}${typed >= 0 ? ". Lower it first" : ""}`;
+    stored = String(typed - under);
+    const most = Math.min(...placesOf(f, get).map((p) => rangeOf(typeOf(p))?.max ?? Infinity));
+    if (typed - under > most) return `must be ${under + most} or less: it is stored as how far it is above ${f.over!.name} (${under}), ${most} at most`;
+  }
+  // One that shares a sum takes what it gains from the other, and leaves there what it gives up: neither more than
+  // is there, nor more than the other's place holds.
+  const sum = heldSum(f, get);
+  if (sum !== null && typed !== null && f.holds) {
+    if (typed > sum) return `must be ${sum} or less: ${f.holds.name} is ${sum}. Raise it first`;
+    const most = Math.min(...f.holds.at.filter((p) => readPlace(p, get) !== undefined).map((p) => rangeOf(typeOf(p))?.max ?? Infinity));
+    if (typed >= 0 && sum - typed > most) return `must be ${sum - most} or more while ${f.holds.name} is ${sum}: how far apart they are is stored, ${most} at most. Lower ${f.holds.name} first`;
+  }
   for (const p of placesOf(f, get)) {
-    const problem = checkNumber(isBytes(p) ? BYTE_TYPE[p.size] : (type(p) ?? ""), text);
+    const problem = checkNumber(typeOf(p), stored);
     if (problem) return problem;
     const n = Number(text.trim());
     if (f.range && !(n >= f.range[0] && n <= f.range[1])) return `must be ${f.range[0]} to ${f.range[1]}`;
@@ -148,13 +211,32 @@ export function checkField(f: Field, get: Get, text: string, type: (path: Step[]
   return null;
 }
 
-/** The writes that put `text` (checked) in every place of the field. */
+/** What a field that shares a sum (`holds`) and the other number make together; null for any other field. */
+function heldSum(f: Field, get: Get): number | null {
+  const other = beside(f.holds, get), p = placesOf(f, get)[0];
+  const own = whole(p && readPlace(p, get));
+  return other !== null && own !== null ? own + other : null;
+}
+const writePlace = (p: Place, text: string): Write[] => {
+  if (!isBytes(p)) return [{ path: p, text }];
+  const n = parseInteger(text) ?? 0;
+  return Array.from({ length: p.size }, (_, i) => ({ path: [p.list, p.byte + i], text: String(Math.floor(n / 256 ** i) % 256) }));
+};
+/** The writes that put `text` (checked) in every place of the field: less the number it stands on (`over`), and with
+ *  what is left of a shared sum in the other number's places (`holds`). */
 export function writeField(f: Field, get: Get, text: string): Write[] {
-  return placesOf(f, get).flatMap((p): Write[] => {
-    if (!isBytes(p)) return [{ path: p, text }];
-    const n = parseInteger(text) ?? 0;
-    return Array.from({ length: p.size }, (_, i) => ({ path: [p.list, p.byte + i], text: String(Math.floor(n / 256 ** i) % 256) }));
-  });
+  if (!isBound(f)) return placesOf(f, get).flatMap((p) => writePlace(p, text));
+  const under = beside(f.over, get), sum = heldSum(f, get), typed = parseInteger(text);
+  if (under === null && sum === null) return placesOf(f, get).flatMap((p) => writePlace(p, text)); // the row has no such other number
+  // Checked text is a number the two take; any other writes nothing, never a number it was not asked for.
+  if (typed === null || (under !== null && typed < under) || (sum !== null && (typed < 0 || typed > sum))) return [];
+  const mine = under !== null ? typed - under : typed;
+  const theirs = sum !== null && f.holds ? f.holds.at.filter((p) => readPlace(p, get) !== undefined) : [];
+  // Nor one a place's bytes cannot hold: it would be written as another number.
+  const fits = (p: Place, n: number) => !isBytes(p) || n < 256 ** p.size;
+  if (!placesOf(f, get).every((p) => fits(p, mine)) || (sum !== null && !theirs.every((p) => fits(p, sum - typed)))) return [];
+  const own = placesOf(f, get).flatMap((p) => writePlace(p, String(mine)));
+  return sum === null ? own : [...own, ...theirs.flatMap((p) => writePlace(p, String(sum - typed)))];
 }
 
 /** The columns no field of the form is stored in, as fields of their own. */

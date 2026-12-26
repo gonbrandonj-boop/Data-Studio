@@ -24,6 +24,7 @@ import {
   pin,
   rename,
   rowStep,
+  profileChip,
   rowTitle,
   shownName,
   step,
@@ -111,13 +112,13 @@ test("Alt+Up and Alt+Down move a client one place among its own group, and stop 
 });
 
 test("what is kept comes back the same; what was never written is left out part by part", () => {
-  const k: ClientsKept = { folded: ["a"], names: { b: "Test" }, pinned: ["c"], order: ["c", "a", "b"], auto: true };
+  const k: ClientsKept = { folded: ["a"], names: { b: "Test" }, pinned: ["c"], order: ["c", "a", "b"], auto: true, tags: {}, groups: {} };
   assert.deepEqual(clientsFromKept(clientsToKeep(k)), k);
   assert.deepEqual(clientsFromKept(null), NO_CLIENTS);
   assert.deepEqual(clientsFromKept("{not json"), NO_CLIENTS);
   assert.deepEqual(clientsFromKept(JSON.stringify({ v: 99, folded: ["a"] })), NO_CLIENTS, "another version");
   const odd = clientsFromKept(JSON.stringify({ v: 1, folded: ["a", 7, "", "a"], names: { b: "  B  ", c: 5, d: "" }, pinned: "no", order: null, auto: "yes" }));
-  assert.deepEqual(odd, { folded: ["a"], names: { b: "B" }, pinned: [], order: [], auto: false });
+  assert.deepEqual(odd, { folded: ["a"], names: { b: "B" }, pinned: [], order: [], auto: false, tags: {}, groups: {} });
   const many = clientsFromKept(JSON.stringify({ v: 1, folded: Array.from({ length: MOST_KEPT + 50 }, (_, i) => `c${i}`) }));
   assert.equal(many.folded.length, MOST_KEPT);
   assert.equal(many.folded.at(-1), `c${MOST_KEPT + 49}`, "the newest stay");
@@ -158,6 +159,17 @@ test("a client's marks say what needs a look in words, and its row's tooltip hol
   const title = rowTitle("Test server", "C:\\Clients\\EP6 copy\\data.sah", "Episode 6", loud, true);
   assert.match(title, /^Test server\nC:\\Clients\\EP6 copy\\data\.sah\nEpisode 6\nPinned\n2 unsaved documents\n/);
   assert.match(rowTitle("EP8", "C:\\EP8\\data.sah", null, quiet, false), /Profile not known$/);
+});
+
+test("a client's row carries its format profile as a chip, and no chip where no profile is known", () => {
+  assert.equal(profileChip("Episodes 4 to 6"), "EP4–6");
+  assert.equal(profileChip("Episode 8"), "EP8");
+  assert.equal(profileChip(null), null);
+  assert.equal(profileChip(undefined), null);
+  assert.equal(profileChip("Archive"), null, "words that name no episode make no chip");
+  const list = readFileSync("src/components/ClientList.tsx", "utf8");
+  assert.match(list, /const chip = profileChip\(facts\?\.profile\?\.name\);/);
+  assert.match(list, /\{chip && wide && <span className="client-chip" aria-hidden>\{chip\}<\/span>\}/, "the tooltip already says the profile in full");
 });
 
 test("the list in the page: a chevron of its own folds, the name activates, and neither closes a client", () => {

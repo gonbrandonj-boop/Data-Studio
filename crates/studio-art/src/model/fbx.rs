@@ -35,8 +35,8 @@ pub const MAX_FBX_BYTES: u64 = 128 * 1024 * 1024;
 /// The largest picture read beside it.
 pub const MAX_SIDE_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// What ufbx may hold while it reads, and what the scene it gives back may take.
-const MAX_WORKING_BYTES: usize = 1024 * 1024 * 1024;
-const MAX_SCENE_BYTES: usize = 512 * 1024 * 1024;
+pub(super) const MAX_WORKING_BYTES: usize = 1024 * 1024 * 1024;
+pub(super) const MAX_SCENE_BYTES: usize = 512 * 1024 * 1024;
 const MAX_NODES: usize = 4096;
 const MAX_NODE_DEPTH: u32 = 256;
 const MAX_STACKS: usize = 256;

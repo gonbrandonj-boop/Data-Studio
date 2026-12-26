@@ -2,6 +2,7 @@
 //! back. Saving writes the table in its own file format, reads it again to check it, and puts it in its client's change
 //! list: nothing is written into the client until the list is saved.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -13,8 +14,8 @@ use studio_formats::tables::clipboard::utf8_text;
 use studio_formats::tables::labels::Target;
 use studio_formats::tables::server_map::map_of;
 use studio_formats::tables::session::{
-    Block, ChangeKind, Changes, FieldEdit, ImportPlan, NewRowPlan, NextNumber, RecordTarget, Span,
-    StepGroup, TableFormat, Template,
+    Block, ChangeKind, Changes, FieldEdit, ImportPlan, NewRowPlan, NextNumber, RecordTarget,
+    SavedRow, Span, StepGroup, TableFormat, Template,
 };
 use studio_formats::tables::text::{CODE_PAGES, CodePage};
 use studio_formats::tables::{
@@ -22,6 +23,7 @@ use studio_formats::tables::{
 };
 use tauri::{AppHandle, State};
 
+use crate::checks::guard::{Change, guarded_edit};
 use crate::commands::table_files::FileFormat;
 use crate::error::{CommandError, CommandResult};
 use crate::file_io::name_of;
@@ -65,6 +67,31 @@ pub enum Seen {
 
 /// The code of a refusal because other rows may sit at the places the page named.
 pub const ROWS_MOVED: &str = "rows_moved";
+
+/// An edit sent by the window says what the window showed when it was made (`seen`), so that one made on a table that
+/// moved since is refused and not written to another row. The one editor that sends none is the server map's, whose
+/// rows are named by the map's own ids and drawn from its own revision; for any other table an edit without it is
+/// refused here, at the door, and changes nothing.
+pub(crate) fn seen_or_refused(
+    state: &AppState,
+    table_id: u64,
+    seen: Option<&Seen>,
+) -> CommandResult<()> {
+    if seen.is_some() {
+        return Ok(());
+    }
+    with_doc(state, table_id, |doc| {
+        let map = (doc.file.as_ref()).is_some_and(|f| matches!(f.format, FileFormat::ServerMap));
+        match map {
+            true => Ok(()),
+            false => Err(CommandError::new(
+                ROWS_MOVED,
+                "This edit did not say which state of the table it was made on, so it could have landed on another row: \
+                 nothing was changed. Do it again.",
+            )),
+        }
+    })
+}
 /// The code of a refusal because the value typed over is not the one the page showed.
 pub const VALUE_CHANGED: &str = "value_changed";
 
@@ -188,6 +215,13 @@ pub struct TableState {
     /// ([`crate::npc_numbers`]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub npc_moved: Vec<(u64, u64)>,
+    /// Why the table's steps are not being kept for crash recovery ([`crate::table_journal`]); absent while they are.
+    /// The edits themselves are never refused for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps_trouble: Option<String>,
+    /// What the step just taken has to say of files of its action that it left alone ([`crate::undo_group`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files_note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -218,6 +252,10 @@ pub struct TableInfo {
     pub warning: Option<String>,
     pub code_page: String,
     pub code_pages: Vec<(String, String)>,
+    /// Where the page came from: chosen for the table or its client, the project's, told by texts, or nothing.
+    pub page_from: crate::legacy::route::page_of::PageFrom,
+    /// Nobody chose the page and the texts did not settle one that shows them: they may be shown wrong.
+    pub page_unsure: bool,
     /// True when the document was opened from bytes staged earlier (a previous save), not the pack.
     pub from_staged: bool,
     /// The file on disk it was opened from, and is saved to.
@@ -300,6 +338,8 @@ pub(crate) fn state_of(s: &Session) -> TableState {
         undo_group: s.undo_group().cloned(),
         redo_group: s.redo_group().cloned(),
         npc_moved: s.npc_moved().to_vec(),
+        steps_trouble: s.steps_trouble(),
+        files_note: None,
     }
 }
 
@@ -412,7 +452,9 @@ pub(crate) fn info(id: u64, doc: &TableDoc) -> TableInfo {
         warning: None,
         item_types: item_types(&s.doc),
         code_page: s.code_page.label().to_owned(),
-        code_pages: CODE_PAGES.iter().map(|(l, n)| ((*l).to_owned(), (*n).to_owned())).collect(),
+        code_pages: code_pages(),
+        page_from: doc.page_told.from,
+        page_unsure: doc.page_told.unsure,
         from_staged: doc.from_staged,
         file: doc
             .file
@@ -427,14 +469,24 @@ pub(crate) fn info(id: u64, doc: &TableDoc) -> TableInfo {
     }
 }
 
-/// The project's code page of `[ubyte]` text (windows-1252 without a project or setting).
+/// The project's code page of `[ubyte]` text (windows-1252 without a project or setting): for a table that belongs to
+/// no client. A client's tables are read in [`client_page`].
 pub(crate) fn code_page(state: &AppState) -> CodePage {
-    state
-        .project()
-        .ok()
-        .and_then(|p| p.manifest.text_code_page)
-        .and_then(|label| CodePage::from_label(&label).ok())
-        .unwrap_or_default()
+    crate::legacy::route::page_of::of_project(state).unwrap_or_default()
+}
+
+/// The code page the tables of the client open as `archive_id` are read in, when a table's own texts say nothing
+/// else: chosen for the client, the project's, or what its large tables' texts say
+/// ([`crate::legacy::route::page_of`]).
+pub(crate) fn client_page(state: &AppState, archive_id: u64) -> CodePage {
+    crate::legacy::route::page_of::of_client(state, archive_id).page
+}
+
+/// The code pages offered, each with its name.
+pub(crate) fn code_pages() -> Vec<(String, String)> {
+    (CODE_PAGES.iter())
+        .map(|(label, name)| ((*label).to_owned(), (*name).to_owned()))
+        .collect()
 }
 
 /// [`with_doc`] for an edit: a table that cannot be saved takes none (a map file that went into the world while open
@@ -457,10 +509,41 @@ pub(crate) fn with_doc<T>(
     f: impl FnOnce(&mut TableDoc) -> CommandResult<T>,
 ) -> CommandResult<T> {
     let mut tables = state.tables();
+    doc_in(state, &mut tables, id, f)
+}
+
+/// [`with_doc`] on tables that are locked already.
+fn doc_in<T>(
+    state: &AppState,
+    tables: &mut HashMap<u64, TableDoc>,
+    id: u64,
+    f: impl FnOnce(&mut TableDoc) -> CommandResult<T>,
+) -> CommandResult<T> {
     let doc = tables
         .get_mut(&id)
         .ok_or_else(|| CommandError::not_found(format!("table {id} is not open")))?;
-    f(doc)
+    // The table's journal is of the table as it is, before anything is done to it and after: an Undo, and a save
+    // that told the journal nothing, go through here as an edit does. Mostly this compares two hashes.
+    state.journals.settle(id, doc);
+    let done = f(doc);
+    state.journals.settle(id, doc);
+    // A save may be what an action over several tables waited for to be said whole in the other tables' journals.
+    state.journals.tell_whole_late(tables);
+    done
+}
+
+/// [`with_edit`] on tables that are locked already: for an edit that looked at other tables first, under the same
+/// lock ([`crate::checks::guard::guarded_edit`]).
+pub(crate) fn edit_in<T>(
+    state: &AppState,
+    tables: &mut HashMap<u64, TableDoc>,
+    id: u64,
+    f: impl FnOnce(&mut TableDoc) -> CommandResult<T>,
+) -> CommandResult<T> {
+    doc_in(state, tables, id, |doc| match &doc.older {
+        Some(why) => Err(CommandError::new("invalid_input", why.clone())),
+        None => f(doc),
+    })
 }
 
 /// Opens an entry of an open archive. An entry already open returns the same document; an entry with a
@@ -505,12 +588,23 @@ pub(crate) async fn open_table(
         let archive = state.archive(archive_id)?;
         let staged = state.staged_replacement(archive_id, entry);
         let title = archive.pack.display_name(entry);
+        // Asked before the table's page is: a page kept for it by hand that does not read just now.
+        let unread = crate::legacy::route::page_of::choice_unread(state, archive_id, entry);
         let route = crate::legacy::route::Entry::of(state, archive_id, &archive, entry)?;
         type Form = crate::legacy::route::Form;
         type Monsters = Option<studio_formats::sdata::monster_ex::MonsterExFile>;
         type ReadAs = Option<([u8; 32], Form)>;
-        type Opened = (Session, Form, bool, Option<[u8; 32]>, ReadAs, Monsters);
-        let (mut session, form, from_staged, on_disk, read_as, monsters) =
+        type Told = crate::legacy::route::page_of::Told;
+        type Opened = (
+            Session,
+            Form,
+            bool,
+            Option<[u8; 32]>,
+            ReadAs,
+            Monsters,
+            Told,
+        );
+        let (mut session, form, from_staged, on_disk, read_as, monsters, page_told) =
             tauri::async_runtime::spawn_blocking(move || -> CommandResult<Opened> {
                 let (bytes, from_staged) = match staged {
                     Some(p) => (
@@ -525,13 +619,27 @@ pub(crate) async fn open_table(
                 let sha = studio_formats::crypto::sha256(&bytes);
                 // The bytes as they are, which a table's text does not always give back.
                 let monsters = studio_formats::sdata::monster_ex::MonsterExFile::parse(&bytes);
-                let (session, form) = route.open(bytes)?;
+                let (session, form, told) = route.open_told(bytes)?;
                 let on_disk = crate::legacy::route::on_disk(form, Some(sha));
                 let read_as = crate::legacy::changes_table::kept_form(sha, form);
-                Ok((session, form, from_staged, on_disk, read_as, monsters.ok()))
+                Ok((
+                    session,
+                    form,
+                    from_staged,
+                    on_disk,
+                    read_as,
+                    monsters.ok(),
+                    told,
+                ))
             })
             .await
             .map_err(|e| CommandError::new("internal", format!("open task failed: {e}")))??;
+        // It opened in another page than the kept one may be: that is said beside the table, not only in the log.
+        let by_hand = page_told.from == crate::legacy::route::page_of::PageFrom::Table;
+        let page_told = Told {
+            unsure: page_told.unsure || (unread && !by_hand),
+            ..page_told
+        };
         // Its checks can depend on its name (a map is checked in the scene the client loads it in).
         session.entry_name = Some(title.clone());
         // Another open of the same entry may have finished while this one decoded: keep the first document, so two
@@ -558,7 +666,7 @@ pub(crate) async fn open_table(
                 ", read-only"
             }
         );
-        let doc = TableDoc {
+        let mut doc = TableDoc {
             older: crate::legacy::route::read_only(true, form),
             session,
             archive_id,
@@ -569,7 +677,13 @@ pub(crate) async fn open_table(
             read_as,
             file: None,
             database: Default::default(),
+            page_told,
         };
+        state.journals.prune(&tables);
+        if let Some(profile) = &state.profile {
+            let client = state.archive(archive_id)?.canonical.clone();
+            state.journals.start(profile, &client, id, &mut doc);
+        }
         let out = info(id, &doc);
         crate::legacy::monster_ex::opened(state, &tables, id, &doc, monsters)?;
         tables.insert(id, doc);
@@ -1152,19 +1266,25 @@ pub async fn table_clear(
 }
 
 /// Writes typed text at `path`. `seen`: what the page saw when the value's editor opened ([`still`]); a call without
-/// it is refused before it runs.
+/// it is refused before it runs. `impact`: the token of the question about the record the row would no longer be
+/// ([`crate::checks::guard`]), once it was answered.
 #[tauri::command]
 pub async fn table_set(
     app: AppHandle,
     table_id: u64,
     path: Path,
     text: String,
+    impact: Option<String>,
     seen: Seen,
 ) -> CommandResult<TableState> {
-    crate::state::on_state(&app, move |state| set(state, table_id, &path, &text, &seen)).await
+    crate::state::on_state(&app, move |state| {
+        set_asked(state, table_id, &path, &text, &seen, impact.as_deref())
+    })
+    .await
 }
 
-/// [`table_set`] on the app state.
+/// [`table_set`] on the app state, with nothing asked.
+#[cfg(test)]
 pub(crate) fn set(
     state: &AppState,
     table_id: u64,
@@ -1172,7 +1292,19 @@ pub(crate) fn set(
     text: &str,
     seen: &Seen,
 ) -> CommandResult<TableState> {
-    with_edit(state, table_id, |doc| {
+    set_asked(state, table_id, path, text, seen, None)
+}
+
+/// [`table_set`] on the app state.
+pub(crate) fn set_asked(
+    state: &AppState,
+    table_id: u64,
+    path: &[Step],
+    text: &str,
+    seen: &Seen,
+    impact: Option<&str>,
+) -> CommandResult<TableState> {
+    guarded_edit(state, table_id, Change::Set { path, text }, impact, |doc| {
         still(doc, path, seen)?;
         doc.session.set(path, text)?;
         Ok(state_of(&doc.session))
@@ -1190,6 +1322,7 @@ pub async fn table_set_ref(
     seen: Option<Seen>,
 ) -> CommandResult<TableState> {
     crate::state::on_state(&app, move |state| {
+        seen_or_refused(state, table_id, seen.as_ref())?;
         set_ref(state, table_id, &row, &column, key, seen.as_ref())
     })
     .await
@@ -1259,6 +1392,20 @@ pub async fn table_row_named(
             let at = doc.session.row_named(target, key)?;
             Ok(at.map(|(list, row)| RowAt { list, row }))
         })
+    })
+    .await
+}
+
+/// What the quest in row `row` of NpcQuest's quests is tied to, as the table is now (the quest form's flow): read
+/// only.
+#[tauri::command]
+pub async fn table_quest_links(
+    app: AppHandle,
+    table_id: u64,
+    row: usize,
+) -> CommandResult<studio_formats::tables::session::QuestLinks> {
+    crate::state::on_state(&app, move |state| {
+        with_doc(state, table_id, |doc| Ok(doc.session.quest_links(row)?))
     })
     .await
 }
@@ -1392,16 +1539,26 @@ pub async fn table_set_fields(
     table_id: u64,
     row: Path,
     edits: Vec<FieldEdit>,
+    impact: Option<String>,
     seen: Option<Seen>,
 ) -> CommandResult<TableState> {
     crate::state::on_state(&app, move |state| {
-        set_fields(state, table_id, &row, &edits, seen.as_ref())
+        seen_or_refused(state, table_id, seen.as_ref())?;
+        set_fields_asked(
+            state,
+            table_id,
+            &row,
+            &edits,
+            seen.as_ref(),
+            impact.as_deref(),
+        )
     })
     .await
 }
 
 /// [`table_set_fields`] on the app state; the 3D page's drag, drawn from revision `seen` of a map tab of the world,
 /// refused once the map moved since.
+#[cfg(test)]
 pub(crate) fn set_fields(
     state: &AppState,
     table_id: u64,
@@ -1409,7 +1566,21 @@ pub(crate) fn set_fields(
     edits: &[FieldEdit],
     seen: Option<&Seen>,
 ) -> CommandResult<TableState> {
-    with_edit(state, table_id, |doc| {
+    set_fields_asked(state, table_id, row, edits, seen, None)
+}
+
+/// [`set_fields`]; `impact`: the token of the question about the record the row would no longer be
+/// ([`crate::checks::guard`]), once it was answered.
+pub(crate) fn set_fields_asked(
+    state: &AppState,
+    table_id: u64,
+    row: &[Step],
+    edits: &[FieldEdit],
+    seen: Option<&Seen>,
+    impact: Option<&str>,
+) -> CommandResult<TableState> {
+    let change = Change::SetFields { row, edits };
+    guarded_edit(state, table_id, change, impact, |doc| {
         seen.map_or(Ok(()), |seen| still(doc, row, seen))?;
         doc.session.set_fields(row, edits)?;
         Ok(state_of(&doc.session))
@@ -1515,6 +1686,7 @@ pub async fn table_insert_row(
     key: Option<String>,
 ) -> CommandResult<EditResult> {
     crate::state::on_state(&app, move |state| {
+        seen_or_refused(state, table_id, seen.as_ref())?;
         let at = (index, duplicate, like);
         match key {
             Some(key) => insert_chosen(state, table_id, &list, at, &edits, &key, seen.as_ref()),
@@ -1617,7 +1789,7 @@ pub async fn table_new_row_plan(
 }
 
 /// Episode 4's and 5's 81-byte items (episode_item.rs): no pets, wings or costumes.
-fn older_items(doc: &TableDoc) -> bool {
+pub(crate) fn older_items(doc: &TableDoc) -> bool {
     let format = doc.file.as_ref().map(|f| f.now(&doc.session).0);
     matches!(format, Some(FileFormat::SData(f)) if f.ep54)
 }
@@ -1639,7 +1811,7 @@ pub async fn table_template(
 }
 
 /// "Create new Item / Skill / Monster": a copy of row `copy` or of `template` (or an empty row) with key `key` and name
-/// `name`, as one undo step; its place in `value`.
+/// `name`, and the values typed for it (`edits`), as one undo step; its place in `value`.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn table_create_row(
@@ -1651,23 +1823,20 @@ pub async fn table_create_row(
     copy: Option<usize>,
     template: Option<Template>,
     name: String,
+    edits: Option<Vec<FieldEdit>>,
     seen: Seen,
 ) -> CommandResult<EditResult> {
     crate::state::on_state(&app, move |state| {
-        with_edit(state, table_id, |doc| {
-            // `copy` names a row by its place in the list.
-            rows_still(doc, Some(&seen), Named::Rows)?;
-            let older = older_items(doc);
-            let value = match &template {
-                Some(t) => doc.session.create_kept(&list, like, key, t, older, &name)?,
-                None => doc.session.create_row(&list, like, key, copy, &name)?,
-            };
-            Ok(EditResult {
-                state: state_of(&doc.session),
-                value,
-                note: None,
-            })
-        })
+        let form = super::new_row_check::Form {
+            list: &list,
+            like,
+            key,
+            copy,
+            template: template.as_ref(),
+            name: &name,
+            edits: edits.as_deref().unwrap_or_default(),
+        };
+        super::new_row_check::create(state, table_id, &form, &seen)
     })
     .await
 }
@@ -1678,16 +1847,26 @@ pub async fn table_remove_rows(
     table_id: u64,
     list: Path,
     rows: Vec<usize>,
+    impact: Option<String>,
     seen: Option<Seen>,
 ) -> CommandResult<EditResult> {
     crate::state::on_state(&app, move |state| {
-        remove_rows_seen(state, table_id, &list, &rows, seen.as_ref())
+        seen_or_refused(state, table_id, seen.as_ref())?;
+        remove_rows_asked(
+            state,
+            table_id,
+            &list,
+            &rows,
+            seen.as_ref(),
+            impact.as_deref(),
+        )
     })
     .await
 }
 
 /// [`table_remove_rows`] on the app state; a map of the world's command names the rows' ids. `seen`: [`shown_at`]
 /// (the page's rows, whose places `rows` are).
+#[cfg(test)]
 pub(crate) fn remove_rows_seen(
     state: &AppState,
     table_id: u64,
@@ -1695,19 +1874,38 @@ pub(crate) fn remove_rows_seen(
     rows: &[usize],
     seen: Option<&Seen>,
 ) -> CommandResult<EditResult> {
-    with_edit(state, table_id, |doc| {
-        rows_still(doc, seen, Named::Rows)?;
-        // The window asks then what is to become of the numbers ([`crate::npc_numbers`]).
-        if let Some(why) = doc.session.npc_gap(list, rows) {
-            return Err(CommandError::new("npc_gap", why));
-        }
-        let value = doc.session.remove_rows(list, rows)?;
-        Ok(EditResult {
-            state: state_of(&doc.session),
-            value,
-            note: None,
-        })
-    })
+    remove_rows_asked(state, table_id, list, rows, seen, None)
+}
+
+/// [`remove_rows_seen`]; `impact`: the token of the question about what names the rows' records
+/// ([`crate::checks::guard`]), once it was answered.
+pub(crate) fn remove_rows_asked(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    rows: &[usize],
+    seen: Option<&Seen>,
+    impact: Option<&str>,
+) -> CommandResult<EditResult> {
+    guarded_edit(
+        state,
+        table_id,
+        Change::Remove { list, rows },
+        impact,
+        |doc| {
+            rows_still(doc, seen, Named::Rows)?;
+            // The window asks then what is to become of the numbers ([`crate::npc_numbers`]).
+            if let Some(why) = doc.session.npc_gap(list, rows) {
+                return Err(CommandError::new("npc_gap", why));
+            }
+            let value = doc.session.remove_rows(list, rows)?;
+            Ok(EditResult {
+                state: state_of(&doc.session),
+                value,
+                note: None,
+            })
+        },
+    )
 }
 
 #[tauri::command]
@@ -1837,6 +2035,48 @@ pub(crate) fn changes(
     Ok(copy.changes(offset, limit, &*labels)?)
 }
 
+/// The most lists of a row [`table_saved_row`] reads, and the most rows of each.
+const SAVED_LISTS: usize = 8;
+const SAVED_ROWS: usize = 2000;
+
+/// Row `index` of the table's own list `list` as it was when the table was last saved, with the row's lists named in
+/// `inside` (an item's record); none for a row added since, and where nothing says which row it was. It reads only.
+#[tauri::command]
+pub async fn table_saved_row(
+    app: AppHandle,
+    table_id: u64,
+    list: Path,
+    index: usize,
+    inside: Vec<String>,
+    most: usize,
+) -> CommandResult<Option<SavedRow>> {
+    crate::state::on_state(&app, move |state| {
+        saved_row(state, table_id, &list, index, &inside, most)
+    })
+    .await
+}
+
+/// [`table_saved_row`] on the app state.
+pub(crate) fn saved_row(
+    state: &AppState,
+    table_id: u64,
+    list: &[Step],
+    index: usize,
+    inside: &[String],
+    most: usize,
+) -> CommandResult<Option<SavedRow>> {
+    if inside.len() > SAVED_LISTS {
+        return Err(CommandError::new(
+            "invalid_input",
+            format!("at most {SAVED_LISTS} lists of a row are read"),
+        ));
+    }
+    let labels = labels_read(state, table_id)?;
+    // Taken back on a copy outside the lock on the open tables, as the list of changes is.
+    let copy = with_doc(state, table_id, |doc| Ok(doc.session.for_changes()))?;
+    Ok(copy.saved_views(list, index, inside, most.min(SAVED_ROWS), Some(&*labels))?)
+}
+
 /// Takes back one change of the list read at revision `seen`, or all of them with no `change`, as one undo step.
 #[tauri::command]
 pub async fn table_revert(
@@ -1942,14 +2182,51 @@ pub(crate) fn stage_only(
     table_id: u64,
     only: &Only,
 ) -> CommandResult<StageResult> {
+    match stage_picked(state, table_id, only)? {
+        (staged, None) => Ok(staged),
+        (_, Some(left)) => Err(CommandError::new(
+            left.code,
+            format!(
+                "{}. The picked changes are in the client's change list",
+                left.message
+            ),
+        )),
+    }
+}
+
+/// What a test does to a table between its stage and the giving back of the changes that were not picked.
+#[cfg(test)]
+type AfterStage = Box<dyn FnOnce(&AppState, u64)>;
+#[cfg(test)]
+thread_local! {
+    pub(crate) static AFTER_STAGE: std::cell::RefCell<Option<AfterStage>> = const { std::cell::RefCell::new(None) };
+}
+
+/// [`stage_only`], with a stage that was made told apart from one that was not: `Ok` with `Some(why)` says the picked
+/// changes are in the change list, and that the others could not be given back to the table (it was edited while
+/// they were saved). Whoever saves more after the stage must not go on then, and says what was written.
+pub(crate) fn stage_picked(
+    state: &AppState,
+    table_id: u64,
+    only: &Only,
+) -> CommandResult<(StageResult, Option<CommandError>)> {
     let taken = with_edit(state, table_id, |doc| {
         let some = doc.session.revert_but(only.seen, &only.keep)?;
         Ok(some.then(|| doc.session.revision()))
     })?;
+    // The journal is told that the save of this revision is of some changes: a studio that stops before the Undo
+    // below then gives the others back when the table is opened again.
+    if let Some(revision) = taken {
+        state.journals.some_next(table_id, revision);
+    }
     let staged = stage(state, table_id);
     let Some(revision) = taken else {
-        return staged;
+        return staged.map(|staged| (staged, None));
     };
+    #[cfg(test)]
+    if let Some(then) = AFTER_STAGE.with(|a| a.borrow_mut().take()) {
+        then(state, table_id);
+    }
     let now = with_edit(state, table_id, |doc| {
         if doc.session.revision() != revision {
             return Err(CommandError::new(
@@ -1964,9 +2241,9 @@ pub(crate) fn stage_only(
     match (staged, now) {
         (Ok(mut staged), Ok(now)) => {
             staged.state = now;
-            Ok(staged)
+            Ok((staged, None))
         }
-        (Ok(_), Err(why)) => Err(why),
+        (Ok(staged), Err(why)) => Ok((staged, Some(why))),
         (Err(why), Ok(_)) => Err(why),
         (Err(why), Err(left)) => Err(CommandError::new(
             why.code,
@@ -1996,14 +2273,21 @@ pub(crate) fn close_table(state: &AppState, table_id: u64, if_saved: bool) -> Co
         match tables.get(&table_id) {
             Some(doc) if doc.session.dirty() => return Ok(()),
             Some(_) => {
+                state.journals.tell_whole_late(&mut tables);
                 tables.remove(&table_id);
+                state.journals.close(table_id);
                 super::compare::stop(state, table_id);
                 return Ok(());
             }
             None => {}
         }
     }
-    state.tables().remove(&table_id);
+    {
+        let mut tables = state.tables();
+        state.journals.tell_whole_late(&mut tables);
+        tables.remove(&table_id);
+    }
+    state.journals.close(table_id);
     super::compare::stop(state, table_id);
     Ok(())
 }
@@ -2113,7 +2397,33 @@ fn read_import(file: &std::path::Path, format: Option<TableFormat>) -> CommandRe
     Ok(ImportFile::Rows(text.to_owned(), format))
 }
 
-/// What importing `file` into the list would change ([`Session::import_plan`], [`Session::texts_plan`]); changes nothing.
+/// The code page somebody chose for the language file `file` on the disk, whose bytes are `bytes`: the one chosen for
+/// it by hand, while it has the bytes it had then, else the project's. `None` when nobody chose one: its own texts
+/// are asked then, as when it is opened ([`crate::legacy::route::page_of`]).
+fn told_page(state: &AppState, file: &std::path::Path, bytes: &[u8]) -> Option<CodePage> {
+    use crate::legacy::route::{file_pages, page_of};
+    let by_hand = file_pages::chosen(state, &file_pages::kept_as(file))
+        .filter(|(_, stamps)| stamps.contains(&file_pages::stamp(bytes)))
+        .map(|(page, _)| page);
+    by_hand.or_else(|| {
+        // `told` is true when nobody chose the page, and a table's own texts may still tell it.
+        let now = page_of::of_file(state);
+        (!now.from.told()).then_some(now.page)
+    })
+}
+
+/// The page told for an import file ([`told_page`]); a file of rows is text already, and has none.
+fn told_of(state: &AppState, file: &std::path::Path, read: &ImportFile) -> Option<CodePage> {
+    match read {
+        ImportFile::Texts(_, bytes) => told_page(state, file, bytes),
+        ImportFile::Rows(..) => None,
+    }
+}
+
+/// What importing `file` into the list would change ([`Session::import_plan`], [`Session::texts_plan_in`]); changes
+/// nothing. A language file is read in the page chosen for it, else in what its texts tell; the plan says which
+/// page, and whether it is a guess (`code_page`, `page_unsure`): it is one too while the choices kept for table files
+/// do not read, as when the file is opened, for one of them may be this file's.
 pub(crate) fn import_plan(
     state: &AppState,
     table_id: u64,
@@ -2122,6 +2432,11 @@ pub(crate) fn import_plan(
     choices: &ImportChoices,
 ) -> CommandResult<ImportPlan> {
     let read = read_import(file, choices.format)?;
+    let told = told_of(state, file, &read);
+    let unread = {
+        use crate::legacy::route::file_pages;
+        file_pages::unread(state, &file_pages::kept_as(file))
+    };
     let (header, mapping) = (choices.header, choices.mapping.as_deref());
     with_doc(state, table_id, |doc| {
         let (name, bytes) = match &read {
@@ -2135,7 +2450,8 @@ pub(crate) fn import_plan(
             }
             ImportFile::Texts(name, bytes) => (name, bytes),
         };
-        let plan = doc.session.texts_plan(list, name, bytes)?;
+        let mut plan = doc.session.texts_plan_in(list, name, bytes, told)?;
+        plan.page_unsure |= unread;
         // The save would refuse the names, and every later edit with them.
         match &doc.file {
             Some(f) if matches!(f.format, FileFormat::Ep8(_)) && f.texts.is_none() => {
@@ -2163,6 +2479,7 @@ pub(crate) fn import(
     token: &str,
 ) -> CommandResult<EditResult> {
     let read = read_import(file, choices.format)?;
+    let told = told_of(state, file, &read);
     let (header, mapping) = (choices.header, choices.mapping.as_deref());
     with_edit(state, table_id, |doc| {
         let value = match &read {
@@ -2172,7 +2489,9 @@ pub(crate) fn import(
             ImportFile::Rows(text, format) => doc
                 .session
                 .import_previewed(list, text, *format, header, mapping, token),
-            ImportFile::Texts(name, bytes) => doc.session.texts_previewed(list, name, bytes, token),
+            ImportFile::Texts(name, bytes) => {
+                (doc.session).texts_previewed_in(list, name, bytes, told, token)
+            }
         }?;
         tracing::info!("imported {value} changed cells from {}", file.display());
         Ok(EditResult {
@@ -2250,9 +2569,12 @@ pub(crate) fn set_code_page(state: &AppState, label: &str) -> CommandResult<Proj
             .write()
             .map_err(|_| CommandError::new("internal", "project lock poisoned"))?;
         if let Some(project) = guard.as_mut() {
-            project.manifest.text_code_page = Some(page.label().to_owned());
-            project.manifest.modified_ms = crate::project::now_ms();
-            project.save()?;
+            // The open project takes the page once its file has it: a save that fails changes nothing.
+            let mut changed = project.clone();
+            changed.manifest.text_code_page = Some(page.label().to_owned());
+            changed.manifest.modified_ms = crate::project::now_ms();
+            changed.save()?;
+            *project = changed;
         }
     }
     Ok(set_project_page(state, page))

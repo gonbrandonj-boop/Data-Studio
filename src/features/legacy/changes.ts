@@ -59,8 +59,8 @@ export function saveWhy(view: ClientChanges | undefined, openFiles: number, extr
 /** Save's question; `at` names the index kept from before; `extracted`: an extracted folder's view. */
 export const saveText = (view: ClientChanges, at: string, extracted = false): string =>
   extracted
-    ? `${counted(view.rows.length, "change")} go into the folder. Each file Save replaces or removes is kept first in the studio's own folder for it, under “Kept files…”. Close the game and other programs using these files first.`
-    : `${counted(view.rows.length, "change")} go into data.sah and data.saf. data.saf grows by up to ${formatBytes(view.bytes)} at its end; data.sah is written anew, and the one from before is kept beside it as data.sah.before-${at}. Close the game and the old tools on this client first.`;
+    ? `${counted(view.rows.length, "change")} ${view.rows.length === 1 ? "goes" : "go"} into the folder. Each file Save replaces or removes is kept first in the studio's own folder for it, under “Kept files…”. Close the game and other programs using these files first.`
+    : `${counted(view.rows.length, "change")} ${view.rows.length === 1 ? "goes" : "go"} into data.sah and data.saf. data.saf grows by up to ${formatBytes(view.bytes)} at its end; data.sah is written anew, and the one from before is kept beside it as data.sah.before-${at}. Close the game and the old tools on this client first.`;
 
 /** The names from Data down to `folder`. */
 export const namesTo = (nodes: FolderNode[], folder: number): string[] => pathTo(nodes, folder).map((i) => nodes[i]!.name);

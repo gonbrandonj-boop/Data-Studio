@@ -63,6 +63,10 @@ test("Save runs only with changes none of which lost its file, and no file of th
   assert.match(text, /^2 changes go into data\.sah and data\.saf/);
   assert.match(text, /data\.sah\.before-2026-12-11 14\.05\.33/);
   assert.match(text, /2\.00 KiB/, "formatBytes's words");
+  // One change is said as one.
+  const one = { ...VIEW, rows: VIEW.rows.slice(0, 1) };
+  assert.match(saveText(one, "2026-12-11 14.05.33"), /^1 change goes into data\.sah and data\.saf/);
+  assert.match(saveText(one, "", true), /^1 change goes into the folder/);
 });
 
 test("a rename warns that tables naming the file keep its old name", () => {

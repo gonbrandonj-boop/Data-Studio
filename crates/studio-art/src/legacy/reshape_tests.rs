@@ -328,3 +328,30 @@ fn what_cannot_be_made_is_refused_and_a_value_that_is_no_number_is_left() {
         );
     }
 }
+
+#[test]
+fn an_item_mesh_is_counted_in_the_files_own_order() {
+    let counts = item_counts(&item()).unwrap();
+    assert_eq!(
+        counts,
+        ItemCounts {
+            vertices: 3,
+            triangles: 1,
+            frames: 1
+        }
+    );
+    // An edit keeps every count: nothing is added, removed or reordered.
+    let edit = Reshape {
+        turned: [0.0, 90.0, 0.0],
+        moved: [1.0, 0.0, 0.0],
+        flip_v: true,
+        ..Reshape::default()
+    };
+    assert_eq!(
+        item_counts(&reshape(&item(), &edit).unwrap().bytes).unwrap(),
+        counts
+    );
+    // A mesh with no frames after its triangles has none.
+    assert_eq!(item_counts(&item()[..FRAMES - 12]).unwrap().frames, 0);
+    assert!(item_counts(&item()[..FIRST + 10]).is_err());
+}

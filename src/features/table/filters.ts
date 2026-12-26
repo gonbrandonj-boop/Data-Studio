@@ -18,7 +18,20 @@ export function opsFor(kind: CellKind): Chip["op"][] {
 
 export const quote = (value: string): string => `"${value.replaceAll('"', '""')}"`;
 
+/** The mark of the chip that leaves the rows with unsaved changes alone (Direction D v31's "Only items with drafts"):
+ *  the filter's own `:edited` part (tables/session.rs `EDITED`), which is no column's. The bars show it by its label. */
+export const EDITED = "edited:on";
+const EDITED_PART = ":edited";
+export const isEdited = (c: Chip): boolean => c.quick === EDITED;
+/** The chips with that chip set (`on`) or taken away. The same array when nothing changes. It is of this sitting: a
+ *  stored view does not keep it (views.ts), or a table would open on no rows at all. */
+export function withEdited(chips: Chip[], on: boolean): Chip[] {
+  if (chips.some(isEdited) === on) return chips;
+  return on ? [{ key: EDITED_PART, op: "notEmpty", value: "", label: "Edited rows", quick: EDITED }, ...chips] : chips.filter((c) => !isEdited(c));
+}
+
 export function chipFilter(c: Chip): string {
+  if (isEdited(c)) return EDITED_PART;
   const v = c.value.trim();
   switch (c.op) {
     case "contains": return `${c.key}~${quote(c.value)}`;
@@ -73,7 +86,12 @@ export function chipLabel(c: Chip): string {
 /** The typed expression and every chip, as one filter. `keys`: the list's columns (null: not known yet, keep all chips). */
 export function combineFilter(expression: string, chips: Chip[], keys: string[] | null): string {
   const known = keys && new Set(keys.map((k) => k.toLowerCase()));
-  return [expression.trim(), ...chips.filter((c) => !known || known.has(chipColumn(c))).map(chipFilter)].filter(Boolean).join(", ");
+  const sent = chips.filter((c) => !known || isEdited(c) || known.has(chipColumn(c))).map(chipFilter);
+  // A quote typed and not closed yet runs to the end of the text: closed here, it means the same and does not take
+  // the chips into it (they would stop being conditions, and the list would show rows they rule out).
+  const typed = expression.trim();
+  const open = sent.length > 0 && (typed.split('"').length - 1) % 2 === 1;
+  return [open ? `${typed}"` : typed, ...sent].filter(Boolean).join(", ");
 }
 
 const OPERATORS = ["!~", "<=", ">=", "!=", "^=", "~", "=", "<", ">", "@"];

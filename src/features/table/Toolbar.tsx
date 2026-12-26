@@ -1,22 +1,23 @@
 // The toolbar: the second row of the editor (what is shown), or in the map inspector the one row with everything.
 
 import { lazy, Suspense, useState, type ReactNode, type RefObject } from "react";
-import { Columns3, CopyPlus, Filter, LayoutGrid, PanelRight, Plus, Rows3, Search, Sigma, Trash2, X } from "lucide-react";
+import { Columns3, CopyPlus, Filter, LayoutGrid, LayoutPanelLeft, PanelRight, Plus, Rows3, Search, Sigma, Trash2, X } from "lucide-react";
 import type { GridView, NewRowForm, RowView, TableInfo } from "../../lib/api";
 import { formatCount } from "../../lib/format";
 import { Button, cx, IconButton, TextInput } from "../../components/ui/primitives";
-import { fixedCodePage } from "./autoSave";
 import { asksKind, createWords, formOf } from "./create.ts";
-import { TIGHT, TIGHT_WIDE, WORD, WORD_WIDE, WORLD_TIGHT, WORLD_WORD } from "./common";
+import { stepsEqual, TIGHT, TIGHT_WIDE, WORD, WORD_WIDE, WORLD_TIGHT, WORLD_WORD } from "./common";
 import type { ColumnManagerProps } from "./ColumnManager";
 import { DENSITY, type Density } from "./layout";
 import type { TileMode } from "./useTileMode";
 import type { useViews } from "./useViews";
 import { ViewsMenu } from "./ViewsMenu";
 import type { Seen } from "./seen";
+import { AUTOMATIC, fromWords } from "./pageAdvice";
 
 const ColumnManager = lazy(() => import("./ColumnManager"));
 const NewNpc = lazy(() => import("./NewNpc"));
+import { PinnedOnly } from "../record/RowStar";
 const NewNumber = lazy(() => import("./NewNumber"));
 const NewThing = lazy(() => import("./NewThing"));
 
@@ -80,19 +81,18 @@ export function DensitySelect({ density, setDensity }: Pick<ToolbarProps, "densi
 }
 
 export function CodePageSelect({ info, setCodePage }: { info: TableInfo; setCodePage: (label: string) => void }) {
+  // A page chosen for this table shows as that page; any other shows as Automatic, with the page it gave.
+  const byHand = info.pageFrom === "table";
+  const now = info.codePages.find(([label]) => label === info.codePage)?.[1] ?? info.codePage;
   return (
     <select
       aria-label="Code page of byte text"
-      title={
-        fixedCodePage(info)
-          ? "An .SData file keeps the code page it was opened with. For another one, close it, choose the code page in another table, and open it again."
-          : "Code page used to show and type the table's byte text (names, descriptions). The file does not record it."
-      }
-      disabled={fixedCodePage(info)}
+      title={`Code page this table's texts (names, descriptions) are shown and typed in: ${now}, ${fromWords(info.pageFrom)}. A page chosen here is kept for this table, also the next time it opens, until Automatic is chosen. The file does not record it, and no byte of it changes.`}
       className={SELECT}
-      value={info.codePage}
+      value={byHand ? info.codePage : AUTOMATIC}
       onChange={(e) => setCodePage(e.target.value)}
     >
+      <option value={AUTOMATIC}>{byHand ? "Automatic" : `Automatic: ${now}`}</option>
       {info.codePages.map(([label, name]) => (
         <option key={label} value={label}>
           {name}
@@ -155,9 +155,9 @@ export function NewRow({ info, head, canGrow, busy, create, createNumbered, inse
 
 // Each word shows from the window width at which the table's name and the longest count ("16,384 of 28,171 · 16,384
 // selected") stay whole beside it. Drops and a file's badge take of the same room: `data-tight` says which.
-const DELETE_WORD = `${WORLD_WORD} in-data-[tight=file]:max-[1475px]:sr-only in-data-[tight=server]:max-[1475px]:sr-only in-data-[tight=drops]:max-[1545px]:sr-only`;
-const DUPLICATE_WORD = `${WORLD_WORD} in-data-[tight=file]:max-[1475px]:sr-only in-data-[tight=server]:max-[1545px]:sr-only in-data-[tight=drops]:max-[1615px]:sr-only`;
-const ROW_ACTION = "in-data-tight:max-[1639px]:px-1.5";
+const DELETE_WORD = `${WORLD_WORD} in-data-[tight=file]:@max-[1235px]:sr-only in-data-[tight=server]:@max-[1235px]:sr-only in-data-[tight=drops]:@max-[1305px]:sr-only`;
+const DUPLICATE_WORD = `${WORLD_WORD} in-data-[tight=file]:@max-[1235px]:sr-only in-data-[tight=server]:@max-[1305px]:sr-only in-data-[tight=drops]:@max-[1375px]:sr-only`;
+const ROW_ACTION = "in-data-tight:@max-[1399px]:px-1.5";
 
 /** What the selected rows can do. */
 export function RowActions({ canGrow, canRemove, busy, selectedCount, insertRow, removeRows, openBatch, positionLocked }: Pick<ToolbarProps, "info" | "canGrow" | "canRemove" | "busy" | "selectedCount" | "insertRow" | "removeRows" | "openBatch" | "positionLocked">) {
@@ -182,7 +182,7 @@ const FILTER_SAID = "filter-said";
  *  did not understand marked, and why. The rows shown are those the filter finds as the list read it. */
 function FilterSaid({ before, at, after, message }: { before: string; at: string; after: string; message: string }) {
   return (
-    <div id={FILTER_SAID} role="status" className="absolute top-full left-3 z-30 mt-1 w-fit max-w-[calc(100%-1.5rem)] rounded-sm border border-warn/60 bg-bg-1 px-2.5 py-1.5 text-xs shadow-lg">
+    <div id={FILTER_SAID} role="status" className="absolute top-full left-3 z-30 mt-1 w-fit max-w-[calc(100%-1.5rem)] rounded-sm border border-warn/60 bg-bg-1 px-2.5 py-1.5 text-xs float-shadow">
       {at && (
         <p className="font-mono break-all whitespace-pre-wrap text-text-1">
           {before}
@@ -203,13 +203,15 @@ export function Toolbar(p: ToolbarProps & { tools?: ReactNode; quick?: ReactNode
   const hiddenColumns = p.cols.columns.filter((c) => p.cols.layout.hidden.includes(c.key)).length;
   const shownCount = `${p.cols.columns.length - hiddenColumns}/${p.cols.columns.length}`;
   return (
-    // One height in every view of a table, so the grid under it never jumps.
+    // One height in every view of a table, so the grid under it never jumps. A row with quick filters that does not
+    // fit its area takes a second line (styles/studio.css): nothing lies over its neighbour or leaves the window. The
+    // filters keep their place on the first line; the tools at the right end go down together.
     <div data-tight={p.quick ? "full" : ""} className={cx("relative flex shrink-0 items-center gap-2 border-b border-line bg-bg-0 px-3", "h-11")}>
       {isList && p.filterSaid && <FilterSaid {...p.filterSaid} />}
       {p.tools}
       {isList && (
         <>
-          <div className={cx("relative shrink", p.quick ? "w-[200px] min-w-[150px]" : "w-[clamp(200px,26vw,360px)] min-w-[150px]")}>
+          <div className={cx("relative", p.quick ? "max-w-[200px] min-w-[130px] flex-[1_1_130px]" : "w-[clamp(200px,26vw,360px)] min-w-[150px] shrink")}>
             <Search size={14} className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-text-2" />
             <TextInput
               ref={p.filterRef}
@@ -232,10 +234,12 @@ export function Toolbar(p: ToolbarProps & { tools?: ReactNode; quick?: ReactNode
           <Button tone="ghost" icon={Filter} className={cx(TIGHT, "aria-expanded:bg-bg-3 aria-expanded:text-gold")} data-filter-button aria-expanded={p.filterOpen} aria-haspopup="dialog" onClick={p.toggleFilter} title="Filter on a column">
             <span className={WORD}>Filter</span>
           </Button>
+          <PinnedOnly info={p.info} head={p.head && stepsEqual(p.head.path, p.views.path) ? p.head : null} chips={p.views.chips} setChips={p.views.setChips} />
         </>
       )}
       {p.about}
       {(isList && p.quick) || <div className="flex-1" />}
+      <div data-tools-end className="ml-auto flex shrink-0 items-center gap-2 empty:hidden">
       {isList && <ViewsMenu {...p.views} />}
       {isList && (
         <div className="relative">
@@ -259,7 +263,7 @@ export function Toolbar(p: ToolbarProps & { tools?: ReactNode; quick?: ReactNode
           )}
         </div>
       )}
-      {isList && (
+      {isList && !p.tileMode.column && (
         <Button
           tone={p.record.open ? "default" : "ghost"}
           icon={PanelRight}
@@ -275,8 +279,10 @@ export function Toolbar(p: ToolbarProps & { tools?: ReactNode; quick?: ReactNode
         <div role="group" aria-label="View mode" className="flex shrink-0 gap-0.5 rounded-sm bg-bg-1 ring-1 ring-line">
           <IconButton icon={Rows3} label="Grid" active={p.tileMode.mode === "grid"} aria-pressed={p.tileMode.mode === "grid"} onClick={() => p.tileMode.setMode("grid")} />
           <IconButton icon={LayoutGrid} label="Tiles" active={p.tileMode.mode === "tiles"} aria-pressed={p.tileMode.mode === "tiles"} onClick={() => p.tileMode.setMode("tiles")} />
+          {p.tileMode.staged && <IconButton icon={LayoutPanelLeft} label="Record view: the list, the row's model and its fields side by side" active={p.tileMode.mode === "record"} aria-pressed={p.tileMode.mode === "record"} onClick={() => p.tileMode.setMode("record")} />}
         </div>
       )}
+      </div>
     </div>
   );
 }

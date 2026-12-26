@@ -1,0 +1,213 @@
+# What is proven of each kind of file, one line a proof:
+#   kinds | variant | operations | level | test | file | seen
+# kinds: extensions as in registry.rs (several with a space). operations: read roundtrip edit create convert stage
+# export reopen refuse codepage (several with a space). level: S (a fixture, runs always) or R:<VARIABLE> (real client
+# files, run only where that variable names them). seen: opened (the test's body was read when this line was written)
+# or named (its name alone). A test of evidence.rs holds every line to the source: the file, the test, the level.
+# An eighth field may follow: what the test is of, where it is of one alone. Episode profiles: ep4 ep5 ep6 ep8 custom
+# (ep4.5 has no reader of its own, so no line may claim it by guessing). Texts: cp949 cp1252 utf16, and languages
+# (Episode 8's other languages kept in step). A line without it is of no one episode or encoding, or was not sorted.
+sah | version 0 | read roundtrip | S | a_v0_index_reads_its_tree_and_writes_back_the_same_bytes | crates/studio-sah/src/sah/tests.rs | opened
+sah | version 1 | roundtrip | S | a_v1_index_keeps_its_root_name_and_free_list | crates/studio-sah/src/sah/tests.rs | named
+sah | keyed | refuse | S | a_keyed_index_is_read_by_content_and_never_written | crates/studio-sah/src/sah/tests.rs | opened
+sah | mode 1, stored plain | read | S | a_mode_1_index_stored_plain_reads_plain_as_the_ep8_sample | crates/studio-sah/src/sah/tests.rs | opened | ep8
+sah | encrypted | roundtrip | S | an_encrypted_index_opens_with_its_key_and_is_written_back_sealed_with_it | crates/studio-sah/src/sah/tests.rs | named
+sah saf | a new pair | create reopen | S | an_empty_client_is_a_pair_that_opens | crates/studio-sah/src/sah/build_tests.rs | opened
+sah saf | a pair that is there | refuse | S | a_pair_there_is_never_written_over | crates/studio-sah/src/sah/build_tests.rs | opened
+saf | built from a folder | create | S | a_folder_s_files_build_in_either_layout | crates/studio-sah/src/sah/build_tests.rs | opened
+saf | a file replaced | edit | S | a_bigger_replace_is_appended_and_never_writes_over_the_next_file | crates/studio-sah/src/sah/edit_tests.rs | opened
+saf | rename, delete, new folder | edit | S | renames_deletes_and_new_folders_keep_every_other_file_in_place | crates/studio-sah/src/sah/edit_tests.rs | opened
+saf | names with bytes above 127 | codepage | S | a_name_byte_above_127_is_kept_as_its_byte | crates/studio-sah/src/sah/edit_tests.rs | opened
+saf | a failed read-back | refuse | S | a_forced_read_back_failure_leaves_saf_and_index_as_they_were | crates/studio-sah/src/sah/edit_tests.rs | opened
+saf | the change list saved | stage reopen | S | a_save_empties_the_list_and_the_client_shows_the_new_index | src-tauri/src/legacy/changes_tests.rs | opened
+saf | a folder extracted | export | S | a_folder_extracts_with_its_subtree | src-tauri/src/legacy/extract_tests.rs | opened
+saf | export into an open client | refuse | S | nothing_is_exported_or_extracted_into_an_open_clients_folder | src-tauri/src/legacy/beside_tests.rs | opened
+saf | a patch applied | stage | S | a_patch_applied_goes_into_the_change_list_alone_and_saves_as_its_bytes | src-tauri/src/legacy/patch_tests.rs | opened
+dds | DXT1 | edit reopen | S | a_dxt1_stays_dxt1_with_its_mips | crates/studio-media/src/texture/legacy_write_tests.rs | opened
+dds | real files | roundtrip | R:STUDIO_LEGACY_SAMPLES | every_dds_written_back_keeps_its_header_blocks_and_pixels | crates/studio-media/src/texture/legacy_write_tests.rs | opened
+dds | an icon sheet | edit | S | an_uncompressed_sheet_changes_only_the_icons_own_bytes | crates/studio-media/src/texture/region_tests.rs | opened
+dds png | an icon to PNG | convert export | S | an_icon_is_saved_as_a_png_of_its_own_size_and_never_into_a_client | src-tauri/src/legacy/icon_sheet_tests.rs | opened
+dds tga | saved in the format chosen | stage convert | S | a_client_picture_is_saved_in_the_format_chosen | src-tauri/src/legacy/own_format_tests.rs | opened
+dds | an extracted Episode 5 folder | roundtrip | R:STUDIO_LEGACY_SAMPLES | ep5_extracted_opens_with_its_counts_and_a_dds_comes_back_byte_for_byte | src-tauri/src/legacy/folder_view_tests.rs | opened | ep5
+dds tga bmp jpg png | saved as each kind | create convert | S | save_as_writes_every_kind | crates/studio-media/src/texture/legacy_write_tests.rs | opened
+tga | footer | roundtrip | S | a_tga_footer_follows_its_pixels | crates/studio-media/src/texture/legacy_write_tests.rs | opened
+tga bmp | real files | roundtrip | R:STUDIO_LEGACY_SAMPLES | every_tga_and_bmp_written_back_gives_the_same_bytes_or_pixels | crates/studio-media/src/texture/legacy_write_tests.rs | opened
+tga bmp png | a region | edit | S | a_tga_a_bmp_and_a_png_keep_every_other_pixel | crates/studio-media/src/texture/region_tests.rs | named
+tga bmp jpg png | kinds not written | refuse | S | kinds_not_written_here_are_refused | crates/studio-media/src/texture/legacy_write_tests.rs | opened
+gif | interlaced, transparent | read | S | an_interlaced_frame_with_transparency_is_put_in_its_place | crates/studio-media/src/texture/gif.rs | opened
+ktx2 | RGBA | read | S | an_rgba_file_reads_every_level_the_largest_first | crates/studio-media/src/texture/ktx2_file_tests.rs | opened
+ktx2 | what is not read | refuse | S | what_is_not_read_is_refused_by_name | crates/studio-media/src/texture/ktx2_file_tests.rs | named
+wav | chunks | roundtrip | S | a_wav_written_back_keeps_its_chunks | crates/studio-media/src/sound/legacy_wave.rs | opened
+wav | samples | edit | S | new_samples_change_only_the_data_and_sizes | crates/studio-media/src/sound/legacy_wave.rs | opened
+wav | ADPCM to PCM | convert | S | adpcm_becomes_pcm_and_keeps_its_other_chunks | crates/studio-media/src/sound/legacy_wave.rs | opened
+wav | PCM | read | S | pcm_waves_read_as_the_client_reads_them | crates/studio-media/src/sound/wave.rs | opened
+wav | bad files | refuse | S | refusals_follow_the_client | crates/studio-media/src/sound/wave.rs | opened
+wav | real files | roundtrip | R:STUDIO_LEGACY_SAMPLES | every_wav_written_back_gives_the_same_bytes_or_samples | crates/studio-media/src/sound/legacy_wave.rs | opened
+wav | in a client | stage | S | a_client_sound_is_saved_in_its_own_form | src-tauri/src/legacy/own_format_tests.rs | opened
+cur | 24 and 32 bits | read roundtrip | S | a_cursor_of_24_or_32_bits_reads_and_writes_back_unchanged | crates/studio-media/src/legacy/cursor/tests.rs | opened
+cur | hotspot, one pixel | edit | S | a_hotspot_set_changes_only_its_four_bytes_and_one_pixel_only_its_own | crates/studio-media/src/legacy/cursor/tests.rs | opened
+cur | a new size | create refuse | S | a_new_size_is_written_whole_and_the_hotspot_must_be_inside_it | crates/studio-media/src/legacy/cursor/tests.rs | opened
+cur | a waiting replacement | stage | S | a_waiting_cursor_replacement_names_its_hotspot | src-tauri/src/legacy/lists_tests.rs | opened
+ini cfg txt xml fx | as it was read | roundtrip codepage | S | a_file_saves_in_the_encoding_it_was_read_in | crates/studio-worldfiles/src/config/legacy_text.rs | opened
+ini cfg txt xml fx | code page 949 | codepage | S | cp949_round_trips_byte_for_byte | crates/studio-worldfiles/src/config/legacy_text.rs | opened | cp949
+ini cfg txt xml fx | code page 1252 | codepage | S | another_code_page_reads_and_writes_in_it | crates/studio-worldfiles/src/config/legacy_text.rs | opened | cp1252
+ini cfg txt xml fx | UTF-16, both byte orders | codepage roundtrip | S | utf16_with_its_mark_round_trips_in_both_byte_orders | crates/studio-worldfiles/src/config/legacy_text.rs | opened | utf16
+ini cfg txt xml fx | one line | edit | S | one_line_edited_changes_only_its_bytes | crates/studio-worldfiles/src/config/legacy_text.rs | opened
+ini cfg txt xml fx | a character the code page lacks | refuse | S | a_character_the_code_page_lacks_is_refused_with_its_line | crates/studio-worldfiles/src/config/legacy_text.rs | opened
+ini cfg txt xml fx | bytes the encoding cannot show | refuse | S | bytes_the_encoding_cannot_show_open_read_only_naming_their_line | crates/studio-worldfiles/src/config/legacy_text.rs | opened
+txt | in data.saf, code page 949 | edit stage reopen | S | a_text_in_data_saf_saves_into_the_change_list_in_its_code_page | src-tauri/src/legacy/text_tests.rs | opened | cp949
+ini | beside data.sah | edit | S | a_file_beside_data_sah_is_written_in_place_and_the_old_one_kept | src-tauri/src/legacy/text_tests.rs | opened
+sdata | Item, Monster, old Skill, NpcSkill, GuildHouse; plain and sealed | read roundtrip | S | a_file_opens_and_saves_back_byte_for_byte | crates/studio-tables/src/sdata/tests.rs | opened
+sdata | Item | edit | S | an_edited_file_changes_only_the_edit | crates/studio-tables/src/sdata/tests.rs | opened
+sdata | Item, Episodes 4 and 5 (81 bytes) | edit | S | each_field_alone_changes_only_its_own_bytes | crates/studio-tables/src/sdata/item_ep5/tests.rs | opened | ep4 ep5
+sdata | Item, Episodes 4 and 5 (81 bytes) | create | S | a_new_item_is_written_as_81_bytes | crates/studio-tables/src/sdata/item_ep5/tests.rs | opened | ep4 ep5
+sdata | Item, Episodes 4 and 5, real files | roundtrip edit | R:STUDIO_LEGACY_SAMPLES | episode_4_and_5_items_save_unchanged_and_each_field_at_its_place | crates/studio-tables/src/sdata/item_ep5/real_tests.rs | named | ep4 ep5
+sdata | Item, 81 to 134 bytes and back | convert | S | an_81_record_table_becomes_134_and_back_byte_for_byte | crates/studio-tables/src/sdata/episode/tests.rs | opened
+sdata | Item, Episode 6 (132 bytes) | roundtrip | S | shstudio_132_byte_items_round_trip_and_list_word24 | crates/studio-tables/src/sdata/episode/tests.rs | opened | ep6
+sdata | Item, 134 bytes into Episode 8 | convert | S | a_134_table_into_the_db_keeps_each_rows_six_texts_and_gives_a_new_row_its_text_in_all_six | crates/studio-tables/src/sdata/episode/db_tests.rs | opened | ep6 ep8 languages
+sdata | Item, Episode 8 to 134 bytes and back | convert | S | db_to_134_and_back_gives_the_db_files_byte_for_byte | crates/studio-tables/src/sdata/episode/db_tests.rs | opened | ep6 ep8
+sdata | Item, Episodes 4 and 5 to 134 bytes, real files | convert | R:STUDIO_LEGACY_SAMPLES | every_old_item_becomes_134_and_back_byte_for_byte | crates/studio-tables/src/sdata/episode/real_tests.rs | opened | ep4 ep5 ep6
+sdata | Item, a new row | create | S | a_new_item_copies_the_chosen_item_takes_its_name_and_saves | crates/studio-tables/src/tables/session/create_tests.rs | opened
+sdata | Item, Episode 5, from its client | stage | S | an_episode_5_item_saved_from_its_client_stages_one_replace_until_the_list_is_saved | src-tauri/src/legacy/changes_table_tests.rs | opened | ep5
+sdata | Monster, a new row | create | S | a_new_monster_goes_at_the_end_its_id_its_place_and_copies_the_chosen_one | crates/studio-tables/src/tables/session/create_tests.rs | opened
+sdata | Monster, 31 to 36 fields and back | convert | S | round_trips_are_byte_for_byte | crates/studio-tables/src/sdata/episode_monster/tests.rs | opened
+sdata | Monster, Episode 8 to 36 fields and back | convert | S | db_to_36_and_back_gives_the_seven_files_byte_for_byte | crates/studio-tables/src/sdata/episode_monster/db_tests.rs | opened | ep8
+sdata | Monster, four clients, real files | roundtrip | R:STUDIO_LEGACY_SAMPLES | the_four_clients_monsters_save_byte_for_byte | crates/studio-tables/src/sdata/monster.rs | named | ep4 ep5 ep6 ep8
+sdata | DBMonsterData, Episode 8 | read edit | S | episode_8_files_open_and_an_edit_changes_one_cell | crates/studio-tables/src/sdata/tests/more_tables.rs | opened | ep8
+sdata | DBMonsterData, Episode 8 | roundtrip | S | a_file_nothing_changed_in_comes_back_byte_for_byte | crates/studio-tables/src/sdata/ep8_columns/tests.rs | opened | ep8
+sdata | DBMonsterData, Episode 8 | edit | S | each_edited_value_goes_into_its_own_cell_and_no_other | crates/studio-tables/src/sdata/ep8_columns/tests.rs | opened | ep8
+sdata | DBMonsterData, Episode 8 | create | S | a_new_monster_gets_a_row_with_its_values_and_a_removed_one_loses_it | crates/studio-tables/src/sdata/ep8_columns/tests.rs | opened | ep8
+sdata | DBMonsterData, Episode 8 | refuse | S | a_value_the_column_cannot_hold_is_refused_in_words | crates/studio-tables/src/sdata/ep8_columns/tests.rs | named | ep8
+sdata | DBMonsterData, Episode 8, with its texts | stage | S | a_table_and_its_texts_are_staged_as_one_change_that_undo_takes_back_whole | src-tauri/src/legacy/tables_tests.rs | opened | ep8
+sdata | DBMonsterData, Episode 8, real file | edit | R:STUDIO_EP8_MONSTERS | a_clients_own_file_is_edited_and_saved_back | crates/studio-tables/src/sdata/ep8_columns/real_tests.rs | named | ep8
+sdata | DBMonsterDataEx, both forms | read roundtrip | S | both_forms_open_as_a_table_and_save_unchanged_byte_for_byte | crates/studio-tables/src/sdata/monster_ex/tests.rs | opened
+sdata | DBMonsterDataEx | edit create | S | an_edit_changes_only_its_bytes_and_rows_are_added_copied_and_removed | crates/studio-tables/src/sdata/monster_ex/tests.rs | opened
+sdata | DBMonsterDataEx, to a SQL script | export | S | the_script_as_shstudio_writes_it_has_its_lines_and_nothing_else | crates/studio-tables/src/sdata/monster_ex/tests.rs | opened
+sdata | DBMonsterDataEx, from its client | stage | S | a_clients_own_file_opens_is_checked_and_saved_into_its_change_list | src-tauri/src/legacy/db/monster_ex_tests.rs | opened
+sdata | DBMonsterDataEx, real files | roundtrip | R:STUDIO_MONSTER_EX | both_samples_save_unchanged_byte_for_byte | crates/studio-tables/src/sdata/monster_ex/real_tests.rs | named
+sdata | Skill, 3 and 9 levels (Episodes 4 and 5) | read roundtrip | S | skill_files_of_3_and_9_levels_open_and_save_back_byte_for_byte | crates/studio-tables/src/sdata/skill_old/tests.rs | opened | ep4 ep5
+sdata | Skill, old form | edit | S | an_edited_level_2_skill_changes_only_its_bytes | crates/studio-tables/src/sdata/skill_old/tests.rs | opened
+sdata | Skill4 and Skill5, Episode 6 | read | S | episode_6_skill4_and_skill5_open_as_skill_files | crates/studio-tables/src/sdata/skill_old/tests.rs | opened | ep6
+sdata | Skill, 3 to 15 levels and back | convert | S | three_levels_become_15_and_back_byte_for_byte | crates/studio-tables/src/sdata/episode_skill/tests.rs | opened
+sdata | Skill and NpcSkill, Episode 8 to 15 levels and back | convert | S | db_to_15_levels_and_back_gives_the_db_files_byte_for_byte | crates/studio-tables/src/sdata/episode_skill/db_tests.rs | opened | ep8
+sdata | Skill, Episodes 4 and 5, real files | roundtrip | R:STUDIO_LEGACY_SAMPLES | the_old_skill_files_round_trip_byte_for_byte | crates/studio-tables/src/sdata/episode_skill/real_tests.rs | named | ep4 ep5
+sdata | Skill, a new row | create | S | a_new_skill_goes_at_the_end_with_the_next_id_and_the_copied_skills_levels | crates/studio-tables/src/tables/session/create_tests.rs | opened
+sdata | old Skill and NpcQuest, real files | roundtrip edit | R:STUDIO_LEGACY_SAMPLES | old_skills_and_quests_save_unchanged_and_edited_byte_for_byte | crates/studio-tables/src/sdata/skill_old/real_tests.rs | named
+sdata | NpcQuest, old form (3 results) | read roundtrip | S | an_old_quest_file_opens_and_saves_back_byte_for_byte | crates/studio-tables/src/sdata/npc_quest_old/tests.rs | opened
+sdata | NpcQuest, old form | edit | S | an_edited_third_result_changes_only_its_bytes | crates/studio-tables/src/sdata/npc_quest_old/tests.rs | opened
+sdata | NpcQuest, 3 to 6 results and back | convert | S | three_results_become_six_and_back_byte_for_byte | crates/studio-tables/src/sdata/episode_quest/tests.rs | opened
+sdata | NpcQuest, Episode 8 into Episode 6 and back | convert | S | episode_8_into_episode_6_lists_the_other_five_languages_and_comes_back | crates/studio-tables/src/sdata/episode_quest/tests.rs | opened | ep6 ep8 languages
+sdata | NpcQuest, Episodes 4 and 5, real files | convert | R:STUDIO_LEGACY_SAMPLES | episode_4_and_5_quests_become_6_results_and_back_byte_for_byte | crates/studio-tables/src/sdata/episode_quest/real_tests.rs | named | ep4 ep5 ep6
+sdata | Cash, KillStatus, GuildHouse, SetItem, DualLayerClothes, PriestTalk; each client's envelope | convert | S | the_same_body_goes_to_each_client_in_its_envelope | crates/studio-tables/src/sdata/episode_small/tests.rs | opened
+sdata | Cash and DualLayerClothes of Episode 8, SetItem of Episode 6 | convert | S | db_to_legacy_and_back_gives_episode_8s_files_byte_for_byte | crates/studio-tables/src/sdata/episode_small/tests.rs | opened | ep6 ep8
+sdata | a small table the client lacks | refuse | S | a_client_without_the_file_is_refused_in_words | crates/studio-tables/src/sdata/episode_small/tests.rs | named
+sdata | the small tables, real files | convert | R:STUDIO_LEGACY_SAMPLES | every_small_table_goes_to_each_client_that_has_it_and_back_byte_for_byte | crates/studio-tables/src/sdata/episode_small/real_tests.rs | opened
+sdata | PriestTalk | roundtrip | S | a_run_of_sections_comes_back_byte_for_byte | crates/studio-tables/src/sdata/priest_talk.rs | opened
+sdata | PriestTalk, real files | edit | R:STUDIO_LEGACY_SAMPLES | an_edited_text_changes_only_its_own_bytes | crates/studio-tables/src/sdata/priest_talk.rs | opened
+sdata | PriestTalk, four clients, real files | roundtrip | R:STUDIO_LEGACY_SAMPLES | the_four_clients_priest_talks_save_byte_for_byte | crates/studio-tables/src/sdata/priest_talk.rs | named | ep4 ep5 ep6 ep8
+sdata | Sigil, SigilEffect, WeaponSkin, Episode 8 | read roundtrip | S | sigils_sigil_effects_and_weapon_skins_open_and_save_back | crates/studio-tables/src/sdata/ep8_numbers_tests.rs | opened | ep8
+sdata | the newer Episode 8 tables, real files | roundtrip | R:STUDIO_EP8_NEW | the_real_new_tables_save_back_byte_for_byte | crates/studio-tables/src/sdata/ep8_numbers_tests.rs | opened | ep8
+sdata | the transform tables, Episode 8 | read | S | episode_8_s_transform_tables_keep_the_last_row_of_an_id | crates/studio-tables/src/tables/ep8_sigils_tests.rs | opened | ep8
+sdata | every table of Episodes 4 to 6, real files | roundtrip | R:STUDIO_LEGACY_SAMPLES | every_legacy_table_opens_and_saves_unchanged_through_the_built_in_layout | crates/studio-tables/src/tables/legacy_layout/real_tests.rs | named | ep4 ep5 ep6
+sdata | the SData tool | refuse | S | what_cannot_be_done_is_refused_and_nothing_is_written | src-tauri/src/legacy/sdata_tool.rs | opened
+sdata | Item, a client's table told from the forms its profile expects | read | S | a_clients_tables_are_checked_against_the_profile_it_was_given | src-tauri/src/legacy/profiles_tests.rs | opened | ep5 ep6 custom
+sdata | Item of 81 bytes under Episode 6's profile | read | S | an_81_byte_item_table_is_another_form_than_episode_6_expects | src-tauri/src/legacy/profiles_tests.rs | opened | ep5 ep6
+itm | ITM to IT2 and back | convert roundtrip | S | a_weapon_list_becomes_it2_over_episode_8s_file_and_back_byte_for_byte | crates/studio-tables/src/tables/raw_file/format_tests.rs | opened | ep6 ep8
+mon | MO3 to MO2 and MO4 | convert | S | an_mo3_model_list_becomes_mo2_and_mo4 | crates/studio-tables/src/tables/raw_file/format_tests.rs | opened
+mon itm | a format changed in its client | stage | S | a_clients_file_changes_format_in_place_and_its_save_stages_what_the_dialog_makes | src-tauri/src/legacy/raw_switch_tests.rs | named
+mon | MO2, MO3 and MO4, a part's texture | read roundtrip edit reopen | S | a_model_list_saves_unchanged_and_a_row_edited_changes_only_its_name | crates/studio-tables/src/tables/raw_file/list_edit_tests.rs | opened
+mon | a name the game would not read | refuse | S | a_model_list_refuses_a_name_the_game_would_not_read | crates/studio-tables/src/tables/raw_file/list_edit_tests.rs | opened
+mlt | ML2, a row's texture | read roundtrip edit reopen | S | a_body_part_list_opens_saves_unchanged_and_one_edit_changes_only_its_number | crates/studio-tables/src/tables/raw_file/list_edit_tests.rs | opened
+mlt | a value the client would not read | refuse | S | a_body_part_list_refuses_what_the_client_would_not_read_and_writes_nothing | crates/studio-tables/src/tables/raw_file/list_edit_tests.rs | opened
+alt | AL3, an action's numbers | read roundtrip edit reopen | S | an_action_list_opens_saves_unchanged_and_one_edit_changes_only_its_number | crates/studio-tables/src/tables/raw_file/list_edit_tests.rs | opened
+alt | a value read as another | refuse | S | an_action_list_refuses_what_the_client_would_read_as_another_value | crates/studio-tables/src/tables/raw_file/list_edit_tests.rs | opened
+itm | ITM and IT2, a row's blend | read roundtrip edit reopen | S | a_weapon_list_saves_unchanged_and_a_row_edited_changes_only_its_number | crates/studio-tables/src/tables/raw_file/list_edit_tests.rs | opened
+itm | a colour or mesh that is none | refuse | S | a_weapon_list_refuses_a_trail_colour_that_is_none | crates/studio-tables/src/tables/raw_file/list_edit_tests.rs | opened
+itm | every Episode 6 list made IT2 and back, real files | convert roundtrip | R:STUDIO_LEGACY_SAMPLES | every_episode_6_weapon_list_becomes_it2_over_episode_8s_and_back | crates/studio-tables/src/tables/raw_file/format_real_tests.rs | named | ep6 ep8
+itm | every Episode 8 list made ITM and IT2 again, real files | convert roundtrip | R:STUDIO_LEGACY_SAMPLES | every_episode_8_weapon_list_becomes_itm_and_it2_again_over_itself | crates/studio-tables/src/tables/raw_file/format_real_tests.rs | named | ep8
+mon | the four clients' 66 lists made MO2 or MO4 and back, real files | convert roundtrip | R:STUDIO_LEGACY_SAMPLES | every_model_list_becomes_mo2_or_mo4_and_back | crates/studio-tables/src/tables/raw_file/format_real_tests.rs | opened | ep4 ep5 ep6 ep8
+mlt alt | the four clients' 470 and 67 lists, real files | roundtrip refuse | R:STUDIO_LEGACY_SAMPLES | every_body_part_and_action_list_has_one_format | crates/studio-tables/src/tables/raw_file/format_real_tests.rs | opened | ep4 ep5 ep6 ep8
+ctl | 24 names | read roundtrip | S | a_ctl_of_24_names_opens_and_saves_unchanged | crates/studio-tables/src/tables/legacy_lists/tests.rs | opened
+ctl | a name | edit | S | a_name_edited_changes_only_its_bytes_and_keeps_what_follows_its_end | crates/studio-tables/src/tables/legacy_lists/tests.rs | opened
+dat | the emblem list | read roundtrip edit | S | an_emblem_list_opens_saves_unchanged_and_counts_what_is_added | crates/studio-tables/src/tables/legacy_lists/tests.rs | opened
+dat | the emblem list, from its client | read | S | the_emblem_list_under_cloak_emblem_opens_editable | src-tauri/src/legacy/lists_tests.rs | named
+pc | a cloak profile | read roundtrip | S | a_cloak_profile_opens_with_its_capes_as_rows_and_saves_unchanged | crates/studio-tables/src/tables/legacy_lists/tests.rs | opened
+ctl dat pc | a thousand damaged files of each | roundtrip | S | a_thousand_mutated_files_of_each_kind_never_panic_and_save_unchanged_when_they_open | crates/studio-tables/src/tables/legacy_lists/tests.rs | opened
+ctl dat pc cur | four clients, real files | roundtrip edit | R:STUDIO_LEGACY_SAMPLES | every_cloak_list_and_cursor_of_the_four_clients_reads_saves_unchanged_and_takes_one_edit | crates/studio-tables/src/tables/legacy_lists/real_tests.rs | named | ep4 ep5 ep6 ep8
+svmap | a whole map | roundtrip | S | an_untouched_map_comes_back_byte_for_byte | crates/studio-tables/src/tables/server_map/tests.rs | opened
+svmap | its coding | roundtrip | S | a_map_comes_back_byte_for_byte | crates/studio-tables/src/world/svmap.rs | opened
+svmap | rows | create edit | S | rows_added_at_the_end_and_taken_out_come_back_byte_for_byte | crates/studio-tables/src/tables/session/rows_edit_tests.rs | opened
+svmap | from its client | stage | S | a_clients_map_saved_from_its_client_folder_stages_one_replace_until_the_list_is_saved | src-tauri/src/legacy/client_map_tests.rs | opened
+mlx | MLX1 and MLX2 | read roundtrip | S | an_mlx2_and_an_mlx1_file_read_and_write_byte_for_byte | crates/studio-art/src/legacy/mlx_tests.rs | opened
+mlx | a part, a new set | edit create | S | a_changed_part_and_a_new_set_keep_every_other_byte | crates/studio-art/src/legacy/mlx_tests.rs | opened
+mlx | a bad edit | refuse | S | a_set_taken_out_renumbered_or_named_badly_is_refused_in_words | crates/studio-art/src/legacy/mlx_tests.rs | named
+3dc | the 333 layout | read | S | a_333_mesh_reads_one_weight_and_the_second_is_what_is_left | crates/studio-art/src/legacy/tests.rs | opened
+3dc 3do | as it was | roundtrip | S | a_character_mesh_and_an_item_mesh_are_written_as_they_were | crates/studio-art/src/legacy/mesh_write_tests.rs | opened
+3dc 3do | what the file cannot hold | refuse | S | what_the_file_cannot_hold_or_the_client_refuses_is_an_error | crates/studio-art/src/legacy/mesh_write_tests.rs | opened
+3dc | 333 to 444 and back | convert | S | a_333_mesh_becomes_444_and_back_byte_for_byte | crates/studio-art/src/legacy/convert_tests.rs | opened
+3dc | scaled by 1 | roundtrip | S | scale_1_1_1_gives_the_same_bytes | crates/studio-art/src/legacy/convert_tests.rs | opened
+3dc | a cloak to the other layout | convert | S | a_cloak_goes_to_the_other_layout_and_back | crates/studio-art/src/legacy/convert_tests.rs | named
+3dc | saved as a new file | export refuse | S | a_mesh_is_saved_as_a_new_file_in_the_other_layout_or_scaled_and_never_into_a_client | src-tauri/src/legacy/convert_tests.rs | opened
+3do | name and frames | read | S | an_item_mesh_reads_its_name_and_its_frames | crates/studio-art/src/legacy/tests.rs | opened
+3do | moved, turned | edit | S | a_move_writes_only_the_axes_it_names_of_the_vertices_and_their_frames | crates/studio-art/src/legacy/reshape_tests.rs | opened
+3do | the model document's steps | stage | S | its_steps_go_into_the_change_list_as_one_replace_and_only_onto_the_file_they_were_made_on | src-tauri/src/legacy/mesh_doc_tests.rs | opened
+3do fbx | from an FBX with its picture | convert stage | S | an_fbx_with_its_picture_beside_it_replaces_an_items_mesh_as_one_change | src-tauri/src/legacy/glb_fbx_tests.rs | opened
+3do fbx | a model file as one step of the model's document, undone and made again | convert edit | S | a_model_file_is_one_step_of_the_document_that_undo_takes_back_and_redo_makes_again | src-tauri/src/legacy/mesh_doc_replace_tests.rs | opened
+3do obj | a mesh taken from a model file, in the change list only when added | convert stage | S | a_mesh_taken_from_a_model_file_reaches_the_change_list_only_when_the_document_is_added | src-tauri/src/legacy/mesh_doc_replace_tests.rs | opened
+3do fbx | a model file that does not read adds no step | refuse | S | a_model_file_that_does_not_read_or_changes_nothing_adds_no_step | src-tauri/src/legacy/mesh_doc_replace_tests.rs | opened
+3dc 3do | real files | roundtrip | R:STUDIO_LEGACY_SAMPLES | every_character_and_item_mesh_is_written_as_it_was_but_for_what_the_client_never_reads | crates/studio-art/src/legacy/mesh_write_real_tests.rs | named
+3dc 3do glb | from a GLB, read by the game's readers | convert reopen | S | a_model_gives_a_mesh_a_picture_and_its_clips | crates/studio-art/src/model/glb/to_original_tests.rs | named
+3do glb | an item to GLB and back | export reopen | S | an_item_is_written_mirrored_with_its_picture_and_comes_back_as_it_was | crates/studio-art/src/model/glb/write_tests.rs | named
+3dc glb | a skinned model to GLB and back | export reopen | S | a_whole_model_comes_back_with_its_weights_bones_and_clips | crates/studio-art/src/model/glb/write_tests.rs | named
+fbx | a mesh of two materials to FBX and back | export reopen | S | a_mesh_of_two_materials_comes_back_with_its_triangles_and_pictures | crates/studio-art/src/model/glb/to_fbx_tests.rs | named
+fbx | Z up, centimetres | convert | S | a_z_up_centimetre_file_lands_where_a_glb_of_the_same_model_does | crates/studio-art/src/model/fbx_tests.rs | named
+obj | a quad | convert | S | a_quad_is_two_triangles_in_the_clients_space_with_its_picture | crates/studio-art/src/model/obj_tests.rs | named
+glb fbx | a creature out and back | export convert | S | a_creature_goes_out_as_a_gltf_or_an_fbx_with_its_files_beside_it_and_comes_back | src-tauri/src/legacy/glb_forms_tests.rs | opened
+glb | a model row's files replaced | stage | S | a_model_rows_glb_replaces_its_files_as_one_change_that_one_undo_takes_back | src-tauri/src/legacy/glb_tests.rs | opened
+smod | by its episode's collision rule | read | S | an_smod_is_read_by_its_episodes_collision_rule_first | crates/studio-art/src/legacy/tests.rs | opened | ep4 ep5 ep6 ep8
+smod | as it was | roundtrip | S | a_file_written_with_nothing_changed_is_the_same_bytes | crates/studio-art/src/legacy/smod_write_tests.rs | opened
+smod | the sphere, each box | edit | S | the_sphere_and_each_box_change_their_own_bytes_alone | crates/studio-art/src/legacy/smod_write_tests.rs | opened
+smod | a refused change | refuse | S | a_refused_change_makes_nothing | crates/studio-art/src/legacy/smod_write_tests.rs | named
+vani | a frame | read | S | a_vani_shows_the_frame_asked_for | crates/studio-art/src/legacy/tests.rs | opened
+vani | as it was | roundtrip | S | a_file_written_with_nothing_changed_is_the_same_bytes | crates/studio-art/src/legacy/vani_write_tests.rs | opened
+vani | the frame time | edit | S | the_frame_time_changes_its_four_bytes_alone | crates/studio-art/src/legacy/vani_write_tests.rs | opened
+vani | a refused change | refuse | S | a_refused_change_makes_nothing | crates/studio-art/src/legacy/vani_write_tests.rs | named
+dg | its octree | read | S | a_dungeon_reads_its_octree_and_refuses_a_bad_texture_index | crates/studio-art/src/legacy/tests.rs | opened
+dg | as it was | roundtrip | S | a_dungeon_is_written_back_byte_for_byte | crates/studio-art/src/legacy/dungeon_write_tests.rs | opened
+dg | a piece moved | edit | S | a_piece_moves_and_the_boxes_grow_to_hold_it | crates/studio-art/src/legacy/dungeon_write_tests.rs | opened
+dg | edits that cannot be written | refuse | S | edits_that_cannot_be_written_are_refused_with_words | crates/studio-art/src/legacy/dungeon_write_tests.rs | named
+dg | from the map editor | stage | S | pieces_moved_turned_placed_and_deleted_are_saved_as_one_change | src-tauri/src/legacy/map_edit_dungeon_tests.rs | opened
+dg | real files | roundtrip | R:STUDIO_FOLDER_CLIENT | every_real_dungeon_is_written_back_byte_for_byte | crates/studio-art/src/legacy/dungeon_write_real_tests.rs | opened
+ani | as the client reads it | read | S | parents_frames_binds_and_quaternions_are_read_as_the_client_reads_them | crates/studio-art/src/legacy/ani/tests.rs | opened
+ani | plain and ANI_V2 | roundtrip | S | a_clip_of_either_form_is_written_as_it_was | crates/studio-art/src/legacy/ani_write_tests.rs | opened
+ani | what the file cannot hold | refuse | S | what_the_file_cannot_hold_or_the_client_refuses_is_an_error | crates/studio-art/src/legacy/ani_write_tests.rs | opened
+ani | its signature | convert | S | a_clip_gets_and_loses_its_signature_and_keeps_every_other_byte | crates/studio-art/src/legacy/respell_tests.rs | opened
+eft | one value | roundtrip edit | S | no_edit_gives_the_same_bytes_and_one_value_changes_its_own_only | crates/studio-art/src/legacy/effect_write_tests.rs | opened
+eft | EF3 | read | S | an_ef3_record_reads_its_two_words_after_the_rotation_axis | crates/studio-art/src/legacy/effect/tests.rs | opened
+eft | EF2 to EF3 | convert | S | ef3_gives_each_record_two_words_of_0_and_names_the_words_it_loses | crates/studio-art/src/legacy/respell_tests.rs | opened
+eft | what the game would not take | refuse | S | what_the_game_would_not_take_is_refused_with_the_reason | crates/studio-art/src/legacy/effect_write_tests.rs | named
+3de | frames or vertices | read | S | a_3de_reads_its_frames_or_draws_its_vertices | crates/studio-art/src/legacy/effect/tests.rs | opened
+seff | format 3 | read | S | a_format_3_seff_reads_the_stretch_but_not_the_lift_or_the_last_word | crates/studio-art/src/legacy/effect/tests.rs | opened
+seff | each emitter's last word | convert | S | a_seff_gets_and_loses_each_emitters_last_word | crates/studio-art/src/legacy/respell_tests.rs | opened
+wld | terrain, placements, environment | read | S | a_field_reads_its_terrain_placements_and_environment_by_either_rule | crates/studio-art/src/legacy/world/tests.rs | opened
+wld | every value set to itself | roundtrip | S | every_value_set_to_itself_changes_no_byte_by_either_rule | crates/studio-art/src/legacy/world_write/tests.rs | opened
+wld | a place moved | edit reopen | S | a_moved_place_changes_only_its_bytes | crates/studio-art/src/legacy/world_write/tests.rs | opened
+wld | a model added, then deleted | create | S | a_new_model_added_then_deleted_gives_back_the_same_bytes | crates/studio-art/src/legacy/world_write/added_tests.rs | opened
+wld | heights as RAW and BMP | export convert | S | heights_go_out_and_come_back_in_as_raw_and_bmp_unchanged | crates/studio-art/src/legacy/world_write/tests.rs | opened
+wld | another client's rule | refuse | S | a_world_file_is_edited_only_by_its_clients_rule_r523 | crates/studio-art/src/legacy/world_write/tests.rs | opened
+wld | from the map editor | stage | S | a_building_moved_and_a_tree_added_are_saved_as_one_replace_that_undo_takes_back | src-tauri/src/legacy/map_edit_tests.rs | opened
+zon | versions 5 and 2 | edit | S | a_zone_changes_its_map_corners_and_text_and_keeps_its_count_and_order | crates/studio-art/src/legacy/world_write/tests.rs | opened
+zon | version 5 | read | S | a_version_5_zone_file_reads_four_corners_a_flag_and_heights | crates/studio-art/src/legacy/world/tests.rs | opened
+wtr | header and frames | read | S | a_water_file_reads_its_header_and_frames_with_dds_names | crates/studio-art/src/legacy/world/tests.rs | opened
+wtr | as it was | roundtrip | S | a_layout_written_with_nothing_changed_is_the_same_bytes | crates/studio-art/src/legacy/water_write_tests.rs | opened
+wtr | a colour, a frame time | edit | S | a_colour_or_a_frame_time_changes_its_four_bytes_alone | crates/studio-art/src/legacy/water_write_tests.rs | opened
+wtr | a copy with another tile size | create | S | a_copy_with_another_tile_size_differs_in_its_first_four_bytes_alone | crates/studio-art/src/legacy/water_write_tests.rs | opened
+wtr | a tile size the client cannot use | refuse | S | a_tile_size_the_client_cannot_divide_by_or_no_number_is_refused_and_nothing_is_made | crates/studio-art/src/legacy/water_write_tests.rs | named
+wtr | from the map editor | stage | S | a_setting_of_one_maps_water_is_a_copy_under_a_new_name_saved_with_the_map_as_one_change | src-tauri/src/legacy/map_edit_water_tests.rs | opened
+mani | its 108-byte record | read | S | a_mani_file_reads_its_108_byte_record_field_by_field | crates/studio-art/src/legacy/world/tests.rs | opened
+mani | as it was | roundtrip | S | a_read_file_written_with_nothing_changed_is_the_same_bytes | crates/studio-art/src/legacy/mani_write_tests.rs | opened
+mani | each field | edit | S | each_field_changed_reads_back_and_no_other_byte_differs | crates/studio-art/src/legacy/mani_write_tests.rs | opened
+mani | made from a motion | create | S | a_file_made_from_a_motion_reads_as_that_motion | crates/studio-art/src/legacy/mani_write_tests.rs | opened
+mani | a refused change | refuse | S | a_refused_change_makes_nothing | crates/studio-art/src/legacy/mani_write_tests.rs | named
+env | version 2 | read | S | an_env_file_reads_its_v2_records_and_refuses_in_the_clients_words | crates/studio-art/src/legacy/world/tests.rs | opened
+env | a timeline's light | edit stage reopen | S | a_timelines_light_is_saved_and_read_back_and_a_refused_value_changes_nothing | src-tauri/src/legacy/map_edit_env_tests.rs | opened

@@ -8,7 +8,7 @@ use super::TableDocument;
 use super::characters::{CharFile, HAIR, ItemUse, item_rows, item_uses, stem};
 use super::icons::{IconCell, IconRule, row_icon};
 use super::looks::{
-    FIRST_PET, HELMET, ItemLook, NO_MODEL, PARTS, action_clip, costume_rows, item_row_look,
+    FIRST_PET, HELMET, ItemLook, NO_MODEL, PARTS, action_clip, costume_rows_of, item_row_look,
     mesh_path, monster_model, wing_catalog, worn_part,
 };
 use super::model_choices::{Group, Pick, Source, row_pick};
@@ -82,8 +82,14 @@ pub struct Uses {
 }
 
 impl Uses {
-    /// Reads them from `docs`. `sdata`: an old client's, whose wings are all in `Character\Wing`.
-    pub fn read(docs: &[&TableDocument], sdata: bool) -> Result<Self> {
+    /// Reads them from `docs`. `sdata`: an old client's, whose wings are all in `Character\Wing`. `last_row`: whether
+    /// the costume table at that place in `docs` is Episode 8's own, where the last record of a costume model is the
+    /// one the game takes ([`costume_rows_of`]); the older file's is the first.
+    pub fn read(
+        docs: &[&TableDocument],
+        sdata: bool,
+        last_row: &dyn Fn(usize) -> bool,
+    ) -> Result<Self> {
         let of = |id: &'static [u8; 4]| docs.iter().filter(move |d| d.schema_id == *id);
         let mut out = Self::default();
         let mut templates = HashSet::new();
@@ -114,13 +120,22 @@ impl Uses {
                 let Ok(model) = usize::try_from(int(&doc.schema, record, "index")?) else {
                     continue;
                 };
-                if let Some(parts) = costume_rows(&doc.schema, &doc.root, model)? {
-                    out.costumes.entry(model).or_insert(Costume {
-                        doc: at,
-                        row,
-                        parts,
-                        items: Vec::new(),
-                    });
+                let last = last_row(at);
+                let Some(parts) = costume_rows_of(&doc.schema, &doc.root, model, last)? else {
+                    continue;
+                };
+                let costume = Costume {
+                    doc: at,
+                    row,
+                    parts,
+                    items: Vec::new(),
+                };
+                match out.costumes.get(&model) {
+                    // The first table that has the model keeps it; within Episode 8's, a later row replaces it.
+                    Some(held) if held.doc != at || !last => {}
+                    _ => {
+                        out.costumes.insert(model, costume);
+                    }
                 }
             }
         }
@@ -207,6 +222,42 @@ impl Uses {
         }
         Some(rows)
     }
+
+    /// Every item and costume that draws a row of the character table `doc` at `path`, one line for each: what
+    /// [`Uses::of`] gathers per row, with all of them and not the first alone. A monster's, an NPC's and a wing's
+    /// rows are named by their own picks ([`picks`]) and are not repeated here; `None` where [`Uses::of`] is.
+    pub fn drawn_by(&self, doc: &TableDocument, path: &str) -> Option<Vec<(usize, By)>> {
+        if doc.schema_id == *b"ALT_" {
+            return None;
+        }
+        let file = CharFile::of(path);
+        if let CharFile::Part { part, .. } = file
+            && (part == HAIR || PARTS[part] == "face")
+        {
+            return None;
+        }
+        let mut out: Vec<(usize, By)> = item_rows(file, &self.items)
+            .map(|(row, item)| (row, By::Item(item)))
+            .collect();
+        if let CharFile::Part { body, part } = file {
+            let worn: BTreeSet<usize> = self.items.iter().filter_map(|i| i.costume(body)).collect();
+            for model in worn {
+                if let Some(costume) = self.costumes.get(&model) {
+                    out.push((costume.parts[part], By::Costume(model)));
+                }
+            }
+        }
+        Some(out)
+    }
+}
+
+/// What draws a row of a character table ([`Uses::drawn_by`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum By {
+    /// The item of this key.
+    Item(u64),
+    /// The costume of this number.
+    Costume(usize),
 }
 
 fn step(list: &str, row: usize) -> Path {

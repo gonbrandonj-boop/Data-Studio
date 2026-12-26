@@ -223,6 +223,7 @@ fn of_file(state: &AppState, id: u64, entry: usize) -> CommandResult<Shape> {
         reader,
         texture: None,
         alpha: 1,
+        hold: None,
     });
     Ok(shape)
 }

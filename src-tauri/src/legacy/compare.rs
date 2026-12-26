@@ -11,14 +11,15 @@ use serde::Serialize;
 use studio_formats::file_name::decode_ansi;
 use studio_formats::legacy::looks::in_client;
 use studio_formats::sdata::ep8_file::Ep8Format;
-use studio_formats::tables::TableDocument;
+use studio_formats::tables::Session;
+use studio_formats::tables::text::CodePage;
 use tauri::AppHandle;
 
 use super::{changes, rebase, route};
 use crate::checks::start;
 use crate::commands::legacy_stage::client;
 use crate::commands::models::read_bytes;
-use crate::commands::tables::code_page;
+use crate::commands::tables::client_page;
 use crate::error::{CommandError, CommandResult};
 use crate::state::{AppState, OpenArchive};
 
@@ -120,12 +121,14 @@ impl File {
 
 /// A client as it was when the comparison began: what is changed in it meanwhile is not looked at.
 struct Side {
+    /// The id it is open as: its tables are read in its own code page.
+    id: u64,
     archive: Arc<OpenArchive>,
     index: String,
     files: BTreeMap<String, File>,
     /// The copies that take the place of entries, and the tables that are open.
     staged: HashMap<usize, PathBuf>,
-    open: HashMap<usize, TableDocument>,
+    open: HashMap<usize, Session>,
     twins: Vec<String>,
 }
 
@@ -136,7 +139,7 @@ impl Side {
         let work = changes::work_of(state, &archive)?;
         let list = changes::looked_at(&archive, &work)?;
         let after = changes::after_save(archive.pack.client().index(), &list.changes);
-        let (pack, page) = (&archive.pack, code_page(state));
+        let (pack, page) = (&archive.pack, client_page(state, id));
         let shown = |path: &[u8]| in_client(&decode_ansi(path)).to_owned();
         let (mut files, mut twins) = (BTreeMap::new(), Vec::new());
         // The later file of a path takes the place of the one before, as in the game.
@@ -179,9 +182,10 @@ impl Side {
         }
         let open = (state.tables().values())
             .filter(|t| t.archive_id == id)
-            .map(|t| (t.entry, t.session.doc.clone()))
+            .map(|t| (t.entry, t.session.for_changes()))
             .collect();
         Ok(Self {
+            id,
             index: index_of(&archive)?,
             staged: rebase::copies(&work, &list),
             archive,
@@ -201,26 +205,29 @@ impl Side {
         }
     }
 
-    /// The table of entry `entry`, with its texts.
-    fn table(
-        &self,
-        state: &AppState,
-        entry: usize,
-        bytes: Vec<u8>,
-    ) -> CommandResult<TableDocument> {
-        if let Some(doc) = self.open.get(&entry) {
-            return Ok(doc.clone());
+    /// The table of entry `entry`, with its texts, in the page it is shown in.
+    fn table(&self, state: &AppState, entry: usize, bytes: Vec<u8>) -> CommandResult<Session> {
+        if let Some(open) = self.open.get(&entry) {
+            return Ok(open.for_changes());
         }
         let staged = |e: usize| self.staged.get(&e).cloned();
-        let route = route::Entry::with(state, &self.archive, entry, &staged)?;
-        Ok(route.open(bytes)?.0.doc)
+        let route = route::Entry::with(state, self.id, &self.archive, entry, &staged)?;
+        Ok(route.open(bytes)?.0)
+    }
+
+    /// The page the table of entry `entry` opens in before its own texts are asked, and whether they may still tell
+    /// another: the same bytes in two clients where both are alike are shown alike.
+    fn page(&self, state: &AppState, entry: usize) -> (CodePage, bool) {
+        let now = route::page_of::of_table(state, self.id, entry);
+        (now.page, now.from.told())
     }
 }
 
 const ITEMS: &str = "item\\";
 
 /// What two files of one path are to each other; `None`: the same. A table is compared by what it holds, so one that was
-/// only saved in another form is not a difference. `Err`: not opened as a table, with whether the bytes are the same.
+/// only saved in another form is not a difference, and one whose bytes read as other texts there, in another code page,
+/// is one. `Err`: not opened as a table, with whether the bytes are the same.
 type Beside = Result<Option<How>, bool>;
 
 fn beside(state: &AppState, sides: [(&Side, &File); 2]) -> CommandResult<Beside> {
@@ -235,7 +242,7 @@ fn beside(state: &AppState, sides: [(&Side, &File); 2]) -> CommandResult<Beside>
     };
     // The bytes are all there is of a table that has no texts and no unsaved edits.
     let whole = |side: &Side, file: &File, entry| !file.texts && !side.open.contains_key(&entry);
-    if alike && whole(a, x, i) && whole(b, y, j) {
+    if alike && whole(a, x, i) && whole(b, y, j) && a.page(state, i) == b.page(state, j) {
         return Ok(Ok(None));
     }
     let (Ok(one), Ok(two)) = (a.table(state, i, one), b.table(state, j, two)) else {
@@ -244,10 +251,22 @@ fn beside(state: &AppState, sides: [(&Side, &File); 2]) -> CommandResult<Beside>
     Ok(Ok(between(&one, &two)?))
 }
 
-fn between(one: &TableDocument, two: &TableDocument) -> CommandResult<Option<How>> {
-    Ok(match one.encode()? == two.encode()? {
+fn between(one: &Session, two: &Session) -> CommandResult<Option<How>> {
+    // A table opened by its own columns keeps their names in its layout, not in its bytes: with other columns it is
+    // another table, whatever its cells.
+    if one.doc.schema_id == two.doc.schema_id
+        && one.doc.schema.columns != two.doc.schema.columns
+        && !one.doc.compares_with(&two.doc)
+    {
+        return Ok(Some(How::OtherForm));
+    }
+    Ok(match one.doc.encode()? == two.doc.encode()? {
+        // The same bytes, shown as other texts in the page the other one is read in.
+        true if one.code_page != two.code_page && one.reads_otherwise_in(two.code_page) => {
+            Some(How::Changed)
+        }
         true => None,
-        false if one.compares_with(two) => Some(How::Changed),
+        false if one.doc.compares_with(&two.doc) => Some(How::Changed),
         false => Some(How::OtherForm),
     })
 }

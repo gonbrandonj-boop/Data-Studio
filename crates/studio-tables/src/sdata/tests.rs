@@ -14,9 +14,14 @@ use crate::tables::session::FieldEdit;
 use crate::tables::text::CodePage;
 use crate::tables::{Session, Step};
 
+mod coverage;
+mod item_texts_real;
 mod language;
 mod more_tables;
 mod other_languages;
+mod pages;
+mod pages_detect;
+mod pages_real;
 mod server_numbers;
 mod server_quests;
 mod translations;
@@ -32,6 +37,12 @@ pub(super) fn real_files(suffix: &[u8]) -> Option<Vec<(&'static str, Vec<u8>)>> 
     let mut out = Vec::new();
     for client in ["EP4", "EP5", "EP6", "EP8"] {
         let dir = samples.join(client);
+        // A sample without its data file is said and left out: a test that needs that client's file then fails on
+        // it, and one that looks at every client there is has not looked at this one.
+        if !dir.join("data.saf").is_file() {
+            eprintln!("SKIPPED {client}: its sample has no data.saf");
+            continue;
+        }
         let index = crate::sah::Sah::read(&dir.join("data.sah")).unwrap();
         let saf = crate::sah::Saf::open(&dir.join("data.saf")).unwrap();
         for (path, entry) in index.files() {
@@ -83,9 +94,12 @@ fn ep64(t: u8, id: u8, level: u16, record18: u16) -> Vec<u8> {
     r
 }
 
+/// An item as the clients' files store one: each text with its NUL, an empty one the NUL alone
+/// (`tests/item_texts_real.rs`).
 fn item(name: &[u8], description: &[u8], fixed: Vec<u8>) -> ItemRecord {
+    let with_nul = |text: &[u8]| [text, &[0]].concat();
     ItemRecord {
-        texts: [stored(name), stored(description)],
+        texts: [with_nul(name), with_nul(description)],
         fixed,
     }
 }

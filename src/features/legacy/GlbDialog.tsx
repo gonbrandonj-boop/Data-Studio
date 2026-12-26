@@ -6,13 +6,13 @@ import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../../lib/api";
 import { keepChanges } from "../../lib/legacy/editApi";
 import { glbApi, type GlbExport, type GlbOf, type GlbReplaced, type ModelForm } from "../../lib/legacy/glbApi";
+import { MODEL_ENDINGS } from "../../lib/legacy/meshDocApi";
 import { useApp } from "../../stores/app";
 import { Button, cx } from "../../components/ui/primitives";
 import { Modal } from "../../components/Modal";
 import { seenOf } from "./OwnFormat";
 
 /** The model files a replacement is made from (legacy/model_source.rs). */
-const MODEL_ENDINGS = ["glb", "gltf", "fbx", "obj"];
 
 /** The files a model is exported as (legacy/glb_forms.rs), and what each is for. */
 const FORMS: { form: ModelForm; label: string; hint: string }[] = [
@@ -204,7 +204,7 @@ export function GlbButtons({ archiveId, entry }: { archiveId: number; entry: num
       <Button onClick={() => setOpen("export")} title="A new .glb, .gltf, .fbx or .obj file with this model; the client stays as it is">
         Export as a model file…
       </Button>
-      <Button onClick={() => setOpen("replace")} title="This file made from a .glb, a .gltf, an .fbx or an .obj, as one change in the client's change list">
+      <Button onClick={() => setOpen("replace")} title="This file, and its picture when a row draws it, made from a .glb, a .gltf, an .fbx or an .obj: checked first, then one change in the client's change list">
         Replace from a model file…
       </Button>
       {open && <GlbDialog archiveId={archiveId} of={{ archiveId, entry }} replace={open === "replace"} onClose={() => setOpen(null)} />}

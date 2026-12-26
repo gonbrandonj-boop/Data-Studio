@@ -31,6 +31,10 @@ test("the form's field is found by its place in the record, or by its column whe
   const column: Field = { label: "Attack", at: [["attack"]] };
   const groups = [...itemForm(sword(134)), { name: "Other values", fields: [column] }];
   assert.deepEqual(statField(groups, sword(134), "attack")?.at, [{ list: "fixed_record", byte: 42, size: 2 }]);
+  // As the row stores it: the dot moves the attack and leaves the spread, so the highest attack goes with it.
+  const attack = statField(groups, sword(134), "attack")!;
+  assert.deepEqual([attack.label, attack.holds, attack.over], ["Min attack", undefined, undefined]);
+  assert.equal(statField(groups, sword(134), "attack"), attack, "the same object each time: the chart's handlers hold it");
   assert.deepEqual(statField(groups, sword(134), "defense")?.at, [{ list: "fixed_record", byte: 46, size: 2 }]);
   assert.equal(statField(groups, sword(0), "attack"), column);
   assert.equal(statField(groups, sword(0), "defense"), undefined);
